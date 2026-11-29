@@ -6,7 +6,7 @@
 // `reviewDay`, Monday by default) — dispatchDueReviews, called daily by dispatch-mentor-reviews.ts
 // (production) and run-mentor-review-dispatch.ts (staging, from .github/workflows/staging-crons.yml).
 // A missed day is caught up later the same week. Skipped: Quiet mode, the review switched off, no paid
-// plan (§2.7), or the task allowance used up (§2.1). "Review my week now" (queueReviewNow — the Results
+// plan (§2.7), the task allowance used up (§2.1), or no active owner or admin to read it. "Review my week now" (queueReviewNow — the Results
 // tab's button and the chat card, through mentor.ts) runs one on demand for an owner or admin.
 //
 // WHAT IT READS: Results across ACTIVE assistants only (roi-activity.ts, this week against last), goals,
@@ -486,6 +486,8 @@ export async function dispatchDueReviews(db: Db, now = new Date()): Promise<{ co
             // §2.7: no paid plan, no review. §2.1: at the cap, skipped (it isn't queued, so it isn't charged).
             if (usage && !usage.hasPlan) continue;
             if (usage && usage.remaining !== null && usage.remaining < 1) { out.skippedCap++; continue; }
+            // Nobody active to read it: not queued, so no failed review and no incident every week (#216).
+            if (!(await recipients(db, m.orgId)).length) continue;
             await db.delete(mentorReviews).where(and(eq(mentorReviews.organisationId, m.orgId), eq(mentorReviews.trigger, 'schedule'), eq(mentorReviews.weekStart, week), eq(mentorReviews.status, 'failed')));
             const [row] = await db.insert(mentorReviews).values({ organisationId: m.orgId, aiAssistantId: m.id, trigger: 'schedule', weekStart: week })
                 .onConflictDoNothing().returning({ id: mentorReviews.id });
@@ -528,7 +530,11 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
         }
         const people = await recipients(db, orgId);
         const readerId = review.requestedBy ?? people[0]?.userId;
-        if (!readerId) throw new Error('no owner or admin to send it to');
+        if (!readerId) {
+            // Nobody active to read it (everyone left or was suspended): a skip, not a fault — no incident (#216).
+            await db.update(mentorReviews).set({ status: 'failed', error: 'Skipped: there is no active owner or admin to send it to.', finishedAt: new Date() }).where(eq(mentorReviews.id, reviewId));
+            return;
+        }
         const name = mentor.name || 'Your Mentor';
         const inputs = await readReviewInputs(db, orgId, readerId, now);
         const [org] = await db.select({ name: organisations.name }).from(organisations).where(eq(organisations.id, orgId)).limit(1);

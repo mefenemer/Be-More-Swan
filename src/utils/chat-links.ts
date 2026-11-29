@@ -52,8 +52,90 @@ export type LinkedPage = { url: string; ok: true; title: string; text: string; c
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') : s);
 
+/** The video id of a YouTube address (watch, youtu.be, shorts, embed, live), or null. Pure. */
+export function youTubeVideoId(url: string): string | null {
+    let u: URL;
+    try { u = new URL(url); } catch { return null; }
+    const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+    const ok = (id: string | null | undefined) => (id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null);
+    if (host === 'youtu.be') return ok(u.pathname.split('/')[1]);
+    if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') return null;
+    if (u.pathname === '/watch') return ok(u.searchParams.get('v'));
+    const m = /^\/(?:shorts|embed|live|v)\/([^/?#]+)/.exec(u.pathname);
+    return ok(m?.[1]);
+}
+
+/** "754" → "12:34"; "3725" → "1:02:05". Pure. */
+function clock(seconds: number): string {
+    const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = Math.floor(seconds % 60);
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/** The full description and length from a watch page's player data, when the page loaded. Pure. */
+export function youTubeDetails(html: string): { description: string; lengthS: number | null; title: string; author: string } | null {
+    const read = (key: string) => {
+        const m = new RegExp(`"${key}":"((?:\\\\.|[^"\\\\])*)"`).exec(html);
+        if (!m) return null;
+        try { return JSON.parse(`"${m[1]}"`) as string; } catch { return null; }
+    };
+    const description = read('shortDescription');
+    const len = Number(read('lengthSeconds'));
+    if (description === null && !len) return null;
+    // videoDetails' own title and author: used when oEmbed refuses (a video that can't be embedded elsewhere).
+    const at = html.indexOf('"videoDetails"');
+    const vd = at >= 0 ? html.slice(at, at + 20000) : '';
+    const fromVd = (key: string) => {
+        const m = new RegExp(`"${key}":"((?:\\\\.|[^"\\\\])*)"`).exec(vd);
+        if (!m) return '';
+        try { return JSON.parse(`"${m[1]}"`) as string; } catch { return ''; }
+    };
+    return { description: (description || '').trim(), lengthS: Number.isFinite(len) && len > 0 ? len : null, title: fromVd('title'), author: fromVd('author') };
+}
+
+const TRANSCRIPT_NOTE = 'Only the title, channel, length and description are read from a YouTube link — not the spoken words. If the user needs what is said in it, ask them to paste the transcript (on YouTube: "…more" under the video, then "Show transcript").';
+
+/**
+ * A YouTube video (Fix pipeline #97, prod 2026-11-29): the watch page often refuses a server ("That link returned an
+ * error (429)"), and when it does load the page reader only sees the title and footer. YouTube's own oEmbed address
+ * answers servers with the title and channel; the watch page, when it loads, adds the full description and length.
+ * The transcript is not fetched. Never throws.
+ */
+async function readYouTube(url: string, id: string, fetchText: typeof safeFetchText): Promise<LinkedPage> {
+    const watch = `https://www.youtube.com/watch?v=${id}`;
+    const opts = { timeoutMs: LINK_TIMEOUT_MS, maxBytes: LINK_MAX_BYTES, userAgent: USER_AGENTS.inspo };
+    const [oe, page] = await Promise.allSettled([
+        fetchText(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { ...opts, maxBytes: 64 * 1024 }),
+        // The player data is near the top: a watch page over the cap keeps its first 2 MB instead of being refused.
+        fetchText(watch, { ...opts, truncate: true }),
+    ]);
+    let title = ''; let channel = '';
+    if (oe.status === 'fulfilled') {
+        try {
+            const j = JSON.parse(oe.value.body) as { title?: unknown; author_name?: unknown };
+            title = typeof j.title === 'string' ? j.title : '';
+            channel = typeof j.author_name === 'string' ? j.author_name : '';
+        } catch { /* not JSON: treated as unread */ }
+    }
+    const details = page.status === 'fulfilled' ? youTubeDetails(page.value.body) : null;
+    if (!title && details?.title) title = details.title;
+    if (!channel && details?.author) channel = details.author;
+    if (!title && !details) {
+        return { url, ok: false, why: 'YouTube would not share this video\'s details (it may be private, removed, or age-restricted)' };
+    }
+    const description = details?.description ? stripPromptInjection(details.description) : '';
+    const lines = [
+        `YouTube video${title ? `: "${stripPromptInjection(title)}"` : ''}${channel ? `, from the channel "${stripPromptInjection(channel)}"` : ''}.`,
+        details?.lengthS ? `Length: ${clock(details.lengthS)}.` : '',
+        description ? `Description:\n${clip(description, LINK_TEXT_CHARS)}` : 'The description could not be read this time.',
+        TRANSCRIPT_NOTE,
+    ].filter(Boolean);
+    return { url, ok: true, title: stripPromptInjection(title).slice(0, 200), text: lines.join('\n'), clipped: description.length > LINK_TEXT_CHARS };
+}
+
 /** Read one link. Never throws. */
 export async function readLink(url: string, fetchText: typeof safeFetchText = safeFetchText): Promise<LinkedPage> {
+    const yt = youTubeVideoId(url);
+    if (yt) return readYouTube(url, yt, fetchText);
     try {
         const r = await fetchText(url, { timeoutMs: LINK_TIMEOUT_MS, maxBytes: LINK_MAX_BYTES, userAgent: USER_AGENTS.inspo });
         const type = (r.contentType || '').toLowerCase();

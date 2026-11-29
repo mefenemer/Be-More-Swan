@@ -248,7 +248,7 @@ export const GENERATED_CHAT_MANIFEST = {
             ],
             "contentSnapshot": null,
             "offersOwnCards": true,
-            "maxTokens": 1200,
+            "maxTokens": 2500,
             "cards": [
                 "ai_video_label_setting",
                 "footage_review_proposal",
