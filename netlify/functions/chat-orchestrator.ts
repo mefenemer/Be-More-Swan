@@ -186,7 +186,8 @@ import { loadRecentArticles, renderRecentArticlesForChat, RECENT_ARTICLE_DAYS } 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 
-const MAX_MESSAGE_CHARS = 4000;
+// 4,000 cut a pasted video transcript (Fix pipeline #98); 20,000 = what is read from an attached document.
+const MAX_MESSAGE_CHARS = 20000;
 // Cap on the serialised payloadToPass a HandoffProposalCard approval may carry — the
 // payload is LLM-authored and client-echoed, so treat it as untrusted input.
 const HANDOFF_PAYLOAD_MAX_CHARS = 4000;
@@ -1978,7 +1979,9 @@ or, to decide on options:
     // Videos tab, where the cost is shown. Setup keys must match assistant-onboarding-schemas.js.
     video_producer: {
         model: DEFAULT_MODEL,
-        maxTokens: 1200,
+        // 1200 cut a six-episode plan off mid-word (prod 2026-11-29, org 37: "Would you like me to tur"). A ceiling,
+        // not a spend — the same headroom as the other long-writing routes.
+        maxTokens: 2500,
         usesVideosSnapshot: true,
         buildRolePrompt: (rc) => {
             const length = onboardingValue(rc, 'defaultLength');
@@ -3357,7 +3360,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
 
     const typed = teamNote ? teamNote.body.trim() : (body.message || '').trim();
     if (!typed && !attached.length) return json(400, { error: 'message is required' });
-    if (typed.length > MAX_MESSAGE_CHARS) return json(400, { error: `Message too long (max ${MAX_MESSAGE_CHARS} characters).` });
+    if (typed.length > MAX_MESSAGE_CHARS) return json(400, { error: `That message is too long (the chat takes up to ${MAX_MESSAGE_CHARS.toLocaleString('en-GB')} characters). Shorten it or send it in parts.` });
     // What the transcript shows: their words, then what they attached.
     const message = [typed, attachmentLine(attached)].filter(Boolean).join('\n\n');
 
