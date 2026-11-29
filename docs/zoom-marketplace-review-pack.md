@@ -201,7 +201,7 @@ with how they are protected at rest).
 - [x] Phase 0 (§2) passed: bot joined a call on our own account through the token URL; minutes written (record 931)
 - [ ] The "not in the call" failure shows its reason in the strip
 - [x] Prod redirect URL and deauthorization endpoint set; Production credentials in Netlify (28 Nov 2026)
-- [ ] Reviewer workspace 46 on prod ready (Note Taker, DPA 1.2, Terms 2.5, `meeting_bot_zoom` allowed {46})
-- [ ] Help article published; screenshots and demo video recorded
+- [x] Reviewer workspace 46 on prod ready (read 29 Nov 2026: Note Taker 43 working, DPA 1.2, user 47 Terms 2.5, `meeting_bot` on, `meeting_bot_zoom` allowed {46} only, not blocked; no Zoom connection yet)
+- [ ] Help article published on prod (it is there, unpublished, as of 29 Nov); screenshots ✅; demo video not recorded
 - [ ] After approval: turn `meeting_bot_zoom` on for everyone; update /connections, the help article, the chat's
       capability wording ("Meet or Teams" → "Meet, Teams or Zoom") and What's New
