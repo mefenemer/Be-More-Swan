@@ -8,7 +8,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { cardOutcomeLine, cleanCardOutcome } from '../src/utils/mentor-card-outcome';
+import { cardOutcomeLine, cleanCardOutcome, historyCardLine } from '../src/utils/mentor-card-outcome';
 
 let passed = 0, total = 0;
 function test(name: string, fn: () => void) {
@@ -34,7 +34,7 @@ test('the line the model reads: applied, failed, Not now, dismissed, unanswered 
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'failed', note: 'HTTP 500' } })!, /failed \(HTTP 500\), so nothing changed/);
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: null } })!, /"Not now", so nothing changed/);
     // FR#71: the report card's "Don't send" carries its own words, and the model is told nothing was sent.
-    assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: 'Not sent — nothing went to Be More Swan.' } })!, /declined it \(Not sent — nothing went to Be More Swan\.\), so nothing changed and nothing was sent/);
+    assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: 'Not sent — nothing went to Be More Swan.' } })!, /declined it \(Not sent — nothing went to Be More Swan\.\), so nothing changed/);
     assert.match(cardOutcomeLine({ ...card, answered: 'dismissed' })!, /dismissed it/);
     assert.match(cardOutcomeLine(card)!, /has not answered it yet/);
     assert.strictEqual(cardOutcomeLine(null), null);
@@ -51,6 +51,17 @@ test('the write: this user\'s own chat in this workspace, an assistant reply wit
 test('the Mentor route adds the line under each earlier reply that carried a card', () => {
     const o = read('netlify/functions/chat-orchestrator.ts');
     assert.match(o, /route === ROUTES\.business_mentor && m\.role === 'assistant' && cardOutcomeLine\(m\.uiElementJson\)/);
+});
+
+test('FR#71: other assistants read what the user did with an answered card; an unanswered one keeps the sent line', () => {
+    const report = { type: 'mentor_support_request', summary: 'Report the YouTube link', destination: 'issue' };
+    const declined = historyCardLine({ ...report, outcome: { status: 'not_now', note: 'Not sent — nothing went to Be More Swan.' } })!;
+    assert.match(declined, /declined it \(Not sent — nothing went to Be More Swan\.\), so nothing changed/);
+    assert.match(historyCardLine({ ...report, outcome: { status: 'applied', note: 'Sent — follow it under Help & Support.' } })!, /clicked it and it was saved \(Sent — follow it/);
+    assert.match(historyCardLine(report)!, /^\[Sent with this reply: a mentor_support_request card/);
+    assert.strictEqual(historyCardLine(null), null);
+    const orch = readFileSync(path.join(root, 'netlify/functions/chat-orchestrator.ts'), 'utf8');
+    assert.ok(orch.includes('historyCardLine(m.uiElementJson)'), 'used for the other structured routes\' history');
 });
 
 test('every click on a Mentor card reports what happened, and the chat saves it on the card\'s message', () => {

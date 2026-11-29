@@ -11,7 +11,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { cardOutcomeLine, cardSentLine } from '../src/utils/mentor-card-outcome';
+import { cardOutcomeLine, cardSentLine, historyCardLine } from '../src/utils/mentor-card-outcome';
 import { withoutCardPlaceholder } from '../src/utils/confirm-card-reply';
 
 const root = join(__dirname, '..');
@@ -58,6 +58,8 @@ assert.strictEqual(withoutCardPlaceholder('Here it is.\n\n[Sent with this reply:
 
 // Wired into every structured route except the Mentor (which has cardOutcomeLine) and the default route.
 const orch = readFileSync(join(root, 'netlify/functions/chat-orchestrator.ts'), 'utf8');
-assert.ok(orch.includes("route !== defaultRoute && route !== ROUTES.business_mentor && m.role === 'assistant' && cardSentLine(m.uiElementJson)"), 'every other structured route');
+// FR#71: through historyCardLine, which is cardSentLine for every card the user hasn't answered.
+assert.ok(orch.includes("route !== defaultRoute && route !== ROUTES.business_mentor && m.role === 'assistant' && historyCardLine(m.uiElementJson)"), 'every other structured route');
+{ const c = { type: 'post_action_proposal', summary: 'Move the post' }; assert.strictEqual(historyCardLine(c), cardSentLine(c)); }
 
 console.log('repro-issue-77-61: Blog setup starts closed; earlier cards are named in the history ✓');
