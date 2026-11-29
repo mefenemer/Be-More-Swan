@@ -560,11 +560,12 @@
       // A part of the page they selected goes in front of what they typed (setReference).
       const withRef = reference && typed && !(opts && opts.noReference);
       const message = withRef ? `${reference.message}\n\n${typed}` : typed;
-      if (withRef) setReference(null);
       if (message.length > MAX_MESSAGE_CHARS) {
         showError(tooLongMessage(message.length));
         return;
       }
+      // Only once it can be sent: a message that is too long keeps its reference chip (#98 review).
+      if (withRef) setReference(null);
 
       clearError();
       let attachments = [];
@@ -673,8 +674,9 @@
     function onSubmit(e) {
       e.preventDefault();
       const text = inputEl.value;
-      // Too long: keep it in the box to shorten, never clear what they pasted (#98).
-      if (text.trim().length > MAX_MESSAGE_CHARS) { showError(tooLongMessage(text.trim().length)); return; }
+      // Too long: keep it in the box to shorten, never clear what they pasted (#98) — the reference chip counts too.
+      const n = outgoingLength(text);
+      if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); return; }
       inputEl.value = '';
       inputEl.style.height = 'auto';
       sendMessage(text);
@@ -687,10 +689,15 @@
       }
     }
 
+    // What sendMessage will send for this text: trimmed, with the selected part of the page in front (setReference).
+    function outgoingLength(text) {
+      const typed = String(text ?? '').trim();
+      return typed && reference ? reference.message.length + 2 + typed.length : typed.length;
+    }
     let tooLongShown = false;
     function onInput() {
       // Over the limit: say so as soon as it is pasted or typed, and clear it once it fits (#98).
-      const n = inputEl.value.length;
+      const n = outgoingLength(inputEl.value);
       if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); tooLongShown = true; }
       else if (tooLongShown) { clearError(); tooLongShown = false; }
       inputEl.style.height = 'auto';
