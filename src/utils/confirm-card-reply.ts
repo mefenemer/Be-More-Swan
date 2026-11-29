@@ -76,6 +76,13 @@ const POINTS_AT_CARD = new RegExp([
     // …ending in a bracketed "[Card: Update the Blog Writing Assistant's topics…]" written as TEXT, the shape
     // of the "[Card under this reply: …]" line the history shows under earlier cards. That is never a card.
     CARD_PLACEHOLDER_SOURCE,
+    // The report card described in prose (prod 2026-11-29, org 37, Video Producer): "Here's what will be sent to
+    // the Be More Swan team … Only your click sends it." and its fields written as text lines
+    // ("_report: summary → …", "_report: destination → issue"). Three bugs and a feature request were "confirmed"
+    // and never sent.
+    /\bonly your click (?:sends|raises|submits) it\b/.source,
+    /\bhere(?:'|’)?s what will be (?:sent|raised|submitted)\b/.source,
+    /(?:^|\n)[ \t]*_[a-z]+(?:_[a-z]+)*:[ \t]*[a-z]+[ \t]*→/.source,
 ].join('|'), 'i');
 
 export const NO_CARD_NOTE = '(No card came with this reply. Ask me again and I’ll add it.)';
