@@ -14806,7 +14806,7 @@ window._toggleAutonomousGoals = async function () {
     if (!_goalEntitlements.autonomous && !_autonomousGoalSeeking) {
         // GOAL_AI_TIERS.autonomous covers every plan (owner decision 2026-11-29), so this only
         // shows for a workspace with no active plan.
-        return _openUpgrade('Autonomous Goal Seeking is included on every plan. Choose a plan to switch it on.');
+        return _openUpgrade('Autonomous Goal Seeking is part of every plan. Choose a plan to switch it on.');
     }
     const next = !_autonomousGoalSeeking;
     try {
@@ -14815,7 +14815,7 @@ window._toggleAutonomousGoals = async function () {
             body: JSON.stringify({ assistantId: _goalsAssistantId, autonomousGoalSeeking: next }),
         });
         if (res.ok) { _autonomousGoalSeeking = next; _applyGoalEntitlementsUi(); }
-        else if (res.status === 402) _openUpgrade('Autonomous Goal Seeking is included on every plan. Choose a plan to switch it on.');
+        else if (res.status === 402) _openUpgrade('Autonomous Goal Seeking is part of every plan. Choose a plan to switch it on.');
     } catch { /* no-op */ }
 };
 

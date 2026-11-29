@@ -152,6 +152,9 @@ jobs:
           # Idempotent; daily matches production.
           # `run-partner-weekly-nudge` (7d) sends each partner their assistant's weekly summary
           # (partner-weekly-nudge.ts). Idempotent: one per partner per ISO week, claimed before sending.
+          # `run-goal-optimizer` (24h) is goals that correct themselves (autonomous-goal-optimizer.ts): one brief
+          # field rewritten per off-track assistant, which can spend the customer's tasks (goal_adjustment).
+          # Daily matches production; it dispatches the background worker and returns 202 at once.
           # `run-paid-optimiser` (12h) is the paid-campaign sweep: fatigue pauses, the control
           # check, and the staleness watchdog.
           #
@@ -191,6 +194,7 @@ jobs:
           run-campaign-agent        86400   300
           run-partner-sweep         86400   120
           run-partner-weekly-nudge  604800  300
+          run-goal-optimizer        86400   120
           run-strategy-agent        604800  300
           "
 

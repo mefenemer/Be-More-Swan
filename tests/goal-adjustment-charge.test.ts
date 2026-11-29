@@ -13,16 +13,8 @@ test('goal_adjustment is a task kind, seeded for Admin, free until announced', (
     assert.match(readFileSync('db/z-task-costs.sql', 'utf8'), /\(1, 'goal_adjustment', 0\)/);
 });
 
-test('the optimizer asks for capacity before the model call and charges only after the change lands', () => {
-    const ask = optimizer.indexOf('hasTaskCapacity(db, a.organisationId, goalAdjustmentTasks)');
-    const model = optimizer.indexOf('gatewayGenerate({');
-    const save = optimizer.indexOf('db.update(aiAssistants).set({ onboardingContext: newCtx');
-    const notify = optimizer.indexOf("createNotification(db, 'goal_autonomous_adjustment'");
-    const charge = optimizer.indexOf("recordCompletedWork(db, a.organisationId, 'goal_adjustment'");
-    for (const [name, i] of Object.entries({ ask, model, save, notify, charge })) assert.ok(i > -1, `${name} missing`);
-    assert.ok(ask < model, 'capacity is asked before the model is paid for');
-    assert.ok(save < charge && notify < charge, 'charged only once the change is saved and the owner told');
-});
+// The order (capacity before the model, charge only after save + audit + notify) is now run with fakes
+// in tests/goal-optimizer-background.test.ts, against src/utils/goal-optimizer-core.ts.
 
 test('the cost is read from Admin task costs, never typed in', () => {
     assert.match(optimizer, /\(await getTaskCosts\(\)\)\.weights\.goal_adjustment/);
@@ -35,8 +27,9 @@ test('archived and paused assistants are never rewritten or charged', () => {
     assert.match(optimizer, /OPTIMIZER_SKIPPED_STATES = \['paused', 'system_paused', 'archived'\]/);
 });
 
-test('the batch rotates and stops starting paid calls before the scheduled-function limit', () => {
-    assert.match(optimizer, /\.orderBy\(sql`random\(\)`\)/);
-    const budget = optimizer.indexOf('if (Date.now() - startedAt > START_BUDGET_MS) break;');
-    assert.ok(budget > -1 && budget < optimizer.indexOf('gatewayGenerate({'), 'budget checked before each model call');
+test('every eligible assistant gets a turn, and the run stops on a background-sized budget', () => {
+    // Was a random 50 and a 7-second stop (PR #950's stopgap inside a scheduled function).
+    assert.doesNotMatch(optimizer, /random\(\)/, 'paging is by id cursor now, not a random batch');
+    assert.doesNotMatch(optimizer, /START_BUDGET_MS/);
+    assert.match(optimizer, /budgetMs: RUN_BUDGET_MS/);
 });
