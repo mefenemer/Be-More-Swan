@@ -229,6 +229,28 @@ and saved, but the Publish page still lists it; check again after the document i
 - EU & discoverability → **Publish publicly or Unlisted**.
 - Then **Submit** on the Publish page.
 
+## 8c. Submit page (29 Nov 2026)
+
+- Domain bemoreswan.com **verified** (TXT `zoom-domain-verification=…` added in Netlify DNS; keep it).
+- Release notes for the reviewer, as filled in (1,754 of 2,000 characters):
+
+```text
+Be More Swan Note Taker sends a visible meeting bot (via Recall.ai, Zoom Meeting SDK) into a Zoom meeting the user chooses, then writes minutes that wait in the user's Be More Swan Inbox for approval. It joins on behalf of the connected user (OBF), so that user must be in the meeting.
+
+Scopes: user:read:user (show the connected account; match deauthorization) and user:read:token (one-time OBF token for the one meeting the user sent the Note Taker to; never stored).
+
+How to test (about 10 minutes):
+1. Open https://bemoreswan.com/review-login.html and sign in with the test credentials provided. This workspace has Zoom switched on for review.
+2. My Assistants > Note Taker > Inbox tab > Send to a call > Connect Zoom. Sign in with your Zoom account and press Allow. The dialog then shows "connected as <your email>".
+3. Start a Zoom meeting from that same Zoom account and stay in it with audio joined. Copy its zoom.us/j/... link (personal zoom.us/my/... links are not supported).
+4. Paste the link into Send to a call and press Send the Note Taker. Admit "Note Taker for Meta App Review Test" from the waiting room if asked. It shows a "Taking notes" tile and posts a chat message.
+5. Talk for 2-3 minutes after it joins (an agenda, one decision, one task with an owner), then end the meeting for all.
+6. Within a few minutes the minutes appear in the Inbox (Live & upcoming shows "Minutes in your Inbox"). Open them and Approve.
+7. Remove the app in Zoom (App Marketplace > Manage > Added Apps > Remove). Reopen Send to a call: it asks to Connect Zoom again.
+
+If the bot is refused, the strip says why (for example, the connected person was not in the call). Recall's copy of the recording is deleted after the call. Support: hello@bemoreswan.com
+```
+
 ## 9. Before submitting (checklist)
 
 - [x] Recall's §8 questions sent; 1 and 2 answered by Phase 0 (nothing to upload)
