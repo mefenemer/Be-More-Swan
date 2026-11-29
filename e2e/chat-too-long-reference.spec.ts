@@ -42,9 +42,15 @@ test('removing the selected part clears the warning at once, and adding one show
     expect(pageErrors).toEqual([]);
 });
 
-test('a page may set a reference straight after the chat mounts', async ({ page, pageErrors }) => {
-    await page.route('**/e2e-chat-ref-early.html', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: PAGE.replace("roleKey: 'video_producer' });", "roleKey: 'video_producer' }); window.chat.setReference({ label: 'Intro', message: 'The intro paragraph.' });") }));
-    await page.goto('/e2e-chat-ref-early.html');
-    await expect(page.locator('[data-chat-ref-clear]')).toBeVisible();
+test('a warning from sending with the chip set clears when the chip is removed', async ({ page, api, pageErrors }) => {
+    api.set('chat-orchestrator', { chatSessionId: 9, message: { id: 1, role: 'assistant', content: 'Got it.', uiElement: null } });
+    await open(page);
+    await page.evaluate((m) => (window as any).chat.setReference({ label: 'Scene 3', message: m }), words(2_000));
+    // Sent by the page itself (as a card's button does), over the limit with the chip: the warning shows, nothing goes.
+    await page.evaluate((t) => (window as any).chat.sendMessage(t), words(19_000));
+    await expect(page.getByText(/21,002 characters — the chat takes up to 20,000/)).toBeVisible();
+    expect(api.called('chat-orchestrator').length).toBe(0);
+    await page.locator('[data-chat-ref-clear]').click();
+    await expect(page.getByText(/characters — the chat takes up to 20,000/)).toHaveCount(0);
     expect(pageErrors).toEqual([]);
 });

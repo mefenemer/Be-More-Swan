@@ -257,7 +257,7 @@
     // they typed, then the chip clears. The user's own bubble shows the whole thing, so nothing is
     // sent that they could not see.
     let reference = null;
-    // Declared here, not beside onInput: setReference reads it, and a page may set a reference as soon as the chat mounts.
+    // Whether the error strip shows the "too long" warning (showTooLong); setReference, showError and checkLength read it.
     let tooLongShown = false;
     function setReference(ref) {
       reference = ref && typeof ref.message === 'string' && ref.message.trim()
@@ -384,12 +384,15 @@
     // Null-safe: the error strip and the composer live in the same footer, which read-only
     // mode replaces wholesale.
     function showError(text) {
+      // Any other message replaces the "too long" warning, so checkLength must not clear it (review of #961).
+      tooLongShown = false;
       if (!errorEl) return;
       errorEl.textContent = text;
       errorEl.classList.remove('hidden');
     }
 
     function clearError() {
+      tooLongShown = false;
       if (!errorEl) return;
       errorEl.textContent = '';
       errorEl.classList.add('hidden');
@@ -567,7 +570,7 @@
       const withRef = reference && typed && !(opts && opts.noReference);
       const message = withRef ? `${reference.message}\n\n${typed}` : typed;
       if (message.length > MAX_MESSAGE_CHARS) {
-        showError(tooLongMessage(message.length));
+        showTooLong(message.length);
         return;
       }
       // Only once it can be sent: a message that is too long keeps its reference chip (#98 review).
@@ -682,7 +685,7 @@
       const text = inputEl.value;
       // Too long: keep it in the box to shorten, never clear what they pasted (#98) — the reference chip counts too.
       const n = outgoingLength(text);
-      if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); return; }
+      if (n > MAX_MESSAGE_CHARS) { showTooLong(n); return; }
       inputEl.value = '';
       inputEl.style.height = 'auto';
       sendMessage(text);
@@ -703,9 +706,11 @@
     // Over the limit: say so as soon as it is pasted or typed, and clear it once it fits (#98).
     function checkLength() {
       const n = outgoingLength(inputEl.value);
-      if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); tooLongShown = true; }
-      else if (tooLongShown) { clearError(); tooLongShown = false; }
+      if (n > MAX_MESSAGE_CHARS) showTooLong(n);
+      else if (tooLongShown) clearError();
     }
+    // Every "too long" warning goes through here, so removing the chip or shortening the text clears it, wherever it came from.
+    function showTooLong(n) { showError(tooLongMessage(n)); tooLongShown = true; }
     function onInput() {
       checkLength();
       inputEl.style.height = 'auto';
