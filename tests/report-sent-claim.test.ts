@@ -1,108 +1,117 @@
-// The server never lets a reply say a report went to Be More Swan unless its card was sent (prod 2026-11-29, org 37).
+// The server never lets a reply say a report went to Be More Swan unless its card was sent (prod 2026-11-29, org 37,
+// Video Producer: four reports "on their way to the Be More Swan team", none sent). Narrow on purpose (review of #960):
+// only in a chat about a report, only the claiming sentence is taken out, and ordinary replies that name Be More Swan
+// are left alone.
 import assert from 'node:assert';
-import { replyClaimsReportSent, latestReportCardSent, reportClaimReply, reportClaimNeedsCard, REPORT_NOT_SENT_REPLY, REPORT_CARD_READY_REPLY } from '../src/utils/report-sent-claim';
 import { readFileSync } from 'node:fs';
+import { replyClaimsReportSent, reportCardState, reportClaimNeedsCard, reportClaimReply, reportTalk, REPORT_CARD_READY_NOTE, REPORT_NOT_SENT_NOTE } from '../src/utils/report-sent-claim';
 
-// ── replyClaimsReportSent
-{
-    // catches the prod 2026-11-29 replies
-    {
-        assert.strictEqual(replyClaimsReportSent('Thanks, Mark. The report is on its way to the Be More Swan team, so they can look into why I couldn\'t read that YouTube link. You don\'t need to do anything else for it.'), true);
-        assert.strictEqual(replyClaimsReportSent('Thanks, Mark. The truncated paste report is on its way to the Be More Swan team.\n\nIn the meantime, paste it in parts.'), true);
-    }
-    // catches other ways of saying it
-    {
-        for (const s of [
-            'Done — I\'ve raised that bug report with Be More Swan.',
-            'Your feature request has been sent.',
-            'I\'ve logged all four with the Be More Swan team.',
-            'I\'ve sent your idea to the Be More Swan developers.',
-            'Be More Swan support has it now. The team has received your report.',
-            'Thanks! Sent to support.',
-            'I passed it on to Be More Swan, so they\'ll look at it.',
-            'Got it — I have submitted your bug report.',
-        ]) assert.strictEqual(replyClaimsReportSent(s), true, s);
-    }
-    // keeps offers, conditions, denials and questions
-    {
-        for (const s of [
-            'Here\'s what will go to the Be More Swan team. I\'ll only raise it once you confirm.',
-            'I can send this bug report to Be More Swan for you.',
-            'Once you press Send report, it goes to the Be More Swan team.',
-            'Nothing has been sent to Be More Swan yet.',
-            'Your bug report hasn\'t been sent — you pressed Don\'t send.',
-            'Shall I send this to Be More Swan?',
-            'Want me to raise a bug report with Be More Swan?',
-            'Should this go to Be More Swan as a feature request?',
-        ]) assert.strictEqual(replyClaimsReportSent(s), false, s);
-    }
-    // keeps replies that are not about a report to us
-    {
-        for (const s of [
-            'The pricing issue was raised by Sam, and the team agreed to revisit it in March.',
-            'Your post about bed bugs is on its way to Facebook.',
-            'Your video is on its way — rendering takes about two minutes.',
-            'I\'ve logged three content ideas for next week.',
-            'I\'ve passed it on to the team in Team Chat.',
-            'Your post was sent to LinkedIn. In Be More Swan, you can see it under Published.',
-            'I\'ve sent the newsletter draft to your inbox to check.',
-        ]) assert.strictEqual(replyClaimsReportSent(s), false, s);
-    }
+const PROD_1 = 'Thanks, Mark. The report is on its way to the Be More Swan team, so they can look into why I couldn\'t read that YouTube link. You don\'t need to do anything else for it.';
+const PROD_2 = 'Thanks, Mark. The truncated paste report is on its way to the Be More Swan team.\n\nIn the meantime, paste it in parts.';
+
+// ── Claims
+for (const s of [
+    PROD_1, PROD_2,
+    'Done — I\'ve raised that bug report with Be More Swan.',
+    'Your feature request has been sent.',
+    'I\'ve logged all four with the Be More Swan team.',
+    'I\'ve sent your idea to the Be More Swan developers.',
+    'The Be More Swan team has received your report.',
+    'Thanks! Sent to support.',
+    'I passed it on to Be More Swan, so they\'ll look at it.',
+    'Got it — I have submitted your bug report.',
+    // Shapes the first version missed (review of #960).
+    'Sent! The Be More Swan team will look at it.',
+    'Your bug report went to Be More Swan.',
+    'I\'ve let the Be More Swan team know.',
+    'All four are with the Be More Swan team now.',
+    'Reported to Be More Swan.',
+    'It\'s been sent to Be More Swan, nothing else needed from you.',
+]) assert.strictEqual(replyClaimsReportSent(s), true, s);
+
+// ── Offers, conditions, denials, questions, and how-it-works answers
+for (const s of [
+    'Here\'s what will go to the Be More Swan team. I\'ll only raise it once you confirm.',
+    'I can send this bug report to Be More Swan for you.',
+    'Once you press Send report, it goes to the Be More Swan team.',
+    'Nothing has been sent to Be More Swan yet.',
+    'Your bug report hasn\'t been sent — you pressed Don\'t send.',
+    'It was not sent to Be More Swan.',
+    'Shall I send this to Be More Swan?',
+    'Want me to raise a bug report with Be More Swan?',
+    'Should this go to Be More Swan as a feature request?',
+    'Feature requests are logged on the Be More Swan roadmap.',
+    'Bug reports are sent to the developers, who reply by email.',
+]) assert.strictEqual(replyClaimsReportSent(s), false, s);
+
+// ── reportTalk: the gate. Ordinary replies in ordinary chats never reach the claim check.
+assert.strictEqual(reportTalk({ typed: 'Please raise a bug report: the chat cuts off my paste.', history: [], state: 'none' }), true);
+assert.strictEqual(reportTalk({ typed: 'confirmed', history: [{ content: 'Here\'s what will be sent to the Be More Swan team. I\'ll only raise it once you confirm.' }], state: 'none' }), true);
+assert.strictEqual(reportTalk({ typed: 'can you add this as a feature request', history: [], state: 'none' }), true);
+assert.strictEqual(reportTalk({ typed: 'thanks', history: [], state: 'declined' }), true);
+for (const typed of ['send review requests to last week\'s customers', 'what did my monthly report say?', 'log three content ideas for next week', 'post this to the team in Team Chat', 'make me a video about bed bugs']) {
+    assert.strictEqual(reportTalk({ typed, history: [], state: 'none' }), false, typed);
+}
+// The reviewer's false positives: in a chat that isn't about a report, each one is kept word for word.
+for (const s of [
+    'Your review requests were sent. Replies will show in Be More Swan under Reviews.',
+    'I\'ve logged three content ideas for next week. You\'ll see them in Be More Swan on the Plan tab.',
+    'I\'ve passed it on to the team in Team Chat. Be More Swan will notify you.',
+    'Your report is on its way — the PDF will be in Be More Swan under My Content.',
+    'The monthly report was sent to your inbox from Be More Swan.',
+    'The issue was raised by Sam in the meeting about Be More Swan pricing.',
+]) {
+    const talk = reportTalk({ typed: 'ok thanks', history: [{ content: 'Here you go.' }], state: 'none' });
+    assert.strictEqual(reportClaimReply(s, { talk, hasSupportCard: false, state: 'none' }), s, s);
+    assert.strictEqual(reportClaimNeedsCard(s, { talk, uiElement: null, state: 'none' }), false, s);
 }
 
-// ── latestReportCardSent
-{
-    const card = (outcome?: string) => ({ role: 'assistant', uiElementJson: { type: 'mentor_support_request', summary: 'x', ...(outcome ? { outcome: { status: outcome } } : {}) } });
-    // is true only when the latest report card was sent
-    {
-        assert.strictEqual(latestReportCardSent([]), false);
-        assert.strictEqual(latestReportCardSent([{ role: 'assistant', uiElementJson: null }]), false);
-        assert.strictEqual(latestReportCardSent([card()]), false);
-        assert.strictEqual(latestReportCardSent([card('not_now')]), false);
-        assert.strictEqual(latestReportCardSent([card('failed')]), false);
-        assert.strictEqual(latestReportCardSent([card('applied')]), true);
-        assert.strictEqual(latestReportCardSent([card('applied'), { role: 'user', uiElementJson: null }, { role: 'assistant', uiElementJson: { type: 'other_card' } }]), true);
-        assert.strictEqual(latestReportCardSent([card('applied'), card()]), false);
-        assert.strictEqual(latestReportCardSent([card('not_now'), card('applied')]), true);
-    }
-}
+// ── reportCardState: the latest report card, read from the whole chat
+assert.strictEqual(reportCardState(null), 'none');
+assert.strictEqual(reportCardState({ type: 'other_card' }), 'none');
+assert.strictEqual(reportCardState({ type: 'mentor_support_request' }), 'pending');
+assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'applied' } }), 'sent');
+assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'not_now' } }), 'declined');
+assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'failed' } }), 'declined');
 
-// ── reportClaimReply
+// ── reportClaimReply: only the claim goes; the rest of the reply stays
 {
-    const claim = 'Thanks, Mark. The report is on its way to the Be More Swan team.';
-    // replaces a claim with no card and nothing sent
-    {
-        assert.strictEqual(reportClaimReply(claim, { hasSupportCard: false, latestSent: false }), REPORT_NOT_SENT_REPLY);
-    }
-    // points at the card when one came with the reply
-    {
-        assert.strictEqual(reportClaimReply(claim, { hasSupportCard: true, latestSent: true }), REPORT_CARD_READY_REPLY);
-    }
-    // keeps the claim when the latest card really was sent
-    {
-        assert.strictEqual(reportClaimReply(claim, { hasSupportCard: false, latestSent: true }), claim);
-    }
-    // keeps a reply that claims nothing
-    {
-        assert.strictEqual(reportClaimReply('Here it is. Press Send report on the card below when you are happy.', { hasSupportCard: false, latestSent: false }), 'Here it is. Press Send report on the card below when you are happy.');
-    }
-    // asks for the card only when none came and none was sent
-    {
-        assert.strictEqual(reportClaimNeedsCard(claim, { uiElement: null, latestSent: false }), true);
-        assert.strictEqual(reportClaimNeedsCard(claim, { uiElement: { type: 'x' }, latestSent: false }), false);
-        assert.strictEqual(reportClaimNeedsCard(claim, { uiElement: null, latestSent: true }), false);
-    }
+    const out = reportClaimReply(PROD_2, { talk: true, hasSupportCard: false, state: 'none' });
+    assert.ok(!/on its way/.test(out), out);
+    assert.ok(out.includes('In the meantime, paste it in parts.'), out);
+    assert.ok(out.includes('Thanks, Mark.'), out);
+    assert.ok(out.endsWith(REPORT_NOT_SENT_NOTE), out);
 }
+assert.strictEqual(reportClaimReply('The report is on its way to the Be More Swan team.', { talk: true, hasSupportCard: false, state: 'declined' }), REPORT_NOT_SENT_NOTE);
+// Beside the report card: the claim goes, the reply points at the card.
+{
+    const out = reportClaimReply('Here it is. Your bug report has been sent to Be More Swan.', { talk: true, hasSupportCard: true, state: 'none' });
+    assert.strictEqual(out, `Here it is.\n\n${REPORT_CARD_READY_NOTE}`);
+}
+// A card that was sent, or whose answer isn't saved yet, may make "sent" true: kept.
+assert.strictEqual(reportClaimReply(PROD_1, { talk: true, hasSupportCard: false, state: 'sent' }), PROD_1);
+assert.strictEqual(reportClaimReply(PROD_1, { talk: true, hasSupportCard: false, state: 'pending' }), PROD_1);
+// Not in a report chat: kept.
+assert.strictEqual(reportClaimReply(PROD_1, { talk: false, hasSupportCard: false, state: 'none' }), PROD_1);
 
-// ── chat-orchestrator wires the guard
+// ── reportClaimNeedsCard
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'none' }), true);
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'declined' }), true);
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: { type: 'x' }, state: 'none' }), false);
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'pending' }), false);
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: false, uiElement: null, state: 'none' }), false);
+
+// ── chat-orchestrator wires it: card state from the whole chat, the gate, the retry and its keep rule, the guard
 {
     const src = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
-    // retries for the card, then guards the reply
-    {
-        assert.ok(src.includes('reportClaimNeedsCard(parsed.content'));
-        assert.ok(src.includes('REPORT_CARD_RETRY'));
-        assert.ok(src.includes('reportClaimReply(content, {'));
-    }
+    for (const marker of [
+        "sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`",
+        'reportTalk({ typed, history, state: reportState })',
+        'reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState })',
+        'reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY',
+        't === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))',
+        'reportClaimReply(content, { talk, hasSupportCard, state: reportState })',
+    ]) assert.ok(src.includes(marker), marker);
 }
 
 console.log('report-sent-claim: ok');

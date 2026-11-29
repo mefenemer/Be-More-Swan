@@ -164,7 +164,7 @@ import { gateMentorSuggestion, proposalFields, supersedeSetupFieldProposals } fr
 import { resolveDraftRequest } from '../../src/utils/mentor-draft-request';
 import { closeCommitmentCard } from '../../src/utils/mentor-commitments';
 import { cardOutcomeLine, historyCardLine } from '../../src/utils/mentor-card-outcome';
-import { latestReportCardSent, reportClaimNeedsCard, reportClaimReply, REPORT_CARD_RETRY, SUPPORT_CARD_TYPE } from '../../src/utils/report-sent-claim';
+import { replyClaimsReportSent, reportCardState, reportClaimNeedsCard, reportClaimReply, reportTalk, REPORT_CARD_RETRY, SUPPORT_CARD_TYPE } from '../../src/utils/report-sent-claim';
 import { renderReviewSettingsForMentor } from '../../src/utils/mentor-review';
 import { latestMorningForMentor, renderMorningSettingsForMentor } from '../../src/utils/mentor-morning';
 import { mentorVisibilityPromptBlock } from '../../src/config/mentor-data-inventory';
@@ -4104,9 +4104,24 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         const strictProse = route === ROUTES.meeting_note_taker && strictJsonReplyIsProse(raw, parsed);
         // A reply that says a report went to Be More Swan, with no card and none sent (report-sent-claim.ts, prod
         // 2026-11-29): asked once for the card. Prose or JSON alike — the claim is the fault, not the format.
-        const latestSent = latestReportCardSent(history);
+        // Only in a chat about a report to us (reportTalk): "Be More Swan", "report" and "sent" are everyday words elsewhere.
+        // The latest report card is read from the whole chat — history holds only the last HISTORY_LIMIT rows.
+        let reportState: ReturnType<typeof reportCardState> = 'none';
+        if (route.parseResponse === parseStructuredReply) {
+            try {
+                const [latestCard] = await db.select({ ui: chatMessages.uiElementJson }).from(chatMessages)
+                    .where(and(eq(chatMessages.chatSessionId, session.id), eq(chatMessages.role, 'assistant'), sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`))
+                    .orderBy(desc(chatMessages.id)).limit(1);
+                reportState = reportCardState(latestCard?.ui ?? null);
+            } catch (err) {
+                // Unknown: treated as "may have been sent", so a true "it was sent" is never replaced on a failed read.
+                reportState = 'pending';
+                console.warn('[chat-orchestrator] could not read the latest report card', { sessionId: session.id, error: String(err) });
+            }
+        }
+        const talk = route.parseResponse === parseStructuredReply && reportTalk({ typed, history, state: reportState });
         const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);
-        const reportRetry = !strictProse && !lostCard && route.parseResponse === parseStructuredReply && reportClaimNeedsCard(parsed.content, { uiElement: parsed.uiElement, latestSent });
+        const reportRetry = !strictProse && !lostCard && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
         if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || reportRetry)) {
             try {
                 const retry = await anthropic.messages.create(adaptForModel({
@@ -4118,9 +4133,14 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;
                 const reparsed = route.parseResponse(again);
-                console.warn('[chat-orchestrator] prose reply pointed at a card it did not send — asked again as JSON', { role: assistantRow.roleKey, sessionId: session.id, recovered: !!reparsed.uiElement });
-                // Kept when it brings a card — or, after an EMPTY first reply, any words at all.
-                if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }
+                console.warn(reportRetry ? '[chat-orchestrator] reply said a report was sent with no card — asked again' : '[chat-orchestrator] prose reply pointed at a card it did not send — asked again as JSON', { role: assistantRow.roleKey, sessionId: session.id, recovered: !!reparsed.uiElement });
+                // A report retry is kept when it brings the report card, or when its words no longer claim anything was sent.
+                // Any other card is not kept: the retry is about the report only.
+                if (reportRetry) {
+                    const t = (reparsed.uiElement as { type?: unknown } | null)?.type;
+                    if (t === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))) { raw = again; parsed = reparsed; }
+                // Otherwise kept when it brings a card — or, after an EMPTY first reply, any words at all.
+                } else if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }
             } catch (err) {
                 console.warn('[chat-orchestrator] card format retry failed', { role: assistantRow.roleKey, error: String(err) });
             }
@@ -4939,7 +4959,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         if (route.parseResponse === parseStructuredReply) {
             const hasSupportCard = (uiElement as { type?: unknown } | null)?.type === SUPPORT_CARD_TYPE;
             if (!uiElement || hasSupportCard) {
-                const guarded = reportClaimReply(content, { hasSupportCard, latestSent });
+                const guarded = reportClaimReply(content, { talk, hasSupportCard, state: reportState });
                 if (guarded !== content) {
                     console.warn('[chat-orchestrator] reply said a report was sent when it was not', { role: assistantRow.roleKey, sessionId: session.id, hasSupportCard });
                     if (!uiElement) {
