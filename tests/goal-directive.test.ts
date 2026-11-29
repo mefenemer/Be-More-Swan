@@ -396,16 +396,20 @@ test('a percentage metric is still capped regardless of baseline', () => {
 test('premium goal AI is gated ABOVE the entry tier, matching the price ladder', () => {
     // saver=£29 entry, buster=£99, employee=£349 (db/seed.ts). These gates were written against a
     // dead price list and handed every premium feature to the £29 plan while padlocking the £99 one.
-    for (const feature of Object.keys(GOAL_AI_TIERS) as Array<keyof typeof GOAL_AI_TIERS>) {
+    // `autonomous` is excluded: it is on every plan (owner decision 2026-11-29), tested below.
+    for (const feature of ['recommendations', 'magicWand'] as const) {
         assert.equal(tierAllows(feature, 'saver'), false, `${feature} must be locked on the £29 entry tier`);
         assert.equal(tierAllows(feature, 'buster'), true, `${feature} must be unlocked on the £99 tier`);
         assert.equal(tierAllows(feature, 'employee'), true, `${feature} must be unlocked on the £349 tier`);
     }
 });
 
-test('buster gets the autonomous goal tracking its own plan description sells', () => {
-    // master_plans.description for buster promises "autonomous goal tracking, advanced analytics".
-    assert.equal(tierAllows('autonomous', 'buster'), true);
+test('goals that correct themselves are on every plan, and need an active one', () => {
+    // Owner decision 2026-11-29: The Workflow Saver gets it too. pricing.html sells it on Tier 1.
+    for (const tier of ['saver', 'buster', 'employee', 'enterprise']) {
+        assert.equal(tierAllows('autonomous', tier), true, `autonomous must be on ${tier}`);
+    }
+    assert.equal(tierAllows('autonomous', null), false, 'no active plan = no optimizer');
 });
 
 test('telemetry polling is faster on paid-up tiers than on the entry tier', () => {

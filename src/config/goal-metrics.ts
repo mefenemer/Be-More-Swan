@@ -1083,8 +1083,12 @@ export function pollCadenceHours(tierKey: string | null | undefined): number {
 }
 
 // Feature 3 (premium AI) tier gates — AI recommendations + magic-wand rewrite (US3.1/3.2) and
-// autonomous optimization (US3.3). `saver` (£29 entry) is the base tier and gets the padlock →
-// upgrade modal (AC3.1.1); everything above it unlocks.
+// autonomous optimization (US3.3). For recommendations + magic wand, `saver` (£29 entry) is the
+// base tier and gets the padlock → upgrade modal (AC3.1.1); everything above it unlocks.
+//
+// Autonomous optimization ("goals that correct themselves") is on EVERY plan, saver included:
+// owner decision 2026-11-29. The optimizer still only touches an assistant whose owner switched
+// Autonomous Goal Seeking on, one field at a time, logged and notified.
 //
 // ⚠️ These gates were inverted, and the inversion contradicted our own sales copy: db/seed.ts
 // sells `buster` (£99) on "autonomous goal tracking, advanced analytics" while this map locked
@@ -1094,7 +1098,7 @@ export type GoalAiFeature = 'recommendations' | 'magicWand' | 'autonomous';
 export const GOAL_AI_TIERS: Record<GoalAiFeature, readonly string[]> = {
     recommendations: ['buster', 'employee', 'enterprise'],
     magicWand:       ['buster', 'employee', 'enterprise'],
-    autonomous:      ['buster', 'employee', 'enterprise'],
+    autonomous:      ['saver', 'buster', 'employee', 'enterprise'],
 };
 
 export function tierAllows(feature: GoalAiFeature, tierKey: string | null | undefined): boolean {

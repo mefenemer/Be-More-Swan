@@ -14801,13 +14801,12 @@ function _applyStrategyFix(changes) {
     }, 1600);
 }
 
-// AC3.3.1 — toggle Autonomous Goal Seeking (premium-gated).
+// AC3.3.1 — toggle Autonomous Goal Seeking (every plan; needs an active plan).
 window._toggleAutonomousGoals = async function () {
     if (!_goalEntitlements.autonomous && !_autonomousGoalSeeking) {
-        // Names the plans the gate ACTUALLY opens on: GOAL_AI_TIERS.autonomous is
-        // ['buster','employee','enterprise']; `saver` (The Workflow Saver, £29) is the entry tier
-        // that is locked OUT. See the tier-keys-read-backwards warning in goal-metrics.ts.
-        return _openUpgrade('Autonomous Goal Seeking is available on The Busywork Buster plan and above.');
+        // GOAL_AI_TIERS.autonomous covers every plan (owner decision 2026-11-29), so this only
+        // shows for a workspace with no active plan.
+        return _openUpgrade('Autonomous Goal Seeking is included on every plan. Choose a plan to switch it on.');
     }
     const next = !_autonomousGoalSeeking;
     try {
@@ -14816,7 +14815,7 @@ window._toggleAutonomousGoals = async function () {
             body: JSON.stringify({ assistantId: _goalsAssistantId, autonomousGoalSeeking: next }),
         });
         if (res.ok) { _autonomousGoalSeeking = next; _applyGoalEntitlementsUi(); }
-        else if (res.status === 402) _openUpgrade('Autonomous Goal Seeking requires a higher plan.');
+        else if (res.status === 402) _openUpgrade('Autonomous Goal Seeking is included on every plan. Choose a plan to switch it on.');
     } catch { /* no-op */ }
 };
 
