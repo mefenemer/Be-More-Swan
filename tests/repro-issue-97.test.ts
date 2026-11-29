@@ -48,6 +48,14 @@ const route = (watch: 'error' | 'ok', oe: 'ok' | 'error'): Fetch => async (u) =>
         assert.ok(!b.text.includes('Google LLC'), 'no footer text');
     }
 
+    // 2b. Review of #954: oEmbed refuses (not embeddable) but the page loads → the page's own title and channel;
+    // and the watch page is fetched with truncate, so a page over the size cap still gives its player data.
+    const seen: unknown[] = [];
+    const d = await readLink(URL_, (async (u: string, o: unknown) => { seen.push(o); return route('ok', 'error')(u); }) as any);
+    assert.ok(d.ok);
+    if (d.ok) { assert.strictEqual(d.title, 'NVIDIA Auto Ontology'); assert.match(d.text, /Example Channel/); }
+    assert.ok(seen.some((o) => (o as { truncate?: boolean })?.truncate === true), 'watch page fetched with truncate');
+
     // 3. Private or removed (oEmbed refuses too): unreadable, and says why.
     const c = await readLink(URL_, route('error', 'error') as any);
     assert.ok(!c.ok);

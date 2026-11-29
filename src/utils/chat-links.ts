@@ -72,7 +72,7 @@ function clock(seconds: number): string {
 }
 
 /** The full description and length from a watch page's player data, when the page loaded. Pure. */
-export function youTubeDetails(html: string): { description: string; lengthS: number | null } | null {
+export function youTubeDetails(html: string): { description: string; lengthS: number | null; title: string; author: string } | null {
     const read = (key: string) => {
         const m = new RegExp(`"${key}":"((?:\\\\.|[^"\\\\])*)"`).exec(html);
         if (!m) return null;
@@ -81,7 +81,15 @@ export function youTubeDetails(html: string): { description: string; lengthS: nu
     const description = read('shortDescription');
     const len = Number(read('lengthSeconds'));
     if (description === null && !len) return null;
-    return { description: (description || '').trim(), lengthS: Number.isFinite(len) && len > 0 ? len : null };
+    // videoDetails' own title and author: used when oEmbed refuses (a video that can't be embedded elsewhere).
+    const at = html.indexOf('"videoDetails"');
+    const vd = at >= 0 ? html.slice(at, at + 20000) : '';
+    const fromVd = (key: string) => {
+        const m = new RegExp(`"${key}":"((?:\\\\.|[^"\\\\])*)"`).exec(vd);
+        if (!m) return '';
+        try { return JSON.parse(`"${m[1]}"`) as string; } catch { return ''; }
+    };
+    return { description: (description || '').trim(), lengthS: Number.isFinite(len) && len > 0 ? len : null, title: fromVd('title'), author: fromVd('author') };
 }
 
 const TRANSCRIPT_NOTE = 'Only the title, channel, length and description are read from a YouTube link — not the spoken words. If the user needs what is said in it, ask them to paste the transcript (on YouTube: "…more" under the video, then "Show transcript").';
@@ -97,7 +105,8 @@ async function readYouTube(url: string, id: string, fetchText: typeof safeFetchT
     const opts = { timeoutMs: LINK_TIMEOUT_MS, maxBytes: LINK_MAX_BYTES, userAgent: USER_AGENTS.inspo };
     const [oe, page] = await Promise.allSettled([
         fetchText(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { ...opts, maxBytes: 64 * 1024 }),
-        fetchText(watch, opts),
+        // The player data is near the top: a watch page over the cap keeps its first 2 MB instead of being refused.
+        fetchText(watch, { ...opts, truncate: true }),
     ]);
     let title = ''; let channel = '';
     if (oe.status === 'fulfilled') {
@@ -108,6 +117,8 @@ async function readYouTube(url: string, id: string, fetchText: typeof safeFetchT
         } catch { /* not JSON: treated as unread */ }
     }
     const details = page.status === 'fulfilled' ? youTubeDetails(page.value.body) : null;
+    if (!title && details?.title) title = details.title;
+    if (!channel && details?.author) channel = details.author;
     if (!title && !details) {
         return { url, ok: false, why: 'YouTube would not share this video\'s details (it may be private, removed, or age-restricted)' };
     }
