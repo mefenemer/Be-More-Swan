@@ -33,6 +33,8 @@ test('the line the model reads: applied, failed, Not now, dismissed, unanswered 
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'applied', note: 'Removed from Products & Services.' } })!, /clicked it and it was saved \(Removed from Products & Services\.\)\. That change has been made\./);
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'failed', note: 'HTTP 500' } })!, /failed \(HTTP 500\), so nothing changed/);
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: null } })!, /"Not now", so nothing changed/);
+    // FR#71: the report card's "Don't send" carries its own words, and the model is told nothing was sent.
+    assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: 'Not sent — nothing went to Be More Swan.' } })!, /declined it \(Not sent — nothing went to Be More Swan\.\), so nothing changed and nothing was sent/);
     assert.match(cardOutcomeLine({ ...card, answered: 'dismissed' })!, /dismissed it/);
     assert.match(cardOutcomeLine(card)!, /has not answered it yet/);
     assert.strictEqual(cardOutcomeLine(null), null);
@@ -53,7 +55,7 @@ test('the Mentor route adds the line under each earlier reply that carried a car
 
 test('every click on a Mentor card reports what happened, and the chat saves it on the card\'s message', () => {
     const reg = read('src/components/disruptive-ui-registry.js');
-    for (const call of ["outcome('not_now')", "outcome('dismissed', reason)", "outcome('failed', error)", "outcome('applied', message || doneText)"]) assert.ok(reg.includes(call), call);
+    for (const call of ["outcome('not_now', cancelText)", "outcome('dismissed', reason)", "outcome('failed', error)", "outcome('applied', message || doneText)"]) assert.ok(reg.includes(call), call);
     const sess = read('src/components/chat-session.js');
     assert.ok(sess.includes("addEventListener('mentor:cardOutcome', onMentorCardOutcome)") && sess.includes("removeEventListener('mentor:cardOutcome', onMentorCardOutcome)"));
     assert.ok(sess.includes('row.dataset.chatMessageId = String(message.id)'));

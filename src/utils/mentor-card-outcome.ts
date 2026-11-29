@@ -72,7 +72,7 @@ export function cardOutcomeLine(uiElement: unknown): string | null {
     const status = ui.outcome?.status ?? (ui.answered === 'accepted' ? 'applied' : ui.answered === 'dismissed' ? 'dismissed' : null);
     const said = status === 'applied' ? `the user clicked it and it was saved${note}. That change has been made.`
         : status === 'failed' ? `the user clicked it but it failed${note}, so nothing changed.`
-            : status === 'not_now' ? 'the user chose "Not now", so nothing changed.'
+            : status === 'not_now' ? (note ? `the user declined it${note}, so nothing changed and nothing was sent.` : 'the user chose "Not now", so nothing changed.')
                 : status === 'dismissed' ? 'the user dismissed it, so nothing changed.'
                     : 'the user has not answered it yet, so nothing has changed.';
     return `[Card under this reply: ${what} — ${said} Trust this over your own guess about what happened. (Added by the system, never by you: a card only ever reaches the user as uiElement — never write a "[Card: …]" line yourself.)]`;
