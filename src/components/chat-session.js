@@ -257,7 +257,7 @@
     // they typed, then the chip clears. The user's own bubble shows the whole thing, so nothing is
     // sent that they could not see.
     let reference = null;
-    // Whether the error strip shows the "too long" warning (showTooLong); setReference, showError and checkLength read it.
+    // Whether the error strip shows the "too long" warning: showTooLong sets it, showError/clearError reset it, checkLength reads it.
     let tooLongShown = false;
     function setReference(ref) {
       reference = ref && typeof ref.message === 'string' && ref.message.trim()
