@@ -81,8 +81,10 @@ const POINTS_AT_CARD = new RegExp([
     // ("_report: summary → …", "_report: destination → issue"). Three bugs and a feature request were "confirmed"
     // and never sent.
     /\bonly your click (?:sends|raises|submits) it\b/.source,
-    /\bhere(?:'|’)?s what will be (?:sent|raised|submitted)\b/.source,
-    /(?:^|\n)[ \t]*_[a-z]+(?:_[a-z]+)*:[ \t]*[a-z]+[ \t]*→/.source,
+    // Only "…to the Be More Swan team / support": the email routes honestly preview "here's what will be sent to your list".
+    /\bhere(?:'|’)?s what will be (?:sent|raised|submitted) to (?:the )?(?:Be More Swan|support)\b/.source,
+    // Only the card's own field names, so a markdown italic line ("_Tip: hook → problem_") is not one.
+    /(?:^|\n)[ \t]*_[a-z]+(?:_[a-z]+)*:[ \t]*(?:summary|destination|subject|description|topic)[ \t]*→/.source,
 ].join('|'), 'i');
 
 export const NO_CARD_NOTE = '(No card came with this reply. Ask me again and I’ll add it.)';

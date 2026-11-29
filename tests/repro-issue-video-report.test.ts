@@ -33,7 +33,10 @@ for (const [i, r] of replies.entries()) {
 }
 // Each signal on its own.
 assert.ok(replyPointsAtCard('Only your click sends it.'));
-assert.ok(replyPointsAtCard('Here’s what will be sent to the team.'));
+assert.ok(replyPointsAtCard('Here’s what will be sent to the Be More Swan team.'));
+// Review of #951: an email preview and a markdown italic tip are not report cards.
+assert.ok(!replyPointsAtCard('Here’s what will be sent to your list on day 1:\n\nSubject: Welcome'));
+assert.ok(!replyPointsAtCard('_Tip: hook → problem → answer_'));
 assert.ok(replyPointsAtCard('Thanks.\n\n_report: destination → issue'));
 // Still offers, not claims, and ordinary prose is untouched.
 assert.ok(!replyPointsAtCard('If you like, I can raise it, and I\'ll show you what will be sent first.'));
