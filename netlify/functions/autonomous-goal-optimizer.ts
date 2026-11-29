@@ -125,6 +125,14 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
                  WHERE key = ${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK} AND value->>'runId' = ${runId}`);
         },
 
+        // Adds lastSkipped to the holder's row but leaves updated_at alone, so the lease is not extended.
+        noteSkipped: async (runId) => {
+            await db.execute(sql`
+                UPDATE platform_config
+                   SET value = value || jsonb_build_object('lastSkippedAt', now()::text, 'lastSkippedRunId', ${runId}::text)
+                 WHERE key = ${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK}`);
+        },
+
         loadPage: (afterId, limit) => db
             .select({
                 id: aiAssistants.id, name: aiAssistants.name, role: liveRoleLabel,
@@ -191,7 +199,12 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
                     stillEligible(),
                 ))
                 .returning({ id: aiAssistants.id });
-            if (!rows.length) return false;
+            if (!rows.length) {
+                // Nothing written. Say why, so the summary tells an owner edit from an owner switch-off.
+                const [still] = await tx.select({ id: aiAssistants.id }).from(aiAssistants)
+                    .where(and(eq(aiAssistants.id, a.id), stillEligible())).limit(1);
+                return still ? 'changed' : 'ineligible';
+            }
             await tx.insert(auditLogs).values({
                 userId: a.userId,
                 actionType: AUDIT_ACTION,
@@ -200,7 +213,7 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
                 previousState: { [field]: previousValue },
                 newState: { [field]: newValue },
             });
-            return true;
+            return 'saved';
         }),
 
         // createNotification never throws; false = not written (including an admin-disabled template,
