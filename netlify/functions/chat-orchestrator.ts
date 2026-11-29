@@ -1978,7 +1978,9 @@ or, to decide on options:
     // Videos tab, where the cost is shown. Setup keys must match assistant-onboarding-schemas.js.
     video_producer: {
         model: DEFAULT_MODEL,
-        maxTokens: 1200,
+        // 1200 cut a six-episode plan off mid-word (prod 2026-11-29, org 37: "Would you like me to tur"). A ceiling,
+        // not a spend — the same headroom as the other long-writing routes.
+        maxTokens: 2500,
         usesVideosSnapshot: true,
         buildRolePrompt: (rc) => {
             const length = onboardingValue(rc, 'defaultLength');
