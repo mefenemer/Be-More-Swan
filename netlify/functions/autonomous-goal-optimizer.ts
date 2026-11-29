@@ -9,6 +9,10 @@
 // Allow-list is deliberately limited to free-text brief fields — hard rules / guardrails are
 // never auto-edited. Posting frequency is a free-text cadence directive, not a hard scheduler
 // flip, with a realistic range nudged in the prompt. One field per run keeps the change auditable.
+//
+// Cost: each change applied spends the customer's tasks (goal_adjustment, Admin → Money → Task costs),
+// asked BEFORE the model call and recorded only after the change is saved, logged and notified. A run
+// that changes nothing costs nothing. At the cap the assistant is skipped until the allowance resets.
 
 import { Handler } from '@netlify/functions';
 import { and, eq } from 'drizzle-orm';
@@ -18,6 +22,8 @@ import { createNotification } from '../../src/utils/notify';
 import { getActiveTierKeyByOrg } from '../../src/utils/plan-features';
 import { tierAllows, AUTONOMOUS_TUNABLE_FIELDS, funnelDiagnosticFor, isManualMetric } from '../../src/config/goal-metrics';
 import { isGlobalAiDisabled } from '../../src/utils/platform-config';
+import { getTaskCosts } from '../../src/utils/task-costs';
+import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-metering';
 import { gatewayGenerate } from '../../src/lib/ai-gateway';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { parseModelJson } from '../../src/utils/model-json';
@@ -40,6 +46,8 @@ export default withLambda(async () => {
 
     let adjusted = 0;
     const tierAllowedByOrg = new Map<number, boolean>();
+    const goalAdjustmentTasks = (await getTaskCosts()).weights.goal_adjustment;
+    const capacityByOrg = new Map<number, boolean>();
 
     for (const a of candidates) {
         // Eligibility can lapse after a downgrade — re-check the tier each run.
@@ -70,6 +78,16 @@ export default withLambda(async () => {
             .limit(10);
         const offTrack = offTrackRows.filter(g => !isManualMetric(g.metricKey));
         if (!offTrack.length) continue;
+
+        // The customer pays for the change, so ask before spending the model call. Free (0) = no check.
+        if (goalAdjustmentTasks > 0) {
+            let hasRoom = capacityByOrg.get(a.organisationId);
+            if (hasRoom === undefined) {
+                hasRoom = await hasTaskCapacity(db, a.organisationId, goalAdjustmentTasks);
+                capacityByOrg.set(a.organisationId, hasRoom);
+            }
+            if (!hasRoom) continue;
+        }
 
         // The brief fields the UI + generation read/write live in onboardingContext (NOT
         // configuration.inputs) — see assemble-blueprint.ts / _detailCollect. Read & write there
@@ -125,6 +143,10 @@ export default withLambda(async () => {
             userId: a.userId,
             context: { assistant: { name: a.name }, goal: { label } },
         });
+        // Delivered: the brief changed, the audit row and notification are out. Never throws.
+        await recordCompletedWork(db, a.organisationId, 'goal_adjustment', { ref: `goal:${offTrack[0].id}:${field}`, assistantId: a.id });
+        // One org's later assistants must see this spend before they start another paid change.
+        capacityByOrg.delete(a.organisationId);
         adjusted++;
     }
 
