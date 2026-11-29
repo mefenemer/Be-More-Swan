@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { walkByIdCursor } from '../src/utils/id-cursor-walk';
 import { triggerGoalOptimizerRun, GOAL_OPTIMIZER_WORKER_PATH } from '../src/utils/trigger-goal-optimizer';
 import { landmark } from './landmark';
-import { runGoalOptimizerCore, ADJUST_COOLDOWN_MS, type OptimizerDeps, type OptimizerAssistant } from '../src/utils/goal-optimizer-core';
+import { runGoalOptimizerCore, ADJUST_COOLDOWN_MS, type OptimizerDeps, type OptimizerAssistant, type GoalOptimizerResult } from '../src/utils/goal-optimizer-core';
 import { isManualMetric, AUTONOMOUS_TUNABLE_FIELDS } from '../src/config/goal-metrics';
 
 const read = (p: string) => readFileSync(p, 'utf8');
@@ -178,6 +178,13 @@ const assistant = (id: number, orgId = 1): OptimizerAssistant => ({
     onboardingContext: { [FIELD]: 'once a week' },
 });
 
+/** Run the core and insist it really ran (not skipped for the lock). */
+async function run(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
+    const r = await runGoalOptimizerCore(deps);
+    assert.ok(!('skipped' in r), 'the run was skipped for the lock');
+    return r as GoalOptimizerResult;
+}
+
 /** A fake estate. Every dep records its call, so tests can read the order and the counts. */
 function fakeWorld(assistants: OptimizerAssistant[], over: Partial<OptimizerDeps> = {}) {
     const calls: string[] = [];
@@ -198,6 +205,8 @@ function fakeWorld(assistants: OptimizerAssistant[], over: Partial<OptimizerDeps
         hasCapacity: async () => { calls.push('capacity'); return true; },
         generate: async (a) => { calls.push(`model:${a.id}`); return JSON.stringify({ field: FIELD, value: 'three times a week' }); },
         aiDisabled: async () => false,
+        claimRun: async () => true,
+        releaseRun: async () => {},
         // The real one is a transaction: the audit row exists exactly when the save happened.
         saveWithAudit: async (a) => { calls.push(`save+audit:${a.id}`); audits.push({ id: a.id, at: clock }); return true; },
         notify: async (a) => { calls.push(`notify:${a.id}`); return true; },
@@ -217,7 +226,7 @@ test('fixtures are real: a polled metric, a manual one, and an allowed field', (
 
 test('per assistant: plan → off track → not adjusted tonight → capacity → model → save+audit → notify → charge', async () => {
     const w = fakeWorld([assistant(7)]);
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.deepEqual(w.calls, ['tier', 'offTrack:7', 'recent:7', 'capacity', 'model:7', 'save+audit:7', 'notify:7', 'charge:7']);
     assert.deepEqual(w.charges, [`goal:907:${FIELD}`]);
     assert.equal(r.adjusted, 1);
@@ -225,21 +234,21 @@ test('per assistant: plan → off track → not adjusted tonight → capacity �
 
 test('⚠️ a second run the same night changes and charges nothing (retry, re-dispatch or manual POST)', async () => {
     const w = fakeWorld([assistant(1), assistant(2), assistant(3)]);
-    await runGoalOptimizerCore(w.deps);
+    await run(w.deps);
     w.tick(10 * 60_000);
-    const again = await runGoalOptimizerCore(w.deps);
+    const again = await run(w.deps);
     assert.equal(again.adjusted, 0);
     assert.equal(again.skippedRecent, 3);
     assert.equal(w.charges.length, 3, 'one charge per assistant per night');
     assert.equal(w.calls.filter(c => c.startsWith('model:')).length, 3, 'no model call on the rerun');
     // The next night, it is allowed again.
     w.tick(ADJUST_COOLDOWN_MS);
-    assert.equal((await runGoalOptimizerCore(w.deps)).adjusted, 3);
+    assert.equal((await run(w.deps)).adjusted, 3);
 });
 
 test('no capacity: no model call, no charge', async () => {
     const w = fakeWorld([assistant(1)], { hasCapacity: async () => false });
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.ok(!w.calls.some(c => c.startsWith('model:')));
     assert.equal(w.charges.length, 0);
     assert.equal(r.adjusted, 0);
@@ -247,34 +256,34 @@ test('no capacity: no model call, no charge', async () => {
 
 test('free (0 tasks): capacity is not asked', async () => {
     const w = fakeWorld([assistant(1)], { goalAdjustmentTasks: 0 });
-    await runGoalOptimizerCore(w.deps);
+    await run(w.deps);
     assert.ok(!w.calls.includes('capacity'));
 });
 
 test('user-reported goals never trigger a rewrite', async () => {
     const w = fakeWorld([assistant(1)], { offTrackGoals: async () => [{ id: 1, metricKey: 'manual_revenue' }] });
-    await runGoalOptimizerCore(w.deps);
+    await run(w.deps);
     assert.ok(!w.calls.some(c => c.startsWith('model:') || c.startsWith('save')));
 });
 
 test('a field off the allow-list, or an unchanged value, is never saved', async () => {
     for (const reply of [{ field: 'hard_rules', value: 'x' }, { field: FIELD, value: 'once a week' }, { field: FIELD, value: '  ' }]) {
         const w = fakeWorld([assistant(1)], { generate: async () => JSON.stringify(reply) });
-        await runGoalOptimizerCore(w.deps);
+        await run(w.deps);
         assert.ok(!w.calls.some(c => c.startsWith('save')), JSON.stringify(reply));
     }
 });
 
 test('the brief changed while the model wrote (owner edit / concurrent run): nothing logged, told or charged', async () => {
     const w = fakeWorld([assistant(1)], { saveWithAudit: async () => false });
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.equal(r.conflicts, 1);
     assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
 });
 
 test('save + audit fail together: nothing told, nothing charged, and a rerun may try again', async () => {
     const w = fakeWorld([assistant(1)], { saveWithAudit: async () => { throw new Error('audit insert failed → rolled back'); } });
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.equal(r.failed, 1);
     assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
 });
@@ -284,7 +293,7 @@ test('⚠️ AI switched off mid-run: stops before the next assistant, resumes f
     const w = fakeWorld(Array.from({ length: 5 }, (_, i) => assistant(i + 1)), { aiDisabled: async () => off });
     const base = w.deps.charge;
     w.deps.charge = async (a, ref) => { await base(a, ref); if (a.id === 2) off = true; };
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.equal(r.adjusted, 2);
     assert.equal(r.haltReason, 'ai_disabled');
     assert.equal(r.truncated, true);
@@ -295,21 +304,21 @@ test('⚠️ AI switched off mid-run: stops before the next assistant, resumes f
 test('a notification that does not land is retried once; still nothing = not charged', async () => {
     let n = 0;
     const w = fakeWorld([assistant(1)], { notify: async () => { n++; return false; } });
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.equal(n, 2);
     assert.equal(w.charges.length, 0);
     assert.equal(r.savedUncharged, 1);
 
     let m = 0;
     const w2 = fakeWorld([assistant(1)], { notify: async () => (++m === 2) });
-    assert.equal((await runGoalOptimizerCore(w2.deps)).adjusted, 1, 'second attempt landed → charged');
+    assert.equal((await run(w2.deps)).adjusted, 1, 'second attempt landed → charged');
 });
 
 test('one assistant throwing does not stop the ones after it', async () => {
     const w = fakeWorld([assistant(1), assistant(2), assistant(3)]);
     const base = w.deps.offTrackGoals;
     w.deps.offTrackGoals = async (a) => { if (a.id === 2) throw new Error('bad row'); return base(a); };
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.deepEqual({ adjusted: r.adjusted, failed: r.failed }, { adjusted: 2, failed: 1 });
 });
 
@@ -318,14 +327,14 @@ test('every assistant across pages, and a timed-out run resumes where it stopped
     const w = fakeWorld(estate);
     const base = w.deps.generate;
     w.deps.generate = async (a, s, u) => { w.tick(5_000); return base(a, s, u); }; // 5s a model call
-    const first = await runGoalOptimizerCore(w.deps);
+    const first = await run(w.deps);
     assert.equal(first.truncated, true);
     assert.ok(first.adjusted > 100 && first.adjusted < 250, `got ${first.adjusted}`);
     assert.equal(first.resumeAfterId, first.adjusted, 'resume after the last assistant finished');
     assert.equal(w.summaries.length, 1);
 
     w.tick(ADJUST_COOLDOWN_MS);
-    const second = await runGoalOptimizerCore(w.deps);
+    const second = await run(w.deps);
     const modelled = w.calls.filter(c => c.startsWith('model:')).map(c => Number(c.slice(6)));
     assert.equal(modelled[first.adjusted], first.adjusted + 1, 'second night starts after the resume point');
     assert.ok(new Set(modelled).size === 250, 'by the second night every assistant has had a turn');
@@ -339,13 +348,52 @@ test('a run that fails partway saves its summary with the error and where it got
         if (afterId >= 100) throw new Error('CONNECT_TIMEOUT');
         return estate.filter(a => a.id > afterId).slice(0, limit);
     };
-    const r = await runGoalOptimizerCore(w.deps);
+    const r = await run(w.deps);
     assert.equal(r.error, 'CONNECT_TIMEOUT');
     assert.equal(r.adjusted, 100);
     assert.equal(r.resumeAfterId, 100);
     assert.equal(w.summaries.length, 1);
     assert.equal(w.summaries[0].resumeAfterId, 100);
     assert.equal(w.summaries[0].error, 'CONNECT_TIMEOUT');
+});
+
+test('one run at a time: a second run while the lock is held does nothing and writes nothing', async () => {
+    let held: string | null = null;
+    const released: string[] = [];
+    const w = fakeWorld([assistant(1)], {
+        claimRun: async (id) => { if (held) return false; held = id; return true; },
+        releaseRun: async (id) => { released.push(id); if (held === id) held = null; },
+    });
+    held = 'someone-else';
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.deepEqual(r, { skipped: 'already_running' });
+    assert.equal(w.summaries.length, 0, 'never overwrites the running one\'s resume point');
+    assert.equal(w.calls.length, 0);
+
+    held = null;
+    await run(w.deps);
+    assert.equal(released.length, 1, 'the lock is released after the run');
+    assert.equal(held, null);
+});
+
+test('the lock is released even when the run throws', async () => {
+    let released = 0;
+    const w = fakeWorld([assistant(1)], {
+        readResumePoint: async () => { throw new Error('settings unreadable'); },
+        releaseRun: async () => { released++; },
+    });
+    await assert.rejects(runGoalOptimizerCore(w.deps));
+    assert.equal(released, 1);
+});
+
+test('AI already off at the start: no walk, but the summary says so and keeps the resume point', async () => {
+    const w = fakeWorld([assistant(1)], { aiDisabled: async () => true, readResumePoint: async () => 42 });
+    const r = await run(w.deps);
+    assert.equal(r.haltReason, 'ai_disabled');
+    assert.equal(r.resumeAfterId, 42);
+    assert.equal(w.calls.length, 0);
+    assert.equal(w.summaries.length, 1);
+    assert.equal(w.summaries[0].haltReason, 'ai_disabled');
 });
 
 test('the real worker wires the guard, the compare-and-swap and the audit row it reads back', () => {
@@ -355,6 +403,15 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     assert.match(src, /saveWithAudit: \(a, newCtx, \{ field, previousValue, newValue \}\) => db\.transaction\(async \(tx\) => \{/);
     assert.match(src, /IS NOT DISTINCT FROM \$\{before\}::jsonb/);
     assert.match(src, /aiDisabled: isGlobalAiDisabled,/);
+    assert.doesNotMatch(src, /return \{ skipped: 'ai_disabled' \}/, 'AI-off is recorded by the core, not skipped silently');
+    // ⚠️ The owner may switch it off, pause or archive the assistant after its page was read: the save
+    // re-checks the same eligibility the page read used.
+    const save = src.slice(landmark(src, 'saveWithAudit: '), landmark(src, 'notify: '));
+    assert.match(save, /stillEligible\(\),/);
+    assert.match(src, /\.where\(and\(stillEligible\(\), gt\(aiAssistants\.id, afterId\)\)\)/);
+    // The lock is atomic in SQL and frees itself after the 15-minute hard limit.
+    assert.match(src, /ON CONFLICT \(key\) DO UPDATE SET value = EXCLUDED\.value, updated_at = now\(\)\s+WHERE platform_config\.value \? 'releasedAt'/);
+    assert.match(src, /const LOCK_STALE_MINUTES = 16;/);
     const sqlFile = read('db/z-audit-logs-goal-optimizer-index.sql');
     assert.match(sqlFile, /CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_autonomous_optimize_idx ON audit_logs \(resource_id, created_at\) WHERE action_type = 'AUTONOMOUS_OPTIMIZE'/);
     assert.equal((sqlFile.match(/;/g) || []).length, 0, 'one statement: CONCURRENTLY cannot run in a transaction');

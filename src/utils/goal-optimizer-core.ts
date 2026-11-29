@@ -14,7 +14,8 @@
 //   7. tell the owner (retried once)
 //   8. charge goal_adjustment — ONLY when 6 and 7 both landed
 //
-// Before every assistant the run also asks whether Admin switched AI off, and stops if so.
+// Before every assistant the run also asks whether Admin switched AI off, and stops if so (AI off at the
+// start = no walk, summary still written). One run at a time: a run lock in platform_config.
 //
 // The walk saves a summary even when it fails partway (`error`), with the resume point at the last
 // assistant it finished, so a failed night neither vanishes nor starts again from the old point.
@@ -42,8 +43,15 @@ export interface OptimizerDeps {
     /** Admin → Money → Task costs. 0 = free: no capacity check. */
     goalAdjustmentTasks: number;
     readResumePoint(): Promise<number | null>;
-    /** Admin's global AI switch. Asked before every assistant, not once a run: a run lasts up to 12 minutes. */
+    /** Admin's global AI switch. Asked at the start and before every assistant: a run lasts up to 12 minutes. */
     aiDisabled(): Promise<boolean>;
+    /**
+     * Take the run lock atomically. False = another run holds a fresh lock: this one does nothing and
+     * writes nothing, so two overlapping runs can never overwrite each other's resume point.
+     */
+    claimRun(runId: string): Promise<boolean>;
+    /** Release the lock, only if this run still holds it. Best-effort: a stale lock expires anyway. */
+    releaseRun(runId: string): Promise<void>;
     loadPage(afterId: number, limit: number): Promise<OptimizerAssistant[]>;
     tierAllows(organisationId: number): Promise<boolean>;
     offTrackGoals(a: OptimizerAssistant): Promise<Array<{ id: number; metricKey: string }>>;
@@ -52,8 +60,10 @@ export interface OptimizerDeps {
     generate(a: OptimizerAssistant, system: string, user: string): Promise<string>;
     /** Write newCtx only if onboarding_context still equals a.onboardingContext. True = written. */
     /**
-     * ONE transaction: write newCtx only if onboarding_context still equals a.onboardingContext, and
-     * insert the audit row. True = both written; false = the brief had changed (nothing written).
+     * ONE transaction: write newCtx only if onboarding_context still equals a.onboardingContext AND the
+     * assistant is still eligible (switch on, not paused/archived — a page is read minutes before its last
+     * assistant is reached), and insert the audit row. True = both written; false = the brief changed or
+     * the assistant stopped being eligible (nothing written).
      * Throws (and writes nothing) if either fails. The audit row is what adjustedSince reads, so it
      * must never be missing for a change that was saved.
      */
@@ -82,13 +92,29 @@ export interface GoalOptimizerResult {
     durationMs: number;
     /** Set when the walk itself failed partway (e.g. a page read). */
     error?: string;
-    /** Set when Admin switched AI off during the run; the run stopped before the next assistant. */
+    /** Set when Admin had AI switched off at the start, or switched it off during the run. */
     haltReason?: 'ai_disabled';
 }
 
 type Outcome = 'skipped' | 'recent' | 'conflict' | 'adjusted' | 'saved_uncharged';
 
-export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
+/** Another run held the lock: nothing was done and nothing was written. */
+export interface GoalOptimizerSkipped { skipped: 'already_running' }
+
+export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOptimizerResult | GoalOptimizerSkipped> {
+    const runId = `${deps.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    if (!(await deps.claimRun(runId))) {
+        (deps.log ?? console.warn)('[goal-optimizer] another run holds the lock — this one does nothing');
+        return { skipped: 'already_running' };
+    }
+    try {
+        return await runLocked(deps);
+    } finally {
+        try { await deps.releaseRun(runId); } catch { /* expires on its own */ }
+    }
+}
+
+async function runLocked(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
     const startedAt = deps.now();
     const log = deps.log ?? ((msg: string, detail?: unknown) => console.error(msg, detail ?? ''));
     const counts = { adjusted: 0, failed: 0, savedUncharged: 0, skippedRecent: 0, conflicts: 0 };
@@ -185,7 +211,12 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
     const previousResume = await deps.readResumePoint();
     let walk: { scanned: number; pages: number; truncated: boolean; resumeAfterId: number | null };
     let error: string | undefined;
-    try {
+    if (await deps.aiDisabled()) {
+        // AI off at the start: no walk, but still write the summary — it is the only record of the run,
+        // and a stale one reads as "the cron stopped dispatching". Keep the resume point.
+        haltReason = 'ai_disabled';
+        walk = { scanned: 0, pages: 0, truncated: false, resumeAfterId: previousResume };
+    } else try {
         walk = await walkByIdCursor<OptimizerAssistant>({
             startAfterId: previousResume,
             pageSize: deps.pageSize,
