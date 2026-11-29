@@ -112,7 +112,9 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
     const runId = `${deps.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const log = deps.log ?? ((msg: string, detail?: unknown) => console.error(msg, detail ?? ''));
     if (!(await deps.claimRun(runId))) {
-        log('[goal-optimizer] another run holds the lock — this one does nothing', { runId });
+        // A warning, not an error: an overlapping trigger is expected now and then, not a failure.
+        (deps.log ?? ((msg: string, detail?: unknown) => console.warn(msg, detail ?? '')))(
+            '[goal-optimizer] another run holds the lock — this one does nothing', { runId });
         // The caller still answered 202, so leave a trace where an operator looks: the lock row.
         try { await deps.noteSkipped(runId); } catch (err) { log('[goal-optimizer] could not note the skipped run', String(err)); }
         return { skipped: 'already_running' };

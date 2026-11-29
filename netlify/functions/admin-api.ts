@@ -53,7 +53,7 @@ import { withSpecialCategoryClause } from '../../src/utils/special-category-clau
 import { deleteUserAndSoleOrgs } from '../../src/utils/user-deletion';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
-import { isRuntimeStateKey } from '../../src/utils/platform-config';
+import { isJobOwnedKey } from '../../src/utils/platform-config';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
 const FROM_EMAIL = process.env.FROM_EMAIL || 'hello@bemoreswan.com';
@@ -1020,7 +1020,7 @@ export default withLambda(async (event) => {
                 if (!cfgKey || cfgValue === undefined) {
                     return { statusCode: 400, body: JSON.stringify({ error: 'key and value required.' }) };
                 }
-                if (isRuntimeStateKey(cfgKey)) {
+                if (isJobOwnedKey(cfgKey)) {
                     return { statusCode: 400, body: JSON.stringify({ error: 'This row is written by a background job and cannot be edited.' }) };
                 }
                 if (!cfgReason?.trim()) {

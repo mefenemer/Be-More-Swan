@@ -11,6 +11,8 @@ import { triggerGoalOptimizerRun, GOAL_OPTIMIZER_WORKER_PATH } from '../src/util
 import { landmark } from './landmark';
 import { runGoalOptimizerCore, ADJUST_COOLDOWN_MS, type OptimizerDeps, type OptimizerAssistant, type GoalOptimizerResult } from '../src/utils/goal-optimizer-core';
 import { isManualMetric, AUTONOMOUS_TUNABLE_FIELDS } from '../src/config/goal-metrics';
+import { CONFIG_KEYS, JOB_OWNED_KEYS, isRuntimeStateKey } from '../src/utils/platform-config';
+import { execFileSync } from 'node:child_process';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: (i + 1) * 3 })); // gaps, like a real table
@@ -422,13 +424,14 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     const src = read('netlify/functions/autonomous-goal-optimizer.ts');
     assert.match(src, /return runGoalOptimizerCore\(\{/);
     assert.match(src, /budgetMs: RUN_BUDGET_MS/);
-    assert.match(src, /saveWithAudit: \(a, newCtx, \{ field, previousValue, newValue \}\) => db\.transaction\(async \(tx\) => \{/);
+    assert.match(src, /saveWithAudit: \(a, newCtx, change\) => saveGoalChange\(db, a, newCtx, change\),/);
+    assert.match(src, /export function saveGoalChange\([\s\S]*?return db\.transaction\(async \(tx\) => \{/);
     assert.match(src, /IS NOT DISTINCT FROM \$\{before\}::jsonb/);
     assert.match(src, /aiDisabled: isGlobalAiDisabled,/);
     assert.doesNotMatch(src, /return \{ skipped: 'ai_disabled' \}/, 'AI-off is recorded by the core, not skipped silently');
     // ⚠️ The owner may switch it off, pause or archive the assistant after its page was read: the save
     // re-checks the same eligibility the page read used.
-    const save = src.slice(landmark(src, 'saveWithAudit: '), landmark(src, 'notify: '));
+    const save = src.slice(landmark(src, 'export function saveGoalChange('));
     assert.match(save, /stillEligible\(\),/);
     // No row written → say why: still eligible means the brief changed, otherwise the owner stopped it.
     assert.match(save, /return still \? 'changed' : 'ineligible';/);
@@ -436,6 +439,10 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     // A turned-away run notes itself on the lock row without touching updated_at (the lease).
     const note = src.slice(landmark(src, 'noteSkipped: async'), landmark(src, 'loadPage: '));
     assert.match(note, /jsonb_build_object\('lastSkippedAt'/);
+    // An expected overlap is a warning, not an error.
+    const core = read('src/utils/goal-optimizer-core.ts');
+    const skip = core.slice(landmark(core, 'if (!(await deps.claimRun(runId)))'), landmark(core, "return { skipped: 'already_running' };"));
+    assert.match(skip, /console\.warn\(msg/);
     assert.doesNotMatch(note, /updated_at/);
     assert.match(src, /\.where\(and\(stillEligible\(\), gt\(aiAssistants\.id, afterId\)\)\)/);
     // The lock is atomic in SQL and frees itself after the 15-minute hard limit.
@@ -450,13 +457,35 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     assert.match(read('netlify/functions/autonomous-goal-optimizer-background.ts'), /statusCode: 200, body: JSON\.stringify\(\{ error/);
 });
 
-test('runtime-state rows are never written by Admin / Master Data, nor copied by a seed', () => {
-    for (const f of ['netlify/functions/admin-api.ts', 'netlify/functions/master-data-api.ts', 'netlify/functions/db-seed.ts']) {
-        assert.match(read(f), /isRuntimeStateKey\(/, f);
-    }
+test('the goal optimizer\'s lock and resume point are never written by hand in Admin / Master Data', () => {
+    assert.match(read('netlify/functions/admin-api.ts'), /if \(isJobOwnedKey\(cfgKey\)\)/);
     const md = read('netlify/functions/master-data-api.ts');
-    assert.equal((md.match(/isRuntimeStateKey\(/g) || []).length, 2, 'master data: POST and DELETE');
+    assert.equal((md.match(/isJobOwnedKey\(/g) || []).length, 2, 'master data: POST and DELETE');
+    assert.deepEqual([...JOB_OWNED_KEYS].sort(), ['goal_optimizer.last_run', 'goal_optimizer.lock']);
+});
+
+test('⚠️ every row a job writes about its own database is kept out of seeds', () => {
+    // Every setPlatformConfig caller except Admin's own settings screens is a job writing runtime state.
+    const SETTINGS_WRITERS = new Set(['netlify/functions/admin-platform-reviews.ts']);
+    const files = execFileSync('git', ['grep', '-l', 'setPlatformConfig(', '--', 'netlify', 'src'], { encoding: 'utf8' })
+        .trim().split('\n').filter(f => f !== 'src/utils/platform-config.ts' && !SETTINGS_WRITERS.has(f));
+    assert.ok(files.length >= 10, `found ${files.length} writers`);
+    const values = CONFIG_KEYS as Record<string, string>;
+    for (const f of files) {
+        const src = read(f);
+        for (const m of src.matchAll(/setPlatformConfig\(\s*([A-Za-z_.]+)/g)) {
+            const ref = m[1];
+            const key = ref.startsWith('CONFIG_KEYS.') ? values[ref.slice(12)]
+                : (src.match(new RegExp(`const ${ref} = '([^']+)'`)) || [])[1];
+            assert.ok(key, `${f}: could not resolve ${ref}`);
+            assert.ok(isRuntimeStateKey(key), `${f} writes ${key}, which is missing from RUNTIME_STATE_KEYS`);
+        }
+    }
+});
+
+test('seeds skip runtime state on export, dry run and apply', () => {
     const seed = read('netlify/functions/db-seed.ts');
     assert.match(seed, /\.filter\(r => !isRuntimeStateKey\(r\.key\)\)/, 'export');
     assert.match(seed, /if \(isRuntimeStateKey\(row\.key\)\) continue;/, 'apply');
+    assert.match(seed, /if \(isRuntimeStateKey\(row\.key\)\) \{ stats\.skips\+\+; continue; \}/, 'dry run');
 });
