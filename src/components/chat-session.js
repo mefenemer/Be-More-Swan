@@ -257,9 +257,14 @@
     // they typed, then the chip clears. The user's own bubble shows the whole thing, so nothing is
     // sent that they could not see.
     let reference = null;
+    // Declared here, not beside onInput: setReference reads it, and a page may set a reference as soon as the chat mounts.
+    let tooLongShown = false;
     function setReference(ref) {
       reference = ref && typeof ref.message === 'string' && ref.message.trim()
-        ? { label: String(ref.label || ref.message).slice(0, 140), message: String(ref.message).slice(0, 2700) } : null;   // a whole paragraph (Blog Studio's Select), under the 4,000-character message limit
+        ? { label: String(ref.label || ref.message).slice(0, 140), message: String(ref.message).slice(0, 2700) } : null;   // a whole paragraph (Blog Studio's Select), well under the 20,000-character message limit
+      // Adding or removing the selected part changes what will be sent, so the "too long" warning follows it.
+      // It stayed up after × until the next key press (review of #953).
+      if (inputEl) checkLength();
       if (!refEl) return;
       refEl.style.display = reference ? '' : 'none';
       refEl.innerHTML = reference ? `
@@ -695,12 +700,14 @@
       const typed = String(text ?? '').trim();
       return typed && reference ? reference.message.length + 2 + typed.length : typed.length;
     }
-    let tooLongShown = false;
-    function onInput() {
-      // Over the limit: say so as soon as it is pasted or typed, and clear it once it fits (#98).
+    // Over the limit: say so as soon as it is pasted or typed, and clear it once it fits (#98).
+    function checkLength() {
       const n = outgoingLength(inputEl.value);
       if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); tooLongShown = true; }
       else if (tooLongShown) { clearError(); tooLongShown = false; }
+    }
+    function onInput() {
+      checkLength();
       inputEl.style.height = 'auto';
       inputEl.style.height = `${Math.min(inputEl.scrollHeight, Number(props.composerRows) > 1 && !props.compactComposer ? 280 : 160)}px`;
     }
