@@ -60,6 +60,17 @@ export function cardSentLine(uiElement: unknown): string | null {
     return `[Sent with this reply: ${what}. It reached the user because it was in "uiElement". (Added by the system, never by you: never write a "[Card: …]" or "[Sent with this reply: …]" line yourself.)]`;
 }
 
+/**
+ * Pure: the line under an earlier reply with a card on a structured route other than the Mentor's. A card the user
+ * has answered (a saved outcome) says what they did — the report card's "Send report" or "Don't send" (FR#71: the
+ * Video Producer could not tell, so it might call a declined report sent); one not answered yet keeps cardSentLine.
+ */
+export function historyCardLine(uiElement: unknown): string | null {
+    const ui = uiElement as { outcome?: { status?: unknown } } | null;
+    if (ui && typeof ui === 'object' && ui.outcome && (CARD_OUTCOMES as readonly unknown[]).includes(ui.outcome.status)) return cardOutcomeLine(uiElement);
+    return cardSentLine(uiElement);
+}
+
 /** Pure: the line the model reads under an earlier reply that carried a card; null when it carried none.
  *  Fix pipeline #58: the model copied this bracketed shape into its own replies as "[Card: …]" text instead of
  *  a card, so the line now says it is the system's. */
@@ -72,7 +83,7 @@ export function cardOutcomeLine(uiElement: unknown): string | null {
     const status = ui.outcome?.status ?? (ui.answered === 'accepted' ? 'applied' : ui.answered === 'dismissed' ? 'dismissed' : null);
     const said = status === 'applied' ? `the user clicked it and it was saved${note}. That change has been made.`
         : status === 'failed' ? `the user clicked it but it failed${note}, so nothing changed.`
-            : status === 'not_now' ? 'the user chose "Not now", so nothing changed.'
+            : status === 'not_now' ? (note ? `the user declined it${note}, so nothing changed.` : 'the user chose "Not now", so nothing changed.')
                 : status === 'dismissed' ? 'the user dismissed it, so nothing changed.'
                     : 'the user has not answered it yet, so nothing has changed.';
     return `[Card under this reply: ${what} — ${said} Trust this over your own guess about what happened. (Added by the system, never by you: a card only ever reaches the user as uiElement — never write a "[Card: …]" line yourself.)]`;

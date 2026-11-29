@@ -3429,7 +3429,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // this chat, another member's, Inbox "Needs you" or "Review all" — so the card says so instead of offering
   // its buttons again.
   const MENTOR_ANSWERED = { accepted: 'Done — this suggestion was accepted.', dismissed: 'Dismissed — listed under Dismissed on your Mentor’s Suggestions tab.', expired: 'This suggestion has expired.', failed: 'This suggestion couldn’t be applied.' };
-  function mentorCard(esc, { eyebrow, summary, why, bodyHtml, goLabel, eventName, detail, doneText, note, proposalId, noGo, answered }) {
+  // `cancelLabel` / `cancelText`: the second button's words when "Not now" doesn't fit — the report card's "Don't send" (FR#71).
+  function mentorCard(esc, { eyebrow, summary, why, bodyHtml, goLabel, eventName, detail, doneText, note, proposalId, noGo, answered, cancelLabel, cancelText }) {
     const suggestion = Number.isInteger(proposalId) && proposalId > 0;
     const el = document.createElement('div');
     el.className = 'bg-white border-2 border-pink-200 rounded-xl shadow-sm p-5 max-w-md';
@@ -3443,7 +3444,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${noGo ? '' : `<button type="button" data-mc-go class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">${esc(goLabel)}</button>`}
         ${suggestion
           ? '<button type="button" data-mc-dismiss aria-expanded="false" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Dismiss…</button>'
-          : noGo ? '' : '<button type="button" data-mc-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>'}
+          : noGo ? '' : `<button type="button" data-mc-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">${esc(cancelLabel || 'Not now')}</button>`}
       </div>
       ${suggestion ? `<div class="hidden flex-wrap items-center gap-2 mt-2" data-mc-reasons style="display:none">
         <span class="text-xs text-gray-500">Why?</span>
@@ -3469,7 +3470,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     let accepted = false;
     el._mcAccept = () => { if (suggestion && !accepted) { accepted = true; decide('accepted'); } };
     el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-mc-cancel]')) { setBusy(true); say('Not changed.'); outcome('not_now'); return; }
+      if (e.target.closest('[data-mc-cancel]')) { setBusy(true); say(cancelText || 'Not changed.'); outcome('not_now', cancelText); return; }
       if (e.target.closest('[data-mc-dismiss]')) {
         const open = reasons.style.display === 'none';
         reasons.style.display = open ? 'flex' : 'none';
@@ -3622,6 +3623,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         : feature ? 'Sent — follow it under Help & Support ▸ Feature Requests ▸ Your requests.'
         : 'Sent — the team will reply by email and in Help & Support.',
       note: 'Only what’s written here is sent, with the page you were on. Nothing else from your workspace.',
+      // FR#71 (owner, 2026-11-29): a clear yes / no — "Send report" or "Don't send".
+      cancelLabel: 'Don’t send', cancelText: 'Not sent — nothing went to Be More Swan.',
     });
   });
 

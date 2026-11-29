@@ -163,7 +163,7 @@ import { cardTheUserAskedFor, mentorCardFromUiElement, mentorCardsPromptBlock, o
 import { gateMentorSuggestion, proposalFields, supersedeSetupFieldProposals } from '../../src/utils/mentor-proposals';
 import { resolveDraftRequest } from '../../src/utils/mentor-draft-request';
 import { closeCommitmentCard } from '../../src/utils/mentor-commitments';
-import { cardOutcomeLine, cardSentLine } from '../../src/utils/mentor-card-outcome';
+import { cardOutcomeLine, historyCardLine } from '../../src/utils/mentor-card-outcome';
 import { renderReviewSettingsForMentor } from '../../src/utils/mentor-review';
 import { latestMorningForMentor, renderMorningSettingsForMentor } from '../../src/utils/mentor-morning';
 import { mentorVisibilityPromptBlock } from '../../src/config/mentor-data-inventory';
@@ -3932,8 +3932,9 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                     ? `${m.content}\n\n${cardOutcomeLine(m.uiElementJson)}`
                     // Every other structured route: which card went with each earlier reply, so its history shows cards
                     // reaching the user as uiElement, not plain-text replies to copy (Fix pipeline #61 / #78).
-                    : route !== defaultRoute && route !== ROUTES.business_mentor && m.role === 'assistant' && cardSentLine(m.uiElementJson)
-                        ? `${m.content}\n\n${cardSentLine(m.uiElementJson)}`
+                    // A card the user answered says what they did (FR#71: "Don't send" on a report card).
+                    : route !== defaultRoute && route !== ROUTES.business_mentor && m.role === 'assistant' && historyCardLine(m.uiElementJson)
+                        ? `${m.content}\n\n${historyCardLine(m.uiElementJson)}`
                         : m.content,
         })),
         { role: 'user' as const, content: [

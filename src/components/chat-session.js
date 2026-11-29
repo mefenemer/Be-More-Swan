@@ -450,7 +450,8 @@
       if (!status || !outcome || !SAVED_OUTCOME_TEXT[outcome.status]) return;
       if (outcome.status === 'failed') return; // they can try again
       card.querySelectorAll('[data-mc-go], [data-mc-cancel], [data-mc-dismiss], [data-mc-reasons], [data-rp-go], [data-rp-cancel], [data-gp-go], [data-gp-cancel]').forEach((b) => b.remove());
-      status.textContent = outcome.status === 'applied' && outcome.note ? outcome.note : SAVED_OUTCOME_TEXT[outcome.status];
+      // A card's own words for its answer: "Sent — …", or the report card's "Not sent — …" (FR#71).
+      status.textContent = (outcome.status === 'applied' || outcome.status === 'not_now') && outcome.note ? outcome.note : SAVED_OUTCOME_TEXT[outcome.status];
       status.className = `mt-2 text-xs font-semibold ${status.matches('[data-mc-status]') ? 'text-pink-700' : 'text-emerald-800'}`;
     }
 
