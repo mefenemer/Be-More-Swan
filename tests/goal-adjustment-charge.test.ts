@@ -27,3 +27,16 @@ test('the optimizer asks for capacity before the model call and charges only aft
 test('the cost is read from Admin task costs, never typed in', () => {
     assert.match(optimizer, /\(await getTaskCosts\(\)\)\.weights\.goal_adjustment/);
 });
+
+test('archived and paused assistants are never rewritten or charged', () => {
+    assert.match(optimizer, /isNull\(aiAssistants\.archivedAt\)/);
+    assert.match(optimizer, /eq\(aiAssistants\.isActive, true\)/);
+    assert.match(optimizer, /notInArray\(aiAssistants\.lifecycleStatus, \[\.\.\.OPTIMIZER_SKIPPED_STATES\]\)/);
+    assert.match(optimizer, /OPTIMIZER_SKIPPED_STATES = \['paused', 'system_paused', 'archived'\]/);
+});
+
+test('the batch rotates and stops starting paid calls before the scheduled-function limit', () => {
+    assert.match(optimizer, /\.orderBy\(sql`random\(\)`\)/);
+    const budget = optimizer.indexOf('if (Date.now() - startedAt > START_BUDGET_MS) break;');
+    assert.ok(budget > -1 && budget < optimizer.indexOf('gatewayGenerate({'), 'budget checked before each model call');
+});

@@ -15,7 +15,7 @@
 // that changes nothing costs nothing. At the cap the assistant is skipped until the allowance resets.
 
 import { Handler } from '@netlify/functions';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { aiAssistants, goals, auditLogs } from '../../db/schema';
 import { createNotification } from '../../src/utils/notify';
@@ -30,10 +30,16 @@ import { parseModelJson } from '../../src/utils/model-json';
 
 import { liveRoleLabel } from '../../src/utils/live-role-label';
 const BATCH = 50;
+// A scheduled function is killed at ~10s (see netlify.toml, autonomous-strategy-agent). Stop STARTING
+// paid model calls once this much has gone, so a run ends cleanly instead of mid-write.
+const START_BUDGET_MS = 7_000;
+// Lifecycle states that must never be rewritten (or charged): the owner stopped this assistant.
+export const OPTIMIZER_SKIPPED_STATES = ['paused', 'system_paused', 'archived'] as const;
 
 export default withLambda(async () => {
     if (await isGlobalAiDisabled()) return { statusCode: 200, body: JSON.stringify({ skipped: 'ai_disabled' }) };
     const db = getDb();
+    const startedAt = Date.now();
 
     const candidates = await db
         .select({
@@ -41,7 +47,17 @@ export default withLambda(async () => {
             organisationId: aiAssistants.organisationId, userId: aiAssistants.userId, onboardingContext: aiAssistants.onboardingContext,
         })
         .from(aiAssistants)
-        .where(eq(aiAssistants.autonomousGoalSeeking, true))
+        // Archiving leaves the switch on for the 14-day grace period; an archived or paused assistant
+        // must not be rewritten, and now that a change costs the customer tasks, must not be charged.
+        .where(and(
+            eq(aiAssistants.autonomousGoalSeeking, true),
+            eq(aiAssistants.isActive, true),
+            isNull(aiAssistants.archivedAt),
+            notInArray(aiAssistants.lifecycleStatus, [...OPTIMIZER_SKIPPED_STATES]),
+        ))
+        // Random, not insertion order: with every plan eligible, a fixed first 50 (and a run cut short
+        // by START_BUDGET_MS) would starve everyone after them night after night.
+        .orderBy(sql`random()`)
         .limit(BATCH);
 
     let adjusted = 0;
@@ -50,6 +66,7 @@ export default withLambda(async () => {
     const capacityByOrg = new Map<number, boolean>();
 
     for (const a of candidates) {
+        if (Date.now() - startedAt > START_BUDGET_MS) break;
         // Eligibility can lapse after a downgrade — re-check the tier each run.
         let allowed = tierAllowedByOrg.get(a.organisationId);
         if (allowed === undefined) {
