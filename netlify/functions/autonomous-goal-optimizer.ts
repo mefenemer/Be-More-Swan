@@ -38,7 +38,7 @@ import { createNotification } from '../../src/utils/notify';
 import { getActiveTierKeyByOrg } from '../../src/utils/plan-features';
 import { tierAllows } from '../../src/config/goal-metrics';
 import { CONFIG_KEYS, getPlatformConfig, isGlobalAiDisabled, setPlatformConfig } from '../../src/utils/platform-config';
-import { runGoalOptimizerCore, type GoalOptimizerResult, type OptimizerAssistant } from '../../src/utils/goal-optimizer-core';
+import { runGoalOptimizerCore, type GoalOptimizerResult, type GoalOptimizerSkipped, type OptimizerAssistant } from '../../src/utils/goal-optimizer-core';
 import { triggerGoalOptimizerRun } from '../../src/utils/trigger-goal-optimizer';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-metering';
@@ -55,10 +55,24 @@ export const PAGE_SIZE = 100;
 export const RUN_BUDGET_MS = 12 * 60_000;
 // Lifecycle states that must never be rewritten (or charged): the owner stopped this assistant.
 export const OPTIMIZER_SKIPPED_STATES = ['paused', 'system_paused', 'archived'] as const;
+/** A stale lock (a killed run) frees itself after this; the worker's hard limit is 15 minutes. */
+const LOCK_STALE_MINUTES = 16;
+
+/**
+ * Who may be rewritten (and charged): the owner's switch is on and the assistant is live. Used by the
+ * page read AND again inside the save, because a page is read minutes before its last assistant is reached.
+ */
+const stillEligible = () => and(
+    eq(aiAssistants.autonomousGoalSeeking, true),
+    eq(aiAssistants.isActive, true),
+    isNull(aiAssistants.archivedAt),
+    notInArray(aiAssistants.lifecycleStatus, [...OPTIMIZER_SKIPPED_STATES]),
+);
+
 /** Every applied change writes one audit row with this action; the once-a-night guard reads it back. */
 const AUDIT_ACTION = 'AUTONOMOUS_OPTIMIZE';
 
-export type { GoalOptimizerResult } from '../../src/utils/goal-optimizer-core';
+export type { GoalOptimizerResult, GoalOptimizerSkipped } from '../../src/utils/goal-optimizer-core';
 
 /** What the previous run left in platform_config. Only `resumeAfterId` steers the next run. */
 async function readResumePoint(): Promise<number | null> {
@@ -78,8 +92,7 @@ async function readResumePoint(): Promise<number | null> {
  * The rules (order, the once-a-night guard, charge-last) live in runGoalOptimizerCore so they can be
  * tested with fakes; this function only supplies the real database, model gateway and settings.
  */
-export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skipped: 'ai_disabled' }> {
-    if (await isGlobalAiDisabled()) return { skipped: 'ai_disabled' };
+export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOptimizerSkipped> {
     const db = getDb();
 
     return runGoalOptimizerCore({
@@ -91,6 +104,27 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
         // Cached for 30s by platform-config, so asking before every assistant costs nothing.
         aiDisabled: isGlobalAiDisabled,
 
+        // Atomic: the INSERT … ON CONFLICT only takes the row when it is free (released) or stale (older
+        // than the worker's 15-minute hard limit, so a killed run cannot hold it forever). Both times are
+        // the database's own now(), so a naive timestamp column cannot skew the comparison.
+        claimRun: async (runId) => {
+            const rows = await db.execute(sql`
+                INSERT INTO platform_config (key, value, updated_at)
+                VALUES (${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK}, ${JSON.stringify({ runId })}::jsonb, now())
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                 WHERE platform_config.value ? 'releasedAt'
+                    OR platform_config.updated_at < now() - make_interval(mins => ${LOCK_STALE_MINUTES})
+                RETURNING key`);
+            // postgres-js returns an iterable RowList (see admin-api.ts); RETURNING gives a row only when taken.
+            return [...(rows as unknown as Iterable<unknown>)].length > 0;
+        },
+        releaseRun: async (runId) => {
+            await db.execute(sql`
+                UPDATE platform_config
+                   SET value = value || jsonb_build_object('releasedAt', now()::text)
+                 WHERE key = ${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK} AND value->>'runId' = ${runId}`);
+        },
+
         loadPage: (afterId, limit) => db
             .select({
                 id: aiAssistants.id, name: aiAssistants.name, role: liveRoleLabel,
@@ -99,13 +133,7 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
             .from(aiAssistants)
             // Archiving leaves the switch on for the 14-day grace period; an archived or paused assistant
             // must not be rewritten, and now that a change costs the customer tasks, must not be charged.
-            .where(and(
-                eq(aiAssistants.autonomousGoalSeeking, true),
-                eq(aiAssistants.isActive, true),
-                isNull(aiAssistants.archivedAt),
-                notInArray(aiAssistants.lifecycleStatus, [...OPTIMIZER_SKIPPED_STATES]),
-                gt(aiAssistants.id, afterId),
-            ))
+            .where(and(stillEligible(), gt(aiAssistants.id, afterId)))
             // Cursor on id: every eligible assistant gets a turn, a page at a time (walkByIdCursor).
             .orderBy(asc(aiAssistants.id))
             .limit(limit) as Promise<OptimizerAssistant[]>,
@@ -158,6 +186,9 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
                 .where(and(
                     eq(aiAssistants.id, a.id),
                     sql`${aiAssistants.onboardingContext} IS NOT DISTINCT FROM ${before}::jsonb`,
+                    // Re-checked at write time: the owner may have switched it off, paused or archived the
+                    // assistant in the minutes since its page was read. Then nothing is written or charged.
+                    stillEligible(),
                 ))
                 .returning({ id: aiAssistants.id });
             if (!rows.length) return false;
