@@ -173,6 +173,27 @@ still open (it only affects how we answer a failed request).
 2. Is `zoom.obf_token_url` on by default for pay-as-you-go accounts, both EU and US, or does it need a feature flag?
 3. How do you call the URL: which headers, how often, the timeout, and how do you treat a non-200 answer?
 
+## 8b. The Production listing form (filled 29 Nov 2026)
+
+Zoom wants gallery images at **1200×780** (not 1280×720), an icon of at least 160×160 and a cover of 1824×176. They are
+in `docs/zoom-marketplace-assets/` (the gallery is the five review shots padded to 1200×780; `architecture.png` is the
+Technical Design diagram).
+
+**Filled in by Claude:** company name, short and long description (§3), icon (light and dark), cover, the 5 gallery
+images, "From your site" with the help article as the direct landing URL, not listed elsewhere, categories (Note Taking,
+Productivity, Transcription & Translation), industry Other; all four links (§3) with the data-subject-rights box ticked;
+technology stack and architecture diagram; the 3 Security answers (TLS 1.2+ yes, x-zm-signature yes, stores tokens yes,
+with how they are protected at rest).
+
+**Left for the owner (Zoom shows these as required):**
+- Basic information → **Developer contact** (name and email).
+- Technical Design → the 3 **Application development** questions: SSDLC, SAST/DAST, 3rd-party pen test. A "Yes" needs
+  evidence documents; answer honestly (there is no pen test).
+- EU & discoverability → **trader details** (business name, address, email, phone; last 4 digits of the bank account,
+  bank name, company number, an incorporation document) and the union-law declaration. Claude never types bank details.
+- EU & discoverability → **Publish publicly or Unlisted**.
+- Then **Submit** on the Publish page.
+
 ## 9. Before submitting (checklist)
 
 - [x] Recall's §8 questions sent; 1 and 2 answered by Phase 0 (nothing to upload)
