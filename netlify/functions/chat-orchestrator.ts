@@ -4107,19 +4107,23 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // Only in a chat about a report to us (reportTalk): "Be More Swan", "report" and "sent" are everyday words elsewhere.
         // The latest report card is read from the whole chat — history holds only the last HISTORY_LIMIT rows.
         let reportState: ReturnType<typeof reportCardState> = 'none';
+        let reportCardRecent = false;
         if (route.parseResponse === parseStructuredReply) {
             try {
-                const [latestCard] = await db.select({ ui: chatMessages.uiElementJson }).from(chatMessages)
+                const [latestCard] = await db.select({ ui: chatMessages.uiElementJson, createdAt: chatMessages.createdAt }).from(chatMessages)
                     .where(and(eq(chatMessages.chatSessionId, session.id), eq(chatMessages.role, 'assistant'), sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`))
                     .orderBy(desc(chatMessages.id)).limit(1);
                 reportState = reportCardState(latestCard?.ui ?? null);
+                // Among the last six rows (or a short chat): only then does the card alone make this a report chat.
+                const recentFrom = history.length > 6 ? history[history.length - 6].createdAt : null;
+                reportCardRecent = !!latestCard && (!recentFrom || latestCard.createdAt >= recentFrom);
             } catch (err) {
-                // Unknown: treated as "may have been sent", so a true "it was sent" is never replaced on a failed read.
-                reportState = 'pending';
+                // Unknown: a true "it was sent" is never replaced on a failed read.
+                reportState = 'unknown';
                 console.warn('[chat-orchestrator] could not read the latest report card', { sessionId: session.id, error: String(err) });
             }
         }
-        const talk = route.parseResponse === parseStructuredReply && reportTalk({ typed, history, state: reportState });
+        const talk = route.parseResponse === parseStructuredReply && reportTalk({ typed, history, cardRecent: reportCardRecent });
         const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);
         const reportRetry = !strictProse && !lostCard && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
         if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || reportRetry)) {

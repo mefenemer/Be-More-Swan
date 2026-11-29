@@ -4,7 +4,7 @@
 // are left alone.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { replyClaimsReportSent, reportCardState, reportClaimNeedsCard, reportClaimReply, reportTalk, REPORT_CARD_READY_NOTE, REPORT_NOT_SENT_NOTE } from '../src/utils/report-sent-claim';
+import { replyClaimsReportSent, reportCardState, reportClaimNeedsCard, reportClaimReply, reportTalk, REPORT_CARD_READY_NOTE, REPORT_CARD_WAITING_NOTE, REPORT_NOT_SENT_NOTE } from '../src/utils/report-sent-claim';
 
 const PROD_1 = 'Thanks, Mark. The report is on its way to the Be More Swan team, so they can look into why I couldn\'t read that YouTube link. You don\'t need to do anything else for it.';
 const PROD_2 = 'Thanks, Mark. The truncated paste report is on its way to the Be More Swan team.\n\nIn the meantime, paste it in parts.';
@@ -27,6 +27,11 @@ for (const s of [
     'All four are with the Be More Swan team now.',
     'Reported to Be More Swan.',
     'It\'s been sent to Be More Swan, nothing else needed from you.',
+    // Second review of #960.
+    'Done, it\'s with Be More Swan now.',
+    'Be More Swan now has your report.',
+    'Your report has been received by Be More Swan.',
+    'Thanks, it\'s on the Be More Swan team\'s list now.',
 ]) assert.strictEqual(replyClaimsReportSent(s), true, s);
 
 // ── Offers, conditions, denials, questions, and how-it-works answers
@@ -42,15 +47,20 @@ for (const s of [
     'Should this go to Be More Swan as a feature request?',
     'Feature requests are logged on the Be More Swan roadmap.',
     'Bug reports are sent to the developers, who reply by email.',
+    // Not about us, even in a report chat (no bare "it"/"them").
+    'I\'ve sent it to the team in Team Chat.',
+    'I\'ve sent them to your inbox to check.',
+    'It went to your spam folder, by the look of it.',
 ]) assert.strictEqual(replyClaimsReportSent(s), false, s);
 
 // ── reportTalk: the gate. Ordinary replies in ordinary chats never reach the claim check.
-assert.strictEqual(reportTalk({ typed: 'Please raise a bug report: the chat cuts off my paste.', history: [], state: 'none' }), true);
-assert.strictEqual(reportTalk({ typed: 'confirmed', history: [{ content: 'Here\'s what will be sent to the Be More Swan team. I\'ll only raise it once you confirm.' }], state: 'none' }), true);
-assert.strictEqual(reportTalk({ typed: 'can you add this as a feature request', history: [], state: 'none' }), true);
-assert.strictEqual(reportTalk({ typed: 'thanks', history: [], state: 'declined' }), true);
-for (const typed of ['send review requests to last week\'s customers', 'what did my monthly report say?', 'log three content ideas for next week', 'post this to the team in Team Chat', 'make me a video about bed bugs']) {
-    assert.strictEqual(reportTalk({ typed, history: [], state: 'none' }), false, typed);
+assert.strictEqual(reportTalk({ typed: 'Please raise a bug report: the chat cuts off my paste.', history: [], cardRecent: false }), true);
+assert.strictEqual(reportTalk({ typed: 'confirmed', history: [{ content: 'Here\'s what will be sent to the Be More Swan team. I\'ll only raise it once you confirm.' }], cardRecent: false }), true);
+assert.strictEqual(reportTalk({ typed: 'can you add this as a feature request', history: [], cardRecent: false }), true);
+assert.strictEqual(reportTalk({ typed: 'thanks', history: [], cardRecent: true }), true);
+assert.strictEqual(reportTalk({ typed: 'thanks', history: [], cardRecent: false }), false);
+for (const typed of ['Tell the team the shoot moved to Friday', 'Send it to the team in Team Chat', 'Draft a post about our product team', 'Our support team is overwhelmed, write a job ad', 'send review requests to last week\'s customers', 'what did my monthly report say?', 'log three content ideas for next week', 'post this to the team in Team Chat', 'make me a video about bed bugs']) {
+    assert.strictEqual(reportTalk({ typed, history: [], cardRecent: false }), false, typed);
 }
 // The reviewer's false positives: in a chat that isn't about a report, each one is kept word for word.
 for (const s of [
@@ -61,7 +71,7 @@ for (const s of [
     'The monthly report was sent to your inbox from Be More Swan.',
     'The issue was raised by Sam in the meeting about Be More Swan pricing.',
 ]) {
-    const talk = reportTalk({ typed: 'ok thanks', history: [{ content: 'Here you go.' }], state: 'none' });
+    const talk = reportTalk({ typed: 'ok thanks', history: [{ content: 'Here you go.' }], cardRecent: false });
     assert.strictEqual(reportClaimReply(s, { talk, hasSupportCard: false, state: 'none' }), s, s);
     assert.strictEqual(reportClaimNeedsCard(s, { talk, uiElement: null, state: 'none' }), false, s);
 }
@@ -69,7 +79,7 @@ for (const s of [
 // ── reportCardState: the latest report card, read from the whole chat
 assert.strictEqual(reportCardState(null), 'none');
 assert.strictEqual(reportCardState({ type: 'other_card' }), 'none');
-assert.strictEqual(reportCardState({ type: 'mentor_support_request' }), 'pending');
+assert.strictEqual(reportCardState({ type: 'mentor_support_request' }), 'unanswered');
 assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'applied' } }), 'sent');
 assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'not_now' } }), 'declined');
 assert.strictEqual(reportCardState({ type: 'mentor_support_request', outcome: { status: 'failed' } }), 'declined');
@@ -88,9 +98,16 @@ assert.strictEqual(reportClaimReply('The report is on its way to the Be More Swa
     const out = reportClaimReply('Here it is. Your bug report has been sent to Be More Swan.', { talk: true, hasSupportCard: true, state: 'none' });
     assert.strictEqual(out, `Here it is.\n\n${REPORT_CARD_READY_NOTE}`);
 }
-// A card that was sent, or whose answer isn't saved yet, may make "sent" true: kept.
+// A card that was sent, or a failed read: kept.
 assert.strictEqual(reportClaimReply(PROD_1, { talk: true, hasSupportCard: false, state: 'sent' }), PROD_1);
-assert.strictEqual(reportClaimReply(PROD_1, { talk: true, hasSupportCard: false, state: 'pending' }), PROD_1);
+assert.strictEqual(reportClaimReply(PROD_1, { talk: true, hasSupportCard: false, state: 'unknown' }), PROD_1);
+// The card is on screen, unpressed; the user typed "confirmed" and the model said "sent" (second review of #960).
+assert.strictEqual(reportClaimReply('Done — it\'s been sent to the Be More Swan team.', { talk: true, hasSupportCard: false, state: 'unanswered' }), REPORT_CARD_WAITING_NOTE);
+// Removed by position: the same words inside another sentence stay.
+{
+    const out = reportClaimReply('Your report "Sent!" label shows on the card. Sent!', { talk: true, hasSupportCard: false, state: 'none' });
+    assert.strictEqual(out, `Your report "Sent!" label shows on the card.\n\n${REPORT_NOT_SENT_NOTE}`);
+}
 // Not in a report chat: kept.
 assert.strictEqual(reportClaimReply(PROD_1, { talk: false, hasSupportCard: false, state: 'none' }), PROD_1);
 
@@ -98,7 +115,7 @@ assert.strictEqual(reportClaimReply(PROD_1, { talk: false, hasSupportCard: false
 assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'none' }), true);
 assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'declined' }), true);
 assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: { type: 'x' }, state: 'none' }), false);
-assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'pending' }), false);
+assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: true, uiElement: null, state: 'unanswered' }), false);
 assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: false, uiElement: null, state: 'none' }), false);
 
 // ── chat-orchestrator wires it: card state from the whole chat, the gate, the retry and its keep rule, the guard
@@ -106,7 +123,8 @@ assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: false, uiElement: null, 
     const src = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
     for (const marker of [
         "sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`",
-        'reportTalk({ typed, history, state: reportState })',
+        'reportTalk({ typed, history, cardRecent: reportCardRecent })',
+        "reportState = 'unknown';",
         'reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState })',
         'reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY',
         't === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))',
