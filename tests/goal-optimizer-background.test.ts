@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { walkByIdCursor } from '../src/utils/id-cursor-walk';
 import { triggerGoalOptimizerRun, GOAL_OPTIMIZER_WORKER_PATH } from '../src/utils/trigger-goal-optimizer';
 import { landmark } from './landmark';
+import { runGoalOptimizerCore, ADJUST_COOLDOWN_MS, type OptimizerDeps, type OptimizerAssistant } from '../src/utils/goal-optimizer-core';
+import { isManualMetric, AUTONOMOUS_TUNABLE_FIELDS } from '../src/config/goal-metrics';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: (i + 1) * 3 })); // gaps, like a real table
@@ -159,10 +161,187 @@ test('the worker pages by id from the saved resume point, inside the 15-minute b
     const src = read('netlify/functions/autonomous-goal-optimizer.ts');
     assert.match(src, /gt\(aiAssistants\.id, afterId\)/);
     assert.match(src, /\.orderBy\(asc\(aiAssistants\.id\)\)/);
-    assert.match(src, /startAfterId: await readResumePoint\(\)/);
+    assert.match(src, /^\s+readResumePoint,$/m);
     assert.match(src, /setPlatformConfig\(CONFIG_KEYS\.GOAL_OPTIMIZER_LAST_RUN/);
     const m = src.match(/export const RUN_BUDGET_MS = (\d+) \* 60_000;/);
     assert.ok(m, 'RUN_BUDGET_MS missing');
     const minutes = Number(m![1]);
     assert.ok(minutes >= 5 && minutes <= 13, `${minutes} min must leave room for the call in flight before Netlify's 15`);
+});
+
+// ── The worker's rules, run with fakes (src/utils/goal-optimizer-core.ts) ───────────────────────
+
+
+const FIELD = 'posting_frequency';
+const assistant = (id: number, orgId = 1): OptimizerAssistant => ({
+    id, name: `A${id}`, role: 'Social Media Assistant', organisationId: orgId, userId: 100 + id,
+    onboardingContext: { [FIELD]: 'once a week' },
+});
+
+/** A fake estate. Every dep records its call, so tests can read the order and the counts. */
+function fakeWorld(assistants: OptimizerAssistant[], over: Partial<OptimizerDeps> = {}) {
+    const calls: string[] = [];
+    const audits: Array<{ id: number; at: number }> = [];
+    const charges: string[] = [];
+    const summaries: any[] = [];
+    let clock = 1_000_000;
+    const deps: OptimizerDeps = {
+        now: () => clock,
+        budgetMs: 12 * 60_000,
+        pageSize: 100,
+        goalAdjustmentTasks: 2,
+        readResumePoint: async () => summaries.at(-1)?.resumeAfterId ?? null,
+        loadPage: async (afterId, limit) => assistants.filter(a => a.id > afterId).slice(0, limit),
+        tierAllows: async () => { calls.push('tier'); return true; },
+        offTrackGoals: async (a) => { calls.push(`offTrack:${a.id}`); return [{ id: 900 + a.id, metricKey: 'instagram_followers' }]; },
+        adjustedSince: async (id, since) => { calls.push(`recent:${id}`); return audits.some(x => x.id === id && x.at >= since.getTime()); },
+        hasCapacity: async () => { calls.push('capacity'); return true; },
+        generate: async (a) => { calls.push(`model:${a.id}`); return JSON.stringify({ field: FIELD, value: 'three times a week' }); },
+        saveIfUnchanged: async (a) => { calls.push(`save:${a.id}`); return true; },
+        audit: async (a) => { calls.push(`audit:${a.id}`); audits.push({ id: a.id, at: clock }); },
+        notify: async (a) => { calls.push(`notify:${a.id}`); return true; },
+        charge: async (a, ref) => { calls.push(`charge:${a.id}`); charges.push(ref); },
+        writeSummary: async (s) => { summaries.push(s); },
+        log: () => {},
+        ...over,
+    };
+    return { deps, calls, audits, charges, summaries, tick: (ms: number) => { clock += ms; } };
+}
+
+test('fixtures are real: a polled metric, a manual one, and an allowed field', () => {
+    assert.equal(isManualMetric('instagram_followers'), false);
+    assert.equal(isManualMetric('manual_revenue'), true);
+    assert.ok(AUTONOMOUS_TUNABLE_FIELDS[FIELD]);
+});
+
+test('per assistant: plan → off track → not adjusted tonight → capacity → model → save → audit → notify → charge', async () => {
+    const w = fakeWorld([assistant(7)]);
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.deepEqual(w.calls, ['tier', 'offTrack:7', 'recent:7', 'capacity', 'model:7', 'save:7', 'audit:7', 'notify:7', 'charge:7']);
+    assert.deepEqual(w.charges, [`goal:907:${FIELD}`]);
+    assert.equal(r.adjusted, 1);
+});
+
+test('⚠️ a second run the same night changes and charges nothing (retry, re-dispatch or manual POST)', async () => {
+    const w = fakeWorld([assistant(1), assistant(2), assistant(3)]);
+    await runGoalOptimizerCore(w.deps);
+    w.tick(10 * 60_000);
+    const again = await runGoalOptimizerCore(w.deps);
+    assert.equal(again.adjusted, 0);
+    assert.equal(again.skippedRecent, 3);
+    assert.equal(w.charges.length, 3, 'one charge per assistant per night');
+    assert.equal(w.calls.filter(c => c.startsWith('model:')).length, 3, 'no model call on the rerun');
+    // The next night, it is allowed again.
+    w.tick(ADJUST_COOLDOWN_MS);
+    assert.equal((await runGoalOptimizerCore(w.deps)).adjusted, 3);
+});
+
+test('no capacity: no model call, no charge', async () => {
+    const w = fakeWorld([assistant(1)], { hasCapacity: async () => false });
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.ok(!w.calls.some(c => c.startsWith('model:')));
+    assert.equal(w.charges.length, 0);
+    assert.equal(r.adjusted, 0);
+});
+
+test('free (0 tasks): capacity is not asked', async () => {
+    const w = fakeWorld([assistant(1)], { goalAdjustmentTasks: 0 });
+    await runGoalOptimizerCore(w.deps);
+    assert.ok(!w.calls.includes('capacity'));
+});
+
+test('user-reported goals never trigger a rewrite', async () => {
+    const w = fakeWorld([assistant(1)], { offTrackGoals: async () => [{ id: 1, metricKey: 'manual_revenue' }] });
+    await runGoalOptimizerCore(w.deps);
+    assert.ok(!w.calls.some(c => c.startsWith('model:') || c.startsWith('save:')));
+});
+
+test('a field off the allow-list, or an unchanged value, is never saved', async () => {
+    for (const reply of [{ field: 'hard_rules', value: 'x' }, { field: FIELD, value: 'once a week' }, { field: FIELD, value: '  ' }]) {
+        const w = fakeWorld([assistant(1)], { generate: async () => JSON.stringify(reply) });
+        await runGoalOptimizerCore(w.deps);
+        assert.ok(!w.calls.some(c => c.startsWith('save:')), JSON.stringify(reply));
+    }
+});
+
+test('the brief changed while the model wrote (owner edit / concurrent run): nothing logged, told or charged', async () => {
+    const w = fakeWorld([assistant(1)], { saveIfUnchanged: async () => false });
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.equal(r.conflicts, 1);
+    assert.ok(!w.calls.some(c => /^(audit|notify|charge):/.test(c)));
+});
+
+test('a failed audit row still tells the owner, but is not charged', async () => {
+    const w = fakeWorld([assistant(1)], { audit: async () => { throw new Error('insert failed'); } });
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.ok(w.calls.includes('notify:1'), 'the owner is still told their brief changed');
+    assert.equal(w.charges.length, 0);
+    assert.equal(r.savedUncharged, 1);
+});
+
+test('a notification that does not land is retried once; still nothing = not charged', async () => {
+    let n = 0;
+    const w = fakeWorld([assistant(1)], { notify: async () => { n++; return false; } });
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.equal(n, 2);
+    assert.equal(w.charges.length, 0);
+    assert.equal(r.savedUncharged, 1);
+
+    let m = 0;
+    const w2 = fakeWorld([assistant(1)], { notify: async () => (++m === 2) });
+    assert.equal((await runGoalOptimizerCore(w2.deps)).adjusted, 1, 'second attempt landed → charged');
+});
+
+test('one assistant throwing does not stop the ones after it', async () => {
+    const w = fakeWorld([assistant(1), assistant(2), assistant(3)]);
+    const base = w.deps.offTrackGoals;
+    w.deps.offTrackGoals = async (a) => { if (a.id === 2) throw new Error('bad row'); return base(a); };
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.deepEqual({ adjusted: r.adjusted, failed: r.failed }, { adjusted: 2, failed: 1 });
+});
+
+test('every assistant across pages, and a timed-out run resumes where it stopped the next night', async () => {
+    const estate = Array.from({ length: 250 }, (_, i) => assistant(i + 1, (i % 7) + 1));
+    const w = fakeWorld(estate);
+    const base = w.deps.generate;
+    w.deps.generate = async (a, s, u) => { w.tick(5_000); return base(a, s, u); }; // 5s a model call
+    const first = await runGoalOptimizerCore(w.deps);
+    assert.equal(first.truncated, true);
+    assert.ok(first.adjusted > 100 && first.adjusted < 250, `got ${first.adjusted}`);
+    assert.equal(first.resumeAfterId, first.adjusted, 'resume after the last assistant finished');
+    assert.equal(w.summaries.length, 1);
+
+    w.tick(ADJUST_COOLDOWN_MS);
+    const second = await runGoalOptimizerCore(w.deps);
+    const modelled = w.calls.filter(c => c.startsWith('model:')).map(c => Number(c.slice(6)));
+    assert.equal(modelled[first.adjusted], first.adjusted + 1, 'second night starts after the resume point');
+    assert.ok(new Set(modelled).size === 250, 'by the second night every assistant has had a turn');
+    assert.ok(second.adjusted > 0);
+});
+
+test('a run that fails partway saves its summary with the error and where it got to', async () => {
+    const estate = Array.from({ length: 150 }, (_, i) => assistant(i + 1));
+    const w = fakeWorld(estate);
+    w.deps.loadPage = async (afterId, limit) => {
+        if (afterId >= 100) throw new Error('CONNECT_TIMEOUT');
+        return estate.filter(a => a.id > afterId).slice(0, limit);
+    };
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.equal(r.error, 'CONNECT_TIMEOUT');
+    assert.equal(r.adjusted, 100);
+    assert.equal(r.resumeAfterId, 100);
+    assert.equal(w.summaries.length, 1);
+    assert.equal(w.summaries[0].resumeAfterId, 100);
+    assert.equal(w.summaries[0].error, 'CONNECT_TIMEOUT');
+});
+
+test('the real worker wires the guard, the compare-and-swap and the audit row it reads back', () => {
+    const src = read('netlify/functions/autonomous-goal-optimizer.ts');
+    assert.match(src, /return runGoalOptimizerCore\(\{/);
+    assert.match(src, /budgetMs: RUN_BUDGET_MS/);
+    assert.match(src, /IS NOT DISTINCT FROM \$\{before\}::jsonb/);
+    assert.match(src, /gte\(auditLogs\.createdAt, since\)/);
+    // The guard reads the same action the audit writes.
+    assert.equal((src.match(/actionType, AUDIT_ACTION\)|actionType: AUDIT_ACTION/g) || []).length, 2);
+    assert.match(read('netlify/functions/autonomous-goal-optimizer-background.ts'), /statusCode: 200, body: JSON\.stringify\(\{ error/);
 });

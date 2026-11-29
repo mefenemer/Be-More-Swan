@@ -40,7 +40,10 @@ export default withLambda(async (event) => {
         console.log('[goal-optimizer-background] run complete', JSON.stringify(result));
         return { statusCode: 200, body: JSON.stringify(result) };
     } catch (err) {
+        // 200, not 500: a failed background invoke may be retried, and nobody reads this body anyway.
+        // A failure partway through a walk is already caught inside the run and saved to
+        // goal_optimizer.last_run; this only catches set-up failures (settings, task costs).
         console.error('[goal-optimizer-background] run failed', err);
-        return { statusCode: 500, body: JSON.stringify({ error: 'Goal optimizer run failed.' }) };
+        return { statusCode: 200, body: JSON.stringify({ error: 'Goal optimizer run failed.' }) };
     }
 });
