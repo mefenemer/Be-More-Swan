@@ -10,18 +10,30 @@
 // never auto-edited. Posting frequency is a free-text cadence directive, not a hard scheduler
 // flip, with a realistic range nudged in the prompt. One field per run keeps the change auditable.
 //
+// ── Dispatcher + background worker ──────────────────────────────────────────────────────────────
+// The default export below is the 04:00 UTC cron and only DISPATCHES (awaited fetch, returns 202) to
+// autonomous-goal-optimizer-background, which calls runGoalOptimizer() with a 15-minute limit. A
+// scheduled function is killed at ~10s — one or two model calls across every customer — so the work
+// cannot run here. Staging fires the same worker via run-goal-optimizer (staging-crons.yml), because
+// Netlify crons only fire on the production deploy. Mirrors autonomous-strategy-agent.ts.
+//
+// Every eligible assistant gets a turn, in id order, a page at a time (walkByIdCursor). A run that
+// reaches RUN_BUDGET_MS stops starting new assistants and saves where it got to in platform_config
+// (goal_optimizer.last_run); the next night starts there and wraps round, so nobody is starved.
+//
 // Cost: each change applied spends the customer's tasks (goal_adjustment, Admin → Money → Task costs),
 // asked BEFORE the model call and recorded only after the change is saved, logged and notified. A run
 // that changes nothing costs nothing. At the cap the assistant is skipped until the allowance resets.
 
-import { Handler } from '@netlify/functions';
-import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, notInArray } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { aiAssistants, goals, auditLogs } from '../../db/schema';
 import { createNotification } from '../../src/utils/notify';
 import { getActiveTierKeyByOrg } from '../../src/utils/plan-features';
 import { tierAllows, AUTONOMOUS_TUNABLE_FIELDS, funnelDiagnosticFor, isManualMetric } from '../../src/config/goal-metrics';
-import { isGlobalAiDisabled } from '../../src/utils/platform-config';
+import { CONFIG_KEYS, getPlatformConfig, isGlobalAiDisabled, setPlatformConfig } from '../../src/utils/platform-config';
+import { walkByIdCursor } from '../../src/utils/id-cursor-walk';
+import { triggerGoalOptimizerRun } from '../../src/utils/trigger-goal-optimizer';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-metering';
 import { gatewayGenerate } from '../../src/lib/ai-gateway';
@@ -29,19 +41,54 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { parseModelJson } from '../../src/utils/model-json';
 
 import { liveRoleLabel } from '../../src/utils/live-role-label';
-const BATCH = 50;
-// A scheduled function is killed at ~10s (see netlify.toml, autonomous-strategy-agent). Stop STARTING
-// paid model calls once this much has gone, so a run ends cleanly instead of mid-write.
-const START_BUDGET_MS = 7_000;
+/** Assistants read per page. Small enough that a page is a cheap read, big enough to be few round trips. */
+export const PAGE_SIZE = 100;
+// The worker is a `-background` function: Netlify stops it at 15 minutes. Stop STARTING a new
+// assistant once this much has gone, so the run ends cleanly instead of mid-write. The 3 minutes left
+// cover the one in flight: a model call (24s per attempt, plus a retry or the fallback model) and
+// its save, audit row, notification and charge, then the run summary.
+export const RUN_BUDGET_MS = 12 * 60_000;
 // Lifecycle states that must never be rewritten (or charged): the owner stopped this assistant.
 export const OPTIMIZER_SKIPPED_STATES = ['paused', 'system_paused', 'archived'] as const;
 
-export default withLambda(async () => {
-    if (await isGlobalAiDisabled()) return { statusCode: 200, body: JSON.stringify({ skipped: 'ai_disabled' }) };
-    const db = getDb();
-    const startedAt = Date.now();
+type Candidate = {
+    id: number; name: string; role: string | null; organisationId: number; userId: number; onboardingContext: unknown;
+};
 
-    const candidates = await db
+export interface GoalOptimizerResult {
+    skipped?: 'ai_disabled';
+    scanned: number;
+    adjusted: number;
+    failed: number;
+    pages: number;
+    truncated: boolean;
+    resumeAfterId: number | null;
+    durationMs: number;
+}
+
+/** What the previous run left in platform_config. Only `resumeAfterId` steers the next run. */
+async function readResumePoint(): Promise<number | null> {
+    try {
+        const last = await getPlatformConfig(CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN) as { resumeAfterId?: unknown } | null;
+        const id = Number(last?.resumeAfterId);
+        return Number.isInteger(id) && id > 0 ? id : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The worker. Called only by autonomous-goal-optimizer-background (15-minute limit) — never from a
+ * scheduled or synchronous function, which would be killed after one or two model calls.
+ */
+export async function runGoalOptimizer(): Promise<GoalOptimizerResult> {
+    const startedAt = Date.now();
+    if (await isGlobalAiDisabled()) {
+        return { skipped: 'ai_disabled', scanned: 0, adjusted: 0, failed: 0, pages: 0, truncated: false, resumeAfterId: null, durationMs: 0 };
+    }
+    const db = getDb();
+
+    const loadPage = (afterId: number, limit: number): Promise<Candidate[]> => db
         .select({
             id: aiAssistants.id, name: aiAssistants.name, role: liveRoleLabel,
             organisationId: aiAssistants.organisationId, userId: aiAssistants.userId, onboardingContext: aiAssistants.onboardingContext,
@@ -54,26 +101,26 @@ export default withLambda(async () => {
             eq(aiAssistants.isActive, true),
             isNull(aiAssistants.archivedAt),
             notInArray(aiAssistants.lifecycleStatus, [...OPTIMIZER_SKIPPED_STATES]),
+            gt(aiAssistants.id, afterId),
         ))
-        // Random, not insertion order: with every plan eligible, a fixed first 50 (and a run cut short
-        // by START_BUDGET_MS) would starve everyone after them night after night.
-        .orderBy(sql`random()`)
-        .limit(BATCH);
+        // Cursor on id: every eligible assistant gets a turn, a page at a time (walkByIdCursor).
+        .orderBy(asc(aiAssistants.id))
+        .limit(limit) as Promise<Candidate[]>;
 
     let adjusted = 0;
+    let failed = 0;
     const tierAllowedByOrg = new Map<number, boolean>();
     const goalAdjustmentTasks = (await getTaskCosts()).weights.goal_adjustment;
     const capacityByOrg = new Map<number, boolean>();
 
-    for (const a of candidates) {
-        if (Date.now() - startedAt > START_BUDGET_MS) break;
+    const handle = async (a: Candidate): Promise<void> => {
         // Eligibility can lapse after a downgrade — re-check the tier each run.
         let allowed = tierAllowedByOrg.get(a.organisationId);
         if (allowed === undefined) {
             allowed = tierAllows('autonomous', await getActiveTierKeyByOrg(db, a.organisationId));
             tierAllowedByOrg.set(a.organisationId, allowed);
         }
-        if (!allowed) continue;
+        if (!allowed) return;
 
         // ⚠️ USER-REPORTED GOALS ARE NOT A TRIGGER. This function's entire premise is that an
         // off_track status means the CONTENT strategy is underperforming, so it rewrites the brand
@@ -94,7 +141,7 @@ export default withLambda(async () => {
             ))
             .limit(10);
         const offTrack = offTrackRows.filter(g => !isManualMetric(g.metricKey));
-        if (!offTrack.length) continue;
+        if (!offTrack.length) return;
 
         // The customer pays for the change, so ask before spending the model call. Free (0) = no check.
         if (goalAdjustmentTasks > 0) {
@@ -103,7 +150,7 @@ export default withLambda(async () => {
                 hasRoom = await hasTaskCapacity(db, a.organisationId, goalAdjustmentTasks);
                 capacityByOrg.set(a.organisationId, hasRoom);
             }
-            if (!hasRoom) continue;
+            if (!hasRoom) return;
         }
 
         // The brief fields the UI + generation read/write live in onboardingContext (NOT
@@ -137,10 +184,10 @@ export default withLambda(async () => {
                 field = String(parsed.field || '');
                 newValue = String(parsed.value || '').trim();
             }
-        } catch { continue; }
+        } catch { return; }
 
         // Only accept a field on the allow-list with a real, changed value.
-        if (!AUTONOMOUS_TUNABLE_FIELDS[field] || !newValue || newValue === (ctx[field] || '')) continue;
+        if (!AUTONOMOUS_TUNABLE_FIELDS[field] || !newValue || newValue === (ctx[field] || '')) return;
 
         const previousValue: string = ctx[field] || '';
         const label = AUTONOMOUS_TUNABLE_FIELDS[field];
@@ -165,7 +212,47 @@ export default withLambda(async () => {
         // One org's later assistants must see this spend before they start another paid change.
         capacityByOrg.delete(a.organisationId);
         adjusted++;
-    }
+    };
 
-    return { statusCode: 200, body: JSON.stringify({ candidates: candidates.length, adjusted }) };
+    const walk = await walkByIdCursor<Candidate>({
+        startAfterId: await readResumePoint(),
+        pageSize: PAGE_SIZE,
+        loadPage,
+        // One assistant's bad data must not end the night for everyone after it. Nothing is charged
+        // on a throw: recordCompletedWork is the last step of handle().
+        handle: async (a) => {
+            try { await handle(a); } catch (err) {
+                failed++;
+                console.error('[goal-optimizer] assistant failed', a.id, err instanceof Error ? err.message : err);
+            }
+        },
+        shouldStop: () => Date.now() - startedAt > RUN_BUDGET_MS,
+    });
+
+    const result: GoalOptimizerResult = { ...walk, adjusted, failed, durationMs: Date.now() - startedAt };
+    // Best-effort: the changes are already saved. This row is the resume point and the only record of
+    // the run, since nobody reads a background function's response.
+    try {
+        await setPlatformConfig(CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN, { at: new Date().toISOString(), ...result });
+    } catch (err) {
+        console.error('[goal-optimizer] could not record the run summary', err);
+    }
+    return result;
+}
+
+/**
+ * The scheduled entry point (04:00 UTC) — a DISPATCHER, not the worker.
+ *
+ * ⚠️ A scheduled function is killed at ~10s. This hands off to the `-background` worker (15-minute
+ * limit) and returns immediately. The fetch IS awaited: an un-awaited background invoke can be frozen
+ * with the lambda before the request leaves the sandbox, so the worker would never run. Awaiting a
+ * `-background` invoke is cheap — the platform answers 202 as soon as it accepts the work.
+ */
+export default withLambda(async () => {
+    const dispatched = await triggerGoalOptimizerRun('daily-cron');
+    return {
+        statusCode: dispatched ? 202 : 500,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dispatched }),
+    };
 });

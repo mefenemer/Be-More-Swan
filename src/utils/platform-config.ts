@@ -47,6 +47,11 @@ export const CONFIG_KEYS = {
     // be answerable without the function logs. It is also the only place that answer survives now
     // that the run is a background function and its HTTP response is just an ack.
     STRATEGY_AGENT_LAST_RUN: 'strategy_agent.last_run',
+    // ── Goals that correct themselves (autonomous-goal-optimizer) ──
+    // The last nightly run: { at, scanned, adjusted, failed, pages, truncated, resumeAfterId, durationMs }.
+    // Written by the background worker. ⚠️ `resumeAfterId` is READ BACK: a run that hit its time
+    // budget starts the next night after that assistant id (and wraps round), so nobody is starved.
+    GOAL_OPTIMIZER_LAST_RUN: 'goal_optimizer.last_run',
     // ── Paid-campaign optimiser (Phase C) ──
     // The sweep's own heartbeat marker: { at, examined, pausedTotal, haltedTotal }. Written by
     // optimise-paid-campaigns, read by check-optimiser-health and by campaigns.ts `list`.

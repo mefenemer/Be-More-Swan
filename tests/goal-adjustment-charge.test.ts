@@ -35,8 +35,9 @@ test('archived and paused assistants are never rewritten or charged', () => {
     assert.match(optimizer, /OPTIMIZER_SKIPPED_STATES = \['paused', 'system_paused', 'archived'\]/);
 });
 
-test('the batch rotates and stops starting paid calls before the scheduled-function limit', () => {
-    assert.match(optimizer, /\.orderBy\(sql`random\(\)`\)/);
-    const budget = optimizer.indexOf('if (Date.now() - startedAt > START_BUDGET_MS) break;');
-    assert.ok(budget > -1 && budget < optimizer.indexOf('gatewayGenerate({'), 'budget checked before each model call');
+test('every eligible assistant gets a turn, and the run stops on a background-sized budget', () => {
+    // Was a random 50 and a 7-second stop (PR #950's stopgap inside a scheduled function).
+    assert.doesNotMatch(optimizer, /random\(\)/, 'paging is by id cursor now, not a random batch');
+    assert.doesNotMatch(optimizer, /START_BUDGET_MS/);
+    assert.match(optimizer, /shouldStop: \(\) => Date\.now\(\) - startedAt > RUN_BUDGET_MS/);
 });

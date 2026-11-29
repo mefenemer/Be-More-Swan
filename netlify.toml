@@ -1645,6 +1645,16 @@ node_bundler = "esbuild"
   schedule = "0 0 * * *"
 
 # SMART Goals US3.3: autonomous optimizer — rewrite allowed brief params for off-track goals — 04:00 UTC daily.
+#
+# ⚠️ THIS ENTRY POINT IS A DISPATCHER, NOT THE WORKER. It makes one model call per off-track assistant,
+# and every plan is eligible (PR #950); a scheduled function is killed at ~10s, room for one or two
+# calls across every customer. It hands off to autonomous-goal-optimizer-background (15-minute limit)
+# with an AWAITED fetch and returns 202 — the same shape as autonomous-strategy-agent below. Do not
+# "simplify" this back into one function.
+#
+# ⚠️ Netlify fires scheduled functions ONLY on the production deploy. Staging is a branch deploy, so
+# this never runs there — .github/workflows/staging-crons.yml pokes run-goal-optimizer instead, which
+# dispatches the same worker. The two must stay in step.
 [functions.autonomous-goal-optimizer]
   schedule = "0 4 * * *"
 
