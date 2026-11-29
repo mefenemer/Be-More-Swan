@@ -33,7 +33,11 @@
   'use strict';
 
   const ORCHESTRATOR_URL = '/.netlify/functions/chat-orchestrator';
-  const MAX_MESSAGE_CHARS = 4000; // mirrors the orchestrator's server-side cap
+  // Mirrors the orchestrator's server-side cap. 4,000 silently cut a pasted video transcript (Fix pipeline #98,
+  // prod 2026-11-29): 20,000 is the size the server already reads from an attached document. The box has no
+  // maxlength — a longer paste stays whole and tooLongMessage says so, instead of the browser cutting it.
+  const MAX_MESSAGE_CHARS = 20000;
+  const tooLongMessage = (n) => `That’s ${n.toLocaleString('en-GB')} characters — the chat takes up to ${MAX_MESSAGE_CHARS.toLocaleString('en-GB')}. Shorten it or send it in parts.`;
   // Roles whose chat takes files (route flag `acceptsAttachments` in chat-orchestrator.ts). Pictures
   // go into the media library first (media-picker.js upload); documents are read on the server.
   // The Meeting Note Taker takes transcripts only (`transcriptAttachments`, meeting-transcript.ts):
@@ -201,7 +205,7 @@
               <span aria-hidden="true">📎</span><span class="sr-only">${escapeHtml(attachCfg.srLabel)}</span>
               <input type="file" multiple hidden data-chat-attach accept="${escapeHtml(attachCfg.accept)}">
             </label>` : ''}
-            <textarea rows="${Number(props.composerRows) > 1 ? Number(props.composerRows) : 1}" placeholder="${escapeHtml(props.placeholder || (canAttach ? attachCfg.placeholder : 'Type your message…'))}" maxlength="${MAX_MESSAGE_CHARS}"
+            <textarea rows="${Number(props.composerRows) > 1 ? Number(props.composerRows) : 1}" placeholder="${escapeHtml(props.placeholder || (canAttach ? attachCfg.placeholder : 'Type your message…'))}"
               class="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-emerald-700 focus:border-emerald-700 transition shadow-sm bg-white resize-none max-h-40"
               data-chat-input></textarea>
             <button type="submit"
@@ -556,11 +560,12 @@
       // A part of the page they selected goes in front of what they typed (setReference).
       const withRef = reference && typed && !(opts && opts.noReference);
       const message = withRef ? `${reference.message}\n\n${typed}` : typed;
-      if (withRef) setReference(null);
       if (message.length > MAX_MESSAGE_CHARS) {
-        showError(`Message too long (max ${MAX_MESSAGE_CHARS} characters).`);
+        showError(tooLongMessage(message.length));
         return;
       }
+      // Only once it can be sent: a message that is too long keeps its reference chip (#98 review).
+      if (withRef) setReference(null);
 
       clearError();
       let attachments = [];
@@ -669,6 +674,9 @@
     function onSubmit(e) {
       e.preventDefault();
       const text = inputEl.value;
+      // Too long: keep it in the box to shorten, never clear what they pasted (#98) — the reference chip counts too.
+      const n = outgoingLength(text);
+      if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); return; }
       inputEl.value = '';
       inputEl.style.height = 'auto';
       sendMessage(text);
@@ -681,7 +689,17 @@
       }
     }
 
+    // What sendMessage will send for this text: trimmed, with the selected part of the page in front (setReference).
+    function outgoingLength(text) {
+      const typed = String(text ?? '').trim();
+      return typed && reference ? reference.message.length + 2 + typed.length : typed.length;
+    }
+    let tooLongShown = false;
     function onInput() {
+      // Over the limit: say so as soon as it is pasted or typed, and clear it once it fits (#98).
+      const n = outgoingLength(inputEl.value);
+      if (n > MAX_MESSAGE_CHARS) { showError(tooLongMessage(n)); tooLongShown = true; }
+      else if (tooLongShown) { clearError(); tooLongShown = false; }
       inputEl.style.height = 'auto';
       inputEl.style.height = `${Math.min(inputEl.scrollHeight, Number(props.composerRows) > 1 && !props.compactComposer ? 280 : 160)}px`;
     }
