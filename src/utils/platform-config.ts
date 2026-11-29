@@ -100,6 +100,15 @@ export const CONFIG_KEYS = {
 
 export type ConfigKey = typeof CONFIG_KEYS[keyof typeof CONFIG_KEYS];
 
+/**
+ * Rows a job writes for itself, not settings. Admin and Master Data may READ them (that is how an
+ * operator checks the goal optimizer's last run or a skipped run), but never write or delete them, and
+ * a seed must never copy them between environments: a copied lock blocks the other environment's run,
+ * a copied resume point is another database's assistant id.
+ */
+export const RUNTIME_STATE_KEYS: readonly string[] = [CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN, CONFIG_KEYS.GOAL_OPTIMIZER_LOCK];
+export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'string' && RUNTIME_STATE_KEYS.includes(key);
+
 // ── In-process cache ──────────────────────────────────────────────────────────
 const CACHE_TTL_MS = 30_000;  // 30 seconds
 

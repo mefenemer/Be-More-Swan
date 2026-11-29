@@ -207,8 +207,9 @@ function fakeWorld(assistants: OptimizerAssistant[], over: Partial<OptimizerDeps
         aiDisabled: async () => false,
         claimRun: async () => true,
         releaseRun: async () => {},
+        noteSkipped: async () => {},
         // The real one is a transaction: the audit row exists exactly when the save happened.
-        saveWithAudit: async (a) => { calls.push(`save+audit:${a.id}`); audits.push({ id: a.id, at: clock }); return true; },
+        saveWithAudit: async (a) => { calls.push(`save+audit:${a.id}`); audits.push({ id: a.id, at: clock }); return 'saved'; },
         notify: async (a) => { calls.push(`notify:${a.id}`); return true; },
         charge: async (a, ref) => { calls.push(`charge:${a.id}`); charges.push(ref); },
         writeSummary: async (s) => { summaries.push(s); },
@@ -275,10 +276,20 @@ test('a field off the allow-list, or an unchanged value, is never saved', async 
 });
 
 test('the brief changed while the model wrote (owner edit / concurrent run): nothing logged, told or charged', async () => {
-    const w = fakeWorld([assistant(1)], { saveWithAudit: async () => false });
+    const w = fakeWorld([assistant(1)], { saveWithAudit: async () => 'changed' });
     const r = await run(w.deps);
     assert.equal(r.conflicts, 1);
+    assert.equal(r.becameIneligible, 0);
     assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
+});
+
+test('⚠️ switched off / paused / archived after its page was read: not told, not charged, counted apart', async () => {
+    const w = fakeWorld([assistant(1)], { saveWithAudit: async () => 'ineligible' });
+    const r = await run(w.deps);
+    assert.equal(r.becameIneligible, 1);
+    assert.equal(r.conflicts, 0, 'an owner switch-off is not an edit conflict');
+    assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
+    assert.equal(w.summaries[0].becameIneligible, 1, 'the summary shows the guard firing');
 });
 
 test('save + audit fail together: nothing told, nothing charged, and a rerun may try again', async () => {
@@ -364,9 +375,12 @@ test('one run at a time: a second run while the lock is held does nothing and wr
         claimRun: async (id) => { if (held) return false; held = id; return true; },
         releaseRun: async (id) => { released.push(id); if (held === id) held = null; },
     });
+    const noted: string[] = [];
+    w.deps.noteSkipped = async (id) => { noted.push(id); };
     held = 'someone-else';
     const r = await runGoalOptimizerCore(w.deps);
     assert.deepEqual(r, { skipped: 'already_running' });
+    assert.equal(noted.length, 1, 'the turned-away run leaves a trace on the lock row');
     assert.equal(w.summaries.length, 0, 'never overwrites the running one\'s resume point');
     assert.equal(w.calls.length, 0);
 
@@ -374,6 +388,14 @@ test('one run at a time: a second run while the lock is held does nothing and wr
     await run(w.deps);
     assert.equal(released.length, 1, 'the lock is released after the run');
     assert.equal(held, null);
+});
+
+test('a lock release that fails is logged, and does not hide the result', async () => {
+    const logs: string[] = [];
+    const w = fakeWorld([assistant(1)], { releaseRun: async () => { throw new Error('connection dropped'); }, log: (m) => { logs.push(m); } });
+    const r = await run(w.deps);
+    assert.equal(r.adjusted, 1);
+    assert.ok(logs.some(m => m.includes('could not release the run lock')), logs.join('\n'));
 });
 
 test('the lock is released even when the run throws', async () => {
@@ -408,6 +430,13 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     // re-checks the same eligibility the page read used.
     const save = src.slice(landmark(src, 'saveWithAudit: '), landmark(src, 'notify: '));
     assert.match(save, /stillEligible\(\),/);
+    // No row written → say why: still eligible means the brief changed, otherwise the owner stopped it.
+    assert.match(save, /return still \? 'changed' : 'ineligible';/);
+    assert.match(save, /return 'saved';/);
+    // A turned-away run notes itself on the lock row without touching updated_at (the lease).
+    const note = src.slice(landmark(src, 'noteSkipped: async'), landmark(src, 'loadPage: '));
+    assert.match(note, /jsonb_build_object\('lastSkippedAt'/);
+    assert.doesNotMatch(note, /updated_at/);
     assert.match(src, /\.where\(and\(stillEligible\(\), gt\(aiAssistants\.id, afterId\)\)\)/);
     // The lock is atomic in SQL and frees itself after the 15-minute hard limit.
     assert.match(src, /ON CONFLICT \(key\) DO UPDATE SET value = EXCLUDED\.value, updated_at = now\(\)\s+WHERE platform_config\.value \? 'releasedAt'/);
@@ -419,4 +448,15 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     // The guard reads the same action the audit writes.
     assert.equal((src.match(/actionType, AUDIT_ACTION\)|actionType: AUDIT_ACTION/g) || []).length, 2);
     assert.match(read('netlify/functions/autonomous-goal-optimizer-background.ts'), /statusCode: 200, body: JSON\.stringify\(\{ error/);
+});
+
+test('runtime-state rows are never written by Admin / Master Data, nor copied by a seed', () => {
+    for (const f of ['netlify/functions/admin-api.ts', 'netlify/functions/master-data-api.ts', 'netlify/functions/db-seed.ts']) {
+        assert.match(read(f), /isRuntimeStateKey\(/, f);
+    }
+    const md = read('netlify/functions/master-data-api.ts');
+    assert.equal((md.match(/isRuntimeStateKey\(/g) || []).length, 2, 'master data: POST and DELETE');
+    const seed = read('netlify/functions/db-seed.ts');
+    assert.match(seed, /\.filter\(r => !isRuntimeStateKey\(r\.key\)\)/, 'export');
+    assert.match(seed, /if \(isRuntimeStateKey\(row\.key\)\) continue;/, 'apply');
 });
