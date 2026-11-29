@@ -161,7 +161,33 @@ We don't read recordings, chat history, contacts, calendars or meetings the user
   5. Talk for 2–3 minutes about a short agenda with one task, then end the meeting.
   6. Within a few minutes the minutes appear in the Inbox. Approve them.
   7. Remove the app in the Zoom Marketplace. Reopen Send to a call: it says Connect Zoom again.
-- **Demo video (≤ 5 min):** the same steps on our own account, showing the consent screen and each scope in use.
+- **Demo video (≤ 5 min):** the shot list below.
+
+### 7b. Demo video shot list (about 4 minutes, record on PROD)
+
+Record on **bemoreswan.com** signed in to reviewer workspace 46 (the only prod workspace with Zoom on), so the video
+uses the **Production** Zoom app, the one being reviewed. Use hello@bemoreswan.com's Zoom; remove the app first
+(marketplace.zoom.us/user/installed) so Zoom shows its consent page. Screen at 1280×720 or larger, browser address bar
+visible, no other tabs or notifications. Record with QuickTime (File → New Screen Recording) and narrate, or add captions.
+Upload unlisted to YouTube (or attach the .mp4, < 40 MB, as the 6th gallery item).
+
+| # | Time | Show | Say / caption |
+|---|---|---|---|
+| 1 | 0:00–0:15 | bemoreswan.com home page, then the Note Taker's page | "Be More Swan's Note Taker joins your Zoom call and writes the minutes for you to approve." |
+| 2 | 0:15–0:45 | Sign in → My Assistants → Note Taker → Inbox → **Send to a call**. The dialog shows **Connect Zoom** | "To use Zoom, you connect your Zoom account once." |
+| 3 | 0:45–1:15 | Click **Connect Zoom** → Zoom's **consent page**. Hold on it: app name, "View a user", "View a user's token". Address bar visible (marketplace.zoom.us/v2/authorize). Click **Allow** | "We ask for two scopes: user:read:user, to show which account is connected, and user:read:token, to get a one-time pass for each meeting you send the Note Taker to." |
+| 4 | 1:15–1:30 | Back in Be More Swan: "Zoom connected", and Send to a call says "connected as hello@bemoreswan.com" | "user:read:user in use: we show which Zoom account is connected." |
+| 5 | 1:30–1:50 | In another tab, start a Zoom meeting **from the same Zoom account** (Join audio, unmute). Copy its zoom.us/j/… link | "Zoom lets the Note Taker in on behalf of the connected user, so that person must be in the call." |
+| 6 | 1:50–2:10 | Paste the link into Send to a call → **Send the Note Taker**. Live & upcoming shows "Joining the call" | "user:read:token in use: as the bot joins, we fetch a one-time token for this one meeting. It is never stored." |
+| 7 | 2:10–2:40 | Zoom tab: admit "Note Taker for Meta App Review Test" from the waiting room if asked. Show its "Taking notes" tile and its chat message | "It's a visible participant with a notice tile and a chat message. The host can remove it at any time." |
+| 8 | 2:40–3:20 | Hold a short meeting **after the bot is in**, slowly: agenda, one decision ("the open day is Saturday 14 March"), two tasks with owners. End the meeting for all | (no narration; let the call speak) |
+| 9 | 3:20–3:50 | Back in Be More Swan: Live & upcoming says "Done · Minutes in your Inbox". Open the minutes: summary, decision, action items, drafted follow-up. Click **Approve** | "Nothing is shared until a person approves it." |
+| 10 | 3:50–4:15 | Zoom Marketplace → Manage → Added Apps → **Remove** Be More Swan Note Taker. Back in Be More Swan, reopen Send to a call: it says **Connect Zoom** again | "Removing the app in Zoom disconnects it in Be More Swan straight away (deauthorization event)." |
+
+**Before recording:** the prod deauthorization URL must be set (✅ 28 Nov). After recording, reconnect if the
+reviewer slot should keep a connection (it shouldn't: the reviewer connects their own Zoom).
+**Don't show:** client secrets, the Netlify dashboard, other workspaces, or any real customer's data.
+
 
 ## 8. Questions for Recall (sent 27 Nov 2026)
 
