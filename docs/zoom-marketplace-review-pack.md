@@ -211,7 +211,16 @@ Productivity, Transcription & Translation), industry Other; all four links (§3)
 technology stack and architecture diagram; the 3 Security answers (TLS 1.2+ yes, x-zm-signature yes, stores tokens yes,
 with how they are protected at rest).
 
-**Left for the owner (Zoom shows these as required):**
+**Also filled in by Claude (29 Nov, later):** developer contact name (the owner typed the email, which the form
+wouldn't take from automation); the 3 Application development answers, all **No** (no written SSDLC policy, no SAST/DAST
+tool in CI, no pen test); EU business name, registered office, hello@ email and company number 17378263; the union-law
+declaration ticked; discoverability **Unlisted**.
+
+**Still required by Zoom (29 Nov):** business telephone number, last 4 digits of the bank account, bank name, the
+identification document (certificate of incorporation), and "Compliance declaration of the trader" (the box shows ticked
+and saved, but the Publish page still lists it; check again after the document is uploaded).
+
+**Original list, for reference (Zoom showed these as required):**
 - Basic information → **Developer contact** (name and email).
 - Technical Design → the 3 **Application development** questions: SSDLC, SAST/DAST, 3rd-party pen test. A "Yes" needs
   evidence documents; answer honestly (there is no pen test).
