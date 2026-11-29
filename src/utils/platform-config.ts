@@ -52,6 +52,10 @@ export const CONFIG_KEYS = {
     // Written by the background worker. ⚠️ `resumeAfterId` is READ BACK: a run that hit its time
     // budget starts the next night after that assistant id (and wraps round), so nobody is starved.
     GOAL_OPTIMIZER_LAST_RUN: 'goal_optimizer.last_run',
+    // The run lock: { runId, releasedAt? }. Taken atomically at the start of a run, released at the end,
+    // stale after 16 minutes. Keeps a retried / re-dispatched / manual run from overlapping the nightly
+    // one and overwriting its resume point. Not a setting — never edit it by hand.
+    GOAL_OPTIMIZER_LOCK: 'goal_optimizer.lock',
     // ── Paid-campaign optimiser (Phase C) ──
     // The sweep's own heartbeat marker: { at, examined, pausedTotal, haltedTotal }. Written by
     // optimise-paid-campaigns, read by check-optimiser-health and by campaigns.ts `list`.
