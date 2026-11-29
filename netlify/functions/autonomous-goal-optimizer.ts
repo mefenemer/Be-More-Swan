@@ -23,8 +23,9 @@
 //
 // The per-assistant rules live in src/utils/goal-optimizer-core.ts (tested with fakes): at most one
 // change per assistant in 20 hours, so a retried or repeated run is a no-op; the save is a
-// compare-and-swap on the brief the model read; the audit row and the notification are each tried on
-// their own; the charge comes last and only when all three landed.
+// compare-and-swap on the brief the model read, in one transaction with the audit row; the owner is
+// told (retried once); the charge comes last and only when all of that landed. Admin's AI switch is
+// asked before every assistant, so switching AI off stops a run already going.
 //
 // Cost: each change applied spends the customer's tasks (goal_adjustment, Admin → Money → Task costs),
 // asked BEFORE the model call and recorded only after the change is saved, logged and notified. A run
@@ -87,6 +88,8 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
         pageSize: PAGE_SIZE,
         goalAdjustmentTasks: (await getTaskCosts()).weights.goal_adjustment,
         readResumePoint,
+        // Cached for 30s by platform-config, so asking before every assistant costs nothing.
+        aiDisabled: isGlobalAiDisabled,
 
         loadPage: (afterId, limit) => db
             .select({
@@ -120,7 +123,8 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
             ))
             .limit(10),
 
-        // The once-a-night guard reads the audit row every applied change writes.
+        // The once-a-night guard reads the audit row every applied change writes (same transaction as the
+        // change). Indexed by audit_logs_autonomous_optimize_idx (db/z-audit-logs-goal-optimizer-index.sql).
         adjustedSince: async (assistantId, since) => {
             const [row] = await db
                 .select({ id: auditLogs.id })
@@ -144,22 +148,20 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
             usage: { workspaceId: a.organisationId, assistantId: a.id },
         })).text,
 
-        // Compare-and-swap on the brief the model read: an owner edit or a second run in the meantime
-        // wins, and this change is dropped rather than written over it.
-        saveIfUnchanged: async (a, newCtx) => {
+        // Compare-and-swap on the brief the model read, and the audit row, in ONE transaction: an owner
+        // edit or a second run in the meantime wins (nothing written), and a saved change always has the
+        // audit row that adjustedSince reads, so the once-a-night guard cannot miss it.
+        saveWithAudit: (a, newCtx, { field, previousValue, newValue }) => db.transaction(async (tx) => {
             const before = a.onboardingContext == null ? null : JSON.stringify(a.onboardingContext);
-            const rows = await db.update(aiAssistants)
+            const rows = await tx.update(aiAssistants)
                 .set({ onboardingContext: newCtx, updatedAt: new Date() })
                 .where(and(
                     eq(aiAssistants.id, a.id),
                     sql`${aiAssistants.onboardingContext} IS NOT DISTINCT FROM ${before}::jsonb`,
                 ))
                 .returning({ id: aiAssistants.id });
-            return rows.length > 0;
-        },
-
-        audit: async (a, field, previousValue, newValue) => {
-            await db.insert(auditLogs).values({
+            if (!rows.length) return false;
+            await tx.insert(auditLogs).values({
                 userId: a.userId,
                 actionType: AUDIT_ACTION,
                 resourceType: 'ai_assistants',
@@ -167,7 +169,8 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | { skippe
                 previousState: { [field]: previousValue },
                 newState: { [field]: newValue },
             });
-        },
+            return true;
+        }),
 
         // createNotification never throws; false = not written (including an admin-disabled template,
         // in which case the owner is not told and so is not charged).

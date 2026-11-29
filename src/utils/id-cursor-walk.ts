@@ -29,8 +29,8 @@ export async function walkByIdCursor<T extends { id: number }>(opts: {
     /** Rows with id > afterId, ascending by id, at most `limit`. */
     loadPage: (afterId: number, limit: number) => Promise<T[]>;
     handle: (row: T) => Promise<void>;
-    /** Asked before each row; true ends the walk (the row is NOT handled). */
-    shouldStop: () => boolean;
+    /** Asked before each row; true ends the walk (the row is NOT handled). May be async. */
+    shouldStop: () => boolean | Promise<boolean>;
 }): Promise<IdCursorWalkResult> {
     const start = opts.startAfterId && opts.startAfterId > 0 ? opts.startAfterId : 0;
     let scanned = 0;
@@ -48,7 +48,7 @@ export async function walkByIdCursor<T extends { id: number }>(opts: {
             pages++;
             for (const row of page) {
                 if (row.id > pass.upTo) return { scanned, pages, truncated: false, resumeAfterId: null };
-                if (opts.shouldStop()) {
+                if (await opts.shouldStop()) {
                     // Nothing handled yet this run: keep the old resume point rather than resetting it.
                     return { scanned, pages, truncated: true, resumeAfterId: lastHandled ?? (start || null) };
                 }

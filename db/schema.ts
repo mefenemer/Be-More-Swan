@@ -1489,7 +1489,11 @@ export const auditLogs = pgTable("audit_logs", {
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (t) => [
+  // The goal optimizer's once-a-night guard reads its own rows by assistant and time (autonomous-goal-optimizer.ts).
+  // db/z-audit-logs-goal-optimizer-index.sql — built CONCURRENTLY, both DBs.
+  index("audit_logs_autonomous_optimize_idx").on(t.resourceId, t.createdAt).where(sql`action_type = 'AUTONOMOUS_OPTIMIZE'`),
+]);
 // Brandassets
 
 // Workspace Assets table — Centralized knowledge base for AI Assistant RAG pipeline

@@ -9,9 +9,12 @@
 //   3. NOT already adjusted in the last ADJUST_COOLDOWN_MS  ← a rerun on the same night is a no-op
 //   4. the org has room for goal_adjustment tasks  ← asked BEFORE the model is paid for
 //   5. the model picks one allowed field and rewrites it
-//   6. save, only if the brief is still what the model read (compare-and-swap)
-//   7. audit row and owner notification, each tried on its own (a failed audit never silences the owner)
-//   8. charge goal_adjustment — ONLY when 6 and 7 all landed
+//   6. save + audit row in ONE transaction, only if the brief is still what the model read
+//      (compare-and-swap) — so the once-a-night guard in 3 can never miss a saved change
+//   7. tell the owner (retried once)
+//   8. charge goal_adjustment — ONLY when 6 and 7 both landed
+//
+// Before every assistant the run also asks whether Admin switched AI off, and stops if so.
 //
 // The walk saves a summary even when it fails partway (`error`), with the resume point at the last
 // assistant it finished, so a failed night neither vanishes nor starts again from the old point.
@@ -39,6 +42,8 @@ export interface OptimizerDeps {
     /** Admin → Money → Task costs. 0 = free: no capacity check. */
     goalAdjustmentTasks: number;
     readResumePoint(): Promise<number | null>;
+    /** Admin's global AI switch. Asked before every assistant, not once a run: a run lasts up to 12 minutes. */
+    aiDisabled(): Promise<boolean>;
     loadPage(afterId: number, limit: number): Promise<OptimizerAssistant[]>;
     tierAllows(organisationId: number): Promise<boolean>;
     offTrackGoals(a: OptimizerAssistant): Promise<Array<{ id: number; metricKey: string }>>;
@@ -46,8 +51,13 @@ export interface OptimizerDeps {
     hasCapacity(organisationId: number, tasks: number): Promise<boolean>;
     generate(a: OptimizerAssistant, system: string, user: string): Promise<string>;
     /** Write newCtx only if onboarding_context still equals a.onboardingContext. True = written. */
-    saveIfUnchanged(a: OptimizerAssistant, newCtx: Record<string, unknown>): Promise<boolean>;
-    audit(a: OptimizerAssistant, field: string, previousValue: string, newValue: string): Promise<void>;
+    /**
+     * ONE transaction: write newCtx only if onboarding_context still equals a.onboardingContext, and
+     * insert the audit row. True = both written; false = the brief had changed (nothing written).
+     * Throws (and writes nothing) if either fails. The audit row is what adjustedSince reads, so it
+     * must never be missing for a change that was saved.
+     */
+    saveWithAudit(a: OptimizerAssistant, newCtx: Record<string, unknown>, change: { field: string; previousValue: string; newValue: string }): Promise<boolean>;
     /** True when the owner's notification was written. */
     notify(a: OptimizerAssistant, label: string): Promise<boolean>;
     charge(a: OptimizerAssistant, ref: string): Promise<void>;
@@ -60,7 +70,7 @@ export interface GoalOptimizerResult {
     adjusted: number;
     /** Threw before anything was saved. */
     failed: number;
-    /** Brief saved, but the audit row or the notification did not land, so it was NOT charged. Logged. */
+    /** Brief saved and audited, but the owner's notification did not land, so it was NOT charged. Logged. */
     savedUncharged: number;
     /** Already adjusted inside ADJUST_COOLDOWN_MS. */
     skippedRecent: number;
@@ -72,6 +82,8 @@ export interface GoalOptimizerResult {
     durationMs: number;
     /** Set when the walk itself failed partway (e.g. a page read). */
     error?: string;
+    /** Set when Admin switched AI off during the run; the run stopped before the next assistant. */
+    haltReason?: 'ai_disabled';
 }
 
 type Outcome = 'skipped' | 'recent' | 'conflict' | 'adjusted' | 'saved_uncharged';
@@ -146,18 +158,13 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
         if (!AUTONOMOUS_TUNABLE_FIELDS[field] || !newValue || newValue === (ctx[field] || '')) return 'skipped';
 
         // 6. Compare-and-swap: never overwrite an edit made while the model was writing, and never let
-        // two concurrent runs both write (and both charge) the same assistant.
+        // two concurrent runs both write (and both charge) the same assistant. AC3.3.3's audit row goes
+        // in the same transaction: if it fails, the change is rolled back (and counted as failed).
         const previousValue: string = ctx[field] || '';
         const label = AUTONOMOUS_TUNABLE_FIELDS[field];
-        if (!(await deps.saveIfUnchanged(a, { ...ctx, [field]: newValue }))) return 'conflict';
+        if (!(await deps.saveWithAudit(a, { ...ctx, [field]: newValue }, { field, previousValue, newValue }))) return 'conflict';
 
-        // 7. AC3.3.3 — audit trail + owner notification. The brief is already changed, so neither may
-        // stop the other: a failed audit insert must not keep the owner from being told.
-        let audited = true;
-        try { await deps.audit(a, field, previousValue, newValue); } catch (err) {
-            audited = false;
-            log('[goal-optimizer] brief saved but the audit row failed', { assistantId: a.id, field, err: String(err) });
-        }
+        // 7. AC3.3.3 — tell the owner. The brief is already changed, so try twice.
         let told = false;
         for (let attempt = 0; attempt < 2 && !told; attempt++) {
             try { told = await deps.notify(a, label); } catch { told = false; }
@@ -165,13 +172,14 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
         if (!told) log('[goal-optimizer] brief saved but the owner was NOT notified', { assistantId: a.id, field });
 
         // 8. Delivered only when the change is saved, logged and the owner told. Otherwise not charged.
-        if (!audited || !told) return 'saved_uncharged';
+        if (!told) return 'saved_uncharged';
         await deps.charge(a, `goal:${offTrack[0].id}:${field}`);
         // One org's later assistants must see this spend before they start another paid change.
         capacityByOrg.delete(a.organisationId);
         return 'adjusted';
     };
 
+    let haltReason: 'ai_disabled' | undefined;
     let lastFinished: number | null = null;
     let handled = 0;
     const previousResume = await deps.readResumePoint();
@@ -197,7 +205,12 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
                 lastFinished = a.id;
                 handled++;
             },
-            shouldStop: () => deps.now() - startedAt > deps.budgetMs,
+            shouldStop: async () => {
+                if (deps.now() - startedAt > deps.budgetMs) return true;
+                // Admin's kill switch must stop a run already going, not just the next one.
+                if (await deps.aiDisabled()) { haltReason = 'ai_disabled'; return true; }
+                return false;
+            },
         });
     } catch (err) {
         // The walk itself broke (a page read). Keep what was done: resume after the last assistant
@@ -212,6 +225,7 @@ export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOpt
         ...counts,
         durationMs: deps.now() - startedAt,
         ...(error ? { error } : {}),
+        ...(haltReason ? { haltReason } : {}),
     };
     // Best-effort: the changes are already saved. This row is the resume point and the only record of
     // the run, since nobody reads a background function's response.

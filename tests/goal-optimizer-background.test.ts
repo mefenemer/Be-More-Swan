@@ -197,8 +197,9 @@ function fakeWorld(assistants: OptimizerAssistant[], over: Partial<OptimizerDeps
         adjustedSince: async (id, since) => { calls.push(`recent:${id}`); return audits.some(x => x.id === id && x.at >= since.getTime()); },
         hasCapacity: async () => { calls.push('capacity'); return true; },
         generate: async (a) => { calls.push(`model:${a.id}`); return JSON.stringify({ field: FIELD, value: 'three times a week' }); },
-        saveIfUnchanged: async (a) => { calls.push(`save:${a.id}`); return true; },
-        audit: async (a) => { calls.push(`audit:${a.id}`); audits.push({ id: a.id, at: clock }); },
+        aiDisabled: async () => false,
+        // The real one is a transaction: the audit row exists exactly when the save happened.
+        saveWithAudit: async (a) => { calls.push(`save+audit:${a.id}`); audits.push({ id: a.id, at: clock }); return true; },
         notify: async (a) => { calls.push(`notify:${a.id}`); return true; },
         charge: async (a, ref) => { calls.push(`charge:${a.id}`); charges.push(ref); },
         writeSummary: async (s) => { summaries.push(s); },
@@ -214,10 +215,10 @@ test('fixtures are real: a polled metric, a manual one, and an allowed field', (
     assert.ok(AUTONOMOUS_TUNABLE_FIELDS[FIELD]);
 });
 
-test('per assistant: plan → off track → not adjusted tonight → capacity → model → save → audit → notify → charge', async () => {
+test('per assistant: plan → off track → not adjusted tonight → capacity → model → save+audit → notify → charge', async () => {
     const w = fakeWorld([assistant(7)]);
     const r = await runGoalOptimizerCore(w.deps);
-    assert.deepEqual(w.calls, ['tier', 'offTrack:7', 'recent:7', 'capacity', 'model:7', 'save:7', 'audit:7', 'notify:7', 'charge:7']);
+    assert.deepEqual(w.calls, ['tier', 'offTrack:7', 'recent:7', 'capacity', 'model:7', 'save+audit:7', 'notify:7', 'charge:7']);
     assert.deepEqual(w.charges, [`goal:907:${FIELD}`]);
     assert.equal(r.adjusted, 1);
 });
@@ -253,30 +254,42 @@ test('free (0 tasks): capacity is not asked', async () => {
 test('user-reported goals never trigger a rewrite', async () => {
     const w = fakeWorld([assistant(1)], { offTrackGoals: async () => [{ id: 1, metricKey: 'manual_revenue' }] });
     await runGoalOptimizerCore(w.deps);
-    assert.ok(!w.calls.some(c => c.startsWith('model:') || c.startsWith('save:')));
+    assert.ok(!w.calls.some(c => c.startsWith('model:') || c.startsWith('save')));
 });
 
 test('a field off the allow-list, or an unchanged value, is never saved', async () => {
     for (const reply of [{ field: 'hard_rules', value: 'x' }, { field: FIELD, value: 'once a week' }, { field: FIELD, value: '  ' }]) {
         const w = fakeWorld([assistant(1)], { generate: async () => JSON.stringify(reply) });
         await runGoalOptimizerCore(w.deps);
-        assert.ok(!w.calls.some(c => c.startsWith('save:')), JSON.stringify(reply));
+        assert.ok(!w.calls.some(c => c.startsWith('save')), JSON.stringify(reply));
     }
 });
 
 test('the brief changed while the model wrote (owner edit / concurrent run): nothing logged, told or charged', async () => {
-    const w = fakeWorld([assistant(1)], { saveIfUnchanged: async () => false });
+    const w = fakeWorld([assistant(1)], { saveWithAudit: async () => false });
     const r = await runGoalOptimizerCore(w.deps);
     assert.equal(r.conflicts, 1);
-    assert.ok(!w.calls.some(c => /^(audit|notify|charge):/.test(c)));
+    assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
 });
 
-test('a failed audit row still tells the owner, but is not charged', async () => {
-    const w = fakeWorld([assistant(1)], { audit: async () => { throw new Error('insert failed'); } });
+test('save + audit fail together: nothing told, nothing charged, and a rerun may try again', async () => {
+    const w = fakeWorld([assistant(1)], { saveWithAudit: async () => { throw new Error('audit insert failed → rolled back'); } });
     const r = await runGoalOptimizerCore(w.deps);
-    assert.ok(w.calls.includes('notify:1'), 'the owner is still told their brief changed');
-    assert.equal(w.charges.length, 0);
-    assert.equal(r.savedUncharged, 1);
+    assert.equal(r.failed, 1);
+    assert.ok(!w.calls.some(c => /^(notify|charge):/.test(c)));
+});
+
+test('⚠️ AI switched off mid-run: stops before the next assistant, resumes from there, says why', async () => {
+    let off = false;
+    const w = fakeWorld(Array.from({ length: 5 }, (_, i) => assistant(i + 1)), { aiDisabled: async () => off });
+    const base = w.deps.charge;
+    w.deps.charge = async (a, ref) => { await base(a, ref); if (a.id === 2) off = true; };
+    const r = await runGoalOptimizerCore(w.deps);
+    assert.equal(r.adjusted, 2);
+    assert.equal(r.haltReason, 'ai_disabled');
+    assert.equal(r.truncated, true);
+    assert.equal(r.resumeAfterId, 2, 'assistant 3 was never handled, so tomorrow starts there');
+    assert.equal(w.calls.filter(c => c.startsWith('model:')).length, 2);
 });
 
 test('a notification that does not land is retried once; still nothing = not charged', async () => {
@@ -339,7 +352,12 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     const src = read('netlify/functions/autonomous-goal-optimizer.ts');
     assert.match(src, /return runGoalOptimizerCore\(\{/);
     assert.match(src, /budgetMs: RUN_BUDGET_MS/);
+    assert.match(src, /saveWithAudit: \(a, newCtx, \{ field, previousValue, newValue \}\) => db\.transaction\(async \(tx\) => \{/);
     assert.match(src, /IS NOT DISTINCT FROM \$\{before\}::jsonb/);
+    assert.match(src, /aiDisabled: isGlobalAiDisabled,/);
+    const sqlFile = read('db/z-audit-logs-goal-optimizer-index.sql');
+    assert.match(sqlFile, /CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_autonomous_optimize_idx ON audit_logs \(resource_id, created_at\) WHERE action_type = 'AUTONOMOUS_OPTIMIZE'/);
+    assert.equal((sqlFile.match(/;/g) || []).length, 0, 'one statement: CONCURRENTLY cannot run in a transaction');
     assert.match(src, /gte\(auditLogs\.createdAt, since\)/);
     // The guard reads the same action the audit writes.
     assert.equal((src.match(/actionType, AUDIT_ACTION\)|actionType: AUDIT_ACTION/g) || []).length, 2);
