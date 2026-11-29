@@ -161,7 +161,33 @@ We don't read recordings, chat history, contacts, calendars or meetings the user
   5. Talk for 2–3 minutes about a short agenda with one task, then end the meeting.
   6. Within a few minutes the minutes appear in the Inbox. Approve them.
   7. Remove the app in the Zoom Marketplace. Reopen Send to a call: it says Connect Zoom again.
-- **Demo video (≤ 5 min):** the same steps on our own account, showing the consent screen and each scope in use.
+- **Demo video (≤ 5 min):** the shot list below.
+
+### 7b. Demo video shot list (about 4 minutes, record on PROD)
+
+Record on **bemoreswan.com** signed in to reviewer workspace 46 (the only prod workspace with Zoom on), so the video
+uses the **Production** Zoom app, the one being reviewed. Use hello@bemoreswan.com's Zoom; remove the app first
+(marketplace.zoom.us/user/installed) so Zoom shows its consent page. Screen at 1280×720 or larger, browser address bar
+visible, no other tabs or notifications. Record with QuickTime (File → New Screen Recording) and narrate, or add captions.
+Upload unlisted to YouTube (or attach the .mp4, < 40 MB, as the 6th gallery item).
+
+| # | Time | Show | Say / caption |
+|---|---|---|---|
+| 1 | 0:00–0:15 | bemoreswan.com home page, then the Note Taker's page | "Be More Swan's Note Taker joins your Zoom call and writes the minutes for you to approve." |
+| 2 | 0:15–0:45 | Sign in → My Assistants → Note Taker → Inbox → **Send to a call**. The dialog shows **Connect Zoom** | "To use Zoom, you connect your Zoom account once." |
+| 3 | 0:45–1:15 | Click **Connect Zoom** → Zoom's **consent page**. Hold on it: app name, "View a user", "View a user's token". Address bar visible (marketplace.zoom.us/v2/authorize). Click **Allow** | "We ask for two scopes: user:read:user, to show which account is connected, and user:read:token, to get a one-time pass for each meeting you send the Note Taker to." |
+| 4 | 1:15–1:30 | Back in Be More Swan: "Zoom connected", and Send to a call says "connected as hello@bemoreswan.com" | "user:read:user in use: we show which Zoom account is connected." |
+| 5 | 1:30–1:50 | In another tab, start a Zoom meeting **from the same Zoom account** (Join audio, unmute). Copy its zoom.us/j/… link | "Zoom lets the Note Taker in on behalf of the connected user, so that person must be in the call." |
+| 6 | 1:50–2:10 | Paste the link into Send to a call → **Send the Note Taker**. Live & upcoming shows "Joining the call" | "user:read:token in use: as the bot joins, we fetch a one-time token for this one meeting. It is never stored." |
+| 7 | 2:10–2:40 | Zoom tab: admit "Note Taker for Meta App Review Test" from the waiting room if asked. Show its "Taking notes" tile and its chat message | "It's a visible participant with a notice tile and a chat message. The host can remove it at any time." |
+| 8 | 2:40–3:20 | Hold a short meeting **after the bot is in**, slowly: agenda, one decision ("the open day is Saturday 14 March"), two tasks with owners. End the meeting for all | (no narration; let the call speak) |
+| 9 | 3:20–3:50 | Back in Be More Swan: Live & upcoming says "Done · Minutes in your Inbox". Open the minutes: summary, decision, action items, drafted follow-up. Click **Approve** | "Nothing is shared until a person approves it." |
+| 10 | 3:50–4:15 | Zoom Marketplace → Manage → Added Apps → **Remove** Be More Swan Note Taker. Back in Be More Swan, reopen Send to a call: it says **Connect Zoom** again | "Removing the app in Zoom disconnects it in Be More Swan straight away (deauthorization event)." |
+
+**Before recording:** the prod deauthorization URL must be set (✅ 28 Nov). After recording, reconnect if the
+reviewer slot should keep a connection (it shouldn't: the reviewer connects their own Zoom).
+**Don't show:** client secrets, the Netlify dashboard, other workspaces, or any real customer's data.
+
 
 ## 8. Questions for Recall (sent 27 Nov 2026)
 
@@ -173,6 +199,58 @@ still open (it only affects how we answer a failed request).
 2. Is `zoom.obf_token_url` on by default for pay-as-you-go accounts, both EU and US, or does it need a feature flag?
 3. How do you call the URL: which headers, how often, the timeout, and how do you treat a non-200 answer?
 
+## 8b. The Production listing form (filled 29 Nov 2026)
+
+Zoom wants gallery images at **1200×780** (not 1280×720), an icon of at least 160×160 and a cover of 1824×176. They are
+in `docs/zoom-marketplace-assets/` (the gallery is the five review shots padded to 1200×780; `architecture.png` is the
+Technical Design diagram).
+
+**Filled in by Claude:** company name, short and long description (§3), icon (light and dark), cover, the 5 gallery
+images, "From your site" with the help article as the direct landing URL, not listed elsewhere, categories (Note Taking,
+Productivity, Transcription & Translation), industry Other; all four links (§3) with the data-subject-rights box ticked;
+technology stack and architecture diagram; the 3 Security answers (TLS 1.2+ yes, x-zm-signature yes, stores tokens yes,
+with how they are protected at rest).
+
+**Also filled in by Claude (29 Nov, later):** developer contact name (the owner typed the email, which the form
+wouldn't take from automation); the 3 Application development answers, all **No** (no written SSDLC policy, no SAST/DAST
+tool in CI, no pen test); EU business name, registered office, hello@ email and company number 17378263; the union-law
+declaration ticked; discoverability **Unlisted**.
+
+**Still required by Zoom (29 Nov):** business telephone number, last 4 digits of the bank account, bank name, the
+identification document (certificate of incorporation), and "Compliance declaration of the trader" (the box shows ticked
+and saved, but the Publish page still lists it; check again after the document is uploaded).
+
+**Original list, for reference (Zoom showed these as required):**
+- Basic information → **Developer contact** (name and email).
+- Technical Design → the 3 **Application development** questions: SSDLC, SAST/DAST, 3rd-party pen test. A "Yes" needs
+  evidence documents; answer honestly (there is no pen test).
+- EU & discoverability → **trader details** (business name, address, email, phone; last 4 digits of the bank account,
+  bank name, company number, an incorporation document) and the union-law declaration. Claude never types bank details.
+- EU & discoverability → **Publish publicly or Unlisted**.
+- Then **Submit** on the Publish page.
+
+## 8c. Submit page (29 Nov 2026)
+
+- Domain bemoreswan.com **verified** (TXT `zoom-domain-verification=…` added in Netlify DNS; keep it).
+- Release notes for the reviewer, as filled in (1,754 of 2,000 characters):
+
+```text
+Be More Swan Note Taker sends a visible meeting bot (via Recall.ai, Zoom Meeting SDK) into a Zoom meeting the user chooses, then writes minutes that wait in the user's Be More Swan Inbox for approval. It joins on behalf of the connected user (OBF), so that user must be in the meeting.
+
+Scopes: user:read:user (show the connected account; match deauthorization) and user:read:token (one-time OBF token for the one meeting the user sent the Note Taker to; never stored).
+
+How to test (about 10 minutes):
+1. Open https://bemoreswan.com/review-login.html and sign in with the test credentials provided. This workspace has Zoom switched on for review.
+2. My Assistants > Note Taker > Inbox tab > Send to a call > Connect Zoom. Sign in with your Zoom account and press Allow. The dialog then shows "connected as <your email>".
+3. Start a Zoom meeting from that same Zoom account and stay in it with audio joined. Copy its zoom.us/j/... link (personal zoom.us/my/... links are not supported).
+4. Paste the link into Send to a call and press Send the Note Taker. Admit "Note Taker for Meta App Review Test" from the waiting room if asked. It shows a "Taking notes" tile and posts a chat message.
+5. Talk for 2-3 minutes after it joins (an agenda, one decision, one task with an owner), then end the meeting for all.
+6. Within a few minutes the minutes appear in the Inbox (Live & upcoming shows "Minutes in your Inbox"). Open them and Approve.
+7. Remove the app in Zoom (App Marketplace > Manage > Added Apps > Remove). Reopen Send to a call: it asks to Connect Zoom again.
+
+If the bot is refused, the strip says why (for example, the connected person was not in the call). Recall's copy of the recording is deleted after the call. Support: hello@bemoreswan.com
+```
+
 ## 9. Before submitting (checklist)
 
 - [x] Recall's §8 questions sent; 1 and 2 answered by Phase 0 (nothing to upload)
@@ -180,7 +258,7 @@ still open (it only affects how we answer a failed request).
 - [x] Phase 0 (§2) passed: bot joined a call on our own account through the token URL; minutes written (record 931)
 - [ ] The "not in the call" failure shows its reason in the strip
 - [x] Prod redirect URL and deauthorization endpoint set; Production credentials in Netlify (28 Nov 2026)
-- [ ] Reviewer workspace 46 on prod ready (Note Taker, DPA 1.2, Terms 2.5, `meeting_bot_zoom` allowed {46})
-- [ ] Help article published; screenshots and demo video recorded
+- [x] Reviewer workspace 46 on prod ready (read 29 Nov 2026: Note Taker 43 working, DPA 1.2, user 47 Terms 2.5, `meeting_bot` on, `meeting_bot_zoom` allowed {46} only, not blocked; no Zoom connection yet)
+- [x] Help article published on prod (29 Nov 2026; the listing link opens it); screenshots ✅; demo video not recorded
 - [ ] After approval: turn `meeting_bot_zoom` on for everyone; update /connections, the help article, the chat's
       capability wording ("Meet or Teams" → "Meet, Teams or Zoom") and What's New
