@@ -34,7 +34,7 @@ const CLAIM = new RegExp([
     String.raw`\b(?:I(?:'|’)?ve|I have|I)\s+(?:just\s+|now\s+)?(?:${SENT}|sent|passed (?:it|them|that|this|those) (?:on|along)|let\b[^.!?\n]{0,30}\bknow|told)\b`,
     String.raw`\bon (?:its|their) way\b`,
     String.raw`\b(?:went|gone|has gone|have gone)\s+(?:off\s+)?to\b`,
-    String.raw`\b(?:is|are|it(?:'|’)s|they(?:'|’)re)\s+(?:now\s+)?with (?:the )?(?:Be More Swan|support|development|product|team)\b`,
+    String.raw`\b(?:is|are|it(?:'|’)s|that(?:'|’)s|they(?:'|’)re)\s+(?:now\s+)?with (?:the )?(?:Be More Swan|support|development|product|team)\b`,
     String.raw`\b(?:it(?:'|’)s|they(?:'|’)re|is|are)\s+(?:now\s+)?on (?:the )?(?:Be More Swan|team)\b[^.!?\n]{0,30}\blist\b`,
     String.raw`\b(?:has|have) been received\b`,
     String.raw`\bBe More Swan (?:now\s+)?(?:has|have) (?:it|them|your)\b`,

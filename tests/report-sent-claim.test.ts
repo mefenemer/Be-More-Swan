@@ -32,6 +32,7 @@ for (const s of [
     'Be More Swan now has your report.',
     'Your report has been received by Be More Swan.',
     'Thanks, it\'s on the Be More Swan team\'s list now.',
+    'Done — that\'s with the Be More Swan team now.',
 ]) assert.strictEqual(replyClaimsReportSent(s), true, s);
 
 // ── Offers, conditions, denials, questions, and how-it-works answers
@@ -125,6 +126,7 @@ assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: false, uiElement: null, 
         "sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`",
         'reportTalk({ typed, history, cardRecent: reportCardRecent })',
         "reportState = 'unknown';",
+        "if (reportState === 'unanswered' && !reportCardRecent) reportState = 'none';",
         'reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState })',
         'reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY',
         't === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))',

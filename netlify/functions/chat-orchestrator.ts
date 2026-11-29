@@ -4117,6 +4117,9 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 // Among the last six rows (or a short chat): only then does the card alone make this a report chat.
                 const recentFrom = history.length > 6 ? history[history.length - 6].createdAt : null;
                 reportCardRecent = !!latestCard && (!recentFrom || latestCard.createdAt >= recentFrom);
+                // An old card nobody pressed is likely about something else: "press Send on the card above" would point at
+                // it, so the model is asked for a fresh card instead (third review of #960).
+                if (reportState === 'unanswered' && !reportCardRecent) reportState = 'none';
             } catch (err) {
                 // Unknown: a true "it was sent" is never replaced on a failed read.
                 reportState = 'unknown';
