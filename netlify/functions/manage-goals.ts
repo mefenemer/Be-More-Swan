@@ -428,7 +428,7 @@ export default withLambda(async (event) => {
         let body: any = {};
         try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON.' }); }
 
-        // Assistant-level: Autonomous Goal Seeking toggle (premium-gated, AC3.3.1).
+        // Assistant-level: Autonomous Goal Seeking toggle (every plan, needs an active one; AC3.3.1).
         if (body.assistantId != null && typeof body.autonomousGoalSeeking === 'boolean') {
             if (!(await assertOwnedAssistant(db, Number(body.assistantId), orgId))) {
                 return json(404, { error: 'Assistant not found.' });
@@ -436,7 +436,7 @@ export default withLambda(async (event) => {
             if (body.autonomousGoalSeeking) {
                 const tierKey = await getActiveTierKeyByOrg(db, orgId);
                 if (!tierAllows('autonomous', tierKey)) {
-                    return json(402, { error: 'Autonomous optimization requires a higher plan.', code: 'UPGRADE_REQUIRED' });
+                    return json(402, { error: 'Autonomous optimization needs an active plan.', code: 'UPGRADE_REQUIRED' });
                 }
             }
             await db.update(aiAssistants)

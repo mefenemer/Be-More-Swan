@@ -69,6 +69,11 @@ export const DEFAULT_TASK_WEIGHTS = {
     // A product drafted from one photo by the Shopkeeper (docs/online-shop-review-plan.md §12, owner Q5, 2026-11-26):
     // one vision call; never charged when the photo shows no product (src/utils/shop-product-photo.ts).
     product_from_photo: 1,
+    // A goal that corrected itself: the nightly optimizer rewrote one brief field to pull an off-track goal back
+    // (autonomous-goal-optimizer.ts; owner, 2026-11-29: the customer pays, on every plan). Charged per change
+    // applied, never for a run that changed nothing. 0 until the owner announces the charge in Admin → Money →
+    // Task costs with 30 days' notice: Busywork Buster customers have had it free, so it is a price rise for them.
+    goal_adjustment: 0,
     // Behind basicWorkCharged below (docs/basic-work-charging.md).
     chat_messages: 1,
     editing_helper: 1,
@@ -161,6 +166,7 @@ export const WORK_KIND_LABELS: Record<WorkKind, string> = {
     meeting_pickup: 'Meetings picked up',
     meeting_bot_call: 'Note Taker in calls (per 5 minutes)',
     product_from_photo: 'Products from a photo',
+    goal_adjustment: 'Goal adjustments',
     // No "every 10 messages" here: how often chat is charged is now a setting (chat_messages_per_task).
     chat_messages: 'Chat',
     editing_helper: 'Editing helpers',

@@ -250,15 +250,15 @@
                         You no longer need to pay for a dozen disconnected apps or wait for an engineering team to build custom workflows.
                     </p>
                     <p class="opacity-90 leading-relaxed">
-                        Be More Swan gives you the power of a modern, AI-driven workforce with zero tech stress. Connect your tools, set your SMART goals, and let your assistants run the day-to-day. If an integration breaks or a target is missed, we alert you. On The Busywork Buster and above, your assistants also change their own plan to get the goal back on track, log the change and tell you.
+                        Be More Swan gives you the power of a modern, AI-driven workforce with zero tech stress. Connect your tools, set your SMART goals, and let your assistants run the day-to-day. If an integration breaks or a target is missed, we alert you. On every plan, you can also switch on goals that correct themselves: when a goal slips, your assistants change their own plan to get it back on track, log the change and tell you.
                     </p>
                 </div>
             </div>
 
             <!-- Why Be More Swan Beats Standard Software -->
             <!-- Each card is a claim a visitor can hold us to — checked against the code 2026-10-20:
-                 SMART goals + progress tracking are on EVERY plan; only the automatic strategy change
-                 when a goal slips is The Busywork Buster and above (GOAL_AI_TIERS.autonomous in src/config/goal-metrics.ts); approval is the default
+                 SMART goals + progress tracking AND the automatic strategy change when a goal slips are
+                 on EVERY plan (GOAL_AI_TIERS.autonomous in src/config/goal-metrics.ts, since 2026-11-29); approval is the default
                  for every post, article and email, with per-platform auto-publish opt-in; the Safe
                  Content Benchmark is a top-priority PROMPT rule, not an output filter, so it says
                  "rules", never "filter" or "guarantee". "Your data, kept separate" was dropped here
@@ -282,7 +282,7 @@
                 </div>
                 <div class="bg-white p-8 rounded-2xl border border-gray-100 shadow-sm">
                     <h3 class="text-xl font-bold mb-3">Measured Against Your Goals</h3>
-                    <p class="text-gray-600">On every plan, set a goal like &ldquo;20 new leads this month&rdquo; and your assistants track progress towards it. On The Busywork Buster and above they go further: when a goal slips, they change their own plan to get it back on track, log the change and tell you.</p>
+                    <p class="text-gray-600">On every plan, set a goal like &ldquo;20 new leads this month&rdquo; and your assistants track progress towards it. Switch on goals that correct themselves and, when a goal slips, they change their own plan to get it back on track, log the change and tell you.</p>
                 </div>
                 <div class="bg-white p-8 rounded-2xl border border-gray-100 shadow-sm">
                     <span class="inline-block px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-xs mb-3 border border-emerald-100">🛡️ Always on</span>
@@ -317,7 +317,7 @@
                 </h2>
                 <p class="text-xl text-gray-500">
                     <!-- Prices come from master data via plan-prices.js; none is written here. -->
-                    No hidden tiers.<span data-plan-prices-ready hidden> Plans start at <span data-plan-price="saver"></span>/month, try every assistant free for 14 days, no card needed. The Workflow Saver (<span data-plan-price="saver"></span>/month) is built for solo operators; The Busywork Buster (<span data-plan-price="buster"></span>/month) gives scaling founders autonomous goal tracking and The Quality Reviewer, which checks every social post before it reaches you. Both come with a Business Mentor Assistant as standard.</span>
+                    No hidden tiers.<span data-plan-prices-ready hidden> Plans start at <span data-plan-price="saver"></span>/month, try every assistant free for 14 days, no card needed. The Workflow Saver (<span data-plan-price="saver"></span>/month) is built for solo operators; The Busywork Buster (<span data-plan-price="buster"></span>/month) gives scaling founders every assistant at once and The Quality Reviewer, which checks every social post before it reaches you. Both come with a Business Mentor Assistant as standard.</span>
                 </p>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 text-left">
@@ -352,7 +352,7 @@
            · connections name only cards marked Live on connections.html; HubSpot, Salesforce and
              Xero are Coming soon there — keep both lists in step when a connector ships
            · approval is the default, per-platform auto-publish is opt-in (src/utils/publish-policy.ts)
-           · trial terms from src/utils/trial.ts; replanning is GOAL_AI_TIERS.autonomous (Buster and up)
+           · trial terms from src/utils/trial.ts; replanning is GOAL_AI_TIERS.autonomous (every plan)
          Visible H3 + one <p> per question: scripts/build-seo-html.mjs builds the FAQPage JSON-LD from
          exactly that shape, so keep it. -->
     <section id="faq" class="py-20 bg-gray-50 border-t border-gray-100">

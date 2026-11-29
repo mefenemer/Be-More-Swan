@@ -43,8 +43,9 @@ check('the closing CTA names both plans with price tokens, never a typed price',
 });
 
 check('the replanning claim matches the tiers that actually replan', () => {
-    assert.deepStrictEqual([...GOAL_AI_TIERS.autonomous], ['buster', 'employee', 'enterprise']);
-    assert.ok(html.includes('On The Busywork Buster and above, your assistants also change their own plan'));
+    assert.deepStrictEqual([...GOAL_AI_TIERS.autonomous], ['saver', 'buster', 'employee', 'enterprise']);
+    assert.ok(html.includes('On every plan, you can also switch on goals that correct themselves'));
+    assert.ok(!html.includes('On The Busywork Buster and above'), 'no tier-gated replanning claim left');
     assert.ok(!html.includes('pivots the strategy'), 'old "pivots the strategy instantly" claim gone');
 });
 
