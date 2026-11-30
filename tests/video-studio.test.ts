@@ -153,22 +153,30 @@ check('the Videos tab offers Change it and shows the version', () => {
     assert.ok(t.includes('Version ${esc(v.version)}'));
 });
 
-// ── Phase 4: hand-offs — REMOVED 2026-11-10 ─────────────────────────────────────────────────────
-// Owner: "Use in a post" / "Use in a blog post" are not required in the Video Producer. It is a studio:
-// a finished video is in My Content, and any assistant that wants it picks it from there. So the
-// Video Producer names no other assistant — no buttons, no chat card, no teammate lookup.
+// ── Phase 4: hand-offs — removed 2026-11-10, BROUGHT BACK 2026-11-30 (owner) ───────────────────
+// The Video Producer still never posts. A finished video goes to the ACTIVE Social Media Manager
+// ("Post to YouTube" ticks YouTube alone; "Use in a post" lets them choose) or Blog Writer, through
+// THAT assistant's own flow, and the chat offers the same with video_handover_proposal.
 
-check('the Video Producer hands a finished video to nobody (owner, 2026-11-10)', () => {
+check('a finished video can be handed to the Social Media Assistant (YouTube or any post) or Blog Writer', () => {
     const t = read('src/components/assistant-videos.js');
-    for (const gone of ['use-post', 'use-blog', 'Use in a post', 'Use in a blog post', 'teammates', 'pceStartPostWithVideo', 'openBlogStudio', 'Suggested words to post']) {
-        assert.ok(!t.includes(gone), `Videos tab still has ${gone}`);
+    for (const has of ['data-vid-act="use-youtube"', 'data-vid-act="use-post"', 'data-vid-act="use-blog"', 'Post to YouTube', 'Use in a post', 'Use in a blog post', '?teammates=1', 'pceStartPostWithVideo', 'openBlogStudio', "only: 'youtube'", 'Suggested words to post']) {
+        assert.ok(t.includes(has), `Videos tab lacks ${has}`);
     }
-    assert.ok(t.includes('Saved in My Content.'));
-    assert.ok(!read('netlify/functions/video-projects.ts').includes('teammates'), 'no teammate lookup endpoint');
-    assert.ok(!read('src/components/disruptive-ui-registry.js').includes('video_handover_proposal'), 'no hand-off chat card');
+    // Each button only for an active teammate; YouTube only for a shape it takes.
+    assert.ok(t.includes('tm.social && ytFits ?') && t.includes("const ytFits = shape === '9:16' || shape === '16:9'"));
+    assert.ok(t.includes('${tm.blog ?'));
+    assert.ok(read('netlify/functions/video-projects.ts').includes("activeAssistantInRole(db, orgId, 'social_media_manager')"));
+    const ws = read('workspace.html');
+    assert.ok(ws.includes("video.only === 'youtube'") && ws.includes("_pceVideoFormatFor('youtube', _pceCreateWith.shape)"));
+    assert.ok(ws.includes('YouTube is switched off for this Social Media Assistant'), 'says why YouTube is not ticked');
+    const reg = read('src/components/disruptive-ui-registry.js');
+    assert.ok(reg.includes("register('video_handover_proposal'") && reg.includes("ui.to === 'youtube'"));
     const chat = read('netlify/functions/chat-orchestrator.ts');
-    assert.ok(!chat.includes('video_handover_proposal'));
-    assert.ok(chat.includes('You hand it to nobody and post it nowhere'));
+    assert.ok(chat.includes('"to": "youtube"') && chat.includes('videoTeammatesBlock(db, orgId)'));
+    assert.ok(chat.includes('you never post, schedule or publish anything yourself'));
+    assert.ok(!chat.includes('You hand it to nobody and post it nowhere'));
+    assert.ok(read('src/utils/video-handoff.ts').includes('No active Social Media Assistant: nobody here can post a video'));
 });
 
 check('a requested video is still delivered back, but the Video Producer only says so in a line (owner, 2026-11-10)', () => {

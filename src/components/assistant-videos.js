@@ -91,6 +91,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     stage: null, userStage: false, opened: new Set(), full: false,
     // "Use my own footage": the form, the library's own videos, what is ticked, and files just added.
     footage: null,
+    // The ACTIVE Social Media Manager and Blog Writer a finished video can be handed to (GET ?teammates=1).
+    // Restored 2026-11-30 (owner): the Video Producer still never posts — they do.
+    teammates: null,
     // Screen recordings made here (screen-recorder.js) for an AI presenter: ticked when the New video form's
     // screen list next draws (docs/video-producer-screen-walkthrough-plan.md Phase 3).
     pendingScreens: new Set(),
@@ -161,6 +164,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return data;
   }
 
+  async function loadTeammates() {
+    try {
+      const r = await fetch(`${API}?teammates=1`, { credentials: 'same-origin' });
+      state.teammates = r.ok ? await r.json() : { social: null, blog: null };
+    } catch { state.teammates = { social: null, blog: null }; }
+    if (state.rendered) render();
+  }
+
   async function loadTracks() {
     try {
       const r = await fetch(`${API}?tracks=1`, { credentials: 'same-origin' });
@@ -177,6 +188,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const NO_TRACKS = 'No tracks in My Content yet. Upload one to My Content, or choose a mood and a track is made for this video.';
 
   async function load() {
+    if (!state.teammates) loadTeammates();
     if (!state.tracks) loadTracks();
     try {
       const data = await call('GET', null, `?assistantId=${encodeURIComponent(state.assistantId)}`);
@@ -284,7 +296,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const sel = (on) => (on ? ' selected' : '');
 
   // The finished video's shape (docs/video-producer-studio-plan.md, D-S2). The Video Producer makes a
-  // video for anywhere and saves it to My Content. It never posts or hands a video on (owner, 2026-11-10).
+  // video for anywhere and saves it to My Content. It never posts; a finished video is handed to the Social
+  // Media Manager (who posts it) or the Blog Writer when they are hired (owner, 2026-11-30, undoing 2026-11-10).
   const SHAPES = [['9:16', 'Vertical 9:16', 'Reels, Shorts, Stories'], ['1:1', 'Square 1:1', 'feeds'], ['16:9', 'Wide 16:9', 'YouTube, websites']];
   function shapeHtml() {
     const d = ['9:16', '1:1', '16:9'].includes(String((state.setup || {}).defaultShape)) ? String(state.setup.defaultShape) : '9:16';
@@ -292,7 +305,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div class="flex flex-wrap gap-3 text-sm text-gray-700">${SHAPES.map(([v, l, h]) => `
             <label class="inline-flex items-center gap-1.5"><input type="radio" name="shape" value="${v}"${v === d ? ' checked' : ''}> ${esc(l)} <span class="text-xs text-gray-500">${esc(h)}</span></label>`).join('')}
           </div>
-          <p class="text-[11px] text-gray-500 mt-1">The finished video is saved to My Content. Download it, or use it from My Content.</p></fieldset>`;
+          <p class="text-[11px] text-gray-500 mt-1">The finished video is saved to My Content. Download it, or hand it to your Social Media Assistant to post — on YouTube or anywhere else.</p></fieldset>`;
   }
 
   // The AI presenter (docs/video-producer-screen-walkthrough-plan.md §11, A2) — only where the workspace has the
@@ -1290,6 +1303,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const shape = (v.brief && v.brief.shape) || '9:16';
     const wide = shape === '16:9';
     const ai = v.storyboard && (v.storyboard.scenes || []).some((s) => s.source === 'ai_video' || s.source === 'ai_image');
+    const tm = state.teammates || {};
+    // YouTube takes a vertical video as a Short and a wide one as a Video; a square one fits neither.
+    const ytFits = shape === '9:16' || shape === '16:9';
     const times = v.sceneTimes || [];
     const total = v.outputDurationS || (times.length ? times[times.length - 1].endS : 0);
     // The scene strip under the player: click any point to jump there and leave a note on that moment.
@@ -1322,9 +1338,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <p class="text-xs text-gray-600">${v.outputDurationS ? `${Math.round(v.outputDurationS)} s · ` : ''}${esc(SHAPES.find((x) => x[0] === shape)?.[1] || shape)}${v.version > 1 ? ` · version ${esc(v.version)}` : ''}${ai ? ' · <span class="font-semibold text-amber-800">Contains AI</span>' : ''}</p>
           <div class="flex flex-wrap gap-2">
             <a href="/.netlify/functions/content-asset-download?assetId=${encodeURIComponent(v.outputAssetId)}" class="btn-primary px-4 py-2 text-sm font-bold rounded-lg">Download</a>
+            ${tm.social && ytFits ? `<button type="button" data-vid-act="use-youtube" data-id="${v.id}" title="${esc(tm.social.name)} makes a draft YouTube ${shape === '9:16' ? 'Short' : 'video'} with this video" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg">Post to YouTube</button>` : ''}
+            ${tm.social ? `<button type="button" data-vid-act="use-post" data-id="${v.id}" title="${esc(tm.social.name)} makes a draft post with this video — you choose where it goes" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg">Use in a post</button>` : ''}
+            ${tm.blog ? `<button type="button" data-vid-act="use-blog" data-id="${v.id}" title="${esc(tm.blog.name)} starts an article with this video" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg">Use in a blog post</button>` : ''}
             <button type="button" data-vid-act="change" data-id="${v.id}" ${state.busy.has(v.id) ? 'disabled' : ''} title="Make a new version. This one stays in My Content." class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg disabled:opacity-50">Change it</button>
           </div>
-          <p class="text-[11px] text-gray-500">Saved in My Content. Download it, or pick it from My Content wherever you want to use it.</p>
+          ${v.storyboard && v.storyboard.caption ? `<p class="text-xs text-gray-600"><span class="font-bold">Suggested words to post with it:</span> ${esc(v.storyboard.caption)}</p>` : ''}
+          <p class="text-[11px] text-gray-500">${tm.social || tm.blog
+            ? `Saved in My Content. ${[tm.social ? `${ytFits ? '“Post to YouTube” and “Use in a post” hand' : '“Use in a post” hands'} it to ${esc(tm.social.name)}, who makes a draft for you to approve` : '', tm.blog ? `“Use in a blog post” to ${esc(tm.blog.name)}` : ''].filter(Boolean).join('; ')} — free.${tm.social && !ytFits ? ' To post it on YouTube, make it vertical or wide first.' : ''}`
+            : 'Saved in My Content. Download it, or hire a Social Media Assistant to post it to YouTube and your other channels for you.'}</p>
           ${shapesLeft.length ? `<button type="button" data-vid-act="reshape" data-id="${v.id}" ${state.busy.has(v.id) ? 'disabled' : ''} title="Keeps the voiceover and every clip and picture, cropped to the new shape; branded cards are drawn again." class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg disabled:opacity-50">Make it ${esc(shapesLeft.map((x) => (SHAPES.find((y) => y[0] === x) || [x, x])[1].toLowerCase()).join(' and '))} too — free</button>` : ''}
           ${chaptersHtml(v)}
           ${captionsHtml(v)}
@@ -1599,6 +1621,28 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     state.busy.delete(id);
     await load();
+  }
+
+  /**
+   * Hand a finished video to a teammate. Each opens THAT assistant's own flow, so platforms, words and
+   * approval stay with it: the Social Media Manager's "Where should this video go?" (workspace.html
+   * pceStartPostWithVideo — 'youtube' ticks YouTube alone), or a new Blog Writer draft with the video
+   * in it (blog-studio-modal.js withVideo). Free. The Video Producer itself never posts.
+   */
+  function handOver(id, to) {
+    const v = state.videos.find((x) => x.id === id);
+    const tm = state.teammates || {};
+    if (!v || !v.outputAssetId) return;
+    const words = (v.storyboard && v.storyboard.caption) || '';
+    const shape = (v.brief && v.brief.shape) || '9:16';
+    if ((to === 'post' || to === 'youtube') && tm.social && typeof window.pceStartPostWithVideo === 'function') {
+      window.pceStartPostWithVideo(tm.social.id, { assetId: v.outputAssetId, caption: words || v.title, title: v.title, shape, ...(to === 'youtube' ? { only: 'youtube' } : {}) });
+    } else if (to === 'blog' && tm.blog && typeof window.openBlogStudio === 'function') {
+      window.openBlogStudio({ assistantId: tm.blog.id, withVideo: { assetId: v.outputAssetId, title: v.title, words } });
+    } else {
+      state.notes[id] = { text: 'That assistant isn’t available on this page. The video is in My Content — add it from there.', error: true };
+      render();
+    }
   }
 
   /**
@@ -1989,6 +2033,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       case 'build': act(id, { action: 'build', id }, 'Making the video — it’s saved to My Content when it’s done.'); break;
       case 'rerender': act(id, { action: 'rerender', id }, 'Rendering the finished video again — a few minutes.'); break;
       case 'change': changeVideo(id); break;
+      case 'use-post': handOver(id, 'post'); break;
+      case 'use-youtube': handOver(id, 'youtube'); break;
+      case 'use-blog': handOver(id, 'blog'); break;
       case 'cancel': act(id, { action: 'cancel', id }, null); break;
       case 'approve-script': act(id, { action: 'approve_script', id }, 'Script approved. Now check the pictures, then press “Make the video”.'); break;
       case 'rewrite': state.rewriting = id; render(); host()?.querySelector('[data-vid-rewrite-form] textarea')?.focus(); break;
@@ -2283,7 +2330,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.setup = setup && typeof setup === 'object' ? setup : {};
       // A new view: the old full-screen box went with the old page, so only the lock is left to drop.
       if (state.full) { state.full = false; window.ScrollLock?.release('videos-full'); }
-      state.rendered = false; state.form = false; state.footage = null; state.editing = null; state.replanning = null; state.rewriting = null; state.noting = null; state.notes = {};
+      state.rendered = false; state.form = false; state.footage = null; state.teammates = null; state.editing = null; state.replanning = null; state.rewriting = null; state.noting = null; state.notes = {};
       state.stage = null; state.userStage = false;
       loadFolded();
       load();   // eager: the planned count is the tab badge

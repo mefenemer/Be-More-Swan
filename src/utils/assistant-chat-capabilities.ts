@@ -283,6 +283,7 @@ export const CARD_LABELS: Record<string, string> = {
     ticket_triage_view: 'Support ticket triage and draft reply',
     upgrade_required: 'Upgrade to continue',
     video_brief_proposal: 'Write a video brief',
+    video_handover_proposal: 'Hand a finished video to the Social Media Assistant (YouTube or any post) or Blog Writer',
     video_caption_remove_proposal: 'Remove captions from a video',
     video_chapter_proposal: 'Rename or change video chapters',
     video_clip_proposal: 'Make a single AI clip',
