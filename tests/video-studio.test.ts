@@ -16,6 +16,7 @@ const buildTasks = (sb: Parameters<typeof buildTasksAt>[0], b: Parameters<typeof
 import { outputName, containsAi } from '../src/utils/video-render';
 import { judgeVideoProject } from '../src/utils/campaign-video-order';
 import { videoFormatFor } from '../src/utils/video-post-media';
+import { captionWithYoutubeTitle, youtubeMetaFromCaption } from '../src/utils/social-publish';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -248,6 +249,23 @@ check('the render puts a finished video back where it was made for, and says so'
     assert.ok(r.indexOf('attachVideoToSourcePost(db,') < r.indexOf("status: 'ready', outputAssetId: asset.id"));
     assert.ok(r.includes('placeVideoOnCampaignPost(db,'));
     assert.ok(read('src/utils/video-handoff.ts').includes("shape: '9:16',"));
+});
+
+check('a YouTube hand-off is titled with the video, not the words cut short', () => {
+    const words = "Here's how we plan a brand video with you, from the first call to the finished film. Book a free 15-minute call.";
+    // Before: the one-line words became the title, cut mid-word (staging post 223).
+    assert.ok(youtubeMetaFromCaption(words, '', 'shorts').title.startsWith("Here's how we plan"));
+    const cap = captionWithYoutubeTitle(words, 'From First Call to Finished Film');
+    const meta = youtubeMetaFromCaption(cap, '', 'shorts');
+    assert.strictEqual(meta.title, 'From First Call to Finished Film #Shorts');
+    assert.ok(meta.description.includes(words), 'the words stay as the description');
+    assert.strictEqual(captionWithYoutubeTitle(words, ''), words, 'no title: unchanged');
+    assert.strictEqual(captionWithYoutubeTitle('Studio Tour', 'Studio tour'), 'Studio Tour', 'words already the title: no repeat');
+    assert.strictEqual(captionWithYoutubeTitle('', 'A <b> title'), 'A b title', 'YouTube refuses < and >');
+    const cmp = read('netlify/functions/create-manual-post.ts');
+    assert.ok(cmp.includes("dest.platform === 'youtube' ? captionWithYoutubeTitle(caption, body.youtubeTitle) : caption"), 'only YouTube rows get the title line');
+    const ws = read('workspace.html');
+    assert.ok(ws.includes('youtubeTitle: withVideo.title'), 'the page sends the video title');
 });
 
 console.log(`\nvideo studio: ${passed} passed`);
