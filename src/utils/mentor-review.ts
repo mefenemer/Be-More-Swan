@@ -60,6 +60,7 @@ import { shortQuestion } from './mentor-jobs';
 import { isGlobalAiDisabled } from './platform-config';
 import { resolveBaseUrl } from './base-url';
 import { OUTSIDE_PRODUCTS_RULE } from '../constants/assistant-shared-prompts';
+import { keyDetailCards, keyFieldGaps, keyFieldGapsText, loadKeyFieldRules, renderKeyFieldsForMentor, type KeyDetailCard, type KeyFieldRules } from './mentor-key-fields';
 import { loadBlogPillarWeek, blogPillarText, renderBlogPillarsForMentor, type BlogPillarWeek } from './mentor-blog-pillars';
 
 type Db = any;
@@ -129,6 +130,8 @@ export interface ReviewInputs {
     content?: ContentCheckInputs | null;
     /** FR#21: last week's blog articles matched to the Social pillars; null when unreadable. Optional for older callers. */
     blogPillars?: BlogPillarWeek | null;
+    /** FR#68: active writing assistants' Rules, for the key details check; null when unreadable. Optional for older callers. */
+    keyRules?: KeyFieldRules | null;
 }
 
 /** Pure: is there anything that reaches its minimum sample? Otherwise the review says "not enough data yet". */
@@ -214,7 +217,8 @@ export async function readReviewInputs(db: Db, orgId: number, userId: number, no
     const content = await loadContentChecks(db, orgId, data);
     const blogPillars = await loadBlogPillarWeek(db, orgId, data.team, now)
         .catch((err: unknown) => { console.error('[mentor-review] last week\'s articles unreadable (non-fatal)', err instanceof Error ? err.message : err); return null; });
-    return { data, proposals, figures, commitments, record, customers, content, blogPillars };
+    const keyRules = await loadKeyFieldRules(db, orgId, data.team);
+    return { data, proposals, figures, commitments, record, customers, content, blogPillars, keyRules };
 }
 
 /** Pure: the "not enough data yet" review, written in code (no model call, nothing charged). */
@@ -231,11 +235,14 @@ export function notEnoughDataReview(i: Pick<ReviewInputs, 'data' | 'figures' | '
         : 'What’s the one thing that would make the biggest difference to your business this week? Tell me in chat and I’ll help you turn it into a commitment.';
     // §6.1: what code can find on its own is worth saying even in a thin week — and costs nothing.
     const checks = i.content ? contentFindingsText(contentFindings(i.content)) : null;
+    // FR#68: a blank key field is found in code, so it's said even in a thin week — free.
+    const keyGaps = i.data?.business ? keyFieldGapsText(keyFieldGaps(i.data)) : null;
     return {
         summary: 'Not enough data yet for a proper review — so no suggestions this week.',
         sections: [
             { title: 'What I can’t judge yet', text: `I won’t invent a trend: ${thin.join('; ')}.` },
             ...(checks ? [{ title: 'Worth fixing in your set-up', text: checks }] : []),
+            ...(keyGaps ? [{ title: 'Key details', text: keyGaps }] : []),
             // FR#21: last week's articles and their pillars are worth saying even in a thin week — code, no cost.
             ...(blogPillarText(i.blogPillars ?? null) && i.blogPillars?.articles.length ? [{ title: 'Last week’s articles', text: blogPillarText(i.blogPillars ?? null)! }] : []),
             { title: 'This week', text: question },
@@ -345,11 +352,13 @@ export async function mentorChatFor(db: Db, orgId: number, userId: number, mento
 }
 
 /** Pure: the review as one chat message (plain text, phone-readable). */
-export function reviewMessage(summary: string, sections: Array<{ title: string; text: string }>, proposalCount: number): string {
+export function reviewMessage(summary: string, sections: Array<{ title: string; text: string }>, proposalCount: number, keyDetailCount = 0): string {
     const body = sections.filter((s) => s.text?.trim()).map((s) => `${s.title}\n${s.text.trim()}`).join('\n\n');
-    const tail = proposalCount
+    const tail = (proposalCount
         ? `\n\n${proposalCount === 1 ? 'One suggestion follows' : `${proposalCount} suggestions follow`} — nothing changes until you choose. They’re also in Notifications ▸ Needs you.`
-        : '';
+        : '')
+        // FR#68: the key details' Take Me There buttons come after the suggestions.
+        + (keyDetailCount ? `\n\n${keyDetailCount === 1 ? 'After that, a button takes you to a key detail' : `After that, ${keyDetailCount} buttons take you to key details`} worth checking.` : '');
     return `Your weekly review\n\n${summary}${body ? `\n\n${body}` : ''}${tail}`;
 }
 
@@ -545,10 +554,13 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
         let drawn: Drawn[] = [];
         let charged = false;
         let commitmentCard: Record<string, unknown> | null = null;
+        let keyCards: KeyDetailCard[] = [];
+        const keyGapList = keyFieldGaps(inputs.data);
 
         if (!hasEnoughData(inputs, now)) {
             ({ summary, sections } = notEnoughDataReview(inputs, now));
             outcome = 'not_enough_data';
+            keyCards = keyDetailCards([], keyGapList, inputs.data.team);
         } else {
             const left = inputs.proposals ? Math.max(0, WEEKLY_CAP - inputs.proposals.usedThisWeek) : 1;
             const stillOpen = await loadOpenProposals(db, orgId);
@@ -566,10 +578,11 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
                 renderCustomersForMentor(inputs.customers).join('\n'),
                 renderContentChecksForMentor(inputs.content ?? null).join('\n'),
                 renderBlogPillarsForMentor(inputs.blogPillars ?? null).join('\n'),
+                renderKeyFieldsForMentor(inputs.data, inputs.keyRules ?? null).join('\n'),
                 `SUGGESTIONS LEFT THIS WEEK: ${left}.`,
                 waitingLine,
                 reviewCardsPrompt(),
-                `Return STRICT JSON only: {"summary": "<two sentences: the headline of the week>", "sections": [{"title": "What went well", "text": "..."}, {"title": "What needs attention", "text": "..."}, {"title": "Since my last suggestions", "text": "..."}, {"title": "Commitments", "text": "..."}, {"title": "Your customers", "text": "..."}, {"title": "Last week’s articles", "text": "<one line per article: “title” → pillar>"}], "proposals": [<0 to ${left} cards>], "commitments": ["<1 to 3 small things for this week, the same ones you suggest under Commitments>"]}. Leave out a section with nothing true to say. "commitments" is saved only if they choose, from a card under the review.`,
+                `Return STRICT JSON only: {"summary": "<two sentences: the headline of the week>", "sections": [{"title": "What went well", "text": "..."}, {"title": "What needs attention", "text": "..."}, {"title": "Since my last suggestions", "text": "..."}, {"title": "Commitments", "text": "..."}, {"title": "Your customers", "text": "..."}, {"title": "Last week’s articles", "text": "<one line per article: “title” → pillar>"}, {"title": "Key details", "text": "<each key detail that is blank or no longer fits, from KEY DETAILS CHECK>"}], "proposals": [<0 to ${left} cards>], "keyDetails": [<see KEY DETAILS CHECK>], "commitments": ["<1 to 3 small things for this week, the same ones you suggest under Commitments>"]}. Leave out a section with nothing true to say. "commitments" is saved only if they choose, from a card under the review.`,
             ].join('\n\n');
             const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
             const { response, model } = await withRoleModel(
@@ -585,12 +598,12 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
                 inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens,
                 sessionId: `mentor:review:${reviewId}`, dataCategories: ['business_context'],
             });
-            const parsed = parseModelJson<{ summary?: unknown; sections?: unknown; proposals?: unknown; commitments?: unknown }>(replyText(response.content));
+            const parsed = parseModelJson<{ summary?: unknown; sections?: unknown; proposals?: unknown; commitments?: unknown; keyDetails?: unknown }>(replyText(response.content));
             if (!parsed || typeof parsed.summary !== 'string' || !parsed.summary.trim()) throw new Error('The review came back empty.');
             summary = parsed.summary.trim().slice(0, 600);
             sections = (Array.isArray(parsed.sections) ? parsed.sections : []).flatMap((s: any) => (
                 s && typeof s.title === 'string' && typeof s.text === 'string' && s.text.trim() ? [{ title: s.title.trim().slice(0, 80), text: s.text.trim().slice(0, 1500) }] : []
-            )).slice(0, 6);
+            )).slice(0, 7);
             outcome = 'reviewed';
             charged = true;
             // §5.1: the commitments it suggests, as the chat's own card — the user's to save, never a suggestion.
@@ -611,6 +624,8 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
                 drawn.push(d);
                 state.usedThisWeek++;
             }
+            // FR#68: Take Me There buttons for key details — none for a field that now has a suggested value.
+            keyCards = keyDetailCards(parsed.keyDetails, keyGapList, inputs.data.team, drawn.filter((d) => d.kind === 'setup_field').flatMap((d) => d.fields));
         }
 
         // Deliver: the review message, then each card, in every owner's and admin's chat with the Mentor.
@@ -628,11 +643,14 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
             const targetName = d.target ? inputs.data.team.find((t) => t.id === d.target)?.name ?? null : null;
             recorded.push({ id, card: { ...d.card, proposalId: id }, type: String(d.card.type), title: d.title, target: targetName });
         }
-        const text = reviewMessage(summary, sections, recorded.length);
+        const text = reviewMessage(summary, sections, recorded.length, keyCards.length);
         for (const sid of sessions.values()) {
             await db.insert(chatMessages).values({ chatSessionId: sid, role: 'assistant', content: text, uiElementJson: null });
             for (const [i, r] of recorded.entries()) {
                 await db.insert(chatMessages).values({ chatSessionId: sid, role: 'assistant', content: recorded.length > 1 ? `Suggestion ${i + 1} of ${recorded.length}` : 'My suggestion this week', uiElementJson: r.card });
+            }
+            for (const [i, k] of keyCards.entries()) {
+                await db.insert(chatMessages).values({ chatSessionId: sid, role: 'assistant', content: keyCards.length > 1 ? `Key detail to check (${i + 1} of ${keyCards.length})` : 'Key detail to check', uiElementJson: k.card });
             }
             if (commitmentCard) await db.insert(chatMessages).values({ chatSessionId: sid, role: 'assistant', content: 'Your commitments for this week', uiElementJson: commitmentCard });
             await db.update(chatSessions).set({ updatedAt: new Date() }).where(eq(chatSessions.id, sid));
@@ -641,7 +659,9 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
         await db.update(mentorReviews).set({
             status: 'done', outcome, summary, finishedAt: new Date(), proposalIds: recorded.map((r) => r.id),
             body: {
-                sections, figures: inputs.figures, proposals: recorded.map((r) => ({ id: r.id, type: r.type, title: r.title, target: r.target })),
+                sections, figures: inputs.figures,
+                keyDetails: keyCards.map((k) => ({ label: k.card.label, summary: k.card.summary, place: k.place, assistantId: k.assistantId })),
+                proposals: recorded.map((r) => ({ id: r.id, type: r.type, title: r.title, target: r.target })),
                 // Each recipient's chat it was posted into — "Open in chat" on the Reviews list and the notification.
                 sessions: Object.fromEntries([...sessions.entries()].map(([u, sid]) => [String(u), sid])),
             },

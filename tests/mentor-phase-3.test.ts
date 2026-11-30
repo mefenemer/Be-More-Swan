@@ -92,7 +92,7 @@ test('not enough data: thin figures, no measured goal, nothing else → the hone
     const r = notEnoughDataReview(thin, MON);
     assert.match(r.summary, /Not enough data yet/);
     assert.match(r.sections[0].text, /won’t invent a trend/);
-    assert.match(r.sections[1].text, /one thing/);
+    assert.match(r.sections.find((x) => x.title === 'This week')!.text, /one thing/);
     assert.strictEqual(hasEnoughData({ ...thin, figures: [fig({ thisWeek: 4, lastWeek: 3, enough: true })] }, MON), true);
     assert.strictEqual(hasEnoughData({ ...thin, data: data({ goals: [{ assistant: 'Sam', label: 'Followers', latest: 120, target: 500, targetDate: new Date('2026-12-31'), status: 'on_track' }] }) }, MON), true);
     assert.strictEqual(hasEnoughData({ ...thin, commitments: [commitment({ weekStart: '2026-10-19' })] }, MON), true, "last week's commitments are worth reviewing");
