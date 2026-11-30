@@ -18,8 +18,8 @@ assert.match(JSON_FORMAT_RETRY, /uiElement is the minutes card/);
 
 const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
 assert.ok(orch.includes('const strictProse = route === ROUTES.meeting_note_taker && strictJsonReplyIsProse(raw, parsed);'));
-assert.ok(orch.includes('(strictProse || proseReplyLostItsCard(raw, parsed))'));
-assert.ok(orch.includes("content: strictProse ? JSON_FORMAT_RETRY : CARD_FORMAT_RETRY"));
+assert.ok(orch.includes('(strictProse || lostCard || reportRetry)') && orch.includes('const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);'));
+assert.ok(orch.includes("content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY"));
 assert.ok(orch.includes("content: raw.trim() || '(no reply)'"), 'an empty assistant turn is never sent to the API');
 assert.ok(orch.includes('if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }'));
 console.log('meeting-chat-prose-retry: all checks passed');

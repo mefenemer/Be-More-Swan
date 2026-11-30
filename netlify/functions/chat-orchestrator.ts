@@ -164,6 +164,7 @@ import { gateMentorSuggestion, proposalFields, supersedeSetupFieldProposals } fr
 import { resolveDraftRequest } from '../../src/utils/mentor-draft-request';
 import { closeCommitmentCard } from '../../src/utils/mentor-commitments';
 import { cardOutcomeLine, historyCardLine } from '../../src/utils/mentor-card-outcome';
+import { replyClaimsReportSent, reportCardState, reportClaimNeedsCard, reportClaimReply, reportTalk, REPORT_CARD_RETRY, SUPPORT_CARD_TYPE } from '../../src/utils/report-sent-claim';
 import { renderReviewSettingsForMentor } from '../../src/utils/mentor-review';
 import { latestMorningForMentor, renderMorningSettingsForMentor } from '../../src/utils/mentor-morning';
 import { mentorVisibilityPromptBlock } from '../../src/config/mentor-data-inventory';
@@ -4101,20 +4102,52 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The Note Taker's replies are ALWAYS one JSON object, so any prose (or empty) reply is asked again
         // (confirm-card-reply.ts strictJsonReplyIsProse) — not only one that points at a card.
         const strictProse = route === ROUTES.meeting_note_taker && strictJsonReplyIsProse(raw, parsed);
-        if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || proseReplyLostItsCard(raw, parsed))) {
+        // A reply that says a report went to Be More Swan, with no card and none sent (report-sent-claim.ts, prod
+        // 2026-11-29): asked once for the card. Prose or JSON alike — the claim is the fault, not the format.
+        // Only in a chat about a report to us (reportTalk): "Be More Swan", "report" and "sent" are everyday words elsewhere.
+        // The latest report card is read from the whole chat — history holds only the last HISTORY_LIMIT rows.
+        let reportState: ReturnType<typeof reportCardState> = 'none';
+        let reportCardRecent = false;
+        if (route.parseResponse === parseStructuredReply) {
+            try {
+                const [latestCard] = await db.select({ ui: chatMessages.uiElementJson, createdAt: chatMessages.createdAt }).from(chatMessages)
+                    .where(and(eq(chatMessages.chatSessionId, session.id), eq(chatMessages.role, 'assistant'), sql`${chatMessages.uiElementJson}->>'type' = ${SUPPORT_CARD_TYPE}`))
+                    .orderBy(desc(chatMessages.id)).limit(1);
+                reportState = reportCardState(latestCard?.ui ?? null);
+                // Among the last six rows (or a short chat): only then does the card alone make this a report chat.
+                const recentFrom = history.length > 6 ? history[history.length - 6].createdAt : null;
+                reportCardRecent = !!latestCard && (!recentFrom || latestCard.createdAt >= recentFrom);
+                // An old card nobody pressed is likely about something else: "press Send on the card above" would point at
+                // it, so the model is asked for a fresh card instead (third review of #960).
+                if (reportState === 'unanswered' && !reportCardRecent) reportState = 'none';
+            } catch (err) {
+                // Unknown: a true "it was sent" is never replaced on a failed read.
+                reportState = 'unknown';
+                console.warn('[chat-orchestrator] could not read the latest report card', { sessionId: session.id, error: String(err) });
+            }
+        }
+        const talk = route.parseResponse === parseStructuredReply && reportTalk({ typed, history, cardRecent: reportCardRecent });
+        const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);
+        const reportRetry = !strictProse && !lostCard && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
+        if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || reportRetry)) {
             try {
                 const retry = await anthropic.messages.create(adaptForModel({
                     model: chatModel,
                     max_tokens: route.maxTokens,
                     system: sanitizeForModel(system),
-                    messages: sanitizeForModel([...llmMessages, { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : CARD_FORMAT_RETRY }]),
+                    messages: sanitizeForModel([...llmMessages, { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
                 }, chatModel, 'off') as Anthropic.MessageCreateParamsNonStreaming, { timeout: retryMs, maxRetries: 0 });
                 await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;
                 const reparsed = route.parseResponse(again);
-                console.warn('[chat-orchestrator] prose reply pointed at a card it did not send — asked again as JSON', { role: assistantRow.roleKey, sessionId: session.id, recovered: !!reparsed.uiElement });
-                // Kept when it brings a card — or, after an EMPTY first reply, any words at all.
-                if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }
+                console.warn(reportRetry ? '[chat-orchestrator] reply said a report was sent with no card — asked again' : '[chat-orchestrator] prose reply pointed at a card it did not send — asked again as JSON', { role: assistantRow.roleKey, sessionId: session.id, recovered: !!reparsed.uiElement });
+                // A report retry is kept when it brings the report card, or when its words no longer claim anything was sent.
+                // Any other card is not kept: the retry is about the report only.
+                if (reportRetry) {
+                    const t = (reparsed.uiElement as { type?: unknown } | null)?.type;
+                    if (t === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))) { raw = again; parsed = reparsed; }
+                // Otherwise kept when it brings a card — or, after an EMPTY first reply, any words at all.
+                } else if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }
             } catch (err) {
                 console.warn('[chat-orchestrator] card format retry failed', { role: assistantRow.roleKey, error: String(err) });
             }
@@ -4927,6 +4960,23 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // prod 2026-11-07 (org 40, Social Media): "confirm on the card below", no card, then "Sorry, it
         // didn't come through last time. Here it is now" — still none. Every route now.
         let droppedCard: ReturnType<typeof droppedCardRecord> | null = null;
+        // Never "your report has been sent" unless its card was (report-sent-claim.ts, prod 2026-11-29, org 37: four
+        // reports "on their way" and none sent). Beside the report card it points at the card; beside no card it says
+        // nothing was sent. A reply with some other card is about that card, and is left alone.
+        if (route.parseResponse === parseStructuredReply) {
+            const hasSupportCard = (uiElement as { type?: unknown } | null)?.type === SUPPORT_CARD_TYPE;
+            if (!uiElement || hasSupportCard) {
+                const guarded = reportClaimReply(content, { talk, hasSupportCard, state: reportState });
+                if (guarded !== content) {
+                    console.warn('[chat-orchestrator] reply said a report was sent when it was not', { role: assistantRow.roleKey, sessionId: session.id, hasSupportCard });
+                    if (!uiElement) {
+                        droppedCard = droppedCardRecord({ route: assistantRow.roleKey && ROUTES[assistantRow.roleKey] ? assistantRow.roleKey : 'default', roleKey: assistantRow.roleKey ?? null, sentUiElement: parsed.uiElement, raw });
+                        droppedCard.content = `${droppedCard.content} (said a report was sent; none was)`;
+                    }
+                    content = guarded;
+                }
+            }
+        }
         {
             const fixed = missingCardReply(content, !!uiElement);
             if (!uiElement && fixed !== content) {
