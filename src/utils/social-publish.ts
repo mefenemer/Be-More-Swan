@@ -1330,6 +1330,18 @@ export interface YouTubeMeta {
  * postLinkLine). It joins the DESCRIPTION only: a URL in a YouTube title is not a link, just
  * characters spent against the 100 the title has.
  */
+export function youtubeMetaFromCaption(caption: string, hashtags: string, format?: string, linkLine?: string | null): YouTubeMeta {
+    const text = (caption || '').trim();
+    const firstLine = text.split('\n').map(l => l.trim()).find(Boolean) || 'New video';
+    let title = firstLine.slice(0, YOUTUBE_TITLE_MAX);
+    if (String(format ?? '').toLowerCase() === 'shorts' && !/#shorts/i.test(title)) {
+        title = `${title.slice(0, YOUTUBE_TITLE_MAX - 8)} #Shorts`.trim();
+    }
+    const description = [text, hashtags, linkLine].filter(Boolean).join('\n\n').slice(0, YOUTUBE_DESCRIPTION_MAX);
+    const tags = (hashtags || '').split(/[\s,]+/).map(t => t.replace(/^#/, '').trim()).filter(Boolean).slice(0, 30);
+    return { title, description, tags, format };
+}
+
 /**
  * A YouTube draft handed over from the Video Producer starts with the VIDEO'S title on its own first
  * line, because youtubeMetaFromCaption takes the title from that line. Without it the suggested words
@@ -1344,18 +1356,6 @@ export function captionWithYoutubeTitle(caption: string, title?: string | null):
     const first = text.split('\n').map(l => l.trim()).find(Boolean) || '';
     if (first.toLowerCase() === t.toLowerCase()) return text;
     return text ? `${t}\n\n${text}` : t;
-}
-
-export function youtubeMetaFromCaption(caption: string, hashtags: string, format?: string, linkLine?: string | null): YouTubeMeta {
-    const text = (caption || '').trim();
-    const firstLine = text.split('\n').map(l => l.trim()).find(Boolean) || 'New video';
-    let title = firstLine.slice(0, YOUTUBE_TITLE_MAX);
-    if (String(format ?? '').toLowerCase() === 'shorts' && !/#shorts/i.test(title)) {
-        title = `${title.slice(0, YOUTUBE_TITLE_MAX - 8)} #Shorts`.trim();
-    }
-    const description = [text, hashtags, linkLine].filter(Boolean).join('\n\n').slice(0, YOUTUBE_DESCRIPTION_MAX);
-    const tags = (hashtags || '').split(/[\s,]+/).map(t => t.replace(/^#/, '').trim()).filter(Boolean).slice(0, 30);
-    return { title, description, tags, format };
 }
 
 // Read the authenticated channel (read-only preflight for the harness). Proves the OAuth token and
