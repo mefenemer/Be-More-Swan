@@ -6,6 +6,7 @@
 
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { VIDEO_SHAPES, isVideoShape, shapeFrame, shapeOrientation, storyboardUserPrompt, type VideoBrief } from '../src/lib/storyboard';
 import { readBrief, withSetupDefaults, buildTasks as buildTasksAt, stillToMake } from '../src/utils/video-producer';
 import { DEFAULT_TASK_COSTS } from '../src/config/task-weights';
@@ -177,6 +178,27 @@ check('a finished video can be handed to the Social Media Assistant (YouTube or 
     assert.ok(chat.includes('you never post, schedule or publish anything yourself'));
     assert.ok(!chat.includes('You hand it to nobody and post it nowhere'));
     assert.ok(read('src/utils/video-handoff.ts').includes('No active Social Media Assistant: nobody here can post a video'));
+});
+
+check('the post picker ticks the right video format for each shape (YouTube Short vs Video, Facebook feed)', () => {
+    // Runs the REAL _pceVideoFormatFor from workspace.html against the generated constants — a source
+    // scan passed while every shape "fit" every format (ar is a string there, not an array; PR #970 review).
+    const sandbox: { window: Record<string, unknown> } = { window: {} };
+    vm.runInNewContext(read('src/generated/platform-constants.js'), sandbox);
+    const formats = (sandbox.window.PlatformConstants as { formats: Array<{ p: string }> }).formats;
+    const ws = read('workspace.html');
+    const start = ws.indexOf('function _pceVideoFormatFor(platform, shape)');
+    assert.ok(start > -1, 'function found');
+    const src = ws.slice(start, ws.indexOf('\n}\n', start) + 2);
+    const fn = vm.runInNewContext(`const _pceFormatsFor = (p) => formats.filter((f) => f.p === p);\n${src}\n_pceVideoFormatFor`, { formats }) as (p: string, s: string) => { k: string } | null;
+    const key = (p: string, s: string) => fn(p, s)?.k ?? null;
+    assert.strictEqual(key('youtube', '9:16'), 'yt_short');
+    assert.strictEqual(key('youtube', '16:9'), 'yt_vod');
+    assert.strictEqual(key('youtube', '1:1'), null);
+    // Facebook Reels are still 'planned', so a vertical video has no live Facebook format; a square one is a feed post.
+    assert.strictEqual(key('facebook', '9:16'), null);
+    assert.strictEqual(key('facebook', '1:1'), 'fb_feed');
+    assert.strictEqual(key('instagram', '9:16'), 'ig_reel');
 });
 
 check('a requested video is still delivered back, but the Video Producer only says so in a line (owner, 2026-11-10)', () => {

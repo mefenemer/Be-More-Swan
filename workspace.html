@@ -15357,7 +15357,9 @@ let _pceCreateWith = null;          // { assetId, caption, shape } while a video
 /** The live video format a platform takes for this shape (Reel / Short for vertical, …), or null. */
 function _pceVideoFormatFor(platform, shape) {
     const live = _pceFormatsFor(platform).filter(f => f.a === 'live' && (f.m === 'video' || f.m === 'mixed'));
-    const fits = (f) => !Array.isArray(f.ar) || !f.ar.length || f.ar.includes(shape);
+    // `ar` is a string in the generated constants ("9:16", or "" for none) — an array check alone let
+    // every format fit, so a vertical video went to YouTube as a Video, not a Short (PR #970 review).
+    const fits = (f) => { const ars = Array.isArray(f.ar) ? f.ar : (f.ar ? [f.ar] : []); return !ars.length || ars.includes(shape); };
     return live.find(f => f.m === 'video' && fits(f)) || live.find(f => fits(f)) || null;
 }
 
