@@ -36,6 +36,7 @@ import {
 } from '../../db/schema';
 import { insertAdminAuditLog, getAdminIp } from '../../src/utils/admin-audit';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { isRuntimeStateKey } from '../../src/utils/platform-config';
 
 const jwtSecret = process.env.JWT_SECRET;
 
@@ -123,7 +124,8 @@ async function exportSeed(adminId: number, requestedTables?: string[]): Promise<
         seed.featureFlags = await db.select().from(featureFlags);
     }
     if (tables.includes('platformConfig')) {
-        seed.platformConfig = await db.select().from(platformConfig);
+        // Runtime state (a job's lock, its resume point) belongs to this database only.
+        seed.platformConfig = (await db.select().from(platformConfig)).filter(r => !isRuntimeStateKey(r.key));
     }
     if (tables.includes('supportedLanguages')) {
         seed.supportedLanguages = await db.select().from(supportedLanguages).orderBy(supportedLanguages.sortOrder);
@@ -212,6 +214,7 @@ async function dryRun(seed: SeedFile, selectedTables?: string[]): Promise<Record
             const existingMap = new Map(existing.map(r => [r.key, r]));
             for (const row of rows) {
                 if (!row.key) { stats.conflicts.push(`Row missing key`); continue; }
+                if (isRuntimeStateKey(row.key)) { stats.skips++; continue; }
                 const ex = existingMap.get(row.key);
                 if (!ex) { stats.inserts++; continue; }
                 const changed = ex.value !== row.value;
@@ -322,6 +325,8 @@ async function applySeed(
             if (table === 'platformConfig') {
                 for (const row of rows) {
                     if (!row.key) continue;
+                    // An older seed file may still carry runtime state; never copy it in.
+                    if (isRuntimeStateKey(row.key)) continue;
                     await tx.insert(platformConfig).values({ key: row.key, value: row.value, updatedBy: adminId, reason: `Seed import ${seed.meta.version}` }).onConflictDoUpdate({
                         target: platformConfig.key,
                         set: { value: row.value, updatedBy: adminId, updatedAt: new Date(), reason: `Seed import ${seed.meta.version}` },

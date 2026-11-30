@@ -53,7 +53,8 @@ console.log('The orchestrator wiring');
 const src = read('netlify/functions/chat-orchestrator.ts');
 check('retries only structured routes, with time to spare, once', () => {
     // Issues #53/#54: the time limit is what's left of the request (cardRetryTimeoutMs), not a fixed 10 s.
-    assert.ok(src.includes('route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || proseReplyLostItsCard(raw, parsed))'));
+    assert.ok(src.includes('const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);'));   // report retry joined (#960)
+    assert.ok(src.includes('route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || reportRetry)'));
     assert.ok(src.includes('{ timeout: retryMs, maxRetries: 0 }'));
     assert.strictEqual(src.split('CARD_FORMAT_RETRY').length - 1, 2, 'imported once, used once');
 });

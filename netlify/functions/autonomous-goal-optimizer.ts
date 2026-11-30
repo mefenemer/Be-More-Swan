@@ -38,7 +38,7 @@ import { createNotification } from '../../src/utils/notify';
 import { getActiveTierKeyByOrg } from '../../src/utils/plan-features';
 import { tierAllows } from '../../src/config/goal-metrics';
 import { CONFIG_KEYS, getPlatformConfig, isGlobalAiDisabled, setPlatformConfig } from '../../src/utils/platform-config';
-import { runGoalOptimizerCore, type GoalOptimizerResult, type GoalOptimizerSkipped, type OptimizerAssistant } from '../../src/utils/goal-optimizer-core';
+import { runGoalOptimizerCore, type GoalOptimizerResult, type GoalOptimizerSkipped, type OptimizerAssistant, type SaveOutcome } from '../../src/utils/goal-optimizer-core';
 import { triggerGoalOptimizerRun } from '../../src/utils/trigger-goal-optimizer';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-metering';
@@ -125,6 +125,14 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
                  WHERE key = ${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK} AND value->>'runId' = ${runId}`);
         },
 
+        // Adds lastSkipped to the holder's row but leaves updated_at alone, so the lease is not extended.
+        noteSkipped: async (runId) => {
+            await db.execute(sql`
+                UPDATE platform_config
+                   SET value = value || jsonb_build_object('lastSkippedAt', now()::text, 'lastSkippedRunId', ${runId}::text)
+                 WHERE key = ${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK}`);
+        },
+
         loadPage: (afterId, limit) => db
             .select({
                 id: aiAssistants.id, name: aiAssistants.name, role: liveRoleLabel,
@@ -176,32 +184,8 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
             usage: { workspaceId: a.organisationId, assistantId: a.id },
         })).text,
 
-        // Compare-and-swap on the brief the model read, and the audit row, in ONE transaction: an owner
-        // edit or a second run in the meantime wins (nothing written), and a saved change always has the
-        // audit row that adjustedSince reads, so the once-a-night guard cannot miss it.
-        saveWithAudit: (a, newCtx, { field, previousValue, newValue }) => db.transaction(async (tx) => {
-            const before = a.onboardingContext == null ? null : JSON.stringify(a.onboardingContext);
-            const rows = await tx.update(aiAssistants)
-                .set({ onboardingContext: newCtx, updatedAt: new Date() })
-                .where(and(
-                    eq(aiAssistants.id, a.id),
-                    sql`${aiAssistants.onboardingContext} IS NOT DISTINCT FROM ${before}::jsonb`,
-                    // Re-checked at write time: the owner may have switched it off, paused or archived the
-                    // assistant in the minutes since its page was read. Then nothing is written or charged.
-                    stillEligible(),
-                ))
-                .returning({ id: aiAssistants.id });
-            if (!rows.length) return false;
-            await tx.insert(auditLogs).values({
-                userId: a.userId,
-                actionType: AUDIT_ACTION,
-                resourceType: 'ai_assistants',
-                resourceId: String(a.id),
-                previousState: { [field]: previousValue },
-                newState: { [field]: newValue },
-            });
-            return true;
-        }),
+        // Compare-and-swap + audit row in ONE transaction — see saveGoalChange below.
+        saveWithAudit: (a, newCtx, change) => saveGoalChange(db, a, newCtx, change),
 
         // createNotification never throws; false = not written (including an admin-disabled template,
         // in which case the owner is not told and so is not charged).
@@ -233,3 +217,45 @@ export default withLambda(async () => {
         body: JSON.stringify({ dispatched }),
     };
 });
+
+/**
+ * Compare-and-swap on the brief the model read, and the audit row, in ONE transaction: an owner edit
+ * or a second run in the meantime wins (nothing written), and a saved change always has the audit row
+ * that adjustedSince reads, so the once-a-night guard cannot miss it. Exported (with a db parameter)
+ * so the SQL itself can be run against a real Postgres, not just source-scanned.
+ */
+export function saveGoalChange(
+    db: Pick<ReturnType<typeof getDb>, 'transaction'>,
+    a: OptimizerAssistant,
+    newCtx: Record<string, unknown>,
+    { field, previousValue, newValue }: { field: string; previousValue: string; newValue: string },
+): Promise<SaveOutcome> {
+    return db.transaction(async (tx) => {
+        const before = a.onboardingContext == null ? null : JSON.stringify(a.onboardingContext);
+        const rows = await tx.update(aiAssistants)
+            .set({ onboardingContext: newCtx, updatedAt: new Date() })
+            .where(and(
+                eq(aiAssistants.id, a.id),
+                sql`${aiAssistants.onboardingContext} IS NOT DISTINCT FROM ${before}::jsonb`,
+                // Re-checked at write time: the owner may have switched it off, paused or archived the
+                // assistant in the minutes since its page was read. Then nothing is written or charged.
+                stillEligible(),
+            ))
+            .returning({ id: aiAssistants.id });
+        if (!rows.length) {
+            // Nothing written. Say why, so the summary tells an owner edit from an owner switch-off.
+            const [still] = await tx.select({ id: aiAssistants.id }).from(aiAssistants)
+                .where(and(eq(aiAssistants.id, a.id), stillEligible())).limit(1);
+            return still ? 'changed' : 'ineligible';
+        }
+        await tx.insert(auditLogs).values({
+            userId: a.userId,
+            actionType: AUDIT_ACTION,
+            resourceType: 'ai_assistants',
+            resourceId: String(a.id),
+            previousState: { [field]: previousValue },
+            newState: { [field]: newValue },
+        });
+        return 'saved';
+    });
+}
