@@ -498,12 +498,16 @@ test('⚠️ every row a job writes about its own database is kept out of seeds'
         'netlify/functions/site-theme.ts': 'site theme setting',
         'netlify/functions/autonomous-goal-optimizer.ts': 'goal_optimizer.lock (in RUNTIME_STATE_KEYS)',
     };
-    const raw = execFileSync('git', ['grep', '-lE', 'INTO platform_config|(insert|update)\\(platformConfig\\)', '--', 'netlify', 'src'], { encoding: 'utf8' })
+    // Raw SQL as well as drizzle, and every verb: a job can keep its state with an UPDATE or DELETE alone.
+    const raw = execFileSync('git', ['grep', '-ilE', '(INTO|UPDATE|DELETE FROM) platform_config|(insert|update|delete)\\(platformConfig\\)', '--', 'netlify', 'src'], { encoding: 'utf8' })
         .trim().split('\n');
     for (const f of raw) assert.ok(RAW_WRITERS[f], `${f} writes platform_config directly — if it is a job's own state, add its key to RUNTIME_STATE_KEYS, then list it here`);
     assert.ok(isRuntimeStateKey(CONFIG_KEYS.GOAL_OPTIMIZER_LOCK));
     assert.ok(isRuntimeStateKey('pending_role_change:7d1c-uuid'), 'a pending super_admin promotion names a users.id of THIS database');
-    assert.ok(read('netlify/functions/admin-api.ts').includes('key:   `pending_role_change:${requestId}`'), 'prefix still matches what admin-api writes');
+    // admin-api builds the key from the same constant, so the prefix cannot drift from what it writes.
+    const admin = read('netlify/functions/admin-api.ts');
+    assert.ok(!admin.includes('`pending_role_change:'), 'no hand-typed prefix left in admin-api');
+    assert.match(admin, /key:\s*`\$\{ROLE_CHANGE_REQUEST_PREFIX\}\$\{requestId\}`/);
     assert.ok(!isRuntimeStateKey('pending_role_changes'), 'prefix match only, with its colon');
 });
 
