@@ -52,22 +52,26 @@ export interface OptimizerDeps {
     claimRun(runId: string): Promise<boolean>;
     /** Release the lock, only if this run still holds it. Best-effort: a stale lock expires anyway. */
     releaseRun(runId: string): Promise<void>;
+    /**
+     * Note on the lock row that a run was turned away (it holds no summary of its own), WITHOUT
+     * extending the holder's lease. Best-effort.
+     */
+    noteSkipped(runId: string): Promise<void>;
     loadPage(afterId: number, limit: number): Promise<OptimizerAssistant[]>;
     tierAllows(organisationId: number): Promise<boolean>;
     offTrackGoals(a: OptimizerAssistant): Promise<Array<{ id: number; metricKey: string }>>;
     adjustedSince(assistantId: number, since: Date): Promise<boolean>;
     hasCapacity(organisationId: number, tasks: number): Promise<boolean>;
     generate(a: OptimizerAssistant, system: string, user: string): Promise<string>;
-    /** Write newCtx only if onboarding_context still equals a.onboardingContext. True = written. */
     /**
      * ONE transaction: write newCtx only if onboarding_context still equals a.onboardingContext AND the
      * assistant is still eligible (switch on, not paused/archived — a page is read minutes before its last
-     * assistant is reached), and insert the audit row. True = both written; false = the brief changed or
-     * the assistant stopped being eligible (nothing written).
+     * assistant is reached), and insert the audit row. 'saved' = both written; 'changed' = the brief
+     * changed meanwhile; 'ineligible' = the assistant stopped being eligible (nothing written either way).
      * Throws (and writes nothing) if either fails. The audit row is what adjustedSince reads, so it
      * must never be missing for a change that was saved.
      */
-    saveWithAudit(a: OptimizerAssistant, newCtx: Record<string, unknown>, change: { field: string; previousValue: string; newValue: string }): Promise<boolean>;
+    saveWithAudit(a: OptimizerAssistant, newCtx: Record<string, unknown>, change: { field: string; previousValue: string; newValue: string }): Promise<SaveOutcome>;
     /** True when the owner's notification was written. */
     notify(a: OptimizerAssistant, label: string): Promise<boolean>;
     charge(a: OptimizerAssistant, ref: string): Promise<void>;
@@ -86,6 +90,8 @@ export interface GoalOptimizerResult {
     skippedRecent: number;
     /** The brief changed while the model was writing (an owner edit or a concurrent run). */
     conflicts: number;
+    /** Switched off, paused or archived by the owner after its page was read: not written, not charged. */
+    becameIneligible: number;
     pages: number;
     truncated: boolean;
     resumeAfterId: number | null;
@@ -96,28 +102,35 @@ export interface GoalOptimizerResult {
     haltReason?: 'ai_disabled';
 }
 
-type Outcome = 'skipped' | 'recent' | 'conflict' | 'adjusted' | 'saved_uncharged';
+type Outcome = 'skipped' | 'recent' | 'conflict' | 'ineligible' | 'adjusted' | 'saved_uncharged';
+export type SaveOutcome = 'saved' | 'changed' | 'ineligible';
 
 /** Another run held the lock: nothing was done and nothing was written. */
 export interface GoalOptimizerSkipped { skipped: 'already_running' }
 
 export async function runGoalOptimizerCore(deps: OptimizerDeps): Promise<GoalOptimizerResult | GoalOptimizerSkipped> {
     const runId = `${deps.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const log = deps.log ?? ((msg: string, detail?: unknown) => console.error(msg, detail ?? ''));
     if (!(await deps.claimRun(runId))) {
-        (deps.log ?? console.warn)('[goal-optimizer] another run holds the lock — this one does nothing');
+        // A warning, not an error: an overlapping trigger is expected now and then, not a failure.
+        (deps.log ?? ((msg: string, detail?: unknown) => console.warn(msg, detail ?? '')))(
+            '[goal-optimizer] another run holds the lock — this one does nothing', { runId });
+        // The caller still answered 202, so leave a trace where an operator looks: the lock row.
+        try { await deps.noteSkipped(runId); } catch (err) { log('[goal-optimizer] could not note the skipped run', String(err)); }
         return { skipped: 'already_running' };
     }
     try {
         return await runLocked(deps);
     } finally {
-        try { await deps.releaseRun(runId); } catch { /* expires on its own */ }
+        try { await deps.releaseRun(runId); }
+        catch (err) { log('[goal-optimizer] could not release the run lock (it frees itself when stale)', { runId, err: String(err) }); }
     }
 }
 
 async function runLocked(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
     const startedAt = deps.now();
     const log = deps.log ?? ((msg: string, detail?: unknown) => console.error(msg, detail ?? ''));
-    const counts = { adjusted: 0, failed: 0, savedUncharged: 0, skippedRecent: 0, conflicts: 0 };
+    const counts = { adjusted: 0, failed: 0, savedUncharged: 0, skippedRecent: 0, conflicts: 0, becameIneligible: 0 };
     const tierAllowedByOrg = new Map<number, boolean>();
     const capacityByOrg = new Map<number, boolean>();
 
@@ -188,7 +201,9 @@ async function runLocked(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
         // in the same transaction: if it fails, the change is rolled back (and counted as failed).
         const previousValue: string = ctx[field] || '';
         const label = AUTONOMOUS_TUNABLE_FIELDS[field];
-        if (!(await deps.saveWithAudit(a, { ...ctx, [field]: newValue }, { field, previousValue, newValue }))) return 'conflict';
+        const saved = await deps.saveWithAudit(a, { ...ctx, [field]: newValue }, { field, previousValue, newValue });
+        if (saved === 'changed') return 'conflict';
+        if (saved === 'ineligible') return 'ineligible';
 
         // 7. AC3.3.3 — tell the owner. The brief is already changed, so try twice.
         let told = false;
@@ -228,6 +243,7 @@ async function runLocked(deps: OptimizerDeps): Promise<GoalOptimizerResult> {
                     if (outcome === 'adjusted') counts.adjusted++;
                     else if (outcome === 'recent') counts.skippedRecent++;
                     else if (outcome === 'conflict') counts.conflicts++;
+                    else if (outcome === 'ineligible') counts.becameIneligible++;
                     else if (outcome === 'saved_uncharged') counts.savedUncharged++;
                 } catch (err) {
                     counts.failed++;

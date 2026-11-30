@@ -100,6 +100,38 @@ export const CONFIG_KEYS = {
 
 export type ConfigKey = typeof CONFIG_KEYS[keyof typeof CONFIG_KEYS];
 
+/**
+ * Rows a job writes about THIS database: last runs, heartbeats, alert cooldowns, outage markers, locks.
+ * A seed must never copy them between environments — staging's last run would read as prod's, a copied
+ * lock blocks the other environment's run, a copied resume point is another database's assistant id.
+ * ⚠️ A job that writes a new row of its own must add its key here (tests/goal-optimizer-background
+ * checks every setPlatformConfig caller).
+ */
+export const RUNTIME_STATE_KEYS: readonly string[] = [
+    CONFIG_KEYS.STRATEGY_AGENT_LAST_RUN,
+    CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN,
+    CONFIG_KEYS.GOAL_OPTIMIZER_LOCK,
+    CONFIG_KEYS.PAID_OPTIMISER_LAST_RUN,
+    CONFIG_KEYS.PAID_OPTIMISER_LAST_ALERT,
+    CONFIG_KEYS.META_APP_BLOCK_SINCE,
+    CONFIG_KEYS.META_APP_BLOCK_LAST_ALERT,
+    CONFIG_KEYS.CONTENT_GEN_LAST_ALERT,
+    CONFIG_KEYS.PROVIDER_BALANCE_LAST_ALERT,
+    CONFIG_KEYS.MONITOR_HEARTBEAT,
+    'campaign_agent.last_run',       // autonomous-campaign-agent.ts LAST_RUN_KEY
+    'campaign_reconciler.last_run',  // reconcile-campaigns.ts LAST_RUN_KEY
+];
+export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'string' && RUNTIME_STATE_KEYS.includes(key);
+
+/**
+ * The subset Admin and Master Data must not write or delete by hand (they may still READ them, which is
+ * how an operator sees a skipped goal-optimizer run). An edited lock or resume point silently stops or
+ * misdirects the nightly run. The other runtime rows stay hand-editable on purpose: clearing an alert
+ * cooldown or a stuck Meta block marker by hand is a legitimate operator action.
+ */
+export const JOB_OWNED_KEYS: readonly string[] = [CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN, CONFIG_KEYS.GOAL_OPTIMIZER_LOCK];
+export const isJobOwnedKey = (key: unknown): boolean => typeof key === 'string' && JOB_OWNED_KEYS.includes(key);
+
 // ── In-process cache ──────────────────────────────────────────────────────────
 const CACHE_TTL_MS = 30_000;  // 30 seconds
 
