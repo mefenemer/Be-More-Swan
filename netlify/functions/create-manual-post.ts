@@ -25,6 +25,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { platformFormat } from '../../src/config/platform-formats';
 import { postFormatSpec } from '../../src/config/post-formats';
 import { parseDestinations, legacyPostFormat, canonicalPlatform } from '../../src/utils/post-destinations';
+import { captionWithYoutubeTitle } from '../../src/utils/social-publish';
 
 // The platform allow-list is NOT here. It used to be a local `VALID_PLATFORMS` copy that predated
 // Threads and YouTube, so "Write your own" rejected both while offering them; it then became an
@@ -49,6 +50,8 @@ export default withLambda(async (event) => {
         blank?: boolean;
         /** ISO. The day the Calendar was clicked on; used as the draft's suggested time if future. */
         publishDate?: string;
+        /** A finished video's title (Video Producer hand-off): first line of the YouTube rows only. */
+        youtubeTitle?: string;
     };
     try { body = JSON.parse(event.body || '{}'); } catch { body = {}; }
 
@@ -162,7 +165,7 @@ export default withLambda(async (event) => {
             postFormat: legacyPostFormat(dest, hasMedia),
             formatKey: dest.formatKey,
             publishDate,
-            caption,
+            caption: dest.platform === 'youtube' ? captionWithYoutubeTitle(caption, body.youtubeTitle) : caption,
             hashtags: hashtags || null,
             // publish-social-posts.ts reads media from this legacy JSONB column, so it must be set.
             contentAssetIds,

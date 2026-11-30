@@ -1330,6 +1330,22 @@ export interface YouTubeMeta {
  * postLinkLine). It joins the DESCRIPTION only: a URL in a YouTube title is not a link, just
  * characters spent against the 100 the title has.
  */
+/**
+ * A YouTube draft handed over from the Video Producer starts with the VIDEO'S title on its own first
+ * line, because youtubeMetaFromCaption takes the title from that line. Without it the suggested words
+ * (often one long sentence) became the title, cut mid-word at ~92 characters plus " #Shorts"
+ * (staging test 2026-11-30, post 223). Unchanged when there is no title or the first line already is
+ * it. YouTube refuses "<" and ">" in titles, so they are dropped.
+ */
+export function captionWithYoutubeTitle(caption: string, title?: string | null): string {
+    const text = (caption || '').trim();
+    const t = String(title ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, YOUTUBE_TITLE_MAX);
+    if (!t) return text;
+    const first = text.split('\n').map(l => l.trim()).find(Boolean) || '';
+    if (first.toLowerCase() === t.toLowerCase()) return text;
+    return text ? `${t}\n\n${text}` : t;
+}
+
 export function youtubeMetaFromCaption(caption: string, hashtags: string, format?: string, linkLine?: string | null): YouTubeMeta {
     const text = (caption || '').trim();
     const firstLine = text.split('\n').map(l => l.trim()).find(Boolean) || 'New video';

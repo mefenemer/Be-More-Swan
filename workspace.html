@@ -15352,7 +15352,7 @@ async function _pceLoadEnabledPlatforms(assistantId) {
 // handed over through THIS assistant's own new-post flow: "Where should this go?" with the video
 // formats ticked for its shape, then a draft carrying the video and the producer's suggested words,
 // opened in the post editor. Free — no model call (owner decision D-S3).
-let _pceCreateWith = null;          // { assetId, caption, shape } while a video hand-off is open
+let _pceCreateWith = null;          // { assetId, caption, title, shape } while a video hand-off is open
 
 /** The live video format a platform takes for this shape (Reel / Short for vertical, …), or null. */
 function _pceVideoFormatFor(platform, shape) {
@@ -15365,7 +15365,7 @@ function _pceVideoFormatFor(platform, shape) {
 
 window.pceStartPostWithVideo = async function (assistantId, video) {
     if (!assistantId || !video || !video.assetId) return;
-    _pceCreateWith = { assetId: Number(video.assetId), caption: String(video.caption || video.title || 'New video').slice(0, 2000), shape: video.shape || '9:16' };
+    _pceCreateWith = { assetId: Number(video.assetId), caption: String(video.caption || video.title || 'New video').slice(0, 2000), title: String(video.title || '').slice(0, 200), shape: video.shape || '9:16' };
     await pceOpenDestinationsForCreate(assistantId);
     // "Post to YouTube" from the Video Producer (2026-11-30): YouTube alone, as a Short (9:16) or a Video
     // (16:9). Ticked even when it isn't connected yet — approval asks for the connection, as for any new
@@ -15376,7 +15376,7 @@ window.pceStartPostWithVideo = async function (assistantId, video) {
         if (f && allowed) {
             _pceDestChosen = new Set([_pceDestKey('youtube', f.k)]);
             document.getElementById('pce-dest-title').textContent = 'Post this video to YouTube';
-            document.getElementById('pce-dest-sub').textContent = `Your Social Media Assistant makes a draft YouTube ${f.k === 'yt_short' ? 'Short' : 'video'} with the suggested words as its description. You can add other places too. You check it in the Review Queue before anything posts.`;
+            document.getElementById('pce-dest-sub').textContent = `Your Social Media Assistant makes a draft YouTube ${f.k === 'yt_short' ? 'Short' : 'video'} titled with the video’s name and the suggested words as its description. You can add other places too. You check it in the Review Queue before anything posts.`;
             document.getElementById('pce-dest-confirm').textContent = 'Make the draft';
             _pceRenderDestinations();
             return;
@@ -15605,7 +15605,7 @@ async function pceConfirmDestinations() {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 // A post started from a Calendar day carries that day (calendar.js _calNewPost).
                 body: JSON.stringify({ assistantId: _pceDestAssistantId, destinations,
-                    ...(withVideo ? { caption: withVideo.caption, contentAssetIds: [withVideo.assetId] } : { blank: true }),
+                    ...(withVideo ? { caption: withVideo.caption, contentAssetIds: [withVideo.assetId], ...(withVideo.title ? { youtubeTitle: withVideo.title } : {}) } : { blank: true }),
                     ...(window._gpPrefillPublishDate ? { publishDate: window._gpPrefillPublishDate } : {}) }),
             });
             const d = await res.json().catch(() => ({}));
