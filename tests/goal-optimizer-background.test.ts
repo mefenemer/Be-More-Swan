@@ -13,6 +13,7 @@ import { runGoalOptimizerCore, ADJUST_COOLDOWN_MS, type OptimizerDeps, type Opti
 import { isManualMetric, AUTONOMOUS_TUNABLE_FIELDS } from '../src/config/goal-metrics';
 import { CONFIG_KEYS, JOB_OWNED_KEYS, isRuntimeStateKey } from '../src/utils/platform-config';
 import { execFileSync } from 'node:child_process';
+import { canonicalJson } from '../src/utils/site-hosting';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ id: (i + 1) * 3 })); // gaps, like a real table
@@ -439,6 +440,9 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     // A turned-away run notes itself on the lock row without touching updated_at (the lease).
     const note = src.slice(landmark(src, 'noteSkipped: async'), landmark(src, 'loadPage: '));
     assert.match(note, /jsonb_build_object\('lastSkippedAt'/);
+    // …and the next claim carries it over instead of wiping it.
+    const claim = src.slice(landmark(src, 'claimRun: async'), landmark(src, 'releaseRun: async'));
+    assert.match(claim, /EXCLUDED\.value \|\| jsonb_strip_nulls\(jsonb_build_object\(\s*'lastSkippedAt', platform_config\.value->'lastSkippedAt'/);
     // An expected overlap is a warning, not an error.
     const core = read('src/utils/goal-optimizer-core.ts');
     const skip = core.slice(landmark(core, 'if (!(await deps.claimRun(runId)))'), landmark(core, "return { skipped: 'already_running' };"));
@@ -446,7 +450,7 @@ test('the real worker wires the guard, the compare-and-swap and the audit row it
     assert.doesNotMatch(note, /updated_at/);
     assert.match(src, /\.where\(and\(stillEligible\(\), gt\(aiAssistants\.id, afterId\)\)\)/);
     // The lock is atomic in SQL and frees itself after the 15-minute hard limit.
-    assert.match(src, /ON CONFLICT \(key\) DO UPDATE SET value = EXCLUDED\.value, updated_at = now\(\)\s+WHERE platform_config\.value \? 'releasedAt'/);
+    assert.match(src, /ON CONFLICT \(key\) DO UPDATE[\s\S]*?SET value = EXCLUDED\.value[\s\S]*?updated_at = now\(\)\s+WHERE platform_config\.value \? 'releasedAt'/);
     assert.match(src, /const LOCK_STALE_MINUTES = 16;/);
     const sqlFile = read('db/z-audit-logs-goal-optimizer-index.sql');
     assert.match(sqlFile, /CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_logs_autonomous_optimize_idx ON audit_logs \(resource_id, created_at\) WHERE action_type = 'AUTONOMOUS_OPTIMIZE'/);
@@ -473,14 +477,34 @@ test('⚠️ every row a job writes about its own database is kept out of seeds'
     const values = CONFIG_KEYS as Record<string, string>;
     for (const f of files) {
         const src = read(f);
-        for (const m of src.matchAll(/setPlatformConfig\(\s*([A-Za-z_.]+)/g)) {
-            const ref = m[1];
-            const key = ref.startsWith('CONFIG_KEYS.') ? values[ref.slice(12)]
-                : (src.match(new RegExp(`const ${ref} = '([^']+)'`)) || [])[1];
-            assert.ok(key, `${f}: could not resolve ${ref}`);
+        // Every call, whatever its first argument: a literal or computed key must not slip past unchecked.
+        for (const m of src.matchAll(/setPlatformConfig\(\s*([^,)]*)/g)) {
+            const arg = m[1].trim();
+            const lit = arg.match(/^'([^']+)'$/);
+            const key = lit ? lit[1]
+                : arg.startsWith('CONFIG_KEYS.') ? values[arg.slice(12)]
+                : /^[A-Za-z_]\w*$/.test(arg) ? (src.match(new RegExp(`const ${arg} = '([^']+)'`)) || [])[1]
+                : undefined;
+            assert.ok(key, `${f}: could not resolve the key \`${arg}\` — use a constant, and add it to RUNTIME_STATE_KEYS`);
             assert.ok(isRuntimeStateKey(key), `${f} writes ${key}, which is missing from RUNTIME_STATE_KEYS`);
         }
     }
+    // Writers that skip setPlatformConfig. Each known one is accounted for; a new file fails until it is.
+    const RAW_WRITERS: Record<string, string> = {
+        'src/utils/platform-config.ts': 'setPlatformConfig itself',
+        'netlify/functions/db-seed.ts': 'the seed import',
+        'netlify/functions/admin-api.ts': 'settings screens + pending_role_change:<uuid> (RUNTIME_STATE_PREFIXES)',
+        'netlify/functions/master-data-api.ts': 'hand edits (isJobOwnedKey guard)',
+        'netlify/functions/site-theme.ts': 'site theme setting',
+        'netlify/functions/autonomous-goal-optimizer.ts': 'goal_optimizer.lock (in RUNTIME_STATE_KEYS)',
+    };
+    const raw = execFileSync('git', ['grep', '-lE', 'INTO platform_config|(insert|update)\\(platformConfig\\)', '--', 'netlify', 'src'], { encoding: 'utf8' })
+        .trim().split('\n');
+    for (const f of raw) assert.ok(RAW_WRITERS[f], `${f} writes platform_config directly — if it is a job's own state, add its key to RUNTIME_STATE_KEYS, then list it here`);
+    assert.ok(isRuntimeStateKey(CONFIG_KEYS.GOAL_OPTIMIZER_LOCK));
+    assert.ok(isRuntimeStateKey('pending_role_change:7d1c-uuid'), 'a pending super_admin promotion names a users.id of THIS database');
+    assert.ok(read('netlify/functions/admin-api.ts').includes('key:   `pending_role_change:${requestId}`'), 'prefix still matches what admin-api writes');
+    assert.ok(!isRuntimeStateKey('pending_role_changes'), 'prefix match only, with its colon');
 });
 
 test('seeds skip runtime state on export, dry run and apply', () => {
@@ -488,4 +512,8 @@ test('seeds skip runtime state on export, dry run and apply', () => {
     assert.match(seed, /\.filter\(r => !isRuntimeStateKey\(r\.key\)\)/, 'export');
     assert.match(seed, /if \(isRuntimeStateKey\(row\.key\)\) continue;/, 'apply');
     assert.match(seed, /if \(isRuntimeStateKey\(row\.key\)\) \{ stats\.skips\+\+; continue; \}/, 'dry run');
+    // The dry run compares jsonb by content, so an identical row counts as a skip, not an update.
+    assert.match(seed, /const changed = canonicalJson\(ex\.value\) !== canonicalJson\(row\.value\);/);
+    assert.equal(canonicalJson({ b: 1, a: [1, { y: 2, x: 1 }] }), canonicalJson({ a: [1, { x: 1, y: 2 }], b: 1 }));
+    assert.notEqual(canonicalJson({ a: 1 }), canonicalJson({ a: '1' }));
 });
