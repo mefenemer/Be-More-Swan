@@ -90,7 +90,7 @@ check('it promises nothing §9 rules out', () => {
     // Since 2026-11-09 it reviews footage you give it (docs/video-producer-footage-and-ai-plan.md) and is
     // a studio that never posts (docs/video-producer-studio-plan.md).
     assert.doesNotMatch(helpText, /doesn't watch footage you give it/);
-    assert.match(helpText, /doesn't post videos anywhere/);
+    assert.match(helpText, /doesn't post videos itself/);
     assert.match(helpText, /never posts anything itself/);
     assert.doesNotMatch(helpText, /\b(the first|the only|unique|replaces)\b/i, 'no claim the competitor check would have to back');
     assert.doesNotMatch(helpText, /credit/i, 'costs are in tasks');

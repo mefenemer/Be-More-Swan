@@ -29,6 +29,46 @@ export function isWorking(lifecycleStatus: string | null, provisioningStatus: st
     return lifecycleStatus === 'working' && !String(provisioningStatus ?? '').startsWith('paused');
 }
 
+/**
+ * The workspace's active assistant in a role (the earliest hired, if there are several), or null.
+ * Hand-offs only ever go to a teammate that is working (memory: never hand off to a paused one).
+ * Brought back 2026-11-30 (owner): a finished video can go to the Social Media Manager ("Use in a
+ * post", "Post to YouTube") or the Blog Writer again — they post it; the Video Producer still never does.
+ */
+export async function activeAssistantInRole(db: Db, orgId: number, roleKey: string): Promise<{ id: number; name: string } | null> {
+    const rows = await db.select({
+        id: aiAssistants.id, name: aiAssistants.name,
+        lifecycleStatus: aiAssistants.lifecycleStatus, provisioningStatus: aiAssistants.provisioningStatus,
+    })
+        .from(aiAssistants)
+        .innerJoin(masterAssistants, eq(aiAssistants.masterAssistantId, masterAssistants.id))
+        .where(and(eq(aiAssistants.organisationId, orgId), eq(aiAssistants.isActive, true), eq(masterAssistants.roleKey, roleKey)))
+        .orderBy(asc(aiAssistants.id));
+    const a = rows.find((r) => isWorking(r.lifecycleStatus, r.provisioningStatus));
+    return a ? { id: a.id, name: a.name } : null;
+}
+
+/**
+ * The Video Producer chat's line on who can take a finished video (restored 2026-11-30): it names the
+ * active Social Media Manager and Blog Writer so it can OFFER "Post to YouTube" / "Use in a post" /
+ * "Use in a blog post" (video_handover_proposal), and knows to say "download it" when neither is hired.
+ */
+export async function videoTeammatesBlock(db: Db, orgId: number): Promise<string> {
+    const [social, blog] = await Promise.all([
+        activeAssistantInRole(db, orgId, 'social_media_manager'),
+        activeAssistantInRole(db, orgId, 'blog_writer'),
+    ]);
+    return [
+        'WHO CAN USE A FINISHED VIDEO:',
+        social
+            ? `- Social Media Assistant "${social.name}" is active: it can post a READY video to YouTube (a vertical video as a Short, a wide one as a Video; a square one doesn't fit YouTube) and to their other channels (video_handover_proposal "to": "youtube" or "post").`
+            : '- No active Social Media Assistant: nobody here can post a video. They download it and post it themselves, or hire a Social Media Assistant to post it for them.',
+        blog
+            ? `- Blog Writer "${blog.name}" is active: it can put a READY video in a new article (video_handover_proposal "to": "blog").`
+            : '- No active Blog Writer.',
+    ].join('\n');
+}
+
 /** The workspace's active Video Producer (the earliest hired, if there are several), or null. */
 export async function activeVideoProducer(db: Db, orgId: number): Promise<{ id: number; name: string; onboardingContext: unknown } | null> {
     const rows = await db.select({
