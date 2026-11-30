@@ -48,7 +48,7 @@ import { triggerSiteRebuild } from '../../src/utils/trigger-site-rebuild';
 import { insertAdminAuditLog, getAdminIp } from '../../src/utils/admin-audit';
 import { isAdminRole, requirePermission } from '../../src/utils/rbac';
 import { withLambda } from '@netlify/aws-lambda-compat';
-import { isJobOwnedKey } from '../../src/utils/platform-config';
+import { isJobOwnedKey, isRoleChangeRequestKey } from '../../src/utils/platform-config';
 
 const jwtSecret = process.env.JWT_SECRET;
 
@@ -637,6 +637,7 @@ async function handlePlatformConfig(event: any, adminId: number, ip?: string, ua
         const { key: k, value, reason } = body;
         if (!k || value === undefined) return badRequest('key and value required.');
         if (isJobOwnedKey(k)) return badRequest('This row is written by a background job and cannot be edited.');
+        if (isRoleChangeRequestKey(k)) return forbidden('Role change requests are created and approved on the Admins page only.');
         const [prev] = await db.select().from(platformConfig).where(eq(platformConfig.key, k)).limit(1);
         const [row] = await db
             .insert(platformConfig)
@@ -650,6 +651,7 @@ async function handlePlatformConfig(event: any, adminId: number, ip?: string, ua
     if (method === 'DELETE') {
         if (!key) return badRequest('key required.');
         if (isJobOwnedKey(key)) return badRequest('This row is written by a background job and cannot be deleted.');
+        if (isRoleChangeRequestKey(key)) return forbidden('Role change requests are created and approved on the Admins page only.');
         const [prev] = await db.select().from(platformConfig).where(eq(platformConfig.key, key)).limit(1);
         if (!prev) return notFound();
         await db.delete(platformConfig).where(eq(platformConfig.key, key));

@@ -126,7 +126,8 @@ export const RUNTIME_STATE_KEYS: readonly string[] = [
  * super_admin promotion (admin-api.ts) naming a users.id: copied to another database, approving it there
  * would promote whoever has that id in THAT database.
  */
-export const RUNTIME_STATE_PREFIXES: readonly string[] = ['pending_role_change:'];
+export const ROLE_CHANGE_REQUEST_PREFIX = 'pending_role_change:';
+export const RUNTIME_STATE_PREFIXES: readonly string[] = [ROLE_CHANGE_REQUEST_PREFIX];
 export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'string'
     && (RUNTIME_STATE_KEYS.includes(key) || RUNTIME_STATE_PREFIXES.some(p => key.startsWith(p)));
 
@@ -138,6 +139,14 @@ export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'stri
  */
 export const JOB_OWNED_KEYS: readonly string[] = [CONFIG_KEYS.GOAL_OPTIMIZER_LAST_RUN, CONFIG_KEYS.GOAL_OPTIMIZER_LOCK];
 export const isJobOwnedKey = (key: unknown): boolean => typeof key === 'string' && JOB_OWNED_KEYS.includes(key);
+
+/**
+ * A pending 4-eyes super_admin promotion. Only request-role-change (manage_admin_roles) may create one
+ * and only approve-role-change may remove it. A hand-written row would be a forged request: any
+ * initiator, any target, any role — so the generic platform-config editors refuse the whole prefix.
+ */
+export const isRoleChangeRequestKey = (key: unknown): boolean =>
+    typeof key === 'string' && key.trim().toLowerCase().startsWith(ROLE_CHANGE_REQUEST_PREFIX);
 
 // ── In-process cache ──────────────────────────────────────────────────────────
 const CACHE_TTL_MS = 30_000;  // 30 seconds

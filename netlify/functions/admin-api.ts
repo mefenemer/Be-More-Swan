@@ -53,7 +53,7 @@ import { withSpecialCategoryClause } from '../../src/utils/special-category-clau
 import { deleteUserAndSoleOrgs } from '../../src/utils/user-deletion';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
-import { isJobOwnedKey } from '../../src/utils/platform-config';
+import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX } from '../../src/utils/platform-config';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
 const FROM_EMAIL = process.env.FROM_EMAIL || 'hello@bemoreswan.com';
@@ -1023,6 +1023,9 @@ export default withLambda(async (event) => {
                 if (isJobOwnedKey(cfgKey)) {
                     return { statusCode: 400, body: JSON.stringify({ error: 'This row is written by a background job and cannot be edited.' }) };
                 }
+                if (isRoleChangeRequestKey(cfgKey)) {
+                    return { statusCode: 403, body: JSON.stringify({ error: 'Role change requests are created and approved on the Admins page only.' }) };
+                }
                 if (!cfgReason?.trim()) {
                     return { statusCode: 400, body: JSON.stringify({ error: 'A reason is mandatory for kill switch changes.' }) };
                 }
@@ -1627,7 +1630,7 @@ export default withLambda(async (event) => {
                 // Store as platform config entry (keyed by request ID)
                 await db.insert(platformConfig)
                     .values({
-                        key:   `pending_role_change:${requestId}`,
+                        key:   `${ROLE_CHANGE_REQUEST_PREFIX}${requestId}`,
                         value: JSON.stringify({
                             requestId,
                             targetUserId,
@@ -1702,7 +1705,7 @@ export default withLambda(async (event) => {
             const [configRow] = await db
                 .select({ value: platformConfig.value })
                 .from(platformConfig)
-                .where(eq(platformConfig.key, `pending_role_change:${requestId}`))
+                .where(eq(platformConfig.key, `${ROLE_CHANGE_REQUEST_PREFIX}${requestId}`))
                 .limit(1);
 
             if (!configRow) return { statusCode: 404, body: JSON.stringify({ error: 'Pending role change request not found.' }) };
@@ -1714,7 +1717,7 @@ export default withLambda(async (event) => {
 
             // Check expiry
             if (new Date(pendingReq.expiresAt) < new Date()) {
-                await db.delete(platformConfig).where(eq(platformConfig.key, `pending_role_change:${requestId}`));
+                await db.delete(platformConfig).where(eq(platformConfig.key, `${ROLE_CHANGE_REQUEST_PREFIX}${requestId}`));
                 return { statusCode: 410, body: JSON.stringify({ error: 'This approval request has expired (24-hour window).' }) };
             }
 
@@ -1723,13 +1726,29 @@ export default withLambda(async (event) => {
                 return { statusCode: 403, body: JSON.stringify({ error: 'The initiator cannot approve their own super_admin promotion request.' }) };
             }
 
+            // Trust nothing in the stored request beyond what request-role-change itself would write:
+            // only a super_admin promotion is ever pending, raised by someone who is STILL a super_admin,
+            // for a user who still exists. Anything else is a forged or stale row — refuse, and drop it.
+            const initiatorId = Number(pendingReq.initiatorId);
+            const targetId = Number(pendingReq.targetUserId);
+            const [initiator] = Number.isSafeInteger(initiatorId)
+                ? await db.select({ role: users.role }).from(users).where(eq(users.id, initiatorId)).limit(1)
+                : [];
+            const [target] = Number.isSafeInteger(targetId)
+                ? await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1)
+                : [];
+            if (pendingReq.newRole !== 'super_admin' || initiator?.role !== 'super_admin' || !target) {
+                await db.delete(platformConfig).where(eq(platformConfig.key, `${ROLE_CHANGE_REQUEST_PREFIX}${requestId}`));
+                return { statusCode: 409, body: JSON.stringify({ error: 'This request is no longer valid (the requester is not a super_admin, or the request was altered). Ask for a new one.' }) };
+            }
+
             // Apply the role change
             await db.update(users)
                 .set({ role: pendingReq.newRole, updatedAt: new Date() })
-                .where(eq(users.id, pendingReq.targetUserId));
+                .where(eq(users.id, targetId));
 
             // Remove the pending config entry
-            await db.delete(platformConfig).where(eq(platformConfig.key, `pending_role_change:${requestId}`));
+            await db.delete(platformConfig).where(eq(platformConfig.key, `${ROLE_CHANGE_REQUEST_PREFIX}${requestId}`));
 
             await insertAdminAuditLog({
                 adminId, action: 'admin_role_change',
