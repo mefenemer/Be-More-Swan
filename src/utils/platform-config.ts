@@ -121,7 +121,14 @@ export const RUNTIME_STATE_KEYS: readonly string[] = [
     'campaign_agent.last_run',       // autonomous-campaign-agent.ts LAST_RUN_KEY
     'campaign_reconciler.last_run',  // reconcile-campaigns.ts LAST_RUN_KEY
 ];
-export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'string' && RUNTIME_STATE_KEYS.includes(key);
+/**
+ * Key PREFIXES of per-database rows whose name carries an id. `pending_role_change:<uuid>` is a 4-eyes
+ * super_admin promotion (admin-api.ts) naming a users.id: copied to another database, approving it there
+ * would promote whoever has that id in THAT database.
+ */
+export const RUNTIME_STATE_PREFIXES: readonly string[] = ['pending_role_change:'];
+export const isRuntimeStateKey = (key: unknown): boolean => typeof key === 'string'
+    && (RUNTIME_STATE_KEYS.includes(key) || RUNTIME_STATE_PREFIXES.some(p => key.startsWith(p)));
 
 /**
  * The subset Admin and Master Data must not write or delete by hand (they may still READ them, which is

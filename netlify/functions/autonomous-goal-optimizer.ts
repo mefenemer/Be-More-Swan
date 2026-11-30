@@ -111,7 +111,12 @@ export async function runGoalOptimizer(): Promise<GoalOptimizerResult | GoalOpti
             const rows = await db.execute(sql`
                 INSERT INTO platform_config (key, value, updated_at)
                 VALUES (${CONFIG_KEYS.GOAL_OPTIMIZER_LOCK}, ${JSON.stringify({ runId })}::jsonb, now())
-                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                ON CONFLICT (key) DO UPDATE
+                   -- Carry the last turned-away run over, so the trace outlives the next claim.
+                   SET value = EXCLUDED.value || jsonb_strip_nulls(jsonb_build_object(
+                           'lastSkippedAt', platform_config.value->'lastSkippedAt',
+                           'lastSkippedRunId', platform_config.value->'lastSkippedRunId')),
+                       updated_at = now()
                  WHERE platform_config.value ? 'releasedAt'
                     OR platform_config.updated_at < now() - make_interval(mins => ${LOCK_STALE_MINUTES})
                 RETURNING key`);
