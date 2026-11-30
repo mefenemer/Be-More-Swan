@@ -205,7 +205,10 @@ async function dryRun(seed: SeedFile, selectedTables?: string[]): Promise<Record
                 if (!row.key) { stats.conflicts.push(`Row missing key`); continue; }
                 const ex = existingMap.get(row.key);
                 if (!ex) { stats.inserts++; continue; }
-                const changed = ex.enabled !== row.enabled || ex.rolloutPercentage !== row.rolloutPercentage || ex.description !== row.description;
+                // Every column applySeed writes, so a preview "skip" is never an apply that changes who gets it.
+                const changed = ex.enabled !== row.enabled || ex.rolloutPercentage !== row.rolloutPercentage || ex.description !== row.description
+                    || canonicalJson(ex.allowedWorkspaceIds ?? null) !== canonicalJson(row.allowedWorkspaceIds ?? null)
+                    || canonicalJson(ex.allowedTiers ?? null) !== canonicalJson(row.allowedTiers ?? null);
                 changed ? stats.updates++ : stats.skips++;
             }
         }
