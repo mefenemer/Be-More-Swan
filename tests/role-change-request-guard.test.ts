@@ -16,7 +16,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRoleChangeRequestKey, isRuntimeStateKey, ROLE_CHANGE_REQUEST_PREFIX } from '../src/utils/platform-config';
+import { isRoleChangeRequestKey, isRuntimeStateKey, ROLE_CHANGE_REQUEST_PREFIX, readRoleChangeRequest } from '../src/utils/platform-config';
+import { platformConfig } from '../db/schema';
 import { landmark } from './landmark';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,4 +72,24 @@ test('admin-api builds every request key from the shared prefix', () => {
     const admin = read('netlify/functions/admin-api.ts');
     assert.ok(!admin.includes('`pending_role_change:'));
     assert.equal((admin.match(/`\$\{ROLE_CHANGE_REQUEST_PREFIX\}\$\{requestId\}`/g) || []).length, 5);
+});
+
+test('⚠️ approval reads the request in the shape drizzle actually returns (every approval 500\'d before)', () => {
+    const req = { requestId: 'r1', targetUserId: 812, newRole: 'super_admin', initiatorId: 37, expiresAt: '2026-12-01T00:00:00Z' };
+    // What request-role-change stores: JSON TEXT in a jsonb column. postgres-js hands back the jsonb string,
+    // and drizzle's jsonb reader parses it once more — an object, which JSON.parse(value as string) threw on.
+    // (Seen on staging 2026-11-30: "Could not parse pending request." for a correctly stored row.)
+    const stored = JSON.stringify(req);
+    const fromDb = platformConfig.value.mapFromDriverValue(stored as never);
+    assert.equal(typeof fromDb, 'object', 'drizzle returns the row as an object');
+    assert.throws(() => JSON.parse(fromDb as unknown as string), 'the old read fails on it');
+    assert.deepEqual(readRoleChangeRequest(fromDb), req);
+    assert.deepEqual(readRoleChangeRequest(stored), req, 'the text shape still reads');
+    for (const bad of ['not json', '[1,2]', '"just a string"', null, 7, [req]]) {
+        assert.equal(readRoleChangeRequest(bad), null, String(bad));
+    }
+    const admin = read('netlify/functions/admin-api.ts');
+    const approve = admin.slice(landmark(admin, "resource === 'approve-role-change'"));
+    assert.match(approve, /const pendingReq: any = readRoleChangeRequest\(configRow\.value\);/);
+    assert.doesNotMatch(approve.slice(0, approve.indexOf('await db.update(users)')), /JSON\.parse\(configRow\.value/);
 });
