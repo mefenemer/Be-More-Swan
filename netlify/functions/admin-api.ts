@@ -53,7 +53,7 @@ import { withSpecialCategoryClause } from '../../src/utils/special-category-clau
 import { deleteUserAndSoleOrgs } from '../../src/utils/user-deletion';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
-import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX } from '../../src/utils/platform-config';
+import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX, readRoleChangeRequest } from '../../src/utils/platform-config';
 import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
 
@@ -1724,8 +1724,9 @@ export default withLambda(async (event) => {
 
             if (!configRow) return { statusCode: 404, body: JSON.stringify({ error: 'Pending role change request not found.' }) };
 
-            let pendingReq: any;
-            try { pendingReq = JSON.parse(configRow.value as string); } catch {
+            // Arrives already parsed (drizzle re-parses the JSON text in the jsonb column); see readRoleChangeRequest.
+            const pendingReq: any = readRoleChangeRequest(configRow.value);
+            if (!pendingReq) {
                 return { statusCode: 500, body: JSON.stringify({ error: 'Could not parse pending request.' }) };
             }
 

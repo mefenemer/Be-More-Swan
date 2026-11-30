@@ -148,6 +148,18 @@ export const isJobOwnedKey = (key: unknown): boolean => typeof key === 'string' 
 export const isRoleChangeRequestKey = (key: unknown): boolean =>
     typeof key === 'string' && key.trim().toLowerCase().startsWith(ROLE_CHANGE_REQUEST_PREFIX);
 
+/**
+ * The stored request, whatever shape the driver hands back. request-role-change writes JSON TEXT into the
+ * jsonb column, and drizzle's jsonb reader parses it again on the way out — so the row arrives as an
+ * OBJECT, and the old `JSON.parse(value as string)` threw on every approval (no promotion could ever be
+ * approved). Older rows, or another driver, may still give the text. null = not a request object.
+ */
+export function readRoleChangeRequest(value: unknown): Record<string, unknown> | null {
+    let v = value;
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return null; } }
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+}
+
 // ── In-process cache ──────────────────────────────────────────────────────────
 const CACHE_TTL_MS = 30_000;  // 30 seconds
 
