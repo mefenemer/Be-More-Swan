@@ -54,6 +54,8 @@ import { deleteUserAndSoleOrgs } from '../../src/utils/user-deletion';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
 import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX } from '../../src/utils/platform-config';
+import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
+import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
 const FROM_EMAIL = process.env.FROM_EMAIL || 'hello@bemoreswan.com';
@@ -162,6 +164,17 @@ export default withLambda(async (event) => {
                 .groupBy(plans.planName)
                 .orderBy(desc(count()));
 
+            // Same breakdown split into prod and beta workspaces (src/utils/tier-breakdown.ts).
+            const activePlanRows = await db
+                .select({ organisationId: plans.organisationId, planName: plans.planName })
+                .from(plans)
+                .where(eq(plans.status, 'active'));
+            const betaOrgRows = await db
+                .selectDistinct({ organisationId: plans.organisationId })
+                .from(plans)
+                .where(eq(plans.planType, BETA_PLAN_TYPE));
+            const tierBreakdownSplit = splitTierBreakdown(activePlanRows, betaOrgRows.map((r) => r.organisationId));
+
             // Waitlist totals per coming-soon assistant
             const waitlistCounts = await db
                 .select({ masterAssistantId: waitlist.masterAssistantId, c: count() })
@@ -180,6 +193,7 @@ export default withLambda(async (event) => {
                     activePlans: activePlans.c,
                     openTickets: openTickets.c,
                     tierBreakdown,
+                    tierBreakdownSplit,
                     waitlistCounts,
                     delivery,
                 }),

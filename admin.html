@@ -8321,18 +8321,33 @@ async function loadDashboard() {
       </div>`).join('');
 
     // Subscription tier breakdown card (US6 Sc4)
-    const tierRows = (d.tierBreakdown || []).map(t =>
-      `<div class="flex justify-between text-sm py-1 border-b border-gray-50 last:border-0">
-        <span class="font-medium text-gray-700 capitalize">${t.planName || 'Unknown'}</span>
-        <span class="font-bold text-gray-900">${t.c}</span>
-      </div>`).join('') || '<p class="text-sm text-gray-400">No active plans.</p>';
+    // Split into prod and beta workspaces — beta = ever on the beta plan (src/utils/tier-breakdown.ts).
+    const _tierSplit = d.tierBreakdownSplit || { prod: d.tierBreakdown || [], beta: [] };
+    const _tierCol = (title, hint, list) => {
+      const total = list.reduce((s, t) => s + Number(t.c || 0), 0);
+      const rows = list.map(t =>
+        `<div class="flex justify-between text-sm py-1 border-b border-gray-50 last:border-0">
+          <span class="font-medium text-gray-700 capitalize">${escapeHtmlJs(t.planName || 'Unknown')}</span>
+          <span class="font-bold text-gray-900">${t.c}</span>
+        </div>`).join('') || '<p class="text-sm text-gray-400">No active plans.</p>';
+      return `<div data-tier-split="${title.toLowerCase()}">
+          <div class="flex items-baseline justify-between mb-1">
+            <span class="text-sm font-bold text-gray-800">${title} <span class="font-normal text-gray-400">· ${total}</span></span>
+          </div>
+          <p class="text-xs text-gray-400 mb-2">${hint}</p>
+          <div>${rows}</div>
+        </div>`;
+    };
     const tierCard = `
       <div class="col-span-2 lg:col-span-4 bg-white rounded-2xl border border-gray-200 p-5">
         <div class="flex items-center gap-3 mb-3">
           <span class="text-2xl">📊</span>
           <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">Subscription Tier Breakdown</span>
         </div>
-        <div class="divide-y divide-gray-50">${tierRows}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          ${_tierCol('Prod', 'Workspaces that never had the beta plan', _tierSplit.prod)}
+          ${_tierCol('Beta', 'Beta testers — on beta now, or the plan they moved to', _tierSplit.beta)}
+        </div>
       </div>`;
 
     // AC15+AC16 STOR-1.1.2: Storage usage dashboard
