@@ -140,10 +140,12 @@ async function check(name: string, fn: () => void | Promise<void>) {
     await check('the weekly review wires it in: prompt, model answer, buttons in each recipient\'s chat', () => {
         const src = read('src/utils/mentor-review.ts');
         assert.match(src, /renderKeyFieldsForMentor\(inputs\.data, inputs\.keyRules/);
-        assert.match(src, /keyDetailCards\(parsed\.keyDetails, keyGapList/);
-        assert.match(src, /keyDetailCards\(\[\], keyGapList/);
+        assert.match(src, /modelKeyDetails = parsed\.keyDetails/);
+        // Built from the suggestions actually SAVED, after the save loop (review of #968).
+        assert.match(src, /recorded\.filter\(\(r\) => r\.card\.type === 'setup_field_proposal'\)[\s\S]{0,200}keyDetailCards\(modelKeyDetails, keyGapList/);
         assert.match(src, /for \(const \[i, k\] of keyCards\.entries\(\)\)[\s\S]{0,300}uiElementJson: k\.card/);
         assert.match(src, /loadKeyFieldRules\(db, orgId, data\.team\)/);
+        assert.match(read('src/utils/mentor-key-fields.ts'), /\.orderBy\(desc\(sql`coalesce/, 'rules newest first');
     });
 
     console.log(`\n${passed} passed`);

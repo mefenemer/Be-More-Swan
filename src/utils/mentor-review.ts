@@ -555,12 +555,12 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
         let charged = false;
         let commitmentCard: Record<string, unknown> | null = null;
         let keyCards: KeyDetailCard[] = [];
+        let modelKeyDetails: unknown = [];
         const keyGapList = keyFieldGaps(inputs.data);
 
         if (!hasEnoughData(inputs, now)) {
             ({ summary, sections } = notEnoughDataReview(inputs, now));
             outcome = 'not_enough_data';
-            keyCards = keyDetailCards([], keyGapList, inputs.data.team);
         } else {
             const left = inputs.proposals ? Math.max(0, WEEKLY_CAP - inputs.proposals.usedThisWeek) : 1;
             const stillOpen = await loadOpenProposals(db, orgId);
@@ -624,8 +624,7 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
                 drawn.push(d);
                 state.usedThisWeek++;
             }
-            // FR#68: Take Me There buttons for key details — none for a field that now has a suggested value.
-            keyCards = keyDetailCards(parsed.keyDetails, keyGapList, inputs.data.team, drawn.filter((d) => d.kind === 'setup_field').flatMap((d) => d.fields));
+            modelKeyDetails = parsed.keyDetails;
         }
 
         // Deliver: the review message, then each card, in every owner's and admin's chat with the Mentor.
@@ -643,6 +642,10 @@ export async function runMentorReview(db: Db, reviewId: number, now = new Date()
             const targetName = d.target ? inputs.data.team.find((t) => t.id === d.target)?.name ?? null : null;
             recorded.push({ id, card: { ...d.card, proposalId: id }, type: String(d.card.type), title: d.title, target: targetName });
         }
+        // FR#68: Take Me There buttons for key details — none for a field whose suggested value was SAVED
+        // (a suggestion that failed to record still gets its button).
+        const suggested = recorded.filter((r) => r.card.type === 'setup_field_proposal').map((r) => `${r.card.assistantId}:${r.card.key}`);
+        keyCards = keyDetailCards(modelKeyDetails, keyGapList, inputs.data.team, suggested);
         const text = reviewMessage(summary, sections, recorded.length, keyCards.length);
         for (const sid of sessions.values()) {
             await db.insert(chatMessages).values({ chatSessionId: sid, role: 'assistant', content: text, uiElementJson: null });

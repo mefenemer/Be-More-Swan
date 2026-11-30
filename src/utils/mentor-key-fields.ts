@@ -15,7 +15,7 @@
 // MAX_KEY_DETAIL_CARDS a review. A field that already has a suggested value gets no second button.
 // Pure, apart from loadKeyFieldRules. Never throws.
 
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { contentRules } from '../../db/schema';
 import { SMM_ROLE_KEYS } from '../constants/roles';
 import { buildTakeMeThereCard, type TakeMeThereCard, type TakeMeThereKey } from '../config/take-me-there';
@@ -101,7 +101,8 @@ export function keyFieldGaps(d: Pick<MentorSnapshotData, 'business' | 'productCo
 /** Pure: the gaps as one review section's text, or null when there are none. */
 export function keyFieldGapsText(gaps: KeyFieldGap[]): string | null {
     if (!gaps.length) return null;
-    return gaps.map((g) => g.text).join(' ') + ' The buttons below take you there.';
+    // No promise of a button per field: buttons are capped (MAX_KEY_DETAIL_CARDS) and the review message says how many follow.
+    return gaps.map((g) => g.text).join(' ');
 }
 
 export interface KeyFieldRules {
@@ -117,7 +118,9 @@ export async function loadKeyFieldRules(db: Db, orgId: number, team: MentorSnaps
         if (!ids.length) return { byAssistant: new Map(), workspace: [] };
         const rows: Array<{ assistantId: number | null; ruleText: string }> = await db.select({ assistantId: contentRules.assistantId, ruleText: contentRules.ruleText })
             .from(contentRules)
-            .where(and(eq(contentRules.workspaceId, orgId), eq(contentRules.isActive, true), or(isNull(contentRules.assistantId), inArray(contentRules.assistantId, ids))));
+            .where(and(eq(contentRules.workspaceId, orgId), eq(contentRules.isActive, true), or(isNull(contentRules.assistantId), inArray(contentRules.assistantId, ids))))
+            // Newest first, so the cap keeps the latest rules rather than an arbitrary pick.
+            .orderBy(desc(sql`coalesce(${contentRules.updatedAt}, ${contentRules.createdAt})`), desc(contentRules.id));
         const out: KeyFieldRules = { byAssistant: new Map(), workspace: [] };
         for (const r of rows) {
             const text = String(r.ruleText ?? '').replace(/\s+/g, ' ').trim().slice(0, RULE_CHARS);
