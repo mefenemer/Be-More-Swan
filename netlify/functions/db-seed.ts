@@ -37,6 +37,7 @@ import {
 import { insertAdminAuditLog, getAdminIp } from '../../src/utils/admin-audit';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { isRuntimeStateKey } from '../../src/utils/platform-config';
+import { canonicalJson } from '../../src/utils/site-hosting';
 
 const jwtSecret = process.env.JWT_SECRET;
 
@@ -217,7 +218,8 @@ async function dryRun(seed: SeedFile, selectedTables?: string[]): Promise<Record
                 if (isRuntimeStateKey(row.key)) { stats.skips++; continue; }
                 const ex = existingMap.get(row.key);
                 if (!ex) { stats.inserts++; continue; }
-                const changed = ex.value !== row.value;
+                // jsonb comes back parsed: compare content, not object identity (always "changed" before).
+                const changed = canonicalJson(ex.value) !== canonicalJson(row.value);
                 changed ? stats.updates++ : stats.skips++;
             }
         }
