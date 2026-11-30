@@ -38,6 +38,8 @@
 //   POST { action:'from_post', postId }                 → "Make a video version" of a post (video-handoff.ts):
 //                                                          plans a storyboard for the active Video Producer
 //   GET  ?producer=1                                    → { producer: { id, name } | null } — is the button offered?
+//   GET  ?teammates=1                                   → { social, blog } — the ACTIVE Social Media Manager and Blog
+//                                                          Writer a finished video can be handed to, or null (restored 2026-11-30)
 //
 // Planning is free (one model call, like any draft). Building spends: the estimate is on the project
 // before the click, held at the click, settled scene by scene (src/utils/video-producer.ts).
@@ -75,7 +77,7 @@ import { generateAndPersistImage } from '../../src/lib/media-persist';
 import { isOwnVoice, keepRecordings, linesToRecord, MAX_LINE_S, MAX_WHOLE_S, prepareOwnRecording } from '../../src/utils/own-voice';
 import { contentAssets } from '../../db/schema';
 import { randomUUID } from 'crypto';
-import { activeVideoProducer, videoFromPost } from '../../src/utils/video-handoff';
+import { activeVideoProducer, activeAssistantInRole, videoFromPost } from '../../src/utils/video-handoff';
 import { asOwnVideos, canAffordReview, footageStatus, loadFootage, ownVideos } from '../../src/utils/footage-review';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { findPhrase, tightenStoryboard, type FootageReview } from '../../src/lib/footage';
@@ -107,6 +109,15 @@ export default withLambda(async (event) => {
             const producer = await activeVideoProducer(db, orgId);
             const can = !!producer && tierCanGenerateVideo(await getActiveTierKeyByOrg(db, orgId));
             return json(200, { producer: can ? { id: producer!.id, name: producer!.name } : null });
+        }
+        // The Videos tab asks who a finished video can go to: "Use in a post" / "Post to YouTube" need an
+        // active Social Media Manager, "Use in a blog post" an active Blog Writer. Never a paused one.
+        if (event.queryStringParameters?.teammates) {
+            const [social, blog] = await Promise.all([
+                activeAssistantInRole(db, orgId, 'social_media_manager'),
+                activeAssistantInRole(db, orgId, 'blog_writer'),
+            ]);
+            return json(200, { social, blog });
         }
         const qs = event.queryStringParameters ?? {};
         // The Music picker's "A track from My Content": the workspace's generated and uploaded tracks.

@@ -6,6 +6,7 @@
 
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { VIDEO_SHAPES, isVideoShape, shapeFrame, shapeOrientation, storyboardUserPrompt, type VideoBrief } from '../src/lib/storyboard';
 import { readBrief, withSetupDefaults, buildTasks as buildTasksAt, stillToMake } from '../src/utils/video-producer';
 import { DEFAULT_TASK_COSTS } from '../src/config/task-weights';
@@ -153,22 +154,51 @@ check('the Videos tab offers Change it and shows the version', () => {
     assert.ok(t.includes('Version ${esc(v.version)}'));
 });
 
-// ── Phase 4: hand-offs — REMOVED 2026-11-10 ─────────────────────────────────────────────────────
-// Owner: "Use in a post" / "Use in a blog post" are not required in the Video Producer. It is a studio:
-// a finished video is in My Content, and any assistant that wants it picks it from there. So the
-// Video Producer names no other assistant — no buttons, no chat card, no teammate lookup.
+// ── Phase 4: hand-offs — removed 2026-11-10, BROUGHT BACK 2026-11-30 (owner) ───────────────────
+// The Video Producer still never posts. A finished video goes to the ACTIVE Social Media Manager
+// ("Post to YouTube" ticks YouTube alone; "Use in a post" lets them choose) or Blog Writer, through
+// THAT assistant's own flow, and the chat offers the same with video_handover_proposal.
 
-check('the Video Producer hands a finished video to nobody (owner, 2026-11-10)', () => {
+check('a finished video can be handed to the Social Media Assistant (YouTube or any post) or Blog Writer', () => {
     const t = read('src/components/assistant-videos.js');
-    for (const gone of ['use-post', 'use-blog', 'Use in a post', 'Use in a blog post', 'teammates', 'pceStartPostWithVideo', 'openBlogStudio', 'Suggested words to post']) {
-        assert.ok(!t.includes(gone), `Videos tab still has ${gone}`);
+    for (const has of ['data-vid-act="use-youtube"', 'data-vid-act="use-post"', 'data-vid-act="use-blog"', 'Post to YouTube', 'Use in a post', 'Use in a blog post', '?teammates=1', 'pceStartPostWithVideo', 'openBlogStudio', "only: 'youtube'", 'Suggested words to post']) {
+        assert.ok(t.includes(has), `Videos tab lacks ${has}`);
     }
-    assert.ok(t.includes('Saved in My Content.'));
-    assert.ok(!read('netlify/functions/video-projects.ts').includes('teammates'), 'no teammate lookup endpoint');
-    assert.ok(!read('src/components/disruptive-ui-registry.js').includes('video_handover_proposal'), 'no hand-off chat card');
+    // Each button only for an active teammate; YouTube only for a shape it takes.
+    assert.ok(t.includes('tm.social && ytFits ?') && t.includes("const ytFits = shape === '9:16' || shape === '16:9'"));
+    assert.ok(t.includes('${tm.blog ?'));
+    assert.ok(read('netlify/functions/video-projects.ts').includes("activeAssistantInRole(db, orgId, 'social_media_manager')"));
+    const ws = read('workspace.html');
+    assert.ok(ws.includes("video.only === 'youtube'") && ws.includes("_pceVideoFormatFor('youtube', _pceCreateWith.shape)"));
+    assert.ok(ws.includes('YouTube is switched off for this Social Media Assistant'), 'says why YouTube is not ticked');
+    const reg = read('src/components/disruptive-ui-registry.js');
+    assert.ok(reg.includes("register('video_handover_proposal'") && reg.includes("ui.to === 'youtube'"));
     const chat = read('netlify/functions/chat-orchestrator.ts');
-    assert.ok(!chat.includes('video_handover_proposal'));
-    assert.ok(chat.includes('You hand it to nobody and post it nowhere'));
+    assert.ok(chat.includes('"to": "youtube"') && chat.includes('videoTeammatesBlock(db, orgId)'));
+    assert.ok(chat.includes('you never post, schedule or publish anything yourself'));
+    assert.ok(!chat.includes('You hand it to nobody and post it nowhere'));
+    assert.ok(read('src/utils/video-handoff.ts').includes('No active Social Media Assistant: nobody here can post a video'));
+});
+
+check('the post picker ticks the right video format for each shape (YouTube Short vs Video, Facebook feed)', () => {
+    // Runs the REAL _pceVideoFormatFor from workspace.html against the generated constants — a source
+    // scan passed while every shape "fit" every format (ar is a string there, not an array; PR #970 review).
+    const sandbox: { window: Record<string, unknown> } = { window: {} };
+    vm.runInNewContext(read('src/generated/platform-constants.js'), sandbox);
+    const formats = (sandbox.window.PlatformConstants as { formats: Array<{ p: string }> }).formats;
+    const ws = read('workspace.html');
+    const start = ws.indexOf('function _pceVideoFormatFor(platform, shape)');
+    assert.ok(start > -1, 'function found');
+    const src = ws.slice(start, ws.indexOf('\n}\n', start) + 2);
+    const fn = vm.runInNewContext(`const _pceFormatsFor = (p) => formats.filter((f) => f.p === p);\n${src}\n_pceVideoFormatFor`, { formats }) as (p: string, s: string) => { k: string } | null;
+    const key = (p: string, s: string) => fn(p, s)?.k ?? null;
+    assert.strictEqual(key('youtube', '9:16'), 'yt_short');
+    assert.strictEqual(key('youtube', '16:9'), 'yt_vod');
+    assert.strictEqual(key('youtube', '1:1'), null);
+    // Facebook Reels are still 'planned', so a vertical video has no live Facebook format; a square one is a feed post.
+    assert.strictEqual(key('facebook', '9:16'), null);
+    assert.strictEqual(key('facebook', '1:1'), 'fb_feed');
+    assert.strictEqual(key('instagram', '9:16'), 'ig_reel');
 });
 
 check('a requested video is still delivered back, but the Video Producer only says so in a line (owner, 2026-11-10)', () => {

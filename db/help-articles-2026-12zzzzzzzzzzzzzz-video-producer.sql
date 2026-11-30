@@ -38,7 +38,7 @@ INSERT INTO help_articles (category, sort_order, title, content_md, is_published
 
 Your Video Producer makes short videos: vertical for Reels, Shorts and Stories, square for feeds, or wide for YouTube and your website. Tell it what a video should say, or give it your own footage. It writes the script from your business details and **Products & Services**, plans the scenes, adds a voiceover and captions, and saves the finished video to **My Content**.
 
-You check the storyboard before anything is made. The finished video plays on its **Videos** tab, where you can download it. Any of your assistants can use it from **My Content**. Your Video Producer never posts anything itself.
+You check the storyboard before anything is made. The finished video plays on its **Videos** tab, where you can download it. Your Social Media Assistant can post it to YouTube and your other channels, and your Blog Writer can put it in an article. Your Video Producer never posts anything itself.
 
 ## Setting it up
 
@@ -65,7 +65,7 @@ Each video has 3 to 8 scenes. A scene can be stock footage, a stock photo, one o
 ## What it can't do yet
 
 - It makes videos up to 60 seconds. It doesn't make long YouTube videos.
-- It doesn't post videos anywhere. Download the finished video, or use it from **My Content**.
+- It doesn't post videos itself. Download the finished video, or press **Post to YouTube** or **Use in a post** and your Social Media Assistant posts it.
 
 ## Which plans include it
 
@@ -110,11 +110,15 @@ Making takes a few minutes and you can leave the page. If it stops part-way, the
 
 ## 4. Watch it and use it
 
-When it's made, the finished video is rendered and saved to **My Content**. This takes a few more minutes. On the **Videos** tab it moves to **Ready**, where you can play it and press **Download**. If the finished video fails to render, press **Try the render again**. That's free.
+When it's made, the finished video is rendered and saved to **My Content**. This takes a few more minutes. On the **Videos** tab it moves to **Ready**, where you can play it, see the words it suggests posting with it, and press **Download**. If the finished video fails to render, press **Try the render again**. That's free.
 
 - **Change it** makes a new version. Everything already made is kept, so only the scenes you change are made, and paid for, again. The earlier version stays in **My Content**.
 
-To use the video in a post or an article, pick it from **My Content** in that assistant. Your Video Producer doesn't hand it over or post it.
+- **Post to YouTube** hands it to your Social Media Assistant with YouTube ticked. A vertical video goes up as a Short and a wide one as a Video. A square video doesn't fit YouTube, so make a vertical or wide version first. The draft starts with the video and the suggested words as its description, you can add other places, and you approve it in the **Review Queue** before anything goes up.
+- **Use in a post** hands it to your Social Media Assistant. You choose where it goes, the draft starts with the video and the suggested words, and you approve it in the **Review Queue** as usual.
+- **Use in a blog post** starts a new article for your Blog Writer with the video in it.
+
+Handing a video over is free. The buttons appear when you have that assistant hired and working. You can also ask your Video Producer in chat to put a finished video on YouTube. Your Video Producer never posts anything itself.
 
 A goal on your Video Producer counts **Videos Made**: the videos it finished and saved to **My Content**.
 $$, FALSE),

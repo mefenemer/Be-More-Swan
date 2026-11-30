@@ -15357,7 +15357,9 @@ let _pceCreateWith = null;          // { assetId, caption, shape } while a video
 /** The live video format a platform takes for this shape (Reel / Short for vertical, …), or null. */
 function _pceVideoFormatFor(platform, shape) {
     const live = _pceFormatsFor(platform).filter(f => f.a === 'live' && (f.m === 'video' || f.m === 'mixed'));
-    const fits = (f) => !Array.isArray(f.ar) || !f.ar.length || f.ar.includes(shape);
+    // `ar` is a string in the generated constants ("9:16", or "" for none) — an array check alone let
+    // every format fit, so a vertical video went to YouTube as a Video, not a Short (PR #970 review).
+    const fits = (f) => { const ars = Array.isArray(f.ar) ? f.ar : (f.ar ? [f.ar] : []); return !ars.length || ars.includes(shape); };
     return live.find(f => f.m === 'video' && fits(f)) || live.find(f => fits(f)) || null;
 }
 
@@ -15365,6 +15367,24 @@ window.pceStartPostWithVideo = async function (assistantId, video) {
     if (!assistantId || !video || !video.assetId) return;
     _pceCreateWith = { assetId: Number(video.assetId), caption: String(video.caption || video.title || 'New video').slice(0, 2000), shape: video.shape || '9:16' };
     await pceOpenDestinationsForCreate(assistantId);
+    // "Post to YouTube" from the Video Producer (2026-11-30): YouTube alone, as a Short (9:16) or a Video
+    // (16:9). Ticked even when it isn't connected yet — approval asks for the connection, as for any new
+    // post. Only when this assistant has YouTube switched off does it fall back to the usual ticks, and says so.
+    if (video.only === 'youtube') {
+        const f = _pceVideoFormatFor('youtube', _pceCreateWith.shape);
+        const allowed = !_pceDestEnabled || _pceDestEnabled.has('youtube');
+        if (f && allowed) {
+            _pceDestChosen = new Set([_pceDestKey('youtube', f.k)]);
+            document.getElementById('pce-dest-title').textContent = 'Post this video to YouTube';
+            document.getElementById('pce-dest-sub').textContent = `Your Social Media Assistant makes a draft YouTube ${f.k === 'yt_short' ? 'Short' : 'video'} with the suggested words as its description. You can add other places too. You check it in the Review Queue before anything posts.`;
+            document.getElementById('pce-dest-confirm').textContent = 'Make the draft';
+            _pceRenderDestinations();
+            return;
+        }
+        video = { ...video, note: allowed
+            ? 'YouTube takes vertical or wide videos, so it isn’t ticked for this one. Pick another place, or make a vertical or wide version first.'
+            : 'YouTube is switched off for this Social Media Assistant. Turn it on in its settings, or pick another place.' };
+    }
     // Re-tick: every connected platform that takes this shape of video, in its video format.
     const keep = [];
     for (const key of _pceDestChosen) {
@@ -15379,7 +15399,7 @@ window.pceStartPostWithVideo = async function (assistantId, video) {
     }
     _pceDestChosen = new Set(keep);
     document.getElementById('pce-dest-title').textContent = 'Where should this video go?';
-    document.getElementById('pce-dest-sub').textContent = 'Your Social Media Assistant makes a draft with the video and the suggested words. You check it in the Review Queue before anything posts.';
+    document.getElementById('pce-dest-sub').textContent = (video.note ? video.note + ' ' : '') + 'Your Social Media Assistant makes a draft with the video and the suggested words. You check it in the Review Queue before anything posts.';
     document.getElementById('pce-dest-confirm').textContent = 'Make the draft';
     _pceRenderDestinations();
 };
