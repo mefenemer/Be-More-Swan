@@ -182,6 +182,16 @@ check('a company found again keeps the lead\'s details: merged, not replaced', (
     assert.ok(upd.includes("jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft')"), 'an existing email draft must be kept');
     assert.ok(upd.includes("->> 'websiteCleared' IS NULL"), 'a removed Website must not come back');
     assert.ok(!/\.set\(\{ status: lead\.rating, data, /.test(upd), 'the update must not replace data wholesale');
+    // Two companies with one name: merge only onto the same site; a different site replaces, as before.
+    assert.ok(upd.includes('const sameCompany = !oldSite || !newSite || oldSite === newSite;'));
+    assert.ok(/data: sameCompany\s*\?/.test(upd) && upd.includes(': data,'), 'a different company must replace, not merge');
+    // A new do-not-contact verdict drops the old draft.
+    assert.ok(upd.includes("const keepDraft = freshCard.doNotContact !== true;") && upd.includes('CASE WHEN ${keepDraft}::boolean AND'));
+});
+check('the nightly research sweep follows the Website rule', () => {
+    const sw = read('netlify/functions/lead-enrichment-sweep.ts');
+    assert.ok(sw.includes("NOT (${assistantRecords.data} ->> 'websiteCleared' IS NOT NULL AND COALESCE(${assistantRecords.data} ->> 'website', '') = '')"), 'the sweep must skip a removed Website');
+    assert.ok(sw.includes('domain: ownSiteDomain(websiteOf(c.data)) || c.domain,'), 'the sweep must read a corrected Website');
 });
 check('an old lead whose website is only its domain can have it removed', () => {
     const next: Record<string, unknown> = { domain: 'old.com' };

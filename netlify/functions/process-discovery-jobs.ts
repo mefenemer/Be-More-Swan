@@ -1182,7 +1182,7 @@ async function promoteOne(
     const data = (site && !cardObj.website) ? { ...cardObj, website: site } : cardObj;
 
     const [existing] = await db
-        .select({ id: assistantRecords.id })
+        .select({ id: assistantRecords.id, data: assistantRecords.data })
         .from(assistantRecords)
         .where(and(
             eq(assistantRecords.organisationId, organisationId),
@@ -1194,24 +1194,38 @@ async function promoteOne(
 
     let recordId: number;
     if (existing) {
-        // ⚠️ MERGED, not replaced. A later search finding a company already on the list used to
-        // overwrite the lead's whole `data` with the new scoring card — losing everything a person
-        // had entered or the product had learned since: the contact name and email typed in Edit
-        // lead, the Phone and Website (including one the user removed), notes, research, the
-        // outreach state, even an erasure marker. The new card now refreshes the scoring fields
-        // (score, rating, reasons, next step, do-not-contact), and Website is filled only under the
-        // same rule as a search (empty, not removed).
-        const { website: newSite, ...freshCard } = data as Record<string, unknown>;
+        // ⚠️ MERGED, not replaced — when it is the SAME company. A later search finding a company
+        // already on the list used to overwrite the lead's whole `data` with the new scoring card,
+        // losing everything a person had entered or the product had learned since: the contact
+        // name and email typed in Edit lead, Phone and Website (including one the user removed),
+        // notes, research, outreach state, even an erasure marker. The new card now refreshes the
+        // scoring fields (score, rating, reasons, next step, do-not-contact), and Website is filled
+        // only under the same rule as a search (empty, not removed).
+        //
+        // ⚠️ The lead is matched by NAME, and two companies can share one ("Acme" on acme.com and
+        // on acme.co.uk). When the lead already belongs to a different site, the old behaviour —
+        // replace — stays: merging would pin the first company's Website, contacts and draft onto
+        // the second, and its contact search would then read the wrong site.
+        const old = (existing.data && typeof existing.data === 'object') ? existing.data as Record<string, unknown> : {};
+        const oldSite = (typeof old.domain === 'string' && old.domain.trim().toLowerCase().replace(/^www\./, ''))
+            || ownSiteDomain(typeof old.website === 'string' ? old.website : null);
+        const newSite = lead.domain ? lead.domain.toLowerCase().replace(/^www\./, '') : null;
+        const sameCompany = !oldSite || !newSite || oldSite === newSite;
+        const { website: siteFromDomain, ...freshCard } = data as Record<string, unknown>;
+        // An email draft already on the lead (possibly edited, with its own `to`) is kept — unless
+        // the new verdict is do-not-contact, when a draft has nothing left to be for.
+        const keepDraft = freshCard.doNotContact !== true;
         await db.update(assistantRecords)
             .set({
                 status: lead.rating,
-                // An email draft already on the lead (possibly edited, with its own `to`) is kept too.
-                data: sql`COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb
-                          || CASE WHEN jsonb_typeof(${assistantRecords.data} -> 'outreachDraft') = 'object'
+                data: sameCompany
+                    ? sql`COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb
+                          || CASE WHEN ${keepDraft}::boolean AND jsonb_typeof(${assistantRecords.data} -> 'outreachDraft') = 'object'
                                   THEN jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft') ELSE '{}'::jsonb END
                           || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
                                    AND ${assistantRecords.data} ->> 'websiteCleared' IS NULL
-                                  THEN ${JSON.stringify(newSite ? { website: newSite } : {})}::jsonb ELSE '{}'::jsonb END`,
+                                  THEN ${JSON.stringify(siteFromDomain ? { website: siteFromDomain } : {})}::jsonb ELSE '{}'::jsonb END`
+                    : data,
                 source: 'integration', updatedAt: new Date(),
             })
             .where(eq(assistantRecords.id, existing.id));
