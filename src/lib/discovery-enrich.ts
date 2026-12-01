@@ -343,8 +343,11 @@ function classify(email: string, leadDomain: string | null): EmailKind | null {
 // `tel:` link (the site's own "call us" button), as schema.org `telephone` data, or as text with
 // a label in front of it ("Tel: 01603 123456"). A bare run of digits is NEVER taken: order numbers,
 // company numbers and dates look exactly like phone numbers, and a wrong number is worse than none.
+// ⚠️ The number may contain spaces and tabs but NEVER a newline: the text below has a newline after
+// every element, and a newline in the pattern let "Tel: 01603 123456" run on into a following
+// "2024 Acme Ltd" and record "01603 123456 2024".
 
-const PHONE_LABEL_RE = /(?:^|[^a-z])(?:tel(?:ephone)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d\s().-]{5,20}\d)/gi;
+const PHONE_LABEL_RE = /(?:^|[^a-z])(?:tel(?:ephone)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d \t().-]{5,20}\d)/gi;
 
 /** A plausible phone number as printed, tidied; null if it is not one. Exported for the tests. */
 export function cleanPhone(raw: string): string | null {

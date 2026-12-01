@@ -4073,9 +4073,11 @@
 
   function openEditLeadModal(record, opts) {
     const data = record.data && typeof record.data === 'object' ? record.data : {};
-    // Website shows what the lead panel shows — a lead filed before the field existed has only its domain.
-    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '')
-      : f.key === 'website' ? (websiteOf(record) ?? '') : (data[f.key] ?? '');
+    // ⚠️ Website shows the STORED value only, never the domain fallback the panel uses: prefilling
+    // the domain meant clearing the box and saving changed nothing, so the box lied about what was
+    // saved. A lead with only a domain shows it as the placeholder instead.
+    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '') : (data[f.key] ?? '');
+    const ph = (f) => f.key === 'website' && !data.website && typeof data.domain === 'string' && data.domain ? data.domain : f.ph;
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
     overlay.innerHTML = `
@@ -4091,7 +4093,7 @@
                 <span class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">${esc(f.label)}</span>
                 ${f.textarea
                   ? `<textarea name="${f.key}" rows="2" placeholder="${esc(f.ph)}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">${esc(cur(f))}</textarea>`
-                  : `<input type="${f.type || 'text'}" name="${f.key}" value="${esc(cur(f))}" placeholder="${esc(f.ph)}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">`}
+                  : `<input type="${f.type || 'text'}" name="${f.key}" value="${esc(cur(f))}" placeholder="${esc(ph(f))}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">`}
               </label>`).join('')}
           </div>
           <p class="hidden text-xs font-semibold" data-edit-status></p>
