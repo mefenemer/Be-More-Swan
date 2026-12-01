@@ -329,7 +329,7 @@ check('every Discussions prompt sees the site pages, Brand Knowledge, Rules and 
         siteDirectoryBlock: "YOUR WEBSITE'S PAGES — …\n- /ai-website-assistant — Website Assistant: builds and hosts your website",
         knowledgeBlock: 'BUSINESS KNOWLEDGE — …', rulesBlock: 'RULES FROM YOUR USER — …\n- never mention price',
         audienceBlock: 'Who it sells to: start-ups.',
-    });
+    }, { discussionReply: true });
     for (const part of ['Website Assistant: builds and hosts your website', PLATFORM_SITE_PAGES_IN_DISCUSSIONS, 'BUSINESS KNOWLEDGE', 'RULES FROM YOUR USER', 'Who it sells to: start-ups.']) {
         assert.ok(block.includes(part), `missing: ${part}`);
     }
@@ -414,8 +414,15 @@ check('Be More Swan drafts link the site only when asked; customers never get th
 // link-when-asked exception and would have silenced it in Be More Swan's prompt.
 check('site-pages note leaves room for the link rule in Be More Swan’s prompt only', () => {
     const dir = "YOUR WEBSITE'S PAGES — …\n- /pricing — Prices";
-    const own = businessBlock({ businessName: 'Be More Swan', siteDirectoryBlock: dir });
-    const other = businessBlock({ businessName: 'Love Cat Cafe', siteDirectoryBlock: dir });
+    const own = businessBlock({ businessName: 'Be More Swan', siteDirectoryBlock: dir }, { discussionReply: true });
+    const other = businessBlock({ businessName: 'Love Cat Cafe', siteDirectoryBlock: dir }, { discussionReply: true });
+    // Review of PR #1001: the FB/IG message and LinkedIn comment prompts share businessBlock but have no
+    // link exception — they keep the flat note even for Be More Swan.
+    const elsewhere = businessBlock({ businessName: 'Be More Swan', siteDirectoryBlock: dir });
+    assert.ok(elsewhere.includes(SITE_PAGES_IN_DISCUSSIONS) && !elsewhere.includes(PLATFORM_SITE_PAGES_IN_DISCUSSIONS));
+    const tri = read('src/lib/discussion-triage.ts');
+    assert.strictEqual((tri.match(/\$\{businessBlock\(sender, \{ discussionReply: true \}\)\}/g) ?? []).length, 2, 'scan and Redraft only');
+    for (const f of ['src/utils/social-messages.ts', 'src/utils/page-comments.ts']) assert.doesNotMatch(read(f), /discussionReply/, f);
     assert.ok(own.includes(PLATFORM_SITE_PAGES_IN_DISCUSSIONS));
     assert.doesNotMatch(own, /never put a link or web address/, 'no flat ban before the exception');
     assert.ok(other.includes(SITE_PAGES_IN_DISCUSSIONS), 'customers keep the flat no-link note');

@@ -64,7 +64,7 @@ export type DiscussionSender = SenderIdentity & {
 };
 
 /** Everything the model knows about the business, for all three Discussions prompts. Pure. */
-export function businessBlock(sender: DiscussionSender): string {
+export function businessBlock(sender: DiscussionSender, opts: { discussionReply?: boolean } = {}): string {
     const lines: string[] = [];
     const name = (sender.businessName || '').trim();
     lines.push(name ? `The business: ${name}.` : 'The business has not been named in this workspace.');
@@ -74,7 +74,7 @@ export function businessBlock(sender: DiscussionSender): string {
     if (sender.productsBlock?.trim()) lines.push(sender.productsBlock.trim());
     if (sender.audienceBlock?.trim()) lines.push(sender.audienceBlock.trim());
     // A forum reply carries no link (replyRules) — here the pages only say what the business offers.
-    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${senderIsPlatform(sender) ? PLATFORM_SITE_PAGES_IN_DISCUSSIONS : SITE_PAGES_IN_DISCUSSIONS}`);
+    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${opts.discussionReply && senderIsPlatform(sender) ? PLATFORM_SITE_PAGES_IN_DISCUSSIONS : SITE_PAGES_IN_DISCUSSIONS}`);
     if (sender.knowledgeBlock?.trim()) lines.push(sender.knowledgeBlock.trim());
     lines.push(`Everything above together is what the business offers — a service named anywhere in it (its website's pages included) is one it really provides, even when the description or Products & Services leave it out.`);
     if (sender.rulesBlock?.trim()) lines.push(sender.rulesBlock.trim());
@@ -154,7 +154,7 @@ ${SPECIAL_CATEGORY_RULE}`;
 function systemPrompt(sender: DiscussionSender): string {
     return `You find public forum threads where a small business could genuinely help someone, and draft the reply a person from that business would post.
 
-${businessBlock(sender)}
+${businessBlock(sender, { discussionReply: true })}
 
 For each thread, decide:
 - "relevance" 0-100: how well what this business offers answers what the person is asking. 80+ = they are asking for exactly this kind of product or service; 50-79 = the business has real expertise to offer on the question; below 50 = only a keyword overlap, not a fit. Be strict: most threads that match a keyword are NOT a fit.
@@ -255,7 +255,7 @@ export async function redraftReply(
             max_tokens: 1024,
             system: `You draft the reply a person from this business would post on a public forum thread.
 
-${businessBlock(sender)}
+${businessBlock(sender, { discussionReply: true })}
 
 ${replyRules(sender)}
 
