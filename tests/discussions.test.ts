@@ -15,7 +15,7 @@ import assert from 'node:assert';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-    DISCUSSION_SITE_KEYS, MAX_TOPICS, discussionDisclosure, discussionQuery, hasDisclosure, looksLikeThread,
+    DISCUSSION_SITE_KEYS, MAX_TOPICS, disclosesInline, inlineDisclosurePattern, discussionDisclosure, discussionQuery, hasDisclosure, looksLikeThread,
     normaliseSites, normaliseThreadUrl, normaliseTopics, plainForSite, postedAgeDays, siteForUrl, withDisclosure,
     MAX_OWN_FORUMS, normaliseForumAddress, sitesFromChat, sourceInfo, DISCUSSIONS_ENABLED,
     DEFAULT_DISCUSSION_SITES, SUGGESTED_FORUMS,
@@ -51,11 +51,80 @@ check('hasDisclosure spots a reply the user stripped it from', () => {
     assert.strictEqual(hasDisclosure(withDisclosure('Hi.', 'X')), true);
     assert.strictEqual(hasDisclosure('Hi, use X.'), false);
 });
-check('the triage prompt tells the model NOT to write a disclosure (code adds it)', () => {
-    assert.match(read('src/lib/discussion-triage.ts'), /Do NOT add any disclosure/);
+check('the prompt asks for "I work at …" where the business is named, never a separate disclosure line', () => {
+    const r = replyRules({ businessName: 'Petal & Stem' });
+    assert.match(r, /say plainly, in the first person, that you work there — for example "I work at Petal & Stem, and …" — never hide it/);
+    assert.match(r, /Do NOT add a separate "\(Full disclosure …\)" line, a sign-off or a link\. If the reply names the business without saying you work there, a disclosure line is added automatically\./);
+    assert.doesNotMatch(r, /Do NOT add any disclosure/);
     assert.match(read('src/utils/discussions.ts'), /draftReply: withDisclosure\(plainForSite\(v\.reply, c\.site\), sender\.businessName\)/);
 });
 
+// 2026-12-01 owner: drop the "(Full disclosure: …, so I'm biased.)" tagline — say it where the business
+// is named instead. The tagline stays as the fallback, so a reply that names the business always says
+// who it is from (DMCC Act 2024; Reddit rule 5).
+check('a reply that says "I work at …" where it names the business gets no tagline', () => {
+    const own = 'Compress your photos first. I work at Petal & Stem, and we deliver same day across Leeds.';
+    assert.strictEqual(withDisclosure(own, 'Petal & Stem'), own);
+    assert.strictEqual(withDisclosure(`${own}\n\n(Full disclosure: I work at Petal & Stem, so I’m biased.)`, 'Petal & Stem'), own, 'an old tagline is taken off once the words disclose');
+    for (const ok of ['Petal & Stem, where I work, delivers same day.', 'I’m the founder of Petal & Stem.', 'I run Petal & Stem.', "I'm on the team at Petal & Stem.", 'I work for petal & stem and we deliver.', 'I am the owner of Petal  &  Stem.']) {
+        assert.ok(disclosesInline(ok, 'Petal & Stem'), ok);
+        assert.ok(!withDisclosure(ok, 'Petal & Stem').includes('Full disclosure'), ok);
+    }
+});
+check('the tagline is still added when the words don’t disclose', () => {
+    const tag = '(Full disclosure: I work at Petal & Stem, so I’m biased.)';
+    // Names the business, never says the writer works there.
+    assert.ok(withDisclosure('Petal & Stem delivers same day.', 'Petal & Stem').endsWith(tag));
+    // Says "I work at" — but somewhere else.
+    assert.ok(withDisclosure('I work at a florist. Petal & Stem is good.', 'Other Ltd').endsWith('(Full disclosure: I work at Other Ltd, so I’m biased.)'));
+    assert.ok(!disclosesInline('I work at Bloom & Co.', 'Petal & Stem'));
+    // No business name → never trusts the words; the generic line goes on.
+    assert.match(withDisclosure('I work at Petal & Stem.', ''), /I sell something in this space/);
+    // Never two taglines.
+    const twice = withDisclosure(withDisclosure('Use a booking tool.', 'Petal & Stem'), 'Petal & Stem');
+    assert.strictEqual((twice.match(/Full disclosure/g) || []).length, 1);
+});
+// Review of #986 (Changes needed): the phrase and the name were checked separately, so ordinary English
+// dropped the disclosure. The phrase must now be followed by THIS business's name.
+check('everyday "I work with / I run / I own" never counts — the phrase must name the business', () => {
+    for (const r of [
+        'I work with a lot of small shops. Petal & Stem does same-day delivery.',
+        'When I run the numbers, Petal & Stem comes out cheapest.',
+        'I own a Canon, but Petal & Stem delivers the photos for you.',
+        'I run into this a lot. Petal & Stem fixes it.',
+        'I work at night mostly, so Petal & Stem suits me.',
+        'I work at Bloom & Co. Petal & Stem is good too.',
+        'I work with Petal & Stem on weddings.',
+    ]) {
+        assert.ok(!disclosesInline(r, 'Petal & Stem'), r);
+        assert.ok(withDisclosure(r, 'Petal & Stem').endsWith('(Full disclosure: I work at Petal & Stem, so I’m biased.)'), r);
+    }
+    // Names that are a prefix of another word don't count either.
+    assert.ok(!disclosesInline('I work at Acmeworks.', 'Acme'));
+    // Regex characters in a business name are matched literally.
+    assert.ok(disclosesInline('I work at A+B (UK) Ltd. and we can help.', 'A+B (UK) Ltd.'));
+    assert.ok(!disclosesInline('I work at AxB (UK) Ltd.', 'A+B (UK) Ltd.'));
+    assert.strictEqual(inlineDisclosurePattern(''), null);
+});
+check('hasDisclosure: the tagline or own words naming this business; the card gets the server’s pattern', () => {
+    assert.ok(hasDisclosure('I work at Petal & Stem, and we deliver.', 'Petal & Stem'));
+    assert.ok(!hasDisclosure('Petal & Stem delivers.', 'Petal & Stem'));
+    assert.ok(!hasDisclosure('I run into this. Petal & Stem helps.', 'Petal & Stem'));
+    assert.ok(hasDisclosure('Hi.\n\n(Full disclosure: I work at X, so I’m biased.)', 'X'));
+    assert.ok(!hasDisclosure('I work at Petal & Stem.'), 'no name given → only the line counts');
+    const api = read('netlify/functions/discussions.ts');
+    assert.match(api, /inlineDisclosure: inline \? inline\.source : null/);
+    assert.match(api, /const inline = inlineDisclosurePattern\(sender\.businessName\);/);
+    const card = read('src/components/assistant-discussions.js');
+    assert.match(card, /state\.inlineDisclosure = typeof data\.inlineDisclosure === 'string' \? data\.inlineDisclosure : null;/);
+    assert.match(card, /new RegExp\(state\.inlineDisclosure, 'i'\)\.test\(t\)/);
+    assert.doesNotMatch(card, /INLINE_DISCLOSURE_RE/, 'the card has no pattern of its own');
+    assert.match(card, /const disclosed = isDisclosed\(text\);/);
+    // The source survives the trip to the browser: rebuilt from .source it behaves the same.
+    const rebuilt = new RegExp(inlineDisclosurePattern('Petal & Stem')!.source, 'i');
+    assert.ok(rebuilt.test('I’m the founder of Petal & Stem.'));
+    assert.ok(!rebuilt.test('I run into this. Petal & Stem helps.'));
+});
 check('markdown emphasis is kept on Reddit and stripped elsewhere', () => {
     const r = 'Try **Letterboxd** lists, or *Searching for Sugar Man*. Use `site:` search. 2 * 3 stays.';
     assert.strictEqual(plainForSite(r, 'reddit'), r);
@@ -293,7 +362,8 @@ check('Be More Swan may name itself; every other business still never names the 
     for (const r of [own, other]) {
         assert.match(r, /Answer what the ORIGINAL POSTER asked/);
         assert.match(r, /Mention the business at most ONCE/);
-        assert.match(r, /Name other good options where they are relevant, but AT MOST TWO/);
+        assert.match(r, /Other companies' products \(competitors\): AT MOST TWO named in the whole reply, COUNTING the one the poster already uses, together in ONE short sentence\./);
+        assert.match(r, /When it fits, give it two or three sentences/);
     }
     const tri = read('src/lib/discussion-triage.ts');
     assert.strictEqual((tri.match(/\$\{replyRules\(sender\)\}/g) ?? []).length, 2, 'scan and Redraft both use it');

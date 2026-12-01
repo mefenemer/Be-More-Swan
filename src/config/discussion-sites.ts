@@ -8,7 +8,8 @@
 // product posts to any of these sites, and nothing should: Reddit's Responsible Builder Policy bans
 // promotional bots, most communities ban undisclosed self-promotion, and the DMCC Act 2024 makes
 // hiding that a recommendation comes from the business itself an unfair practice. So the reply is
-// drafted here and posted by a person, from their own account, with the disclosure line on it.
+// drafted here and posted by a person, from their own account, and it says who it is from: in the
+// sentence that names the business ("I work at …, and …"), or else in a disclosure line added in code.
 //
 // ── Why Google and not each site's API ───────────────────────────────────────────────────────────
 // Reddit's Data API now needs advance approval and a negotiated licence for commercial use; Quora
@@ -304,9 +305,43 @@ export function discussionDisclosure(businessName: string | null | undefined): s
 /** Matches any disclosure line we would have added, so a redraft never stacks two. */
 const DISCLOSURE_RE = /\n*\(Full disclosure:[^)]*\)\s*$/i;
 
-/** The reply as it is stored and shown: the model's words, then exactly one disclosure line. */
+/**
+ * The writer saying, in their own words, that THIS business is theirs: "I work at <name>", "<name>,
+ * where I work", "I'm the founder of <name>", "I run <name>". The phrase must be followed by the
+ * business name itself — review of #986 found "I run into this a lot. Petal & Stem fixes it." and
+ * "I work with a lot of shops… Petal & Stem…" passing a looser check and losing their disclosure.
+ * 2026-12-01 owner: the "(Full disclosure: …, so I'm biased.)" tagline read oddly — the reply now
+ * says it where it names the business, and the tagline is only the fallback. Null without a name.
+ * The card gets this pattern's source from the list endpoint, so browser and server never differ.
+ */
+export function inlineDisclosurePattern(businessName: string | null | undefined): RegExp | null {
+    const name = (businessName || '').trim();
+    if (!name) return null;
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const im = "I(?:'|’|\\s+a)?m";
+    return new RegExp(
+        `\\b(?:I\\s+work\\s+(?:at|for)\\s+${n}`
+        + `|I\\s+(?:run|own|founded|co-founded)\\s+${n}`
+        + `|${im}\\s+(?:the\\s+|a\\s+)?(?:founder|co-founder|owner)\\s+(?:of|at)\\s+${n}`
+        + `|${im}\\s+(?:part\\s+of|on|one\\s+of)\\s+the\\s+team\\s+at\\s+${n}`
+        + `)(?![\\w])|(?<![\\w])${n},?\\s+where\\s+I\\s+work\\b`,
+        'i',
+    );
+}
+
+/** True when the reply says, in its own words, that the writer works at this business. */
+export function disclosesInline(reply: string | null | undefined, businessName: string | null | undefined): boolean {
+    const re = inlineDisclosurePattern(businessName);
+    return !!reply && !!re && re.test(reply);
+}
+
+/**
+ * The reply as it is stored and shown. Disclosed in its own words → as written. Otherwise → the
+ * model's words, then exactly one disclosure line (never two, even after a redraft).
+ */
 export function withDisclosure(reply: string, businessName: string | null | undefined): string {
     const body = reply.replace(DISCLOSURE_RE, '').trim();
+    if (disclosesInline(body, businessName)) return body;
     return `${body}\n\n${discussionDisclosure(businessName)}`;
 }
 
@@ -322,9 +357,13 @@ export function plainForSite(reply: string, site: DiscussionSource): string {
         .replace(/`([^`\n]+)`/g, '$1');
 }
 
-/** True when the stored reply still carries a disclosure line (the user may edit the draft). */
-export function hasDisclosure(reply: string | null | undefined): boolean {
-    return !!reply && DISCLOSURE_RE.test(reply);
+/**
+ * True when the reply still says who it is from (the user may edit the draft): the disclosure line,
+ * or the writer's own words naming this business. Without a business name, only the line counts.
+ */
+export function hasDisclosure(reply: string | null | undefined, businessName?: string | null): boolean {
+    if (!reply) return false;
+    return DISCLOSURE_RE.test(reply) || disclosesInline(reply, businessName);
 }
 
 export const DISCUSSION_STATUSES = ['new', 'replied', 'dismissed'] as const;
