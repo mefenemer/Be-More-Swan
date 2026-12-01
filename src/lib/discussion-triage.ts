@@ -111,12 +111,21 @@ export function senderIsPlatform(sender: Pick<DiscussionSender, 'businessName'>)
  */
 export const PLATFORM_WEBSITE_PUBLISH_FACT = 'The Website Assistant never publishes on its own: website changes stay a draft until the owner presses Publish, and no setting changes that. Never say website changes can go live automatically, or "unless you choose otherwise".';
 
+/**
+ * Be More Swan's own drafts only. 2026-12-01 a prod draft for "moving off Wix" said "switching means
+ * rebuilding rather than copying across" and never offered the Website import — the prompt didn't know
+ * it exists. The builders named here each have an adapter in src/utils/site-builders/index.ts (tests
+ * check it); shop products, bookings and app widgets are not copied (docs/site-import-platforms/wix.md).
+ */
+export const PLATFORM_SITE_IMPORT_FACT = 'The Website Assistant can import an existing website from Wix, Squarespace, WordPress, Shopify, Webflow, GoDaddy and most other site builders: it copies the pages\' words, pictures, menu, colours and fonts into a draft the owner checks before publishing. Shop products, bookings, members\' areas and other apps are not copied and have to be set up again. So when the poster is moving from another builder, never say moving to the business means rebuilding from scratch.';
+
 /** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
 export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
     const name = (sender.businessName || '').trim() || 'the business';
     const platformRule = senderIsPlatform(sender)
         ? `- Never mention AI writing this reply, or an assistant drafting it. Be More Swan IS the business here: name it as the rule above says.
-- ${PLATFORM_WEBSITE_PUBLISH_FACT}`
+- ${PLATFORM_WEBSITE_PUBLISH_FACT}
+- ${PLATFORM_SITE_IMPORT_FACT}`
         : '- Never mention Be More Swan, this platform, AI, or an assistant.';
     return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
 - Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
