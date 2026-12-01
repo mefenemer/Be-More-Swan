@@ -306,19 +306,33 @@ export function discussionDisclosure(businessName: string | null | undefined): s
 const DISCLOSURE_RE = /\n*\(Full disclosure:[^)]*\)\s*$/i;
 
 /**
- * The writer saying, in their own words, that the business is theirs: "I work at …", "where I work",
- * "I'm the founder of …", "I run …". 2026-12-01 owner: the "(Full disclosure: …, so I'm biased.)"
- * tagline read oddly — the reply now says it where it names the business, and the tagline is only
- * the fallback. ⚠️ Kept in step with INLINE_DISCLOSURE_RE in src/components/assistant-discussions.js
- * (the card's live warning); tests/discussions.test.ts compares the two.
+ * The writer saying, in their own words, that THIS business is theirs: "I work at <name>", "<name>,
+ * where I work", "I'm the founder of <name>", "I run <name>". The phrase must be followed by the
+ * business name itself — review of #986 found "I run into this a lot. Petal & Stem fixes it." and
+ * "I work with a lot of shops… Petal & Stem…" passing a looser check and losing their disclosure.
+ * 2026-12-01 owner: the "(Full disclosure: …, so I'm biased.)" tagline read oddly — the reply now
+ * says it where it names the business, and the tagline is only the fallback. Null without a name.
+ * The card gets this pattern's source from the list endpoint, so browser and server never differ.
  */
-export const INLINE_DISCLOSURE_RE = /\b(?:I\s+work\s+(?:at|for|with)|where\s+I\s+work|I\s+(?:run|own|founded|co-founded)|I(?:'|’|\s+a)?m\s+(?:the\s+|a\s+)?(?:founder|co-founder|owner)\s+(?:of|at)|I(?:'|’|\s+a)?m\s+(?:part\s+of|on|one\s+of)\s+the\s+team\s+at)\b/i;
+export function inlineDisclosurePattern(businessName: string | null | undefined): RegExp | null {
+    const name = (businessName || '').trim();
+    if (!name) return null;
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const im = "I(?:'|’|\\s+a)?m";
+    return new RegExp(
+        `\\b(?:I\\s+work\\s+(?:at|for)\\s+${n}`
+        + `|I\\s+(?:run|own|founded|co-founded)\\s+${n}`
+        + `|${im}\\s+(?:the\\s+|a\\s+)?(?:founder|co-founder|owner)\\s+(?:of|at)\\s+${n}`
+        + `|${im}\\s+(?:part\\s+of|on|one\\s+of)\\s+the\\s+team\\s+at\\s+${n}`
+        + `)(?![\\w])|(?<![\\w])${n},?\\s+where\\s+I\\s+work\\b`,
+        'i',
+    );
+}
 
-/** True when the reply names the business AND says in its own words that the writer works there. */
+/** True when the reply says, in its own words, that the writer works at this business. */
 export function disclosesInline(reply: string | null | undefined, businessName: string | null | undefined): boolean {
-    const name = (businessName || '').trim().toLowerCase();
-    if (!reply || !name) return false;
-    return reply.toLowerCase().includes(name) && INLINE_DISCLOSURE_RE.test(reply);
+    const re = inlineDisclosurePattern(businessName);
+    return !!reply && !!re && re.test(reply);
 }
 
 /**
@@ -345,12 +359,11 @@ export function plainForSite(reply: string, site: DiscussionSource): string {
 
 /**
  * True when the reply still says who it is from (the user may edit the draft): the disclosure line,
- * or the writer's own words. Without a business name, any own-words disclosure counts.
+ * or the writer's own words naming this business. Without a business name, only the line counts.
  */
 export function hasDisclosure(reply: string | null | undefined, businessName?: string | null): boolean {
     if (!reply) return false;
-    if (DISCLOSURE_RE.test(reply)) return true;
-    return businessName ? disclosesInline(reply, businessName) : INLINE_DISCLOSURE_RE.test(reply);
+    return DISCLOSURE_RE.test(reply) || disclosesInline(reply, businessName);
 }
 
 export const DISCUSSION_STATUSES = ['new', 'replied', 'dismissed'] as const;

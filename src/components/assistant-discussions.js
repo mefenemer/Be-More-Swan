@@ -28,6 +28,7 @@
   const SWAN = '/images/BeMoreSwan_SwanAI.png';
 
   const state = {
+    inlineDisclosure: null,   // the server's own-words disclosure pattern (source), or null
     assistantId: null,
     assistantName: '',
     discussions: [],
@@ -85,6 +86,7 @@
       state.maxTopics = data.maxTopics || 5;
       state.suggestedForums = Array.isArray(data.suggestedForums) ? data.suggestedForums : [];
       state.maxOwnForums = Number.isInteger(data.maxOwnForums) ? data.maxOwnForums : 0;
+      state.inlineDisclosure = typeof data.inlineDisclosure === 'string' ? data.inlineDisclosure : null;
       state.notSetUp = false;
       state.error = null;
     } catch (err) {
@@ -268,12 +270,15 @@
     return `<div class="flex flex-wrap gap-2" role="group" aria-label="Show threads">${chip('new', 'New')}${chip('replied', 'Replied')}${chip('dismissed', 'Dismissed')}</div>`;
   }
 
-  // Says who it is from: the "(Full disclosure: …)" line, or the writer's own words ("I work at …").
-  // ⚠️ INLINE_DISCLOSURE_RE is kept in step with src/config/discussion-sites.ts (tests compare them).
+  // Says who it is from: the "(Full disclosure: …)" line, or the writer's own words naming THIS business
+  // ("I work at <name>"). The own-words pattern comes from the server (list → inlineDisclosure), the same
+  // one that decides whether the line is added — src/config/discussion-sites.ts inlineDisclosurePattern.
   const TAGLINE_RE = /\(Full disclosure:[^)]*\)\s*$/i;
-  const INLINE_DISCLOSURE_RE = /\b(?:I\s+work\s+(?:at|for|with)|where\s+I\s+work|I\s+(?:run|own|founded|co-founded)|I(?:'|’|\s+a)?m\s+(?:the\s+|a\s+)?(?:founder|co-founder|owner)\s+(?:of|at)|I(?:'|’|\s+a)?m\s+(?:part\s+of|on|one\s+of)\s+the\s+team\s+at)\b/i;
   function isDisclosed(text) {
-    return TAGLINE_RE.test(text || '') || INLINE_DISCLOSURE_RE.test(text || '');
+    const t = text || '';
+    if (TAGLINE_RE.test(t)) return true;
+    if (!state.inlineDisclosure) return false;
+    try { return new RegExp(state.inlineDisclosure, 'i').test(t); } catch { return false; }
   }
 
   function cardHtml(t) {

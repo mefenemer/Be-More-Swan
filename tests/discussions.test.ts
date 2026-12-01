@@ -15,7 +15,7 @@ import assert from 'node:assert';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-    DISCUSSION_SITE_KEYS, INLINE_DISCLOSURE_RE, MAX_TOPICS, disclosesInline, discussionDisclosure, discussionQuery, hasDisclosure, looksLikeThread,
+    DISCUSSION_SITE_KEYS, MAX_TOPICS, disclosesInline, inlineDisclosurePattern, discussionDisclosure, discussionQuery, hasDisclosure, looksLikeThread,
     normaliseSites, normaliseThreadUrl, normaliseTopics, plainForSite, postedAgeDays, siteForUrl, withDisclosure,
     MAX_OWN_FORUMS, normaliseForumAddress, sitesFromChat, sourceInfo, DISCUSSIONS_ENABLED,
     DEFAULT_DISCUSSION_SITES, SUGGESTED_FORUMS,
@@ -66,7 +66,7 @@ check('a reply that says "I work at …" where it names the business gets no tag
     const own = 'Compress your photos first. I work at Petal & Stem, and we deliver same day across Leeds.';
     assert.strictEqual(withDisclosure(own, 'Petal & Stem'), own);
     assert.strictEqual(withDisclosure(`${own}\n\n(Full disclosure: I work at Petal & Stem, so I’m biased.)`, 'Petal & Stem'), own, 'an old tagline is taken off once the words disclose');
-    for (const ok of ['Petal & Stem, where I work, delivers same day.', 'I’m the founder of Petal & Stem.', 'I run Petal & Stem.', "I'm on the team at Petal & Stem."]) {
+    for (const ok of ['Petal & Stem, where I work, delivers same day.', 'I’m the founder of Petal & Stem.', 'I run Petal & Stem.', "I'm on the team at Petal & Stem.", 'I work for petal & stem and we deliver.', 'I am the owner of Petal  &  Stem.']) {
         assert.ok(disclosesInline(ok, 'Petal & Stem'), ok);
         assert.ok(!withDisclosure(ok, 'Petal & Stem').includes('Full disclosure'), ok);
     }
@@ -84,17 +84,46 @@ check('the tagline is still added when the words don’t disclose', () => {
     const twice = withDisclosure(withDisclosure('Use a booking tool.', 'Petal & Stem'), 'Petal & Stem');
     assert.strictEqual((twice.match(/Full disclosure/g) || []).length, 1);
 });
-check('hasDisclosure: the tagline or the writer’s own words; the card uses the same pattern', () => {
+// Review of #986 (Changes needed): the phrase and the name were checked separately, so ordinary English
+// dropped the disclosure. The phrase must now be followed by THIS business's name.
+check('everyday "I work with / I run / I own" never counts — the phrase must name the business', () => {
+    for (const r of [
+        'I work with a lot of small shops. Petal & Stem does same-day delivery.',
+        'When I run the numbers, Petal & Stem comes out cheapest.',
+        'I own a Canon, but Petal & Stem delivers the photos for you.',
+        'I run into this a lot. Petal & Stem fixes it.',
+        'I work at night mostly, so Petal & Stem suits me.',
+        'I work at Bloom & Co. Petal & Stem is good too.',
+        'I work with Petal & Stem on weddings.',
+    ]) {
+        assert.ok(!disclosesInline(r, 'Petal & Stem'), r);
+        assert.ok(withDisclosure(r, 'Petal & Stem').endsWith('(Full disclosure: I work at Petal & Stem, so I’m biased.)'), r);
+    }
+    // Names that are a prefix of another word don't count either.
+    assert.ok(!disclosesInline('I work at Acmeworks.', 'Acme'));
+    // Regex characters in a business name are matched literally.
+    assert.ok(disclosesInline('I work at A+B (UK) Ltd. and we can help.', 'A+B (UK) Ltd.'));
+    assert.ok(!disclosesInline('I work at AxB (UK) Ltd.', 'A+B (UK) Ltd.'));
+    assert.strictEqual(inlineDisclosurePattern(''), null);
+});
+check('hasDisclosure: the tagline or own words naming this business; the card gets the server’s pattern', () => {
     assert.ok(hasDisclosure('I work at Petal & Stem, and we deliver.', 'Petal & Stem'));
     assert.ok(!hasDisclosure('Petal & Stem delivers.', 'Petal & Stem'));
+    assert.ok(!hasDisclosure('I run into this. Petal & Stem helps.', 'Petal & Stem'));
     assert.ok(hasDisclosure('Hi.\n\n(Full disclosure: I work at X, so I’m biased.)', 'X'));
-    assert.ok(hasDisclosure('I work at Petal & Stem.'), 'no name given → own words count');
+    assert.ok(!hasDisclosure('I work at Petal & Stem.'), 'no name given → only the line counts');
+    const api = read('netlify/functions/discussions.ts');
+    assert.match(api, /inlineDisclosure: inline \? inline\.source : null/);
+    assert.match(api, /const inline = inlineDisclosurePattern\(sender\.businessName\);/);
     const card = read('src/components/assistant-discussions.js');
-    const m = card.match(/const INLINE_DISCLOSURE_RE = (\/.+\/i);/);
-    assert.ok(m, 'card declares INLINE_DISCLOSURE_RE');
-    assert.strictEqual(m![1], String(INLINE_DISCLOSURE_RE), 'card and server use the same own-words pattern');
+    assert.match(card, /state\.inlineDisclosure = typeof data\.inlineDisclosure === 'string' \? data\.inlineDisclosure : null;/);
+    assert.match(card, /new RegExp\(state\.inlineDisclosure, 'i'\)\.test\(t\)/);
+    assert.doesNotMatch(card, /INLINE_DISCLOSURE_RE/, 'the card has no pattern of its own');
     assert.match(card, /const disclosed = isDisclosed\(text\);/);
-    assert.doesNotMatch(card, /disclosure line is missing/);
+    // The source survives the trip to the browser: rebuilt from .source it behaves the same.
+    const rebuilt = new RegExp(inlineDisclosurePattern('Petal & Stem')!.source, 'i');
+    assert.ok(rebuilt.test('I’m the founder of Petal & Stem.'));
+    assert.ok(!rebuilt.test('I run into this. Petal & Stem helps.'));
 });
 check('markdown emphasis is kept on Reddit and stripped elsewhere', () => {
     const r = 'Try **Letterboxd** lists, or *Searching for Sugar Man*. Use `site:` search. 2 * 3 stays.';
