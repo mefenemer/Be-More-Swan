@@ -53,7 +53,7 @@ check('the structured parser uses it, and says when cards were left for later', 
     const fn = src.slice(src.indexOf('function parseStructuredReply('), src.indexOf('function parseStructuredReply(') + 2000);
     assert.ok(fn.includes('firstCard(parsed)'));
     assert.ok(fn.includes('MORE_CARDS_NOTE'));
-    assert.ok(MORE_CARDS_NOTE.includes('one card at a time'));
+    assert.ok(MORE_CARDS_NOTE.includes('one change at a time'));
 });
 
 check('the Mentor is told one card object, never a list', () => {

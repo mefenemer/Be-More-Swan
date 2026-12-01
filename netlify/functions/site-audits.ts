@@ -5,7 +5,7 @@
 //
 // POST { action, … }
 //   get        { assistantId }                       → the audit, recent runs, the latest report, fixes
-//   save       { assistantId, url?, icp?, conversionGoal?, competitorUrls?, checkWeekday? }
+//   save       { assistantId, url?, icp?, conversionGoal?, competitorUrls?, checkWeekday?, extraPages? }
 //                                                    → fields not sent keep their value; writes the
 //                                                      set-up answers too (site-audit-setup.ts)
 //   performance { assistantId }                      → the four KPI cards
@@ -33,12 +33,12 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { failAuditRun, keyHistoryPages, MAX_COMPETITORS, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, keyHistoryPages, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
 import { plainLocation, type CheckOutcome } from '../../src/utils/site-score';
-import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
+import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, loadItemChecks, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
 import { websiteHelperFor } from '../../src/utils/site-audit-recheck';
 import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract';
 
@@ -65,6 +65,8 @@ const USER_FIX_STATUSES = ['accepted', 'dismissed', 'open', 'done'] as const;
 const RUN_SUMMARY = {
     id: siteAuditRuns.id, kind: siteAuditRuns.kind, status: siteAuditRuns.status, overallScore: siteAuditRuns.overallScore,
     error: siteAuditRuns.error, createdAt: siteAuditRuns.createdAt, finishedAt: siteAuditRuns.finishedAt,
+    // The page it read (FR#76). Older checks have none: the page then was the audit's page, scores.url says which.
+    pageUrl: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
     // Why the score moved (Fix pipeline #63) — every past check says it, not only the latest summary.
     scoreChanges: sql<unknown>`${siteAuditRuns.report} -> 'scoreChanges'`,
 };
@@ -103,15 +105,18 @@ export default withLambda(async (event) => {
         const shopper = await requireShopper(body.assistantId);
         if (!shopper) return json(404, { error: 'Assistant not found.' });
         const audit = await auditFor(shopper.id);
-        const vocab = { conversionGoals: CONVERSION_GOALS.map((g) => g.label), weekdays: WEEKDAYS, maxCompetitors: MAX_COMPETITORS };
+        const vocab = { conversionGoals: CONVERSION_GOALS.map((g) => g.label), weekdays: WEEKDAYS, maxCompetitors: MAX_COMPETITORS, maxExtraPages: MAX_EXTRA_PAGES };
         if (!audit) return json(200, { audit: null, runs: [], latest: null, fixes: [], vocab });
 
         await sweepStuckAuditRuns(db, audit.id);
         const runs = await db.select(RUN_SUMMARY).from(siteAuditRuns)
             .where(eq(siteAuditRuns.auditId, audit.id)).orderBy(desc(siteAuditRuns.id)).limit(12);
+        // The latest scored check of the MAIN page: its summary, reasons and competitor changes lead the tab.
+        // An extra page's check (FR#76) follows within minutes and would otherwise replace it.
         const [latest] = await db.select({ ...RUN_SUMMARY, scores: siteAuditRuns.scores, report: siteAuditRuns.report })
             .from(siteAuditRuns)
-            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
+            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+                sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`))
             .orderBy(desc(siteAuditRuns.id)).limit(1);
 
         // The score over the last year, oldest first, for the Results tab's line chart — every check
@@ -125,21 +130,30 @@ export default withLambda(async (event) => {
             // so the chart joined two pages into one line (home page 90 → /how-it-works 55, read as a drop).
             // The address the owner TYPED (scores.url, = audit.url at the time), never pages.site.url: that one is
             // the address after redirects, and a bare domain that redirects to /home would match nothing.
-            page: sql<string | null>`${siteAuditRuns.scores} ->> 'url'`,
+            // FR#76: page_url when the check recorded it; an unchanged check has no scores.url but has page_url.
+            page: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
             readPage: sql<string | null>`${siteAuditRuns.pages} -> 'site' ->> 'url'`,
         }).from(siteAuditRuns).where(and(
             eq(siteAuditRuns.auditId, audit.id),
             inArray(siteAuditRuns.status, ['done', 'unchanged']),
             sql`${siteAuditRuns.overallScore} IS NOT NULL`,
             sql`${siteAuditRuns.createdAt} > now() - interval '366 days'`,
-        )).orderBy(asc(siteAuditRuns.id)).limit(400));
+        // The NEWEST 400, oldest first: a week's check is up to five runs now (FR#76), and the oldest 400 would
+        // freeze the chart and the per-page scores within a year (review of #998).
+        )).orderBy(desc(siteAuditRuns.id)).limit(400)).reverse();
         keyHistoryPages(history);
         const scored = history.filter((h) => h.status === 'done' && h.lenses);
         // Up / down on each part compares the same page only: a first check of a new page has nothing before it.
-        const latestScored = scored.length && latest && scored[scored.length - 1].id === latest.id ? scored[scored.length - 1] : null;
-        const before = latestScored && scored.length > 1 ? scored[scored.length - 2] : null;
-        const previousLenses = before && samePage(before.page, latestScored!.page) ? before.lenses : null;
+        const latestScored = latest ? scored.find((h) => h.id === latest.id) ?? null : null;
+        // The check of the same page before it (extra pages' checks sit in between since FR#76).
+        const before = latestScored ? [...scored].reverse().find((h) => h.id < latestScored.id && samePage(h.page, latestScored.page)) ?? null : null;
+        const previousLenses = before ? before.lenses : null;
         const scoreHistory = history.map((h) => ({ at: h.at, score: h.score, page: h.page ?? null }));
+        // FR#76: every page it scores now, main page first, with its latest score — for the overall score's breakdown.
+        const pageScores = auditPageList(audit).map((url, i) => {
+            const last = [...history].reverse().find((h) => samePage(h.page, url) || (i === 0 && !h.page));
+            return { url, main: i === 0, score: i === 0 ? audit.currentScore : last?.score ?? null, at: last?.at ?? null };
+        });
         // Fixes from runs that finished. A run swept as stuck after writing its fixes never showed
         // its report, so its fixes must not appear either.
         // plainLocation: rows saved before 2026-10-18 can carry a field name ("pricingAndGuarantees").
@@ -148,6 +162,7 @@ export default withLambda(async (event) => {
             problem: siteAuditFixes.problem, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
             whyItMatters: siteAuditFixes.whyItMatters, impact: siteAuditFixes.impact, status: siteAuditFixes.status,
             verifiedRunId: siteAuditFixes.verifiedRunId, createdAt: siteAuditFixes.createdAt, updatedAt: siteAuditFixes.updatedAt,
+            pageUrl: siteAuditFixes.pageUrl,
         }).from(siteAuditFixes)
             .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
             .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
@@ -225,13 +240,8 @@ export default withLambda(async (event) => {
         }
         let itemChecks: Array<{ kind: string; itemId: number; runId: number | null; verdict: ReturnType<typeof itemVerdict>; websiteAskedAt: Date | null }> = [];
         try {
-            itemChecks = (await db.select({
-                kind: siteAuditItemChecks.itemKind, itemId: siteAuditItemChecks.itemId, runId: siteAuditItemChecks.runId,
-                websiteAskedAt: siteAuditItemChecks.websiteAskedAt, runStatus: siteAuditRuns.status,
-            }).from(siteAuditItemChecks)
-                .leftJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditItemChecks.runId))
-                .where(and(eq(siteAuditItemChecks.auditId, audit.id), eq(siteAuditItemChecks.organisationId, orgId)))
-                .limit(500))
+            // Each answered by a check of the item's OWN page (FR#76, loadItemChecks).
+            itemChecks = (await loadItemChecks(db, audit.id, audit.url, orgId))
                 .map(({ runStatus, ...c }) => ({ ...c, verdict: itemVerdict(runStatus) }));
         } catch (err) {
             if (!isCheckWorkTableMissing(err)) throw err;
@@ -243,10 +253,10 @@ export default withLambda(async (event) => {
             .filter((w) => w.status === 'accepted' && new Date(w.updatedAt).getTime() < checksStalledBefore)
             .map((w) => w.id);
 
-        const { lastHashes: _h, ...auditOut } = audit;
+        const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
-            pastIdeas, briefs, briefsAvailable, scoreHistory, previousLenses,
+            pastIdeas, briefs, briefsAvailable, scoreHistory, previousLenses, pageScores,
             checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
         });
     }
@@ -263,13 +273,13 @@ export default withLambda(async (event) => {
         }
 
         const raw: Record<string, unknown> = {};
-        for (const k of ['url', 'icp', 'conversionGoal', 'competitorUrls', 'checkWeekday']) {
+        for (const k of ['url', 'icp', 'conversionGoal', 'competitorUrls', 'checkWeekday', 'extraPages']) {
             if (Object.prototype.hasOwnProperty.call(body, k)) raw[k] = body[k];
         }
         const result = await saveSiteAuditSettings(db, { assistantId: shopper.id, orgId, userId, raw });
         if (!result.ok) return json(400, { error: result.error });
         const saved = result.audit;
-        const { lastHashes: _h, ...auditOut } = saved;
+        const { lastHashes: _h, pageHashes: _p, ...auditOut } = saved;
         // `started`: this save was the first time the site was known, so the first check began.
         return json(200, { audit: auditOut, started: result.started });
     }
@@ -313,7 +323,7 @@ export default withLambda(async (event) => {
         return json(200, {
             hasData: true,
             metrics: {
-                score: audit.currentScore,
+                score: audit.overallScore ?? audit.currentScore,
                 baseline: audit.baselineScore,
                 target: audit.targetScore,
                 fixesDone: Number(counts?.done ?? 0),
@@ -467,14 +477,15 @@ export default withLambda(async (event) => {
 
         try {
             let brief: string | null = null;
+            let itemPage: string | null = null;
             if (kind === 'fix') {
-                const [f] = await db.select({ location: siteAuditFixes.location, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText }).from(siteAuditFixes)
+                const [f] = await db.select({ location: siteAuditFixes.location, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText, pageUrl: siteAuditFixes.pageUrl }).from(siteAuditFixes)
                     .where(and(eq(siteAuditFixes.id, itemId), eq(siteAuditFixes.auditId, audit.id), eq(siteAuditFixes.status, 'accepted'))).limit(1);
-                if (f) brief = websiteChangeBrief({ kind: 'fix', ...f, location: f.location ? plainLocation(f.location) : null });
+                if (f) { brief = websiteChangeBrief({ kind: 'fix', ...f, location: f.location ? plainLocation(f.location) : null }); itemPage = f.pageUrl; }
             } else {
-                const [w] = await db.select({ label: siteAuditCheckWork.label }).from(siteAuditCheckWork)
+                const [w] = await db.select({ label: siteAuditCheckWork.label, pageUrl: siteAuditCheckWork.pageUrl }).from(siteAuditCheckWork)
                     .where(and(eq(siteAuditCheckWork.id, itemId), eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.status, 'accepted'))).limit(1);
-                if (w) brief = websiteChangeBrief({ kind: 'check', label: w.label });
+                if (w) { brief = websiteChangeBrief({ kind: 'check', label: w.label }); itemPage = w.pageUrl; }
             }
             if (!brief) return json(404, { error: 'That isn\'t in progress any more.' });
             const conflict = { target: [siteAuditItemChecks.auditId, siteAuditItemChecks.itemKind, siteAuditItemChecks.itemId] };
@@ -489,7 +500,10 @@ export default withLambda(async (event) => {
             }
 
             await sweepStuckAuditRuns(db, audit.id);
-            const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: orgId, kind: 'manual', userId });
+            // The item's own page (FR#76): a fix for an extra page is checked on that page, not the main one.
+            const pageUrl = itemPage && itemPage !== audit.url && auditPageList(audit).includes(itemPage) ? itemPage : null;
+            // One page only: "Check if this is done" re-checks that item's page, not every page after it (review of #998).
+            const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: orgId, kind: 'manual', userId, pageUrl, singlePage: true });
             if (!alreadyRunning && !(await triggerSiteAudit(runId))) {
                 await failAuditRun(db, runId, 'The check couldn\'t be started. Nothing was charged — try again.');
                 return json(503, { error: 'The check couldn\'t be started. Nothing was charged — try again.', runId });

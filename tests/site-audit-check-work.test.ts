@@ -75,7 +75,7 @@ check('a missing table is recognised however the driver wraps it', () => {
 
 check('the pipeline confirms only after the success latch', () => {
     const src = read('src/utils/site-audit.ts');
-    const latch = src.indexOf('if (!latched) return;');
+    const latch = src.indexOf('if (!latched) return pageRead;');
     const confirm = src.indexOf('await confirmPassedChecks(');
     assert.ok(latch > -1 && confirm > latch);
 });

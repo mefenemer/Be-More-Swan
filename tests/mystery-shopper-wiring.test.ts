@@ -241,7 +241,7 @@ check('saving set-up syncs the audit, for this role only', () => {
 
 const current: SiteAuditSettings = {
     url: 'https://mine.example/', icp: 'Agency owners', conversionGoal: 'Book a call or consultation',
-    competitorUrls: ['https://rival.example/'], checkWeekday: 3,
+    competitorUrls: ['https://rival.example/'], checkWeekday: 3, extraPages: [],
 };
 
 check('a partial change keeps everything it did not mention', () => {

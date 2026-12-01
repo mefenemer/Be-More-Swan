@@ -173,6 +173,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function settingsForm(audit) {
     const v = state.data?.vocab || { conversionGoals: [], weekdays: [], maxCompetitors: 3 };
     const comps = audit?.competitorUrls || [];
+    const extras = audit?.extraPages || [];
+    const maxExtra = v.maxExtraPages || 4;
     const goal = audit?.conversionGoal || '';
     const goals = v.conversionGoals.includes(goal) || !goal ? v.conversionGoals : [goal, ...v.conversionGoals];
     const inputCls = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm';
@@ -203,6 +205,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           <p class="text-xs text-gray-500 mt-1">We read their homepage and up to two more pages (pricing, about), and respect any site that asks crawlers to stay out.</p>
         </div>
+        ${audit ? `<div>
+          <label class="block text-xs font-bold text-gray-700 mb-1">Other pages it scores (up to ${esc(maxExtra)})</label>
+          <div class="space-y-2">
+            ${Array.from({ length: maxExtra }, (_, i) => `<input name="extraPage" type="text" class="${inputCls}" placeholder="${esc(host(audit.url))}/${['pricing', 'how-it-works', 'about', 'contact'][i] || 'page'}" value="${esc(extras[i] || '')}">`).join('')}
+          </div>
+          <p class="text-xs text-gray-500 mt-1">Optional. Pages of your own site. Each is checked every week after the page above and gets its own score; the Results tab shows the average across all of them. Each page's check that re-scores uses ${window.taskCost('site_audit')}; a page that hasn't changed keeps its score for free.</p>
+        </div>` : ''}
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">Weekly check day</label>
           <select name="checkWeekday" class="${inputCls}">
@@ -221,11 +230,25 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // only cue: each bar also says ▲/▼ and by how much, in text.
   const TREND = { up: '#15803d', down: '#dc2626', flat: '#9ca3af' };
 
+  /** FR#76: every page it scores now, main page first, with its latest score (site-audits.ts pageScores). */
+  const pageScores = () => state.data?.pageScores || [];
+  const multiPage = () => pageScores().length > 1;
+  function pagesBlock() {
+    const rows = pageScores().map((p) => `
+      <li class="flex items-baseline justify-between gap-3 text-xs">
+        <span class="text-gray-700 truncate">${esc(pageName(p.url))}${p.main ? ' <span class="text-gray-500">(main page)</span>' : ''}</span>
+        <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${p.score === null || p.score === undefined ? 'not scored yet' : `${esc(p.score)}/100`}</span>${p.at ? ` <span class="text-gray-500">· ${esc(fmtDay(p.at))}</span>` : ''}</span>
+      </li>`).join('');
+    return `<div class="mt-4 border-t border-gray-100 pt-3"><p class="text-xs font-bold text-gray-700">Each page's latest score</p><ul class="mt-2 space-y-1.5" data-sa-page-scores>${rows}</ul></div>`;
+  }
   function scoreBlock(audit, latest) {
-    const score = audit.currentScore;
+    // Several pages (FR#76): the headline is the overall score — the average of each page's latest score,
+    // the number the target is set against. The three bars stay the main page's own.
+    const multi = multiPage();
+    const score = multi ? (audit.overallScore ?? null) : audit.currentScore;
     const lenses = latest?.scores?.lenses || {};
     const prev = state.data?.previousLenses || null;
-    const delta = (score !== null && audit.baselineScore !== null && score !== audit.baselineScore)
+    const delta = (!multi && score !== null && audit.baselineScore !== null && score !== audit.baselineScore)
       ? `${score > audit.baselineScore ? '+' : ''}${score - audit.baselineScore} since your first check` : '';
     const bars = LENSES.map(([k, label, help]) => {
       const l = lenses[k];
@@ -244,12 +267,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <div class="flex flex-wrap items-end gap-6">
         <div>
-          <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">Website score</p>
-          <p class="text-4xl font-black text-gray-900 mt-1">${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
-          <p class="text-xs text-gray-500 mt-1">Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
+          <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">${multi ? 'Overall website score' : 'Website score'}</p>
+          <p class="text-4xl font-black text-gray-900 mt-1" data-sa-headline-score>${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
+          <p class="text-xs text-gray-500 mt-1">${multi ? `Average of ${esc(pageScores().length)} pages · ` : ''}Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
         </div>
-        <div class="flex-1 min-w-[200px] space-y-3">${bars}</div>
+        <div class="flex-1 min-w-[200px] space-y-3">${multi ? `<p class="text-xs font-bold text-gray-700">${esc(pageName(audit.url))} — main page</p>` : ''}${bars}</div>
       </div>
+      ${multi ? pagesBlock() : ''}
       <p class="text-[11px] text-gray-500 mt-3"><span style="color:${TREND.up}">▲</span> green: up since the last check · <span style="color:${TREND.down}">▼</span> red: down · grey: no change</p>`;
   }
 
@@ -268,6 +292,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function chartPages() {
     const now = state.data?.audit?.url || null;
     const seen = new Map(now ? [[pageKey(now), now]] : []);
+    // Every page it scores now (FR#76), then pages it used to score.
+    for (const p of pageScores()) if (!seen.has(pageKey(p.url))) seen.set(pageKey(p.url), p.url);
     for (const h of state.data?.scoreHistory || []) if (h.page && !seen.has(pageKey(h.page))) seen.set(pageKey(h.page), h.page);
     return [...seen.values()];
   }
@@ -283,10 +309,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const pts = historyIn(range[2]);
     const pages = chartPages();
     const shown = chartPage();
-    const isNow = pageKey(shown) === pageKey(audit.url);
+    // Still scored: the main page or one of the other pages it scores (FR#76).
+    const listed = (u) => pageKey(u) === pageKey(audit.url) || pageScores().some((p) => pageKey(p.url) === pageKey(u));
+    const isNow = listed(shown);
     const picker = pages.length > 1 ? `<label class="flex items-center gap-2 text-xs text-gray-600 mt-2">Page
         <select data-sa-chart-page class="border border-gray-300 rounded-lg px-2 py-1 text-xs">${pages.map((u) => `
-          <option value="${esc(u)}" ${pageKey(u) === pageKey(shown) ? 'selected' : ''}>${esc(pageName(u))}${pageKey(u) === pageKey(audit.url) ? ' (scored now)' : ''}</option>`).join('')}</select></label>` : '';
+          <option value="${esc(u)}" ${pageKey(u) === pageKey(shown) ? 'selected' : ''}>${esc(pageName(u))}${pageKey(u) === pageKey(audit.url) ? (multiPage() ? ' (main page)' : ' (scored now)') : listed(u) ? '' : ' (no longer scored)'}</option>`).join('')}</select></label>` : '';
     return `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-black text-gray-900">Website score over time</h3>
@@ -387,7 +415,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   function statusLine(audit, latest) {
     const run = inFlight();
-    if (run) return `<p class="text-sm font-semibold text-emerald-800">Checking ${esc(host(audit.url))} now — this takes a minute or two. You can leave this page.</p>`;
+    if (run) return `<p class="text-sm font-semibold text-emerald-800">Checking ${esc(multiPage() ? pageName(run.pageUrl || audit.url) : host(audit.url))} now — this takes a minute or two${multiPage() ? ' a page, and your other pages follow' : ''}. You can leave this page.</p>`;
     const newest = (state.data?.runs || [])[0];
     if (!newest) return '<p class="text-sm text-gray-600">No check has run yet.</p>';
     if (newest.status === 'failed' || newest.status === 'unreadable') {
@@ -410,6 +438,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="border border-gray-200 rounded-xl p-4" data-sa-fix-card="${esc(f.id)}">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-bold text-gray-900">${esc(f.location || 'Page')}</span>
+          ${f.pageUrl && state.data?.audit && pageKey(f.pageUrl) !== pageKey(state.data.audit.url) ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-fix-page>${esc(pageName(f.pageUrl))}</span>` : ''}
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${impactCls}">${esc(impactLabel)}</span>
           <span class="text-[10px] text-gray-500">${esc(lens)}</span>
         </div>
@@ -839,7 +868,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
            costs. While a check runs, the line under the buttons says so. -->
       <div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}. If nothing on your site or your competitors' sites has changed, the score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Check my site now</button>
+          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multiPage() ? ` per page — each of your ${pageScores().length} pages is checked in turn` : ''}. If nothing on ${multiPage() ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Check my site now</button>
           <button type="button" data-sa-settings-open aria-expanded="${state.settingsOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Settings</button>
           ${runs.length ? `<button type="button" data-sa-past-checks aria-expanded="${state.pastOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">${state.pastOpen ? 'Hide past checks' : 'View past checks'}</button>` : ''}
         </div>
@@ -848,7 +877,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ${goalBlock(audit)}
       ${state.settingsOpen ? card(`<h3 class="text-sm font-black text-gray-900 mb-3">Settings</h3>${settingsForm(audit)}`) : ''}
       ${state.pastOpen && runs.length ? card(`<h3 class="text-sm font-black text-gray-900">Past checks</h3><ul class="mt-2 space-y-1 list-disc pl-5">${runs.map((r) => `
-        <li class="text-xs text-gray-600">${esc(when(r.createdAt))} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}
+        <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multiPage() && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}
       ${latest?.report?.summary ? card(`
         <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What the last check said</h3>${lastAt ? `<span class="text-xs text-gray-500">${esc(when(lastAt))}</span>` : ''}</div>
         <p class="text-sm text-gray-700 mt-2">${esc(latest.report.summary)}</p>
@@ -924,7 +953,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   function readSettings(form) {
     const fd = new FormData(form);
+    // The other pages (FR#76) are only on the Settings form, not the first-time one: send them only when shown.
+    const extra = form.querySelector('[name="extraPage"]') ? { extraPages: fd.getAll('extraPage').map(String).filter((x) => x.trim()) } : {};
     return {
+      ...extra,
       url: String(fd.get('url') || ''),
       icp: String(fd.get('icp') || ''),
       conversionGoal: String(fd.get('conversionGoal') || ''),

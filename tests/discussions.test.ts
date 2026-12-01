@@ -23,7 +23,7 @@ import {
 import { buildDiscussionsChatBlock, dispatchDueScans, startScan } from '../src/utils/discussions';
 import { TEAM_FEATURES } from '../src/config/team-features';
 import { discussionActionFromUiElement } from '../src/utils/chat-discussion-action';
-import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT } from '../src/lib/discussion-triage';
+import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT, PLATFORM_SITE_IMPORT_FACT } from '../src/lib/discussion-triage';
 import { renderMentorSnapshot, renderTeamFeatures } from '../src/utils/mentor-snapshot';
 
 let passed = 0;
@@ -381,6 +381,22 @@ check('replies never carry one product’s publishing setting over to another; w
     assert.match(PLATFORM_WEBSITE_PUBLISH_FACT, /stay a draft until the owner presses Publish/);
     // The fact is only true while the chat can't publish a site — fail here if that changes.
     assert.match(read('netlify/functions/sites.ts'), /address \/ publish \/ unpublish \/ restore are buttons on the Website tab's Publish card ONLY — the\n\/\/ chat cards never send them/);
+});
+// 2026-12-01: a prod draft for someone leaving Wix said switching "means rebuilding rather than
+// copying across" — the prompt never knew the Website import exists.
+check('Be More Swan drafts know the Website import; customers never get it', () => {
+    const own = replyRules({ businessName: 'Be More Swan' });
+    const other = replyRules({ businessName: 'Love Cat Cafe' });
+    assert.ok(own.includes(PLATFORM_SITE_IMPORT_FACT), 'Be More Swan drafts get the import fact');
+    assert.ok(!other.includes(PLATFORM_SITE_IMPORT_FACT), 'customers never get a Be More Swan product fact');
+    assert.match(PLATFORM_SITE_IMPORT_FACT, /into a draft the owner checks before publishing/);
+    assert.match(PLATFORM_SITE_IMPORT_FACT, /Shop products, bookings, members' areas and other apps are not copied/);
+    assert.match(PLATFORM_SITE_IMPORT_FACT, /never say moving to the business means rebuilding from scratch/);
+    // Every builder the fact names must still have an import adapter — fail here if one is removed.
+    const index = read('src/utils/site-builders/index.ts');
+    for (const file of ['wix', 'squarespace', 'wordpress', 'shopify', 'webflow', 'godaddy']) {
+        assert.match(index, new RegExp(`from '\\./${file}';`), `${file} adapter is imported`);
+    }
 });
 check('audience block: target industries and exclusions, null when unanswered', () => {
     assert.strictEqual(discussionAudienceBlock({ targetIndustries: ['salons', ' ', 'cafés'], excludeProfile: 'agencies' }), 'Who it sells to: salons, cafés.\nNot its customers: agencies.');

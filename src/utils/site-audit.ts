@@ -46,6 +46,7 @@ import {
 } from './site-score';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from './work-metering';
 import { recordPlatformIncident } from './platform-incident';
+import { triggerSiteAudit } from './trigger-site-audit';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -53,10 +54,34 @@ const REVIEW_FAILED_MESSAGE = 'The review couldn\'t be completed this time — n
 
 /** Lifecycle states in which an assistant is not a teammate to hand work to (assistant-lifecycle.ts). */
 const INACTIVE_STATES = new Set(['paused', 'system_paused', 'archived']);
+/** Lifecycle states in which a week's check goes on to the next page (= site-audit-schedule.ts WORKING_STATES). */
+const CHAIN_STATES = new Set(['ready_for_work', 'working']);
 
 export const MAX_COMPETITORS = 3;
 /** Pages read on each competitor's site beyond its homepage (plan §3.6). */
 export const COMPETITOR_EXTRA_PAGES = 2;
+/** FR#76: other pages it scores each week, after "The page it scores". Each scored check uses a task. */
+export const MAX_EXTRA_PAGES = 4;
+
+/** Every page the audit scores, main page first. Pure. */
+export function auditPageList(audit: { url: string; extraPages?: unknown }): string[] {
+    const extras = Array.isArray(audit.extraPages) ? (audit.extraPages as unknown[]).filter((u): u is string => typeof u === 'string' && !!u) : [];
+    const out = [audit.url];
+    for (const u of extras) if (!out.includes(u)) out.push(u);
+    return out.slice(0, 1 + MAX_EXTRA_PAGES);
+}
+
+/** The page checked after `current` in a week's run, or null at the end of the list. Pure. */
+export function nextPageAfter(pages: readonly string[], current: string): string | null {
+    const i = pages.indexOf(current);
+    return i >= 0 && i + 1 < pages.length ? pages[i + 1] : null;
+}
+
+/** The overall score: the average of each page's latest score, pages with no score yet left out. Pure. */
+export function overallScoreOf(scores: ReadonlyArray<number | null | undefined>): number | null {
+    const have = scores.filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+    return have.length ? Math.round(have.reduce((a, b) => a + b, 0) / have.length) : null;
+}
 /** A run still queued or running after this is assumed dead and is ended, free. */
 export const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -427,11 +452,12 @@ export async function fetchSitePageLive(url: string): Promise<FetchResult> {
  */
 export async function requestAuditRun(
     db: Db,
-    opts: { auditId: number; organisationId: number; kind: AuditInput['kind']; userId: number | null },
+    opts: { auditId: number; organisationId: number; kind: AuditInput['kind']; userId: number | null; pageUrl?: string | null; singlePage?: boolean },
 ): Promise<{ runId: number; alreadyRunning: boolean }> {
+    // pageUrl: an extra page (FR#76). Absent = the main page, filled in when the check starts.
     const inserted = await db.execute<{ id: number }>(sql`
-        INSERT INTO site_audit_runs (audit_id, organisation_id, requested_by, kind, status)
-        VALUES (${opts.auditId}, ${opts.organisationId}, ${opts.userId}, ${opts.kind}, 'queued')
+        INSERT INTO site_audit_runs (audit_id, organisation_id, requested_by, kind, status, page_url, single_page)
+        VALUES (${opts.auditId}, ${opts.organisationId}, ${opts.userId}, ${opts.kind}, 'queued', ${opts.pageUrl ?? null}, ${opts.singlePage === true})
         ON CONFLICT (audit_id) WHERE status IN ('queued', 'running') AND audit_id IS NOT NULL DO NOTHING
         RETURNING id`);
     const row = (inserted as unknown as Array<{ id: number }>)[0];
@@ -476,11 +502,102 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
     if (!claimed) return;
     if (claimed.kind === 'public_taster') { await executeTasterRun(db, claimed, opts.emailTo ?? null); return; }
     if (claimed.auditId === null || claimed.organisationId === null) return;
-    const orgId = claimed.organisationId;
+    const page = await executeAuditCheck(db, claimed);
+    if (page) await queueNextPage(db, claimed, page).catch((err) => console.error('[site-audit] next page not queued', { runId, message: err instanceof Error ? err.message : String(err) }));
+}
+
+/**
+ * FR#76: a week's check reads the main page, then each extra page in turn — one check per page, each
+ * its own run (one in flight per audit), so each is scored, charged and kept steady exactly like the
+ * main page. A spent allowance stops the chain: the next page would only fail the same way.
+ */
+async function queueNextPage(db: Db, claimed: typeof siteAuditRuns.$inferSelect, page: string): Promise<void> {
+    const [ended] = await db.select({ status: siteAuditRuns.status, error: siteAuditRuns.error }).from(siteAuditRuns).where(eq(siteAuditRuns.id, claimed.id)).limit(1);
+    if (claimed.singlePage) return;   // "Check if this is done": that item's page only
+    if (!ended || (ended.status === 'failed' && ended.error === TASK_LIMIT_MESSAGE)) return;
+    // Only while the assistant still works, as the weekly scheduler requires (site-audit-schedule.ts) — one
+    // archived or paused mid-week must not go on checking, and charging, the remaining pages (review of #998).
+    const [audit] = await db.select({
+        id: siteAudits.id, url: siteAudits.url, extraPages: siteAudits.extraPages, status: siteAudits.status,
+        isActive: aiAssistants.isActive, lifecycle: aiAssistants.lifecycleStatus,
+    }).from(siteAudits).innerJoin(aiAssistants, eq(aiAssistants.id, siteAudits.aiAssistantId))
+        .where(eq(siteAudits.id, claimed.auditId!)).limit(1);
+    if (!audit || audit.status === 'paused' || !audit.isActive || !CHAIN_STATES.has(String(audit.lifecycle))) return;
+    const next = nextPageAfter(auditPageList(audit), page);
+    if (!next) return;
+    // A page that has never been read gets a first check; otherwise the same kind as the check that started the week.
+    const [seen] = await db.select({ id: siteAuditRuns.id }).from(siteAuditRuns).where(and(
+        eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, next), inArray(siteAuditRuns.status, ['done', 'unchanged']),
+    )).limit(1);
+    const kind: AuditInput['kind'] = !seen ? 'baseline' : claimed.kind === 'baseline' ? 'manual' : claimed.kind as AuditInput['kind'];
+    const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: claimed.organisationId!, kind, userId: claimed.requestedBy, pageUrl: next });
+    if (alreadyRunning) return;
+    if (!(await triggerSiteAudit(runId))) await failAuditRun(db, runId, `The check of ${next} couldn't be started. Nothing was charged — it is tried again with the next check.`);
+}
+
+/** Recompute the overall score: the average of each listed page's latest score (FR#76). Returns it. */
+export async function refreshOverallScore(db: Db, auditId: number): Promise<number | null> {
+    const [audit] = await db.select().from(siteAudits).where(eq(siteAudits.id, auditId)).limit(1);
+    if (!audit) return null;
+    const scores: Array<number | null> = [audit.currentScore];
+    for (const page of auditPageList(audit).slice(1)) {
+        const [r] = await db.select({ score: siteAuditRuns.overallScore }).from(siteAuditRuns).where(and(
+            eq(siteAuditRuns.auditId, auditId), eq(siteAuditRuns.pageUrl, page),
+            inArray(siteAuditRuns.status, ['done', 'unchanged']), sql`${siteAuditRuns.overallScore} IS NOT NULL`,
+        )).orderBy(desc(siteAuditRuns.id)).limit(1);
+        scores.push(r?.score ?? null);
+    }
+    const overall = overallScoreOf(scores);
+    await db.update(siteAudits).set({ overallScore: overall }).where(eq(siteAudits.id, auditId));
+    return overall;
+}
+
+/** One page's check. Returns the page it read (so the next page can follow), or null when it never got that far. */
+async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSelect): Promise<string | null> {
+    const runId = claimed.id;
+    const orgId = claimed.organisationId!;
+    let pageRead: string | null = null;
 
     try {
-        const [audit] = await db.select().from(siteAudits).where(eq(siteAudits.id, claimed.auditId)).limit(1);
-        if (!audit) { await failAuditRun(db, runId, 'This audit no longer exists.'); return; }
+        const [audit] = await db.select().from(siteAudits).where(eq(siteAudits.id, claimed.auditId!)).limit(1);
+        if (!audit) { await failAuditRun(db, runId, 'This audit no longer exists.'); return null; }
+        // FR#76: which page. A check queued for a page since taken off the list ends, free.
+        const pageUrl = claimed.pageUrl ?? audit.url;
+        const isMain = pageUrl === audit.url;
+        if (!auditPageList(audit).includes(pageUrl)) {
+            await failAuditRun(db, runId, `${pageUrl} is no longer one of the pages it scores, so it wasn't checked. Nothing was charged.`);
+            return null;
+        }
+        pageRead = pageUrl;
+        if (!claimed.pageUrl) await db.update(siteAuditRuns).set({ pageUrl }).where(eq(siteAuditRuns.id, runId));
+        // This page's own last read and score. The main page keeps them on the audit row, as before.
+        const pageHashes = (audit.pageHashes ?? {}) as Record<string, Record<string, string>>;
+        const lastHashes = isMain ? (audit.lastHashes ?? {}) as Record<string, string> : (pageHashes[pageUrl] ?? {});
+        let pageScore: number | null = audit.currentScore;
+        if (!isMain) {
+            const [r] = await db.select({ score: siteAuditRuns.overallScore }).from(siteAuditRuns).where(and(
+                eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, pageUrl),
+                inArray(siteAuditRuns.status, ['done', 'unchanged']), sql`${siteAuditRuns.overallScore} IS NOT NULL`,
+            )).orderBy(desc(siteAuditRuns.id)).limit(1);
+            pageScore = r?.score ?? null;
+        }
+        // Runs of THIS page (older main-page runs have no page_url).
+        const onThisPage = isMain
+            ? sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${pageUrl})`
+            : sql`${siteAuditRuns.pageUrl} = ${pageUrl}`;
+        // This page's hashes, only while it is still the page (or one of the pages) the audit scores —
+        // settings may have changed mid-run (site-audit-setup.ts upsertAudit).
+        const saveHashes = async (hashes: Record<string, string>, extra: Partial<typeof siteAudits.$inferInsert> = {}) => {
+            if (isMain) {
+                await db.update(siteAudits).set({ lastHashes: hashes, lastRunId: runId, updatedAt: new Date(), ...extra })
+                    .where(and(eq(siteAudits.id, audit.id), eq(siteAudits.url, audit.url)));
+            } else {
+                await db.update(siteAudits).set({
+                    pageHashes: sql`COALESCE(${siteAudits.pageHashes}, '{}'::jsonb) || ${JSON.stringify({ [pageUrl]: hashes })}::jsonb`,
+                    lastRunId: runId, updatedAt: new Date(),
+                }).where(and(eq(siteAudits.id, audit.id), sql`${siteAudits.extraPages} @> ${JSON.stringify([pageUrl])}::jsonb`));
+            }
+        };
         const [assistant] = await db.select({ id: aiAssistants.id, name: aiAssistants.name, userId: aiAssistants.userId })
             .from(aiAssistants).where(eq(aiAssistants.id, audit.aiAssistantId)).limit(1);
 
@@ -489,6 +606,7 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             eq(siteAuditRuns.auditId, audit.id),
             inArray(siteAuditRuns.status, ['done', 'unchanged', 'unreadable']),
             sql`${siteAuditRuns.pages} IS NOT NULL`,
+            onThisPage,
         )).orderBy(desc(siteAuditRuns.id)).limit(1);
 
         // The last SCORED run: its answers keep this score steady, its results say what moved (Fix pipeline #63).
@@ -496,11 +614,12 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             eq(siteAuditRuns.auditId, audit.id),
             eq(siteAuditRuns.status, 'done'),
             sql`${siteAuditRuns.scores} IS NOT NULL`,
+            onThisPage,
         )).orderBy(desc(siteAuditRuns.id)).limit(1);
         const prevScoresRaw = (prevScored?.scores ?? {}) as { answers?: AuditInput['previousAnswers']; outcomes?: AuditInput['previousOutcomes']; url?: string };
         // Only a run on THIS page: the audited URL is stored with its answers (review on PR #856 — a thin read right after
         // a page switch saves new hashes, while the last scored run is still the old page's).
-        const prevScores = prevScoresRaw.url && normaliseSiteUrl(prevScoresRaw.url) === normaliseSiteUrl(audit.url) ? prevScoresRaw : {};
+        const prevScores = prevScoresRaw.url && normaliseSiteUrl(prevScoresRaw.url) === normaliseSiteUrl(pageUrl) ? prevScoresRaw : {};
 
         let productsBlock: string | null = null;
         try { productsBlock = await loadProductsBlock(db, orgId); } catch { /* no products is fine */ }
@@ -533,11 +652,11 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
         const auditModel = await gatewayRoleModel(db, 'mystery_shopper');
         const outcome = await runAuditCore({
             kind,
-            brief: { url: audit.url, icp: audit.icp, conversionGoal: audit.conversionGoal, activeHandoffTargets, productsBlock, rulesBlock, rejectedBlock },
+            brief: { url: pageUrl, icp: audit.icp, conversionGoal: audit.conversionGoal, activeHandoffTargets, productsBlock, rulesBlock, rejectedBlock },
             competitorUrls: Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [],
-            lastHashes: (audit.lastHashes ?? {}) as Record<string, string>,
+            lastHashes,
             previousPages: ((prev?.pages ?? {}) as Record<string, SitePage>),
-            previousScore: audit.currentScore,
+            previousScore: pageScore,
             covered,
             previousAnswers: prevScores.answers && typeof prevScores.answers === 'object' ? prevScores.answers : undefined,
             previousOutcomes: Array.isArray(prevScores.outcomes) ? prevScores.outcomes : undefined,
@@ -560,7 +679,7 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             // Every lens failing is our fault; a site we couldn't read or a spent allowance isn't.
             if (outcome.error === REVIEW_FAILED_MESSAGE) await recordPlatformIncident(db, { kind: 'site_audit', error: 'Every lens of the review failed', organisationId: orgId, assistantId: audit.aiAssistantId, role: 'mystery_shopper', view: 'site-audit', ids: { runId } });
             await failAuditRun(db, runId, outcome.error);
-            return;
+            return pageRead;
         }
 
         // Fixes from earlier runs whose old text has gone — verified by this read. Only fixes for THIS
@@ -572,7 +691,9 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
         }).from(siteAuditFixes)
             .where(and(
                 eq(siteAuditFixes.auditId, audit.id),
-                sql`(${siteAuditFixes.pageUrl} IS NULL OR ${siteAuditFixes.pageUrl} = ${audit.url})`,
+                isMain
+                    ? sql`(${siteAuditFixes.pageUrl} IS NULL OR ${siteAuditFixes.pageUrl} = ${pageUrl})`
+                    : sql`${siteAuditFixes.pageUrl} = ${pageUrl}`,
             ));
         // Open and accepted fixes, plus ones the user marked done that no check has confirmed yet.
         const open = known.filter((f) => f.status === 'open' || f.status === 'accepted' || (f.status === 'done' && f.verifiedRunId === null));
@@ -586,13 +707,12 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
         if (outcome.status !== 'done') {
             await db.update(siteAuditRuns).set({
                 status: outcome.status,
-                overallScore: outcome.status === 'unchanged' ? audit.currentScore : null,
+                overallScore: outcome.status === 'unchanged' ? pageScore : null,
                 pages: outcome.pages,
                 finishedAt: new Date(),
             }).where(eq(siteAuditRuns.id, runId));
-            await db.update(siteAudits).set({ lastHashes: outcome.hashes, lastRunId: runId, updatedAt: new Date() })
-                .where(and(eq(siteAudits.id, audit.id), eq(siteAudits.url, audit.url)));
-            return;
+            await saveHashes(outcome.hashes);
+            return pageRead;
         }
 
         // Priorities become fix rows (the rest stay in the report for the record).
@@ -601,7 +721,7 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             return {
                 auditId: audit.id, runId, organisationId: orgId, lens: f.lens, location: f.location || null,
                 problem: f.problem, beforeText: f.currentText, afterText: f.suggestedText,
-                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl: audit.url,
+                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl,
             };
         });
         // Don't re-raise a fix that is already on the list with the same old text — waiting, marked
@@ -617,33 +737,36 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             status: 'done',
             charged: true,
             overallScore: outcome.score.overall,
-            scores: { overall: outcome.score.overall, lenses: outcome.score.lenses, outcomes: outcome.score.outcomes, answers: outcome.answers, url: audit.url },
+            scores: { overall: outcome.score.overall, lenses: outcome.score.lenses, outcomes: outcome.score.outcomes, answers: outcome.answers, url: pageUrl },
             pages: outcome.pages,
-            changes: outcome.report.competitorChanges,
-            report: { ...outcome.report, fixes: outcome.fixes },
+            // Competitor changes belong to the week, not to each page: only the main page's check reports them,
+            // so an extra page doesn't count, list or alert the same change again (FR#76).
+            changes: isMain ? outcome.report.competitorChanges : [],
+            report: { ...outcome.report, ...(isMain ? {} : { competitorChanges: [] }), fixes: outcome.fixes },
             groundingDropped: outcome.groundingDropped,
             finishedAt: new Date(),
         }).where(and(eq(siteAuditRuns.id, runId), eq(siteAuditRuns.status, 'running'))).returning({ id: siteAuditRuns.id });
-        if (!latched) return;   // swept as stuck meanwhile — not charged, not reported
-        await confirmPassedChecks(db, audit.id, audit.url, runId, outcome.score.outcomes);
+        if (!latched) return pageRead;   // swept as stuck meanwhile — not charged, not reported
+        await confirmPassedChecks(db, audit.id, pageUrl, runId, outcome.score.outcomes);
 
         await recordCompletedWork(db, orgId, 'site_audit', { ref: runId, assistantId: audit.aiAssistantId });
 
+        // The main page's own score stays on the audit (current_score); an extra page's lives on its runs.
+        // Only if the page is still one this run may write for: settings may have moved the audit to a
+        // new page mid-run, and this score belongs to the old one (site-audit-setup.ts upsertAudit).
+        await saveHashes(outcome.hashes, isMain ? { currentScore: outcome.score.overall, baselineScore: audit.baselineScore ?? outcome.score.overall } : {});
+
         // The goal (plan §4.5): reaching the target moves the audit to 'goal_met' — the weekly checks
         // carry on (defence), and the Website tab proposes the next page. Once, not every week.
-        const reachedGoal = audit.status === 'active' && outcome.score.overall !== null && outcome.score.overall >= audit.targetScore;
-        await db.update(siteAudits).set({
-            currentScore: outcome.score.overall,
-            baselineScore: audit.baselineScore ?? outcome.score.overall,
-            lastHashes: outcome.hashes,
-            lastRunId: runId,
-            ...(reachedGoal ? { status: 'goal_met' } : {}),
-            updatedAt: new Date(),
-        // Only if the page is still the one this run read: settings may have moved the audit to a
-        // new page mid-run, and this score belongs to the old one (site-audit-setup.ts upsertAudit).
-        }).where(and(eq(siteAudits.id, audit.id), eq(siteAudits.url, audit.url)));
+        // FR#76: the target is for the OVERALL score — the average across the pages it scores.
+        const overall = await refreshOverallScore(db, audit.id);
+        const reachedGoal = audit.status === 'active' && overall !== null && overall >= audit.targetScore;
+        if (reachedGoal) {
+            await db.update(siteAudits).set({ status: 'goal_met', updatedAt: new Date() })
+                .where(and(eq(siteAudits.id, audit.id), eq(siteAudits.status, 'active')));
+        }
 
-        if (!assistant) return;
+        if (!assistant) return pageRead;
         const notify = (key: string, context: Record<string, unknown>) => createNotification(db, key, {
             userId: assistant.userId,
             assistantId: assistant.id,
@@ -657,7 +780,7 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
 
         // A competitor moved: its own alert, naming who and the first change, because "your score is
         // 64" does not tell anyone that a rival just added a guarantee.
-        const moved = outcome.report.competitorChanges.filter((c) => c.changes.length);
+        const moved = isMain ? outcome.report.competitorChanges.filter((c) => c.changes.length) : [];
         if (moved.length) {
             const first = moved[0];
             await notify('site_audit_competitor_change', {
@@ -669,12 +792,13 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
             });
         }
         if (reachedGoal) {
-            await notify('site_audit_goal_met', { audit: { score: String(outcome.score.overall), target: String(audit.targetScore), site } });
+            await notify('site_audit_goal_met', { audit: { score: String(overall), target: String(audit.targetScore), site } });
         }
         // The plain "your check is ready" — not for a weekly check where only a competitor changed
         // (the alert above said what matters), and not on top of the goal notification.
-        const ownSiteChanged = (audit.lastHashes as Record<string, string> | null)?.[SITE_KEY] !== outcome.hashes[SITE_KEY];
-        if (!reachedGoal && (kind !== 'weekly' || ownSiteChanged)) {
+        const ownSiteChanged = lastHashes[SITE_KEY] !== outcome.hashes[SITE_KEY];
+        // Only for the main page: an extra page's check follows it within minutes, and one "ready" per page is noise.
+        if (isMain && !reachedGoal && (kind !== 'weekly' || ownSiteChanged)) {
             await createNotification(db, 'site_audit_ready', {
                 userId: assistant.userId,
                 assistantId: assistant.id,
@@ -683,15 +807,18 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
                 category: 'state_change',
                 context: {
                     assistant: { name: assistant.name },
-                    audit: { score: String(outcome.score.overall ?? '—'), site },
+                    // The overall score when it scores several pages (FR#76) — the number the Results tab leads with.
+                    audit: { score: String(overall ?? outcome.score.overall ?? '—'), site },
                 },
                 metadata: { assistantId: assistant.id, siteAuditRunId: runId },
             }).catch((err) => console.error('[site-audit] notification failed', err));
         }
+        return pageRead;
     } catch (err) {
         console.error('[site-audit] run failed', { runId, message: err instanceof Error ? err.message : String(err) });
         await recordPlatformIncident(db, { kind: 'site_audit', error: err, organisationId: orgId, role: 'mystery_shopper', view: 'site-audit', ids: { runId } });
         await failAuditRun(db, runId, 'Something went wrong running this check. Nothing was charged — try again.').catch(() => {});
+        return pageRead;
     }
 }
 

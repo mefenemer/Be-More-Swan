@@ -89,7 +89,8 @@ check('a repeat for a DIFFERENT assistant is not a repeat', () => {
 check('the check run loads what is covered before it writes ideas', () => {
     const run = read('src/utils/site-audit.ts');
     assert.match(run, /const covered = await loadAlreadyCovered\(db, orgId, audit\.id\);/);
-    assert.match(run, /previousScore: audit\.currentScore,\s*covered,/);
+    // FR#76: this page's own last score (the main page's is audit.currentScore).
+    assert.match(run, /previousScore: pageScore,\s*covered,/);
     const mod = read('src/utils/site-audit-covered.ts');
     for (const t of ['siteAuditRuns', 'siteAuditBriefs', 'scheduledPosts', 'blogPosts', 'campaigns']) assert.ok(mod.includes(`from(${t})`), t);
     assert.strictEqual(coveredBlock([]), '');
@@ -169,7 +170,9 @@ check('each bar is green if it went up since the last check, red if down — wit
     assert.match(tab, /`\$\{d > 0 \? '▲ \+' : '▼ '\}\$\{Math\.abs\(d\)\} since last check`/, 'never colour alone');
     const api = read('netlify/functions/site-audits.ts');
     // Compared with the check before only when it scored the SAME page (#110): a new page's first check has nothing before it.
-    assert.match(api, /previousLenses = before && samePage\(before\.page, latestScored!\.page\) \? before\.lenses : null/);
+    // FR#76: the check of the SAME page before it — other pages' checks sit in between.
+    assert.match(api, /\.find\(\(h\) => h\.id < latestScored\.id && samePage\(h\.page, latestScored\.page\)\)/);
+    assert.match(api, /const previousLenses = before \? before\.lenses : null;/);
 });
 
 check('the score over time: month, quarter or year, one line against the target, hover and a table view', () => {

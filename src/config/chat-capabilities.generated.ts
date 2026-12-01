@@ -361,6 +361,7 @@ export const GENERATED_CHAT_MANIFEST = {
         "SUPPORT_REQUEST_PROMPT",
         "takeMeThereBlock",
         "ASSISTANT_PAGE_LAYOUT",
+        "CUSTOMER_WORDING_RULE",
         "OUTSIDE_PRODUCTS_RULE",
         "PLATFORM_NOTE_PROMPT"
     ],

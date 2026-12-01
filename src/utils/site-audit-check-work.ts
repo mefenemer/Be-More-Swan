@@ -5,9 +5,9 @@
 // site-audits.ts `check_work`; a later check that passes the line confirms it here. Done means the CHECK
 // passed, not that some text went away, which is what makes this different from site_audit_fixes.
 
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { siteAuditCheckWork } from '../../db/schema';
+import { siteAuditCheckWork, siteAuditItemChecks, siteAuditRuns } from '../../db/schema';
 import type { CheckOutcome } from './site-score';
 
 type Db = ReturnType<typeof getDb>;
@@ -100,6 +100,53 @@ export function itemVerdict(runStatus: string | null | undefined): ItemVerdict {
     if (runStatus === 'done') return 'incomplete';
     if (runStatus === 'unchanged') return 'nothing_changed';
     return null;
+}
+
+/** Same page? (lower case, no scheme/www/query/trailing slash — as site-audit.ts samePage; kept here to avoid an import cycle.) */
+const pageKey = (u: string | null | undefined) => String(u || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+
+/**
+ * FR#76: which check answers "is it done?" for an item. Since a week's check reads several pages one after
+ * another, the run an item was tied to may be another page's (the Website Assistant's publish starts at the
+ * main page; a check already running may be any page). The answer is the first run, from that one on, that
+ * read the ITEM'S page. None yet while the chain is still running → still checking. None at all → the tied
+ * run's own status, as before. Pure.
+ */
+export function itemRunStatus(
+    runs: ReadonlyArray<{ id: number; status: string; page: string | null }>,
+    item: { runId: number | null; itemPage: string | null },
+    mainUrl: string,
+): string | null {
+    if (item.runId === null) return null;
+    const want = pageKey(item.itemPage || mainUrl);
+    const from = runs.filter((r) => r.id >= item.runId!).sort((a, b) => a.id - b.id);
+    const hit = from.find((r) => pageKey(r.page || mainUrl) === want);
+    if (hit) return hit.status;
+    if (from.some((r) => r.status === 'queued' || r.status === 'running')) return 'running';
+    // No check of the item's page followed: the tied run read another page, so it says nothing about this one.
+    const tied = from.find((r) => r.id === item.runId);
+    return tied && !tied.page ? tied.status : null;
+}
+
+/** Every item check of an audit with the status of the run that answers it (itemRunStatus). */
+export async function loadItemChecks(db: Db, auditId: number, mainUrl: string, organisationId?: number) {
+    const rows = await db.select({
+        kind: siteAuditItemChecks.itemKind, itemId: siteAuditItemChecks.itemId, runId: siteAuditItemChecks.runId,
+        websiteAskedAt: siteAuditItemChecks.websiteAskedAt,
+        itemPage: sql<string | null>`CASE WHEN ${siteAuditItemChecks.itemKind} = 'fix'
+            THEN (SELECT f.page_url FROM site_audit_fixes f WHERE f.id = ${siteAuditItemChecks.itemId})
+            ELSE (SELECT w.page_url FROM site_audit_check_work w WHERE w.id = ${siteAuditItemChecks.itemId}) END`,
+    }).from(siteAuditItemChecks).where(and(
+        eq(siteAuditItemChecks.auditId, auditId),
+        ...(organisationId !== undefined ? [eq(siteAuditItemChecks.organisationId, organisationId)] : []),
+    )).limit(500);
+    const ids = rows.map((r) => r.runId).filter((x): x is number => x !== null);
+    const runs = ids.length ? await db.select({
+        id: siteAuditRuns.id, status: siteAuditRuns.status,
+        page: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
+    }).from(siteAuditRuns).where(and(eq(siteAuditRuns.auditId, auditId), sql`${siteAuditRuns.id} >= ${Math.min(...ids)}`))
+        .orderBy(asc(siteAuditRuns.id)).limit(500) : [];
+    return rows.map((r) => ({ kind: r.kind, itemId: r.itemId, runId: r.runId, websiteAskedAt: r.websiteAskedAt, runStatus: itemRunStatus(runs, r, mainUrl) }));
 }
 
 const quote = (s: string) => s.replace(/\s+/g, ' ').trim();

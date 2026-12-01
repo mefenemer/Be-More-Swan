@@ -16,6 +16,9 @@
 // set / make / remove / delete joined the I'll and I will lists.
 const CLAIMS = /\b(updated|changed|saved|switched|stopped|started|added|removed|approved|declined|turned (on|off)|set up|all set|done)\b|\bI(?:'|’)?ll (stop|start|write|post|switch|turn|add|change|update|save|keep|use|draft|set|make|remove|delete)\b|\bI will (stop|start|write|post|switch|turn|add|change|update|save|keep|use|draft|set|make|remove|delete)\b|\bI(?:'|’)?ve (stopped|started|written|switched|turned|added|changed|updated|saved|set)\b/i;
 
+/** The reply beside a confirm card when the model's own words claimed the change (#120: no "card"). */
+export const CONFIRM_BELOW_REPLY = 'Here it is — nothing changes until you press the button below.';
+
 export function replyClaimsChange(content: string): boolean {
     return CLAIMS.test(content);
 }
@@ -27,9 +30,9 @@ export function replyClaimsChange(content: string): boolean {
 export function confirmCardReply(content: string, card: { blocked?: unknown; settled?: unknown } | null | undefined): string {
     if (!card || card.settled) return content;
     if (typeof card.blocked === 'string' && card.blocked) {
-        return 'I can’t do that as asked — the card below says why. Nothing has changed.';
+        return 'I can’t do that as asked — the message below says why. Nothing has changed.';
     }
-    return replyClaimsChange(content) ? 'Here it is — nothing changes until you confirm on the card below.' : content;
+    return replyClaimsChange(content) ? CONFIRM_BELOW_REPLY : content;
 }
 
 /**
@@ -63,6 +66,11 @@ const POINTS_AT_CARD = new RegExp([
     // "Here's the card to confirm" over no card (issue #51, Video Producer, prod 2026-11-12).
     /\bhere(?:'|’)?s (?:the|a|your) card\b/.source,
     /\bthe card to (?:confirm|approve|send|check|accept)\b/.source,
+    // Without the word "card" (review round 3 on #995): CUSTOMER_WORDING_RULE has the model say "Press Save below",
+    // "press the button below", "Click Approve below", so these must count too or #33/#39/#58 come back. Not "click
+    // the link below" or "press … the steps below": those point at text in the reply, and neither does "Click on any of the ideas below" (review round 4). Only "below": "press Send report above" can mean a box in an earlier message.
+    /\b(?:press|click|tap|hit)\b(?![^.\n]{0,40}\b(?:links?|steps?|lists?|ideas?|options?|questions?|headlines?|examples?|suggestions?|items?|topics?|choices?|posts?|articles?|one of|any of|each of|some of)\b)[^.\n]{0,40}\bbelow\b/.source,
+    /\bthe (?:box|button) below\b/.source,
     /\btap (?:the|an?) (?:button|answer) below\b/.source,
     // "Here it is now, and nothing is saved until you confirm on it" over no card (prod 2026-11-07, org 40).
     /\bhere it is now\b[^\n]{0,80}\bconfirm\b/.source,
@@ -87,7 +95,9 @@ const POINTS_AT_CARD = new RegExp([
     /(?:^|\n)[ \t]*_[a-z]+(?:_[a-z]+)*:[ \t]*(?:summary|destination|subject|description|topic)[ \t]*→/.source,
 ].join('|'), 'i');
 
-export const NO_CARD_NOTE = '(No card came with this reply. Ask me again and I’ll add it.)';
+// Fix pipeline #120 (prod 2026-12-01, org 41): customers don't know what a "card" is. Plain words in every line
+// the server writes; the model's own words go through plainCardWording (customer-wording.ts).
+export const NO_CARD_NOTE = '(The button for this didn’t come through with this reply. Ask me again and I’ll add it.)';
 
 /**
  * An OFFER of a card, not a claim of one (Fix pipeline #33/#36, prod 2026-11-10): "tell me which one
@@ -210,8 +220,8 @@ export function replyClaimsPicture(content: string): boolean {
 export function pictureReply(content: string, hasPictureCard: boolean): string {
     if (!replyClaimsPicture(content)) return content;
     return hasPictureCard
-        ? 'Here it is — choose “Choose from My Content”, “Create with AI” or “Find stock photos” on the card below, then pick the one you like. Nothing is made or added until you do.'
-        : 'I can’t make or add a picture from a message — ask me for a picture for a section and I’ll put a card here with options to choose from. Nothing has been made or added.';
+        ? 'Here it is — choose “Choose from My Content”, “Create with AI” or “Find stock photos” below, then pick the one you like. Nothing is made or added until you do.'
+        : 'I can’t make or add a picture from a message — ask me for a picture for a section and I’ll put the options here for you to choose from. Nothing has been made or added.';
 }
 
 /**
@@ -223,12 +233,12 @@ export function pictureReply(content: string, hasPictureCard: boolean): string {
  * the draft) and "I can add that" (an offer) are kept.
  */
 const SITE_CHANGE_CLAIM = new RegExp([
-    /\b(?:I(?:'|’)?ve|I have)\s+(?:now\s+|just\s+|also\s+)?(?:filled(?: in)?|added|updated|changed|written|rewritten|wrote|removed|deleted|moved|replaced|created|built|made|put|placed|switched|turned|renamed|reworded|fixed|copied|imported|applied|set up)\b(?![^.\n]{0,40}\bcard\b)/.source,
+    /\b(?:I(?:'|’)?ve|I have)\s+(?:now\s+|just\s+|also\s+)?(?:filled(?: in)?|added|updated|changed|written|rewritten|wrote|removed|deleted|moved|replaced|created|built|made|put|placed|switched|turned|renamed|reworded|fixed|copied|imported|applied|set up)\b(?![^.\n]{0,40}\b(?:card|below|above|button)\b)/.source,
     /\b(?:is|are) now (?:on|in) your (?:site|website|draft|page|home page)\b/.source,
     /\b(?:all|it(?:'|’)?s|that(?:'|’)?s) done\b/.source,
 ].join('|'), 'i');
 
-export const SITE_NO_CARD_REPLY = 'I haven’t changed your website — no change card came with this reply, so nothing was applied. Ask me again and I’ll put the change on a card for you to approve.';
+export const SITE_NO_CARD_REPLY = 'I haven’t changed your website — the change didn’t come through with this reply, so nothing was applied. Ask me again and I’ll set the change out here for you to approve.';
 
 export function replyClaimsSiteChange(content: string): boolean {
     return SITE_CHANGE_CLAIM.test(content);
@@ -248,7 +258,7 @@ export function siteNoCardReply(content: string, hasCard: boolean): string {
  * below" and no card six times, and even the ticket she asked for about it vanished the same way.
  * The token counts showed the cards were written. Now the first card is kept and the rest are said.
  */
-export const MORE_CARDS_NOTE = '(I can show one card at a time. Ask me for the next one when you’ve dealt with this.)';
+export const MORE_CARDS_NOTE = '(I can show one change at a time. Ask me for the next one when you’ve dealt with this.)';
 export function firstCard(parsed: Record<string, unknown>): { card: unknown | null; extra: number } {
     const isCard = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
     for (const key of ['uiElement', 'uiElements', 'cards', 'ui_element']) {
@@ -269,4 +279,126 @@ export function firstCard(parsed: Record<string, unknown>): { card: unknown | nu
         .map(([, v]) => v);
     if (typed.length === 1) return { card: typed[0], extra: 0 };
     return { card: null, extra: 0 };
+}
+
+/**
+ * Fix pipeline #119 (prod 2026-12-01, org 41): "an assistant tells me it's done something, but when I check, nothing
+ * has changed". In that workspace's chats the Website Assistant wrote "I've set up the new headline for your home
+ * page: it now says who the training is for" and "I've set this up for you" beside a change the user still had to
+ * approve. confirmCardReply only guards a fixed list of card types; every other card that waits for a click
+ * (site_changes, site_words, every *_proposal and *_edit card) let a done-claim through.
+ *
+ * True for a card whose change only happens on the user's click and that hasn't been answered or refused.
+ */
+const PENDING_CARD_TYPES = new Set(['site_changes', 'site_words']);
+export function isPendingActionCard(ui: unknown): boolean {
+    if (!ui || typeof ui !== 'object' || Array.isArray(ui)) return false;
+    const u = ui as { type?: unknown; settled?: unknown; outcome?: unknown; blocked?: unknown };
+    // The saved click is an object ({ status, note, at }: mentor-card-outcome.ts). A string `outcome` is the card's own
+    // field (lead_action_proposal set_outcome: "won" | "lost" | "disqualified"), not an answer (review round 5 on #995).
+    const answered = !!u.outcome && typeof u.outcome === 'object';
+    if (u.settled || answered || (typeof u.blocked === 'string' && u.blocked)) return false;
+    if (typeof u.type !== 'string') return false;
+    return PENDING_CARD_TYPES.has(u.type) || /_(?:proposal|edit)$/.test(u.type);
+}
+
+/**
+ * A sentence that says the change is already made. Narrow on purpose (no "put" or "made": "I've put together a new
+ * headline" introduces the proposal, review on #995): "I've drafted …", "I've written the search
+ * below" and "I've set this one up below — press Write it" describe what is waiting for the click, and stay.
+ */
+const DONE_CLAIM = new RegExp([
+    /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|marked|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
+    /\b(?:it|this|that|the\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
+    /\b(?:all|it(?:'|’)s|that(?:'|’)s)\s+(?:done|sorted|all set)\b/.source,
+    // A bare "Done." / "All set!" (review round 2 on #995: it stayed, followed by "Nothing has changed yet").
+    /^\s*(?:done|all done|all set|sorted)\s*[.!]*\s*$/.source,
+].join('|'), 'i');
+/** The sentence itself points at the click or is a condition: not a claim. */
+// approv\w* / confirm\w*: "Thanks for approving the banner earlier: I've updated it" is about a click that happened (review on #995).
+// "card"/"button" only when they point at the click ("the button below", "press the button"): "I've changed the button
+// colour to green" is a website edit and still counts as a claim (review round 6 on #995).
+const ABOUT_THE_CLICK = /\b(?:below|above|(?:card|button|box)\s+(?:below|above)|press\w*|click\w*|tap\w*|approv\w*|confirm\w*|once you|when you|after you|if you|until you)\b/i;
+const NEGATED_SENTENCE = /\b(?:haven(?:'|’)?t|hasn(?:'|’)?t|have not|has not|didn(?:'|’)?t|did not|won(?:'|’)?t|will not|can(?:'|’)?t|cannot|isn(?:'|’)?t|nothing|not yet)\b/i;
+
+function claimsDone(sentence: string): boolean {
+    const s = sentence.trim();
+    if (!s || s.endsWith('?')) return false;
+    if (NEGATED_SENTENCE.test(s) || ABOUT_THE_CLICK.test(s)) return false;
+    return DONE_CLAIM.test(s);
+}
+
+// Not after "e.g." / "i.e." / "etc." and the like (review round 2 on #995: "(e.g. "Training …"). Let me know." was cut
+// in two and the customer saw the fragment).
+export const SENTENCE_BREAK = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|approx|vs|Mr|Mrs|Ms|Dr|St|No)\.)\s+/i;
+const QUOTED_LINE = /^\s*>/;
+
+/** True when a line of the reply (outside a quoted "> " line of proposed wording) says the change is made. */
+export function replyClaimsDone(content: string): boolean {
+    return content.split('\n').some((line) => !QUOTED_LINE.test(line) && line.split(SENTENCE_BREAK).some(claimsDone));
+}
+
+const LIST_ITEM = /^\s*(?:[-*•]|\d+[.)])\s+/;
+const QUOTATION = /["“”]/;
+const PRESENT: Record<string, string> = {
+    updated: 'updates', changed: 'changes', saved: 'saves', switched: 'switches', added: 'adds', removed: 'removes', deleted: 'deletes',
+    'set up': 'sets up', set: 'sets', rewritten: 'rewrites', rewrote: 'rewrites', replaced: 'replaces', renamed: 'renames', moved: 'moves',
+    applied: 'applies', turned: 'turns', published: 'publishes', scheduled: 'schedules', rescheduled: 'reschedules', booked: 'books',
+    marked: 'marks', fixed: 'fixes', 'filled in': 'fills in', filled: 'fills', placed: 'places', swapped: 'swaps', centred: 'centres', centered: 'centers',
+    reworded: 'rewords',
+};
+const FUTURE: Record<string, string> = { says: 'say', reads: 'read', shows: 'show', has: 'have', is: 'be', includes: 'include', uses: 'use', goes: 'go', sits: 'sit' };
+const BARE_OBJECT = /^\s*(?:this|it|that|them|these|those|everything)(?:\s+(?:one|up|in|out))?(?:\s+for you)?\s*(?:now|already)?\s*[.!]*\s*$/i;
+const FIRST_PERSON_DONE_ALL = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(set\s+up|filled\s+in|[a-z]+)\b/gi;
+
+/**
+ * A claim sentence said as what the change WILL do: "I've added a testimonial section" → "Adds a testimonial section"
+ * (a list item) or "This change adds …"; "The new headline now reads: "…"" → "The new headline will read: "…"". Null
+ * when there is no plain way to say it, and the sentence is dropped instead.
+ */
+function asProposal(sentence: string, o: { bullet: boolean }): string | null {
+    let out = sentence.replace(/\bnow\s+(says|reads|shows|has|is|includes|uses|goes|sits)\b/gi, (_m, v: string) => `will ${FUTURE[v.toLowerCase()]}`)
+        .replace(/\b(?:is|are|has been|have been)\s+(?:now\s+)?(updated|changed|saved|live|applied|published|set up|in place)\b/gi, (_m, st: string) => `will be ${st}`);
+    // Every "I've <verb>" in turn, not just the first (review round 4 on #995: "I've drafted a new headline and I've
+    // updated the intro" lost the whole sentence because "drafted" came first). One that can't be reworded is left.
+    out = out.replace(FIRST_PERSON_DONE_ALL, (whole: string, word: string, at: number, all: string) => {
+        const verb = PRESENT[word.toLowerCase().replace(/\s+/g, ' ')];
+        if (!verb) return whole;
+        // Nothing but a pronoun after it ("I've set this up for you."): "This change sets this up" says nothing.
+        if (BARE_OBJECT.test(all.slice(at + whole.length))) return whole;
+        const atStart = !all.slice(0, at).trim();
+        return atStart ? (o.bullet ? verb.charAt(0).toUpperCase() + verb.slice(1) : `This change ${verb}`) : `this change ${verb}`;
+    });
+    return out === sentence ? null : out;
+}
+
+/** Says the click is what makes the change: no line is added when the reply already does. */
+const SAYS_CLICK_NEEDED = /\b(?:press|click|tap|approve|confirm|below|button\s+(?:below|above)|nothing (?:changes|is saved|goes live|is sent|runs|happens))\b/i;
+export const PENDING_CHANGE_NOTE = 'Nothing has changed yet: it only happens when you press the button below.';
+
+/**
+ * The reply beside a card that still waits for its click (#119): the sentences that say the change is made are taken
+ * out, and when nothing left says the click is needed, a line saying so is added. The rest (the proposed wording, what
+ * it will do) stays as the model wrote it. A reply that was only the claim becomes CONFIRM_BELOW_REPLY.
+ */
+export function pendingCardReply(content: string, card: unknown): string {
+    if (!isPendingActionCard(card) || !replyClaimsDone(content)) return content;
+    const kept = content.split('\n').map((line) => {
+        if (QUOTED_LINE.test(line)) return line;
+        const bullet = LIST_ITEM.exec(line)?.[0] ?? '';
+        const parts = line.slice(bullet.length).split(SENTENCE_BREAK);
+        let changed = false;
+        const left = parts.flatMap((p, i) => {
+            if (!claimsDone(p)) return [p];
+            changed = true;
+            // Every claim is said as what the change WILL do (review rounds 2 and 3 on #995), so proposed wording and
+            // lists survive; only a claim with no plain rewording ("I've set this up for you.", "Done.") goes.
+            const told = asProposal(p, { bullet: !!bullet });
+            return told && !claimsDone(told) ? [told] : [];
+        });
+        if (!changed) return line;
+        return left.length ? bullet + left.join(' ') : null;
+    }).filter((l): l is string => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!kept) return CONFIRM_BELOW_REPLY;
+    return SAYS_CLICK_NEEDED.test(kept) ? kept : `${kept}\n\n${PENDING_CHANGE_NOTE}`;
 }

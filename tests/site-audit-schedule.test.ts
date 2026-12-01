@@ -114,13 +114,17 @@ const pipeline = read('src/utils/site-audit.ts');
 const setup = read('src/utils/site-audit-setup.ts');
 
 check('a fix is only verified against ITS page', () => {
-    assert.match(pipeline, /\(\$\{siteAuditFixes\.pageUrl\} IS NULL OR \$\{siteAuditFixes\.pageUrl\} = \$\{audit\.url\}\)/);
-    assert.match(pipeline, /impact: p\.impact, pageUrl: audit\.url,/);
+    // FR#76: the page this check read — the main page (older fixes have no page) or one of the other pages.
+    assert.match(pipeline, /\(\$\{siteAuditFixes\.pageUrl\} IS NULL OR \$\{siteAuditFixes\.pageUrl\} = \$\{pageUrl\}\)/);
+    assert.match(pipeline, /impact: p\.impact, pageUrl,/);
 });
 
 check('a run never writes its score onto a page it did not read', () => {
+    // One helper (saveHashes, FR#76) makes both writes: the main page's guarded by the url, another page's by the list.
     const guards = pipeline.match(/\.where\(and\(eq\(siteAudits\.id, audit\.id\), eq\(siteAudits\.url, audit\.url\)\)\)/g) || [];
-    assert.strictEqual(guards.length, 2, 'both audit updates are guarded by the url');
+    assert.strictEqual(guards.length, 1, 'the main page\'s write is guarded by the url');
+    assert.match(pipeline, /\.where\(and\(eq\(siteAudits\.id, audit\.id\), sql`\$\{siteAudits\.extraPages\} @> \$\{JSON\.stringify\(\[pageUrl\]\)\}::jsonb`\)\)/);
+    assert.strictEqual((pipeline.match(/await saveHashes\(/g) || []).length, 2, 'both writes go through it');
 });
 
 check('changing the page starts the scores again and runs a fresh first check', () => {
@@ -129,13 +133,15 @@ check('changing the page starts the scores again and runs a fresh first check', 
 });
 
 check('the goal is reached once (active → goal_met), and its notification is sent then', () => {
-    assert.match(pipeline, /const reachedGoal = audit\.status === 'active' && outcome\.score\.overall !== null && outcome\.score\.overall >= audit\.targetScore;/);
+    // FR#76: against the overall score, and only from 'active'.
+    assert.match(pipeline, /const reachedGoal = audit\.status === 'active' && overall !== null && overall >= audit\.targetScore;/);
+    assert.match(pipeline, /\.where\(and\(eq\(siteAudits\.id, audit\.id\), eq\(siteAudits\.status, 'active'\)\)\);/);
     assert.match(pipeline, /if \(reachedGoal\) \{\s*await notify\('site_audit_goal_met'/);
 });
 
 check('a competitor change gets its own alert; a weekly check where only a competitor moved does not also send "ready"', () => {
     assert.match(pipeline, /if \(moved\.length\) \{[\s\S]{0,200}notify\('site_audit_competitor_change'/);
-    assert.match(pipeline, /if \(!reachedGoal && \(kind !== 'weekly' \|\| ownSiteChanged\)\)/);
+    assert.match(pipeline, /if \(isMain && !reachedGoal && \(kind !== 'weekly' \|\| ownSiteChanged\)\)/);
 });
 
 check('both new notifications are registered in all five places', () => {

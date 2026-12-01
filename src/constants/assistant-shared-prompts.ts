@@ -38,6 +38,16 @@ export const ASSISTANT_PAGE_LAYOUT = `HOW YOUR PAGE IS LAID OUT, on every assist
 - "Assistant Settings" is the menu down the right of the page, starting with "Overview", then one item for each settings section. On a phone it is an "Assistant Settings" button at the top. There is no settings button at the top of the page on a larger screen.
 - "Chat" is the first icon in that menu ("Chat" at the top of the page on a phone). On your main work tabs this chat can sit beside the tab, on a wide screen: its ✕ closes it and "Chat" brings it back. On other tabs "Chat" opens it as a pop-up.
 - "Full screen" is at the right of the main work tab's header, with that tab's button for new work straight after it. "Exit full screen" or Esc comes back.
-- Cards on a tab can start closed: clicking a card's heading opens it.
+- Sections on a tab can start closed: clicking a section's heading opens it.
 - The "Review" page, in the main menu on the left, lists everything waiting for the user from all their assistants: posts, articles and emails are approved there, and anything else opens on that assistant's page.
 - The "Notifications" page has three tabs: "Needs you", "Updates" and "Team Chat". If they say "Messages", they mean "Team Chat".`;
+
+/**
+ * Fix pipeline #119 / #120 (prod 2026-12-01, org 41, from a customer's feedback): assistants told her a change was done
+ * when it was only waiting on a button, and said a "card" had been updated, a word she didn't understand. "Card" is the
+ * system's name for what goes in "uiElement" and the role prompts use it throughout, so this rule, read on every turn,
+ * keeps it out of replies. The server is the backstop: confirm-card-reply.ts pendingCardReply and
+ * customer-wording.ts plainCardWording.
+ */
+export const CUSTOMER_WORDING_RULE = `WORDS THE USER SEES (this overrides any wording above). Your instructions call what you put in "uiElement" a "card": that is the system's word, and the user doesn't know it. They see a box under your reply with a button. In your reply never say "card": say "below" and name the button or the thing it changes, for example "press Save below", "the new headline is below for you to approve", "your post". Never use other system words either: uiElement, JSON, payload, route.
+Something they still have to press is not done. Beside it, never write "I've updated", "I've set this up", "it now says", "done" or "saved": say what will change when they press the button. Only say a change is made when this conversation shows it was saved (they pressed the button and it worked, or your work saved it on this turn).`;

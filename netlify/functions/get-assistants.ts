@@ -507,7 +507,8 @@ export default withLambda(async (event) => {
             try {
                 const rows = await db.select({
                     assistantId: siteAudits.aiAssistantId,
-                    score: siteAudits.currentScore,
+                    // The overall score across the pages it scores (FR#76); = the one page's score when it scores one.
+                    score: sql<number | null>`coalesce(${siteAudits.overallScore}, ${siteAudits.currentScore})`,
                     waiting: sql<number>`(SELECT count(*) FROM ${siteAuditFixes} f JOIN ${siteAuditRuns} r ON r.id = f.run_id WHERE f.audit_id = ${siteAudits.id} AND f.status = 'open' AND r.status = 'done')::int`,
                     live: sql<number>`(SELECT count(*) FROM ${siteAuditFixes} f WHERE f.audit_id = ${siteAudits.id} AND f.status = 'done')::int`,
                 }).from(siteAudits).where(and(eq(siteAudits.organisationId, orgId), inArray(siteAudits.aiAssistantId, shopperIds)));

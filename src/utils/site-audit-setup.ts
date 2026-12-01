@@ -1,7 +1,7 @@
 // src/utils/site-audit-setup.ts — the Mystery Shopper's settings, and the bridge between its set-up
 // answers (ai_assistants.onboarding_context) and its audit (site_audits). docs/mystery-shopper-plan.md §4.2.
 //
-// TWO PLACES HOLD THE SAME FIVE ANSWERS, on purpose, and this file keeps them equal:
+// TWO PLACES HOLD THE SAME SIX ANSWERS, on purpose, and this file keeps them equal:
 //   · onboarding_context — what the set-up wizard and Profile ▸ Setup Answers show and edit, and what
 //     the chat route restates (onboardingValue). The platform's generic surfaces read only this.
 //   · site_audits         — what the pipeline reads. A run must not depend on parsing free-form
@@ -16,7 +16,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, siteAuditRuns, siteAudits } from '../../db/schema';
-import { MAX_COMPETITORS, normaliseSiteUrl, requestAuditRun, sameSite, failAuditRun } from './site-audit';
+import { MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, refreshOverallScore, requestAuditRun, sameSite, failAuditRun } from './site-audit';
 import { triggerSiteAudit } from './trigger-site-audit';
 
 type Db = ReturnType<typeof getDb>;
@@ -28,6 +28,7 @@ export const SETUP_KEYS = {
     conversionGoal: 'conversionGoal',
     competitors: 'competitorUrls',
     weekday: 'checkWeekday',
+    extraPages: 'extraPages',
 } as const;
 
 /** "What should a visitor do?" — the set-up radio's values, and the words the prompts use. */
@@ -52,6 +53,8 @@ export interface SiteAuditSettings {
     conversionGoal: string | null;
     competitorUrls: string[];
     checkWeekday: number;
+    /** FR#76: the other pages of the same site it scores each week, after `url`. */
+    extraPages: string[];
 }
 
 /** A set-up value or a stored label → the label. Unknown free text is kept as written. */
@@ -107,12 +110,34 @@ export function validateSettings(
     const icp = has('icp') ? text(raw.icp, SETTINGS_LIMITS.icp) : current?.icp ?? null;
     const conversionGoal = has('conversionGoal') ? conversionGoalLabel(raw.conversionGoal) : current?.conversionGoal ?? null;
 
+    // Other pages it scores (FR#76): pages of the SAME site — a competitor or another business isn't
+    // "your site". The main page and repeats drop out quietly; changing the main page keeps the rest.
+    let extraPages = (current?.extraPages ?? []).filter((p) => p !== url);
+    if (has('extraPages')) {
+        const list = competitorList(raw.extraPages).filter((x) => !(typeof x === 'string' && !x.trim()));
+        extraPages = [];
+        for (const item of list) {
+            const p = normaliseSiteUrl(item);
+            if (!p) return { ok: false, error: `"${String(item).slice(0, 80)}" isn't a page address we can read.` };
+            if (!sameSite(p, url)) return { ok: false, error: `${p} isn't on your website (${new URL(url).host}). The other pages it scores must be pages of your own site.` };
+            if (p !== url && !extraPages.includes(p)) extraPages.push(p);
+        }
+        // Pages already on the list keep their place; new ones go at the end. A new page's first check then goes
+        // on only to the other NEW pages after it, never re-checking (and charging) an existing one (review of #998).
+        const before = current?.extraPages ?? [];
+        extraPages = [...before.filter((p) => extraPages.includes(p)), ...extraPages.filter((p) => !before.includes(p))];
+        if (extraPages.length > MAX_EXTRA_PAGES) return { ok: false, error: `Up to ${MAX_EXTRA_PAGES} other pages.` };
+    } else if (current && !sameSite(url, current.url)) {
+        // A different website: the old site's pages don't come with it.
+        extraPages = [];
+    }
+
     let checkWeekday = current?.checkWeekday ?? 1;
     if (has('checkWeekday')) {
         const n = Number(raw.checkWeekday);
         if (Number.isInteger(n) && n >= 0 && n <= 6) checkWeekday = n;
     }
-    return { ok: true, settings: { url, icp, conversionGoal, competitorUrls, checkWeekday } };
+    return { ok: true, settings: { url, icp, conversionGoal, competitorUrls, checkWeekday, extraPages } };
 }
 
 /** Settings → the set-up answers, in the shape the wizard and Profile read back. */
@@ -123,6 +148,7 @@ export function setupAnswersFor(s: SiteAuditSettings): Record<string, unknown> {
         [SETUP_KEYS.conversionGoal]: conversionGoalValue(s.conversionGoal) ?? '',
         [SETUP_KEYS.competitors]: s.competitorUrls.join('\n'),
         [SETUP_KEYS.weekday]: String(s.checkWeekday),
+        [SETUP_KEYS.extraPages]: s.extraPages.join('\n'),
     };
 }
 
@@ -135,6 +161,7 @@ export function rawFromSetup(ctx: Record<string, unknown>): Record<string, unkno
     pick(SETUP_KEYS.conversionGoal, 'conversionGoal');
     pick(SETUP_KEYS.competitors, 'competitorUrls');
     pick(SETUP_KEYS.weekday, 'checkWeekday');
+    pick(SETUP_KEYS.extraPages, 'extraPages');
     return raw;
 }
 
@@ -146,6 +173,7 @@ export function settingsOf(audit: typeof siteAudits.$inferSelect | null | undefi
         conversionGoal: audit.conversionGoal,
         competitorUrls: Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [],
         checkWeekday: audit.checkWeekday,
+        extraPages: Array.isArray(audit.extraPages) ? (audit.extraPages as string[]) : [],
     };
 }
 
@@ -155,8 +183,10 @@ export function settingsOf(audit: typeof siteAudits.$inferSelect | null | undefi
  * and goal status start again, and `pageChanged` tells the caller to run a fresh first check.
  * Old fixes keep their page_url, so they are never "verified" against the new page.
  */
-async function upsertAudit(db: Db, opts: { orgId: number; assistantId: number; userId: number | null; settings: SiteAuditSettings; existingUrl: string | null }) {
+async function upsertAudit(db: Db, opts: { orgId: number; assistantId: number; userId: number | null; settings: SiteAuditSettings; existingUrl: string | null; existingExtra?: string[] }) {
     const pageChanged = opts.existingUrl !== null && opts.existingUrl !== opts.settings.url;
+    // FR#76: pages newly on the list get a first check; pages taken off it stop counting in the overall score.
+    const addedPages = opts.existingUrl === null ? [] : opts.settings.extraPages.filter((p) => !(opts.existingExtra ?? []).includes(p));
     const values = {
         ...opts.settings,
         ...(pageChanged ? { baselineScore: null, currentScore: null, lastHashes: {}, lastRunId: null, status: 'active' } : {}),
@@ -166,7 +196,22 @@ async function upsertAudit(db: Db, opts: { orgId: number; assistantId: number; u
         .values({ ...values, organisationId: opts.orgId, aiAssistantId: opts.assistantId, createdBy: opts.userId })
         .onConflictDoUpdate({ target: siteAudits.aiAssistantId, set: values })
         .returning();
-    return { saved, pageChanged };
+    await refreshOverallScore(db, saved.id);
+    return { saved, pageChanged, addedPages };
+}
+
+/**
+ * Pages just added to the list get their first check now (FR#76), unless a check is already running —
+ * a running week's check reaches them in turn. Not when the main page changed: its first check starts,
+ * and the extra pages follow it.
+ */
+async function startAddedPages(db: Db, opts: { auditId: number; orgId: number; userId: number | null; addedPages: string[]; pageChanged: boolean; started: boolean }): Promise<boolean> {
+    if (!opts.addedPages.length || opts.pageChanged || opts.started) return false;
+    const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: opts.auditId, organisationId: opts.orgId, kind: 'baseline', userId: opts.userId, pageUrl: opts.addedPages[0] });
+    if (alreadyRunning) return false;
+    if (await triggerSiteAudit(runId)) return true;
+    await failAuditRun(db, runId, 'The first check of that page couldn\'t be started. Press "Check my site now" to try again — nothing was charged.');
+    return false;
 }
 
 /** Has this audit ever been checked, or is a check on its way? Then don't start a baseline. */
@@ -207,8 +252,9 @@ export async function syncSiteAuditFromSetup(
         if (!existing && !raw.url) return { saved: false, started: false };
         const v = validateSettings(raw, settingsOf(existing));
         if (!v.ok) return { saved: false, started: false, error: v.error };
-        const { saved, pageChanged } = await upsertAudit(db, { orgId: opts.orgId, assistantId: opts.assistantId, userId: opts.userId, settings: v.settings, existingUrl: existing?.url ?? null });
-        const started = await startBaselineIfNeeded(db, { auditId: saved.id, orgId: opts.orgId, userId: opts.userId, pageChanged });
+        const { saved, pageChanged, addedPages } = await upsertAudit(db, { orgId: opts.orgId, assistantId: opts.assistantId, userId: opts.userId, settings: v.settings, existingUrl: existing?.url ?? null, existingExtra: settingsOf(existing)?.extraPages });
+        const baseline = await startBaselineIfNeeded(db, { auditId: saved.id, orgId: opts.orgId, userId: opts.userId, pageChanged });
+        const started = await startAddedPages(db, { auditId: saved.id, orgId: opts.orgId, userId: opts.userId, addedPages, pageChanged, started: baseline }) || baseline;
         return { saved: true, started };
     } catch (err) {
         console.error('[site-audit-setup] sync from set-up failed', { assistantId: opts.assistantId, message: err instanceof Error ? err.message : String(err) });
@@ -229,11 +275,12 @@ export async function saveSiteAuditSettings(
     )).limit(1);
     const v = validateSettings(opts.raw, settingsOf(existing));
     if (!v.ok) return v;
-    const { saved: audit, pageChanged } = await upsertAudit(db, { orgId: opts.orgId, assistantId: opts.assistantId, userId: opts.userId, settings: v.settings, existingUrl: existing?.url ?? null });
-    // jsonb || jsonb merges the five keys in, leaving every other set-up answer alone.
+    const { saved: audit, pageChanged, addedPages } = await upsertAudit(db, { orgId: opts.orgId, assistantId: opts.assistantId, userId: opts.userId, settings: v.settings, existingUrl: existing?.url ?? null, existingExtra: settingsOf(existing)?.extraPages });
+    // jsonb || jsonb merges the six keys in, leaving every other set-up answer alone.
     await db.update(aiAssistants)
         .set({ onboardingContext: sql`COALESCE(${aiAssistants.onboardingContext}, '{}'::jsonb) || ${JSON.stringify(setupAnswersFor(v.settings))}::jsonb` })
         .where(and(eq(aiAssistants.id, opts.assistantId), eq(aiAssistants.organisationId, opts.orgId)));
-    const started = await startBaselineIfNeeded(db, { auditId: audit.id, orgId: opts.orgId, userId: opts.userId, pageChanged });
+    const baseline = await startBaselineIfNeeded(db, { auditId: audit.id, orgId: opts.orgId, userId: opts.userId, pageChanged });
+    const started = await startAddedPages(db, { auditId: audit.id, orgId: opts.orgId, userId: opts.userId, addedPages, pageChanged, started: baseline }) || baseline;
     return { ok: true, audit, started };
 }
