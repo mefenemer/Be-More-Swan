@@ -36,7 +36,7 @@ import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-meter
 import { isUnifiedTaskMetering } from '../../src/utils/task-metering-flag';
 import { aiAssistants, assistantRecords, leadMessages, leadThreads, organisations, sequenceEnrolments } from '../../db/schema';
 import { appendOutreachFooter, buildOutreachFooter, isUsablePostalAddress } from '../../src/config/outreach-footer';
-import { appendSignature } from '../../src/utils/outreach-signature';
+import { appendSignature, senderSignature } from '../../src/utils/outreach-signature';
 import { SENDER_IDENTITY_RULE, senderIdentityBlock, type SenderIdentity } from '../../src/config/sender-identity';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { sendGmailMessage } from '../../src/utils/gmail';
@@ -327,7 +327,7 @@ export async function previewFollowUp(db: Db, input: {
     if (!draft) return null;
     return {
         subject: draft.subject,
-        body: appendSignature(withLink ? `${draft.body.trimEnd()}\n\n[Your offer’s link goes here — added when it sends]` : draft.body, sender.signature || ''),
+        body: appendSignature(withLink ? `${draft.body.trimEnd()}\n\n[Your offer’s link goes here — added when it sends]` : draft.body, senderSignature(sender)),
         withOfferLink: withLink,
     };
 }
@@ -546,7 +546,7 @@ async function processEnrolment(
             // As in lead-generation.ts, the STORED message below keeps the un-footered body — the
             // transcript is what the assistant wrote, not the boilerplate wrapped around it.
             // Message → the assistant's signature (already read into `sender`) → the compliance footer.
-            body: appendOutreachFooter(appendSignature(draft.body, sender.signature || ''), footer),
+            body: appendOutreachFooter(appendSignature(draft.body, senderSignature(sender)), footer),
             ...(thread ? { replyTo: replyAddress(thread.replyToken) } : {}),
             ...(footer.listUnsubscribe ? { listUnsubscribe: footer.listUnsubscribe } : {}),
         };

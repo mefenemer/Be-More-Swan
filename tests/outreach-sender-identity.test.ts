@@ -120,7 +120,9 @@ check('the rule covers the sign-off, not just the body', () => {
 check('a named sender is stated as the sender, twice over', () => {
     const block = senderIdentityBlock({ businessName: 'Restorative Futures' });
     assert.match(block, /on behalf of Restorative Futures/);
-    assert.match(block, /sign off as Restorative Futures/);
+    // #121: the sign-off is added in code (name + website), so the draft is told not to write one.
+    assert.match(block, /Every email here comes FROM Restorative Futures/);
+    assert.match(block, /do NOT add a sign-off/);
     assert.ok(!block.includes('Be More Swan'), 'the block must never name the platform');
 });
 
@@ -139,7 +141,10 @@ check('optional org fields are rendered when present and omitted when not', () =
     // 2026-10-10) — the IDENTITY part before it is what must stay one line with no empty ones.
     const identity = bare.split('\n<special_category_data>')[0];
     assert.ok(bare.includes('<special_category_data>'), 'the special-category rule is missing from the sender block');
-    assert.strictEqual(identity.split('\n').length, 1, 'an org with no profile fields must render one line, not empty ones');
+    // #121: the identity line now quotes the signature built from the business name (one line each),
+    // so the check is "no empty lines and no profile lines", not "exactly one line".
+    assert.ok(!identity.split('\n').some((l) => !l.trim()), 'an org with no profile fields must not render empty lines');
+    assert.ok(!/What .* do:|Their industry:|Their website:/.test(identity), 'no profile lines for an org without them');
 });
 
 check('an UNNAMED sender is told not to guess', () => {

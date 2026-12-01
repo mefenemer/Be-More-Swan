@@ -1083,39 +1083,53 @@ function _resizeBriefAutoGrow() {
 // (deep-links, attention CTAs, child-tab clicks) can surface the right section.
 // Set up, Design, Pages and Publish are the Website tab's sub tabs (owner, 2026-11-06). An old name opens that sub tab.
 const _SITE_SUBTAB_OF = { sitesetup: 'setup', sitedesign: 'design', sitepages: 'pages', sitepublish: 'publish' };
-// The chat panel beside a role's work tabs (registry: cfg.tabChat; owner, 2026-11-06: the Social Media Assistant
-// and the Lead Generator; 2026-11-07: the Blog Writer). The tabs are moved into ONE box and that box is docked (ChatPane.dock), so switching
-// between them keeps the same conversation on screen, mid-sentence. No draftTarget: nothing is open here, so a
-// post drafted in this chat is saved as a new post, as in the pop-up chat. On any other tab the panel steps aside
-// and the page's Chat button opens the pop-up. The view is re-injected per load, so nothing here needs undoing.
+// The chat docked on the right of the assistant page (owner, 2026-11-06, first beside the Social Media Assistant's
+// Posts). Fix pipeline #114 (prod, 2026-12-01): on EVERY main tab of every role, not a per-role list of tabs — the
+// registry's chatDocksOn is the one rule. The tabs are moved into ONE box and that box is docked (ChatPane.dock), so
+// switching tabs keeps the same conversation on screen, mid-sentence. A tab that docks its own chat beside its own
+// work (registry OWN_CHAT_TABS: Briefs, Videos, Campaigns, the Mentor's two, Website) is left out of the box, and
+// this panel steps aside there for that tab's own pane (the same ChatPane, with the same header). No draftTarget:
+// nothing is open here, so a post drafted in this chat is saved as a new post, as in the pop-up chat. The page's
+// Chat button brings up whichever docked chat is on screen (ChatPane.focusOnScreen). The view is re-injected per
+// load, so nothing here needs undoing.
 let _tabChat = null;
 function _setupTabChat(cfg, data) {
     _tabChat?.dock.destroy();
     _tabChat = null;
-    const conf = cfg.tabChat;
-    const panels = (conf?.tabs || []).map((t) => document.getElementById(`maintab-${t}`)).filter(Boolean);
-    if (!panels.length || !window.ChatPane?.available?.()) return;
-    const work = document.createElement('div');
-    work.id = 'tabchat-work';
-    panels[0].parentNode.insertBefore(work, panels[0]);
-    panels.forEach((p) => work.appendChild(p));
+    const reg = window.AssistantDashboardRegistry;
+    const root = document.getElementById('assistant-detail-content');
+    if (!reg?.chatDocksOn || !root || !window.ChatPane?.available?.()) return;
+    const tabOf = (p) => p.id.replace(/^maintab-/, '');
+    // Set up again on the same page (a second call): the box from last time is reused, never nested.
+    const panels = [...root.querySelectorAll(':scope > .main-tab-content[role="tabpanel"], #tabchat-work > .main-tab-content[role="tabpanel"]')]
+        .filter((p) => reg.chatDocksOn(cfg, tabOf(p)));
+    if (!panels.length) return;
+    let work = document.getElementById('tabchat-work');
+    if (!work) {
+        work = document.createElement('div');
+        work.id = 'tabchat-work';
+        panels[0].parentNode.insertBefore(work, panels[0]);
+    }
+    panels.forEach((p) => { if (p.parentNode !== work) work.appendChild(p); });
     _tabChat = {
-        tabs: conf.tabs,
+        docksOn: (tab) => reg.chatDocksOn(cfg, tab),
         dock: window.ChatPane.dock(work, {
             prefix: 'tabchat', storageKey: 'bms-tab-chat-on',
             pane: () => ({
                 assistantId: data.id, assistantName: data.name, roleKey: data.roleKey,
                 rememberKey: `bms-tab-chat:${data.id}`,
-                placeholder: conf.placeholder,
+                placeholder: cfg.tabChat?.placeholder,
                 draftTarget: () => null,
             }),
         }),
     };
-    _syncTabChat(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
+    // The tab the page is about to land on (the HTML default is still active here): a role landing on a tab with
+    // its own chat must not open a hidden second one. _activateMainTab syncs again on every switch.
+    _syncTabChat(window._detailDefaultMainTab || document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
 }
 function _syncTabChat(name) {
     if (!_tabChat) return;
-    const here = _tabChat.tabs.includes(name);
+    const here = _tabChat.docksOn(name);
     // Inline: the dock's own CSS sets display:grid, which would beat the hidden attribute.
     _tabChat.dock.layout.style.display = here ? '' : 'none';
     if (here && !_tabChat.dock.isOn() && _tabChat.dock.wanted()) _tabChat.dock.setOn(true, false);
@@ -1929,20 +1943,43 @@ function _detailRqEmptyReviewHtml(emptyMsg) {
     </div>`;
 }
 
-// ── Select several posts in Review and Remove them together ─────────────────
-// The same "Remove" as each card's own: social posts soft-cancel through scheduled-posts DELETE
-// (as the editor's rqReviewDiscardDraft does), blog drafts archive through blog-posts DELETE (as
-// the card's Remove does). Either way they move to Archived, nothing is learned and no replacement
-// is written. Review column only — booked work is a decision to take one at a time. A social card
-// stands for every platform row of its post; a blog card is one row.
+// ── Select several posts in a column and act on them together ───────────────
+// Every column of the Posts tab (Fix pipeline #113 — only Review had this, so a week of Scheduled
+// posts had to be opened and dealt with one at a time). Each column offers exactly the bulk actions
+// whose SINGLE-post rule applies to the statuses it lists — the same rules the chat follows
+// (src/utils/chat-post-action.ts ACTIONABLE), through the same endpoints:
+//   • Remove        — scheduled-posts DELETE ?ids= (the editor's "Remove it"): a soft-cancel, so the
+//                     posts land in Archived, nothing is learned and no replacement is written. The
+//                     server skips anything already out or mid-publish and reports it back.
+//   • Publish again — retry-failed-post (the failure panel's "Publish again now"), per platform row.
+//   • Bring back    — restore-post (the editor's "Bring back"), once per card: it restores the
+//                     whole cross-post to Review.
+// Posted has none: a published post can't be removed, and nothing else applies to it in bulk.
+// Reject and redraft stays one at a time — its reason becomes a rule, a per-post judgement.
+// Blog queues keep Review-only Remove: their other actions live in Blog Studio.
 //
 // Selection is keyed by the card's `data-rq-ids` (its rows, comma-joined) and cleared on every
 // render pass, so a refresh can never leave a tick on a post the user can no longer see.
 const _detailRqSelected = new Set();
 
+const _DETAIL_RQ_BULK_ACTIONS = {
+    review: ['remove'],
+    approved: ['remove'],
+    scheduled: ['remove'],
+    posted: [],
+    attention: ['retry', 'remove'],
+    archived: ['restore'],
+};
+
+/** The bulk actions the column on screen offers ([] = no checkboxes, no bar). */
+function _detailRqBulkActions(statusKey) {
+    if (_detailRqBulkIsBlog()) return statusKey === 'review' ? ['remove'] : [];
+    return _DETAIL_RQ_BULK_ACTIONS[statusKey] || [];
+}
+
 function _detailRqPostRenderer(statusKey) {
     if (typeof rqRenderSocialCard !== 'function') return () => '';
-    return statusKey === 'review' ? (d) => rqRenderSocialCard(d, { selectable: true }) : rqRenderSocialCard;
+    return _detailRqBulkActions(statusKey).length ? (d) => rqRenderSocialCard(d, { selectable: true }) : rqRenderSocialCard;
 }
 
 /** Which kind of Review list is on screen — decides the endpoint and the words. */
@@ -1950,20 +1987,29 @@ function _detailRqBulkIsBlog() {
     return (window._detailReviewQueue || {}).source === 'blog_posts';
 }
 
+// Button word and look, per action. The count and noun are added by _detailRqSyncBulkBar.
+const _DETAIL_RQ_BULK_BTN = {
+    retry:   { verb: 'Publish again', cls: 'btn-primary' },
+    restore: { verb: 'Bring back',    cls: 'btn-secondary border' },
+    remove:  { verb: 'Remove',        cls: 'btn-destructive' },
+};
+
 function _detailRqBulkBar(statusKey, groupKey) {
-    if (statusKey !== 'review' || groupKey !== 'posts') return '';
+    const acts = _detailRqBulkActions(statusKey);
+    if (!acts.length || groupKey !== 'posts') return '';
+    const buttons = acts.map((a, i) => `<button type="button" data-rq-bulk-act="${a}"${a === 'remove' ? ' id="detail-rq-remove-selected"' : ''} onclick="_detailRqRunBulk('${a}')"
+        class="${_DETAIL_RQ_BULK_BTN[a].cls} hidden ${i === 0 ? 'ml-auto ' : ''}px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">${_DETAIL_RQ_BULK_BTN[a].verb}</button>`).join('');
     return `<div id="detail-rq-bulkbar" class="flex flex-wrap items-center gap-3 py-2 border-b border-gray-100">
       <label class="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
         <input type="checkbox" id="detail-rq-select-all" class="h-4 w-4 rounded border-gray-300 text-emerald-800 focus:ring-emerald-700 cursor-pointer">
         Select all
       </label>
       <span id="detail-rq-select-count" class="text-xs text-gray-500" aria-live="polite"></span>
-      <button type="button" id="detail-rq-remove-selected" onclick="_detailRqRemoveSelected()"
-        class="btn-destructive hidden ml-auto px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">Remove</button>
+      ${buttons}
     </div>`;
 }
 
-/** Make the bar say what is ticked: the count, the Remove button, and a mixed "Select all". */
+/** Make the bar say what is ticked: the count, the action buttons, and a mixed "Select all". */
 function _detailRqSyncBulkBar() {
     const boxes = [...document.querySelectorAll('#detail-rq-groups .rq-select')];
     const n = boxes.filter(cb => cb.checked).length;
@@ -1974,12 +2020,12 @@ function _detailRqSyncBulkBar() {
     }
     const count = document.getElementById('detail-rq-select-count');
     if (count) count.textContent = n ? `${n} selected` : '';
-    const btn = document.getElementById('detail-rq-remove-selected');
-    if (btn) {
+    const noun = _detailRqBulkIsBlog() ? 'draft' : 'post';
+    document.querySelectorAll('#detail-rq-bulkbar [data-rq-bulk-act]').forEach(btn => {
         btn.classList.toggle('hidden', !n);
-        const noun = _detailRqBulkIsBlog() ? 'draft' : 'post';
-        btn.textContent = n > 1 ? `Remove ${n} ${noun}s` : `Remove ${noun}`;
-    }
+        const verb = (_DETAIL_RQ_BULK_BTN[btn.dataset.rqBulkAct] || {}).verb || '';
+        btn.textContent = n > 1 ? `${verb} ${n} ${noun}s` : `${verb} ${noun}`;
+    });
 }
 
 // Bound once on the document, never from a render path — the list is re-rendered constantly.
@@ -1999,44 +2045,136 @@ document.addEventListener('change', (e) => {
     _detailRqSyncBulkBar();
 });
 
-window._detailRqRemoveSelected = async function() {
+// The Review tab's original name, kept for anything still calling it.
+window._detailRqRemoveSelected = function() { return window._detailRqRunBulk('remove'); };
+
+window._detailRqRunBulk = async function(action) {
+    const statusKey = _detailRqCurrentStatus;
+    // Never act outside what this column offers, whatever called us.
+    if (!_detailRqBulkActions(statusKey).includes(action)) return;
     const cards = [..._detailRqSelected];
     if (!cards.length) return;
     const ids = cards.flatMap(k => k.split(',').map(Number)).filter(n => Number.isInteger(n) && n > 0);
     const blog = _detailRqBulkIsBlog();
     const noun = blog ? 'blog draft' : 'post';
-    const what = cards.length > 1 ? `these ${cards.length} ${noun}s` : `this ${noun}`;
-    const them = cards.length > 1 ? 'them' : 'it';
-    const ok = await window.confirmModal(
-        blog
-            ? `${cards.length > 1 ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — to steer the next one, open it in Blog Studio and reject it instead. If Autopilot is on, it may draft new articles for the freed slots.`
-            : `${cards.length > 1 ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — if it got something wrong, open the post and use Reject and redraft instead. If Autopilot is on, it may draft new posts for the freed dates.`,
-        { title: `Remove ${what}?`, confirmLabel: 'Yes, remove', cancelLabel: cards.length > 1 ? 'Keep them' : 'Keep it' },
-    );
+    const many = cards.length > 1;
+    const what = many ? `these ${cards.length} ${noun}s` : `this ${noun}`;
+    const them = many ? 'them' : 'it';
+    const They = many ? 'They' : 'It';
+    const keep = { cancelLabel: many ? 'Keep them' : 'Keep it' };
+
+    let ok;
+    if (action === 'remove') {
+        const body = blog
+            ? `${many ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — to steer the next one, open it in Blog Studio and reject it instead. If Autopilot is on, it may draft new articles for the freed slots.`
+            : statusKey === 'review'
+                ? `${many ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — if it got something wrong, open the post and use Reject and redraft instead. If Autopilot is on, it may draft new posts for the freed dates.`
+                : `${They} won’t go out and ${many ? 'move' : 'moves'} to Archived, where you can bring ${them} back to Review. Your assistant won’t learn anything from ${them} or write a replacement. If Autopilot is on, it may draft new posts for the freed dates.`;
+        ok = await window.confirmModal(body, { title: `Remove ${what}?`, confirmLabel: 'Yes, remove', ...keep });
+    } else if (action === 'retry') {
+        // As public and as final as the single "Publish again now", which confirms too.
+        ok = await window.confirmModal(`${They} ${many ? 'go' : 'goes'} out on the next publishing run, within a few minutes, and can’t be unpublished from here. If a connection is broken, reconnect it first or ${many ? 'they' : 'it'} will fail again.`,
+            { title: `Publish ${what} again now?`, confirmLabel: 'Yes, publish again', cancelLabel: 'Not yet' });
+    } else if (action === 'restore') {
+        ok = await window.confirmModal(`${They} ${many ? 'go' : 'goes'} back to Review for you to check and approve again. Nothing goes out until you approve ${them}.`,
+            { title: `Bring back ${what}?`, confirmLabel: 'Yes, bring back', tone: 'primary', ...keep });
+    } else {
+        return;
+    }
     if (!ok) return;
-    const btn = document.getElementById('detail-rq-remove-selected');
-    if (btn) { btn.disabled = true; btn.textContent = 'Removing…'; }
+
+    const bar = document.getElementById('detail-rq-bulkbar');
+    const btns = bar ? [...bar.querySelectorAll('[data-rq-bulk-act]')] : [];
+    btns.forEach(b => { b.disabled = true; });
+    const busy = bar?.querySelector(`[data-rq-bulk-act="${action}"]`);
+    if (busy) busy.textContent = { remove: 'Removing…', retry: 'Re-queuing…', restore: 'Bringing back…' }[action];
+
+    let done = 0;       // cards the action fully reached
+    let partial = 0;    // Publish again: cards where only some platform rows re-queued
+    let refused = 0;    // rows/cards the server answered and turned down (gone out, changed, 4xx)
+    let reason = '';    // the first refusal's own words, e.g. restore-post's 409
+    let mediaGone = 0;
+    // A row the server ANSWERED and refused is an outcome to report ("0 of 3 …"), not an error:
+    // only a request that never got a proper answer (network, 5xx) counts as "it didn't work".
+    const refusedBy = async (res) => {
+        if (!res || res.status >= 500) return;
+        refused++;
+        if (!reason) reason = String((await res.json().catch(() => ({}))).error || '').trim();
+    };
     try {
-        const res = await fetch(`/.netlify/functions/${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'remove failed');
-        if (blog) _forgetBlogPosts();
-        const skipped = new Set(data.skippedIds || []);
-        const removedCards = cards.filter(k => k.split(',').some(id => !skipped.has(Number(id)))).length;
-        const keptCards = cards.length - removedCards;
-        window.showToast?.(
-            keptCards
-                ? `Removed ${removedCards} of ${cards.length} — ${keptCards} had already gone out or changed.`
-                : `Removed ${removedCards} ${noun}${removedCards === 1 ? '. It’s' : 's. They’re'} under Archived.`,
-            { icon: keptCards ? '⚠️' : '🗑️' },
-        );
+        if (action === 'remove') {
+            const res = await fetch(`/.netlify/functions/${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'remove failed');
+            if (blog) _forgetBlogPosts();
+            const skipped = new Set(data.skippedIds || []);
+            done = cards.filter(k => k.split(',').some(id => !skipped.has(Number(id)))).length;
+            refused = cards.length - done;
+        } else if (action === 'retry') {
+            // One row at a time, like the failure panel: every platform row of a card here is a
+            // failed row this column listed, and one that won't re-queue must not stop the rest.
+            // A card counts as done only when EVERY platform row went back in the queue.
+            for (const card of cards) {
+                const rowIds = card.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
+                let okRows = 0;
+                for (const id of rowIds) {
+                    const res = await fetch('/.netlify/functions/retry-failed-post', {
+                        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ postId: id }),
+                    }).catch(() => null);
+                    if (res && res.ok) okRows++; else await refusedBy(res);
+                }
+                if (okRows === rowIds.length) done++; else if (okRows) partial++;
+            }
+        } else if (action === 'restore') {
+            // restore-post brings a whole cross-post back from any one of its rows.
+            for (const card of cards) {
+                const res = await fetch('/.netlify/functions/restore-post', {
+                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ postId: Number(card.split(',')[0]) }),
+                }).catch(() => null);
+                if (!res || !res.ok) { await refusedBy(res); continue; }
+                done++;
+                const d = await res.json().catch(() => ({}));
+                if (d.mediaGone) mediaGone++;
+            }
+        }
+        // Nothing reached and nothing answered: the requests themselves failed. Anything the
+        // server answered (even "0 of 3") falls through to the toast below and the refresh.
+        if (!done && !partial && !refused) throw new Error('requests failed');
     } catch {
-        window.showToast?.('Could not remove those posts — please try again.', { icon: '⚠️' });
-        if (btn) btn.disabled = false;
+        window.showToast?.({
+            remove: 'Could not remove those posts — please try again.',
+            retry: 'Could not put those posts back in the queue — please try again.',
+            restore: 'Could not bring those posts back — please try again.',
+        }[action], { icon: '⚠️' });
+        btns.forEach(b => { b.disabled = false; });
         _detailRqSyncBulkBar();
         return;
     }
+
+    const kept = cards.length - done;
+    const nounN = (n) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    const why = reason ? ` (${reason.replace(/\.$/, '')})` : '';
+    let msg;
+    if (action === 'remove') {
+        msg = kept
+            ? `Removed ${done} of ${cards.length} — ${kept} had already gone out or changed.`
+            : `Removed ${nounN(done)}. ${done === 1 ? 'It’s' : 'They’re'} under Archived.`;
+    } else if (action === 'retry') {
+        msg = kept
+            ? `${done} of ${cards.length} back in the queue — ${kept} could not be re-queued${partial ? ` (${partial} only on some platforms)` : ''}${why}. Open ${kept === 1 ? 'it' : 'them'} to see why.`
+            : `${nounN(done)} back in the queue — ${done === 1 ? 'it goes' : 'they go'} out on the next publishing run.`;
+    } else {
+        msg = kept
+            ? `Brought back ${done} of ${cards.length} — ${kept} could not be brought back${why}.`
+            : `Brought back ${nounN(done)} — ${done === 1 ? 'it’s' : 'they’re'} in Review.`;
+        if (mediaGone) msg += ` ${mediaGone === 1 ? 'One had lost its picture' : `${mediaGone} had lost their pictures`}; add a new one before approving.`;
+    }
+    window.showToast?.(msg, { icon: kept ? '⚠️' : ({ remove: '🗑️', retry: '🔁', restore: '↩️' }[action]) });
+
     window.detailRqRefresh?.();
+    window._detailRqRefreshColumnCounts?.();
     if (typeof window.rqLoadItems === 'function') window.rqLoadItems();
     if (blog) {
         // The assistant's calendar caches its articles; make it fetch again next time it opens.
@@ -2563,10 +2701,12 @@ function _rqMeetingSendTo(r) {
 function _rqSignatureNote() {
     const sig = _rqReadiness && _rqReadiness.signature;
     if (!sig) return '';
+    // #121: with no signature typed, it is built from Business Information (name + website).
+    const fromInfo = _rqReadiness.signatureSource === 'business_info';
     return `<div class="mt-2 rounded-lg border border-dashed border-gray-200 px-2.5 py-2">
-        <p class="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-0.5">Added when it sends — your signature</p>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-0.5">${fromInfo ? 'Added when it sends — your contact details from Business Information' : 'Added when it sends — your signature'}</p>
         <pre class="text-xs text-gray-500 whitespace-pre-wrap font-sans">${_rqEsc(sig)}</pre>
-        <p class="text-[10px] text-gray-500 mt-1">If the message above already signs off, remove that line so it is not signed twice.</p>
+        <p class="text-[10px] text-gray-500 mt-1">${fromInfo ? 'To use your own wording, type a signature in this assistant’s Operational set-up.' : 'If the message above already signs off, remove that line so it is not signed twice.'}</p>
       </div>`;
 }
 
@@ -6222,8 +6362,8 @@ window._renderAutopilotCard = function(data) {
         document.getElementById('autopilot-next')?.classList.add('hidden');
     }
 
-    // The Blogs tab's own one-line autopilot state. The card lives on Results, so someone working
-    // through drafts never saw whether more were coming; the chip opens Results to change it.
+    // The Blogs tab's own one-line autopilot state. The Autopilot card lives in Assistant Settings (Fix pipeline
+    // #112), so someone working through drafts never saw whether more were coming; the chip opens it to change it.
     const chip = document.getElementById('detail-rq-autopilot-chip');
     if (chip) {
         chip.classList.toggle('hidden', !isBlog);
@@ -7456,8 +7596,9 @@ function _applyDashboardRegistry(data) {
     if (window._detailResultsInGoalsTab) {
         const panel = document.getElementById('maintab-goals');
         const goalsList = document.getElementById('tab-goals');
-        // Autopilot carries the Created / Scheduled / Published totals, Content by platform and
-        // Audience with it — all three are sections of that one card (owner, 2026-10-21).
+        // #autopilot-status-card ("Your content") carries the Created / Scheduled / Published totals, Content by
+        // platform and Audience (owner, 2026-10-21). Its Autopilot half is NOT moved here: it lives only in
+        // Assistant Settings ▸ When and how I post (#autopilot-engine-card, Fix pipeline #112).
         ['goal-progress-card', 'performance-metrics-card', 'autopilot-status-card'].forEach((id) => {
             const card = document.getElementById(id);
             if (!card || !panel || !goalsList) return;
@@ -7637,6 +7778,8 @@ function _applyDashboardRegistry(data) {
     // only roles with a scheduled posting cadence have an autopilot to surface. Its neighbour, the
     // Connections card, hides itself once integrations.js knows whether this role has any connectors.
     toggle('autopilot-status-card', mods.hasPostingSchedule !== false);
+    // …and its Autopilot half, which shows only in Assistant Settings ▸ When and how I post (Fix pipeline #112).
+    toggle('autopilot-engine-card', mods.hasPostingSchedule !== false);
     window._syncStatusRow();
     toggle('module-social-strategy', mods.hasSocialStrategy !== false);
 
@@ -7745,8 +7888,10 @@ function _applyDashboardRegistry(data) {
                 paBtn.onclick = () => {
                     // A button worded as a question asks it (the Shopkeeper). Where the chat is docked beside
                     // this tab, ask it there: a pop-up over the same conversation would be a second door.
-                    const dock = pa.send && _tabChat?.dock?.connected?.() && _tabChat.tabs.includes('datahub') ? _tabChat.dock : null;
+                    const dock = pa.send && _tabChat?.dock?.connected?.() && _tabChat.docksOn(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab) ? _tabChat.dock : null;
                     if (dock) { dock.ask(pa.send); return; }
+                    // No question to ask: bring up the docked chat on screen, as the menu's Chat does (#114).
+                    if (!pa.send && window.ChatPane?.focusOnScreen?.()) return;
                     if (typeof window.openAssistantChat === 'function') window.openAssistantChat({ assistantId: data.id, ...(pa.send ? { send: pa.send } : {}) });
                     else window.location.href = `assistant-chat.html?assistantId=${data.id}`;
                 };
@@ -11432,10 +11577,16 @@ async function _renderKickOff(assistantId) {
     // The card's heading follows what it is showing. Fix pipeline #64 (2026-11-16): a working assistant paused by a
     // lost X connection showed "Attention required — Reconnect X" under "🚀 Kick Off Meeting", months after its
     // kick-off. Reset on every render: the same card is reused when the page moves to another assistant.
+    // Fix pipeline #111 (2026-12-01): the same holds for an assistant that was kicked off long ago and has since
+    // stopped (paused by the user, or system-paused with the cause already resolved). The card is its only way back
+    // to work (Pause/Resume button, US4 AC4.4; US5 recovery), so it must still show — but as "Restart", not as a
+    // first Kick Off Meeting the owner rightly said this assistant should not be having.
+    const restarting = !data.attention && !data.blocked
+        && (data.lifecycleStatus === 'paused' || data.lifecycleStatus === 'system_paused');
     const iconEl  = document.getElementById('kickoff-icon');
     const titleEl = document.getElementById('kickoff-title');
-    if (iconEl) iconEl.textContent = data.attention ? '⚠️' : '🚀';
-    if (titleEl) titleEl.textContent = data.attention ? 'Needs your attention' : 'Kick Off Meeting';
+    if (iconEl) iconEl.textContent = data.attention ? '⚠️' : restarting ? '⏸️' : '🚀';
+    if (titleEl) titleEl.textContent = data.attention ? 'Needs your attention' : restarting ? 'Your assistant is stopped' : 'Kick Off Meeting';
 
     // US5 AC5.2: system_paused → red "Attention Required" diagnostic + targeted fix CTA,
     // replacing the normal kick-off flow (the kick-off endpoint also 409s on system_paused).
@@ -11566,12 +11717,17 @@ async function _renderKickOff(assistantId) {
     card.classList.remove('hidden');
     btn.classList.remove('hidden');
     const outstanding = items.filter(i => i.required && !i.done);
+    btn.textContent = restarting ? 'Restart working' : 'Confirm & Start Working';
     if (data.allRequiredDone) {
-        subEl.textContent = 'Everything is ready — kick off to put your assistant to work.';
+        subEl.textContent = restarting
+            ? 'Everything is ready — restart it to put your assistant back to work.'
+            : 'Everything is ready — kick off to put your assistant to work.';
         btn.disabled = false;
         hintEl.textContent = '';
     } else {
-        subEl.textContent = 'A few things to confirm before your assistant can start working.';
+        subEl.textContent = restarting
+            ? 'A few things to confirm before your assistant can start working again.'
+            : 'A few things to confirm before your assistant can start working.';
         btn.disabled = true;
         hintEl.textContent = outstanding.length
             ? `Outstanding: ${outstanding.map(i => i.label).join(', ')}`
@@ -11599,7 +11755,7 @@ async function _renderKickOff(assistantId) {
                 return;
             }
             // Reflect the new working state: refresh the kick-off card + the status pill.
-            window.showToast?.('Your assistant is now working! 🚀', { icon: '🚀' });
+            window.showToast?.(restarting ? 'Your assistant is working again.' : 'Your assistant is now working! 🚀', { icon: '🚀' });
             window.fireConfetti?.();
             await _renderKickOff(assistantId);
             if (window._detailCurrentData) { window._detailCurrentData.lifecycleStatus = 'working'; window._detailCurrentData.isActive = true; }

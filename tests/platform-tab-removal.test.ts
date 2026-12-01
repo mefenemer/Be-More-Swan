@@ -25,7 +25,7 @@ function check(name: string, fn: () => void) {
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ws = readFileSync(path.join(ROOT, 'workspace.html'), 'utf8');
 const css = readFileSync(path.join(ROOT, 'style.css'), 'utf8');
-const server = readFileSync(path.join(ROOT, 'netlify/functions/set-post-platforms.ts'), 'utf8');
+const rule = readFileSync(path.join(ROOT, 'src/utils/platform-change.ts'), 'utf8');
 
 // The tab strip's renderer, isolated so a × somewhere else in the file cannot satisfy these.
 const tabs = ws.slice(
@@ -77,9 +77,10 @@ check('the removable statuses match the server\'s own list', () => {
     // set-post-platforms.ts refuses to delete anything else and reports it back as `locked`. A
     // client list that has drifted wider offers a × that cannot work; narrower hides a legitimate one.
     const clientList = /_RQ_PLATFORM_REMOVABLE = \[([^\]]+)\]/.exec(ws)?.[1] ?? '';
-    const serverList = /const MUTABLE = \[([^\]]+)\]/.exec(server)?.[1] ?? '';
+    // The list lives in src/utils/platform-change.ts since #116; set-post-platforms imports it.
+    const serverList = /const MUTABLE = \[([^\]]+)\]/.exec(rule)?.[1] ?? '';
     const norm = (s: string) => s.split(',').map(x => x.trim().replace(/['"]/g, '')).filter(Boolean).sort();
-    assert.ok(serverList, 'MUTABLE not found in set-post-platforms.ts — has it been renamed?');
+    assert.ok(serverList, 'MUTABLE not found in src/utils/platform-change.ts — has it been renamed?');
     assert.deepStrictEqual(norm(clientList), norm(serverList),
         'the editor and the endpoint disagree about which rows may be deleted');
 });

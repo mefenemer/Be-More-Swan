@@ -69,9 +69,10 @@
  *                //   with hideGoals still gets the tab, with its cards and no goals section.
  *   cfg.resultsTabAfter // → optional tab key (e.g. 'review-queue'); the Results tab is moved to sit
  *                //   straight after that tab instead of its default place before Activity.
- *   cfg.tabChat // → optional { tabs, placeholder }: the chat panel docked beside these main tabs, one
- *                //   conversation across them (assistants.js _setupTabChat). A role with its own dock
- *                //   (Briefs, Videos, Campaigns, Mentor) leaves this out.
+ *   cfg.tabChat // → optional { placeholder }: the words in the box of the chat docked on the right. WHERE it docks
+ *                //   is not per role: every main tab of every role (chatDocksOn below; Fix pipeline #114),
+ *                //   one conversation across them (assistants.js _setupTabChat). The tabs that dock their own
+ *                //   chat (OWN_CHAT_TABS: Briefs, Videos, Campaigns, Mentor, Website) are the only exceptions.
  *   cfg.inspoTab // → optional Inspo tab config (assistant-inspo.js); the content roles
  *                //   (social_media_manager, blog_writer) only — { label, description }
  *   cfg.messagesTab // → optional Messages tab config (assistant-messages.js); social_media_manager only —
@@ -137,7 +138,7 @@
       // landing tab (defaultMainTab) so users open straight into their content pipeline.
       reviewQueue: { kind: 'posts', label: 'Posts' },
       defaultMainTab: 'review-queue',
-      tabChat: { tabs: ['review-queue'], placeholder: 'Ask for a post or a change…' },
+      tabChat: { placeholder: 'Ask for a post or a change…' },
       // The old "Content Library" Data Hub tab is retired for social — the Posts pipeline is the
       // single home for every drafted/scheduled/published post, so the separate library tab is hidden.
       hideDataHub: true,
@@ -386,9 +387,8 @@
       // figure on the Social Media Manager and Lead Generator pages.
       roiSource: 'blog',
       defaultMainTab: 'review-queue',
-      // The chat beside the Blogs list, as on the Social Media Assistant's Posts. An article open in Blog Studio
-      // has its own chat beside it, remembered per article (blog-studio-modal.js).
-      tabChat: { tabs: ['review-queue'], placeholder: 'Ask for an article or a change…' },
+      // An article open in Blog Studio has its own chat beside it, remembered per article (blog-studio-modal.js).
+      tabChat: { placeholder: 'Ask for an article or a change…' },
       hideDataHub: true,
       // hubTab is retained (used by the Calendar's from/to feed + generic registry readers) even
       // though its tab is hidden; its data model still reads blog_posts.
@@ -770,9 +770,7 @@
       siteAuditTab: {
         label: 'Website',
       },
-      // The chat docked beside the Website tab, as on every other assistant's page (#106: it had none, so the
-      // right-hand menu's Chat opened the centred pop-up).
-      tabChat: { tabs: ['website'], placeholder: 'Ask about your site or its score…' },
+      tabChat: { placeholder: 'Ask about your site or its score…' },
       // Calendar tab: past checks on the day they ran (calendar.js _datedItems).
       calendarItems: 'checks',
       // Rules tab: read by its chat AND by the rewrites every check suggests (site-audit.ts).
@@ -1111,8 +1109,7 @@
       // should see first. Stated explicitly rather than relying on _activateDefaultMainTab's
       // "first visible tab" fallback, which gave the right answer only by accident of tab order.
       defaultMainTab: 'signals',
-      // Searches, All leads and Outreach: the Lead Generator's working tabs, with one conversation across them.
-      tabChat: { tabs: ['signals', 'datahub', 'review-queue'], placeholder: 'Ask about your leads…' },
+      tabChat: { placeholder: 'Ask about your leads…' },
       // ⚠️ There is no `memoryPanel` key any more, and re-adding one wires up nothing — the
       // component is deleted. It declared the "Ask your memory" panel that sat above this tab's
       // table (Phase 3 §5.5): an account picker, a question box and an Ask button, answering from
@@ -1333,10 +1330,9 @@
       // "New meeting" writes a meeting up without the chat (meeting-minutes-form.js → meeting-minutes.ts),
       // with the same prompt and parsing as the chat (finish plan step 5, GUI-and-chat rule).
       primaryAction: { label: 'New meeting', kind: 'meetingForm' },
-      // The chat docked beside the Inbox and Meeting Notes, as on the other assistants (Fix pipeline #70, owner
-      // 2026-11-16: it only had the pop-up). Paste notes or attach a transcript there; its approve / add email / edit
+      // Paste notes or attach a transcript in the docked chat (Fix pipeline #70); its approve / add email / edit
       // follow-up / reject cards already work in chat.
-      tabChat: { tabs: ['review-queue', 'datahub'], placeholder: 'Paste meeting notes, attach a transcript, or ask about a meeting…' },
+      tabChat: { placeholder: 'Paste meeting notes, attach a transcript, or ask about a meeting…' },
       // Per-role tab label ("Inbox") — the brief forbids heavy "Review Queue" terminology for
       // the note-taker; other roles keep the default. Applied in _applyDashboardRegistry.
       reviewQueue: {
@@ -1403,7 +1399,7 @@
         hasContentPublishing: false,
       },
       primaryAction: { label: 'What needs me today?', kind: 'chat' },
-      tabChat: { tabs: ['datahub'], placeholder: 'Ask about your email — "what needs me today?", "anything from Jo?"' },
+      tabChat: { placeholder: 'Ask about your email — "what needs me today?", "anything from Jo?"' },
       // Drafted replies and clean-up batches waiting for the mailbox OWNER (mailbox_actions, read via
       // mailboxes.ts — never assistant_records). One list, no lifecycle columns: assistant-mailbox.js
       // renderReview draws it, and each item opens the Emails tab, where it is sent or applied.
@@ -1443,7 +1439,7 @@
       },
       // `send`: the label is a question, so the button asks it (in the chat docked beside the Shop tab).
       primaryAction: { label: 'Is my shop ready to sell?', kind: 'chat', send: 'Is my shop ready to sell?' },
-      tabChat: { tabs: ['datahub'], placeholder: 'Ask about your shop — "is my shop ready?", "any new orders?"' },
+      tabChat: { placeholder: 'Ask about your shop — "is my shop ready?", "any new orders?"' },
       hubTab: {
         id: 'datahub',
         kind: 'shop',
@@ -1461,6 +1457,26 @@
    */
   function get(roleKey) {
     return REGISTRY[roleKey] || REGISTRY.social_media_manager;
+  }
+
+  /**
+   * Where the assistant page's shared chat docks on the right (assistants.js _setupTabChat). Fix pipeline #114
+   * (prod, 2026-12-01): it came from a per-role list of tabs, so some roles docked it on one tab, some on three
+   * and eight on none; everywhere else Chat opened the centred pop-up. Now it is the same for every role: every
+   * main tab, except a tab that docks its own chat beside its own work (also a ChatPane, with the same header).
+   * `tabChat: false` would opt a role out; none does.
+   */
+  const OWN_CHAT_TABS = Object.freeze([
+    'briefs',       // Brand Designer (assistant-briefs.js)
+    'videos',       // Video Producer (assistant-videos.js)
+    'campaigns',    // Campaign Orchestrator (assistant-campaigns.js)
+    'mentor',       // Business Mentor's Suggestions (assistant-mentor-overview.js)
+    'mentorplan',   // Business Mentor's Plan (assistant-mentor-plan.js)
+    'sitebuilder',  // Website Assistant's Website tab (assistant-site-editor.js)
+  ]);
+  function chatDocksOn(cfg, tab) {
+    if (!tab || (cfg && cfg.tabChat === false)) return false;
+    return !OWN_CHAT_TABS.includes(tab);
   }
 
   /**
@@ -1531,5 +1547,5 @@
     return PROFILE_FIELD_GROUPS.filter((g) => !g.on(mods, cfg)).flatMap((g) => g.keys);
   }
 
-  window.AssistantDashboardRegistry = { get, REGISTRY, setTabCount, PROFILE_FIELD_GROUPS, profileKeysOff };
+  window.AssistantDashboardRegistry = { get, REGISTRY, setTabCount, PROFILE_FIELD_GROUPS, profileKeysOff, chatDocksOn, OWN_CHAT_TABS };
 })();

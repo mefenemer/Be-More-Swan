@@ -48,7 +48,7 @@ import {
     LOSS_REASON_LABELS, OUTCOME_LABELS, OUTCOMES_REQUIRING_LOSS_REASON, isLossReason, isOutcome,
     type LossReason, type RevenueOutcome,
 } from '../config/revenue-events';
-import { signatureFromContext } from './outreach-signature';
+import { outreachSignatureFor } from './outreach-signature';
 import { previewFollowUps } from './outreach-sequences';
 
 type Db = ReturnType<typeof getDb>;
@@ -151,6 +151,8 @@ export interface LeadActionCard {
     subject?: string | null;
     body?: string | null;
     signature?: string | null;
+    /** 'typed' or 'business_info' (built from the business name + website, #121). */
+    signatureSource?: 'typed' | 'business_info' | null;
     /** send: the business name and postal address the legal footer carries. */
     footerName?: string | null;
     footerAddress?: string | null;
@@ -331,15 +333,18 @@ async function addSendContext(db: Db, organisationId: number, aiAssistantId: num
         .limit(1);
     const ctx = (assistant?.onboardingContext && typeof assistant.onboardingContext === 'object')
         ? assistant.onboardingContext as Record<string, unknown> : {};
-    card.signature = signatureFromContext(ctx) || null;
     const provider = typeof ctx.outreachEmailProvider === 'string' ? ctx.outreachEmailProvider : '';
     if (provider !== 'google' && provider !== 'microsoft') {
         card.blocked = 'No inbox is set up to send from. Connect Gmail or Outlook from the Outreach tab, or copy the draft there and send it yourself.';
     }
-    const [org] = await db.select({ name: organisations.name, postalAddress: organisations.outreachPostalAddress })
+    const [org] = await db.select({ name: organisations.name, postalAddress: organisations.outreachPostalAddress, websiteUrl: organisations.websiteUrl })
         .from(organisations)
         .where(eq(organisations.id, organisationId))
         .limit(1);
+    // Typed, else the business's name + website from Business Information (#121) — what the send adds.
+    const sig = outreachSignatureFor(ctx, { name: org?.name, websiteUrl: org?.websiteUrl });
+    card.signature = sig?.text ?? null;
+    card.signatureSource = sig?.source ?? null;
     card.footerName = org?.name ?? null;
     card.footerAddress = org?.postalAddress ?? null;
     if (!card.blocked && !isUsablePostalAddress(org?.postalAddress)) {

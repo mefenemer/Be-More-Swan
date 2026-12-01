@@ -6678,7 +6678,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     el.className = 'bg-white border-2 border-emerald-100 rounded-xl shadow-sm p-5 max-w-lg';
     el.innerHTML = `
       <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">Approve &amp; send ${n === 1 ? '1 email' : `${n} emails`} · ${ui.settled ? 'Earlier request' : blocked ? 'Can’t be done' : 'Needs your OK'}</p>
-      ${n ? `<p class="text-xs text-gray-600 mt-2">Each email below goes exactly as shown — tap one to read it. Added at the bottom of each: ${ui.signature ? 'your signature, then ' : ''}a one-click unsubscribe line and ${esc(ui.footerName || 'your business name')}${ui.footerAddress ? `, ${esc(ui.footerAddress)}` : ' and postal address'}.</p>
+      ${n ? `<p class="text-xs text-gray-600 mt-2">Each email below goes exactly as shown — tap one to read it. Added at the bottom of each: ${ui.signature ? (ui.signatureSource === 'business_info' ? 'your business name and website (from Business Information), then ' : 'your signature, then ') : ''}a one-click unsubscribe line and ${esc(ui.footerName || 'your business name')}${ui.footerAddress ? `, ${esc(ui.footerAddress)}` : ' and postal address'}.</p>
       <div class="mt-3 space-y-2 max-h-96 overflow-y-auto" tabindex="0" aria-label="The emails that will be sent">${emails}</div>` : ''}
       ${ui.more ? `<p class="mt-2 text-xs text-gray-600">${esc(String(ui.more))} more are waiting — ask again once these have gone.</p>` : ''}
       ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>` : ''}

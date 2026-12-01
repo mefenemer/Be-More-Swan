@@ -36,14 +36,16 @@ check('with a signature, the drafts are told NOT to sign off', () => {
     assert.match(on, /do NOT add a sign-off/);
     assert.ok(!/sign off as Acme/.test(on));
     const off = senderIdentityBlock({ businessName: 'Acme' });
-    assert.match(off, /sign off as Acme and no one else/, 'no signature → unchanged behaviour');
+    // #121: no typed signature → one built from Business Information, so still no model sign-off.
+    assert.match(off, /do NOT add a sign-off/);
+    assert.match(off, /Kind regards,\nAcme/);
 });
 
 check('every outreach send site adds it, before the compliance footer', () => {
     const lg = read('netlify/functions/lead-generation.ts');
-    assert.match(lg, /appendOutreachFooter\(appendSignature\(bodyText, signatureFromContext\(assistant\.onboardingContext\)\), footer\)/);
+    assert.match(lg, /appendOutreachFooter\(appendSignature\(bodyText, outreachSignatureFor\(assistant\.onboardingContext, /);
     const seq = read('netlify/functions/process-sequence-sends.ts');
-    assert.match(seq, /appendOutreachFooter\(appendSignature\(draft\.body, sender\.signature \|\| ''\), footer\)/);
+    assert.match(seq, /appendOutreachFooter\(appendSignature\(draft\.body, senderSignature\(sender\)\), footer\)/);
     assert.match(seq, /loadSenderIdentity\(db, row\.organisation_id, row\.ai_assistant_id\)/, 'follow-ups know the signature too');
     const th = read('netlify/functions/lead-threads.ts');
     assert.match(th, /body: appendSignature\(replyBody, signatureFromContext\(assistant\.onboardingContext\)\)/);
@@ -60,7 +62,7 @@ check('the setting exists, says it is plain text, and the review card shows it',
     assert.match(lq, /key: 'outreachSignature'/);
     assert.match(lq, /Plain text, exactly as you type it/);
     assert.match(read('assistants.js'), /function _rqSignatureNote\(\)/);
-    assert.match(read('netlify/functions/lead-generation.ts'), /signature: signatureFromContext\(assistant\.onboardingContext\) \|\| null/);
+    assert.match(read('netlify/functions/lead-generation.ts'), /signature: sig\?\.text \?\? null/);
 });
 
 console.log(`\n${passed} checks passed.`);

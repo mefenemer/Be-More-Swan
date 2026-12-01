@@ -790,7 +790,7 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
             type: 'textarea',
             required: false,
             placeholder: 'Sam Taylor\nFounder, Taylor & Co\n07700 900123 · taylorandco.example',
-            helpText: 'Added under every outreach email — first emails, follow-ups and replies. Plain text, exactly as you type it (your recipient\'s email app chooses the font). When this is set, your {role:lead_qualifier} stops signing off its drafts so the email is not signed twice. Leave blank for no signature.',
+            helpText: 'Added under every outreach email — first emails, follow-ups and replies. Plain text, exactly as you type it (your recipient\'s email app chooses the font). When this is set, your {role:lead_qualifier} stops signing off its drafts so the email is not signed twice. Leave blank to sign first emails and follow-ups with your business name and website from Business Information.',
           },
         ],
       },
