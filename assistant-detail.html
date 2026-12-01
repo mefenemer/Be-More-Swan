@@ -411,36 +411,18 @@
        is continuously drafting posts into the Review Queue on a cadence, and jump straight to the
        schedule to change it. Social-only: gated by hasPostingSchedule in _applyDashboardRegistry.
        Populated by window._renderAutopilotCard() in assistants.js from onboarding_context + horizon. -->
+  <!-- Fix pipeline #112 (owner, 2026-12-01): the Autopilot part of this card — its on/off pill, schedule, "Adjust
+       schedule" and "Drafts kept ahead" — lives only in Assistant Settings ▸ When and how I post
+       (#autopilot-engine-card, in #tab-operation). What stays here is the results half: what is waiting, and how
+       much has been made, per platform, audience and pillar. The id is kept: every loader keys off it. -->
   <div id="autopilot-status-card" class="hidden">
     <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 h-full">
-      <div class="flex items-start justify-between gap-4 flex-wrap">
-        <div class="flex items-start gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
-            <img src="/images/BeMoreSwan_SwanAI.png" alt="" class="w-6 h-6 object-contain">
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="text-sm font-bold text-gray-900">Autopilot</h3>
-              <span id="autopilot-pill" class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">—</span>
-            </div>
-            <p id="autopilot-headline" class="text-sm text-gray-700 mt-1 font-semibold"></p>
-            <p id="autopilot-detail" class="text-xs text-gray-500 mt-0.5"></p>
-            <p id="autopilot-next" class="hidden text-xs font-semibold text-emerald-800 mt-1"></p>
-          </div>
-        </div>
-        <button type="button" id="autopilot-adjust-btn" onclick="window._openAutopilotSettings && window._openAutopilotSettings()" class="btn-secondary shrink-0 px-3.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer">Adjust schedule</button>
-      </div>
-      <!-- Flow stats — the two numbers that tell the story: what's queued for the user to act on, and
-           how far ahead the assistant is drafting. -->
-      <div class="mt-4 pt-4 border-t border-gray-100 flex flex-wrap gap-x-10 gap-y-2">
+      <h3 id="autopilot-results-title" class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Your content</h3>
+      <div class="flex flex-wrap gap-x-10 gap-y-2">
         <button type="button" onclick="window._openDetailRqColumn && window._openDetailRqColumn('review')" class="text-left cursor-pointer group">
           <p class="text-xl font-black text-gray-900"><span id="autopilot-pending">0</span></p>
           <p class="link text-xs font-semibold">Waiting for your review</p>
         </button>
-        <div id="autopilot-horizon-stat">
-          <p class="text-xl font-black text-gray-900"><span id="autopilot-horizon">7</span> days</p>
-          <p class="text-xs font-semibold text-gray-500">Drafts kept ahead</p>
-        </div>
       </div>
       <!-- Post totals — moved here from the Impact & ROI card (issue #205) so Created/Scheduled/
            Published sit with the engine that drafts them. Still populated by
@@ -980,7 +962,7 @@
       <div class="tab-head-left">
         <h2 id="detail-rq-heading" class="tab-head-title">Review</h2>
         <!-- Blog Writer only (_renderAutopilotCard): whether autopilot is writing more drafts. -->
-        <button type="button" id="detail-rq-autopilot-chip" style="display:none" onclick="window._activateMainTab && window._activateMainTab('goals')"
+        <button type="button" id="detail-rq-autopilot-chip" style="display:none" onclick="window._openAutopilotSettings && window._openAutopilotSettings()"
           class="hidden tab-head-chip"></button>
         <p id="detail-rq-subtitle" class="hidden text-sm text-gray-500 w-full">Items awaiting your review — approve, edit or reject before anything is scheduled.</p>
       </div>
@@ -1417,6 +1399,34 @@
 
   <!-- ── TAB: How it Works ─────────────────────────────────────── -->
   <div id="tab-operation" class="detail-tab-content hidden space-y-6">
+    <!-- ── Autopilot — surfaces the always-on scheduled-drafting engine (draft-horizon-fill cron
+         → schedule-gap-fill → process-content-jobs): whether it is drafting, on what schedule, and how far
+         ahead. Fix pipeline #112 (owner, 2026-12-01): shown ONLY here in Assistant Settings, not on the Results
+         tab (the results half of the old card stayed there as #autopilot-status-card). Gated by
+         hasPostingSchedule in _applyDashboardRegistry; filled by window._renderAutopilotCard() (assistants.js). -->
+    <div id="autopilot-engine-card" class="hidden bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
+      <div class="flex items-start justify-between gap-4 flex-wrap">
+        <div class="flex items-start gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+            <img src="/images/BeMoreSwan_SwanAI.png" alt="" class="w-6 h-6 object-contain">
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 class="text-sm font-bold text-gray-900">Autopilot</h3>
+              <span id="autopilot-pill" class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">—</span>
+            </div>
+            <p id="autopilot-headline" class="text-sm text-gray-700 mt-1 font-semibold"></p>
+            <p id="autopilot-detail" class="text-xs text-gray-500 mt-0.5"></p>
+            <p id="autopilot-next" class="hidden text-xs font-semibold text-emerald-800 mt-1"></p>
+          </div>
+        </div>
+        <button type="button" id="autopilot-adjust-btn" onclick="window._openAutopilotSettings && window._openAutopilotSettings()" class="btn-secondary shrink-0 px-3.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer">Adjust schedule</button>
+      </div>
+      <div id="autopilot-horizon-stat" class="mt-4 pt-4 border-t border-gray-100">
+        <p class="text-xl font-black text-gray-900"><span id="autopilot-horizon">7</span> days</p>
+        <p class="text-xs font-semibold text-gray-500">Drafts kept ahead</p>
+      </div>
+    </div>
     <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 sm:p-8">
       <div class="mb-6">
         <h3 id="operation-heading" class="text-lg font-bold text-gray-900">When and how I post</h3>

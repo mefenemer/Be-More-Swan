@@ -6222,8 +6222,8 @@ window._renderAutopilotCard = function(data) {
         document.getElementById('autopilot-next')?.classList.add('hidden');
     }
 
-    // The Blogs tab's own one-line autopilot state. The card lives on Results, so someone working
-    // through drafts never saw whether more were coming; the chip opens Results to change it.
+    // The Blogs tab's own one-line autopilot state. The Autopilot card lives in Assistant Settings (Fix pipeline
+    // #112), so someone working through drafts never saw whether more were coming; the chip opens it to change it.
     const chip = document.getElementById('detail-rq-autopilot-chip');
     if (chip) {
         chip.classList.toggle('hidden', !isBlog);
@@ -7456,8 +7456,9 @@ function _applyDashboardRegistry(data) {
     if (window._detailResultsInGoalsTab) {
         const panel = document.getElementById('maintab-goals');
         const goalsList = document.getElementById('tab-goals');
-        // Autopilot carries the Created / Scheduled / Published totals, Content by platform and
-        // Audience with it — all three are sections of that one card (owner, 2026-10-21).
+        // #autopilot-status-card ("Your content") carries the Created / Scheduled / Published totals, Content by
+        // platform and Audience (owner, 2026-10-21). Its Autopilot half is NOT moved here: it lives only in
+        // Assistant Settings ▸ When and how I post (#autopilot-engine-card, Fix pipeline #112).
         ['goal-progress-card', 'performance-metrics-card', 'autopilot-status-card'].forEach((id) => {
             const card = document.getElementById(id);
             if (!card || !panel || !goalsList) return;
@@ -7637,6 +7638,8 @@ function _applyDashboardRegistry(data) {
     // only roles with a scheduled posting cadence have an autopilot to surface. Its neighbour, the
     // Connections card, hides itself once integrations.js knows whether this role has any connectors.
     toggle('autopilot-status-card', mods.hasPostingSchedule !== false);
+    // …and its Autopilot half, which shows only in Assistant Settings ▸ When and how I post (Fix pipeline #112).
+    toggle('autopilot-engine-card', mods.hasPostingSchedule !== false);
     window._syncStatusRow();
     toggle('module-social-strategy', mods.hasSocialStrategy !== false);
 
@@ -11432,10 +11435,16 @@ async function _renderKickOff(assistantId) {
     // The card's heading follows what it is showing. Fix pipeline #64 (2026-11-16): a working assistant paused by a
     // lost X connection showed "Attention required — Reconnect X" under "🚀 Kick Off Meeting", months after its
     // kick-off. Reset on every render: the same card is reused when the page moves to another assistant.
+    // Fix pipeline #111 (2026-12-01): the same holds for an assistant that was kicked off long ago and has since
+    // stopped (paused by the user, or system-paused with the cause already resolved). The card is its only way back
+    // to work (Pause/Resume button, US4 AC4.4; US5 recovery), so it must still show — but as "Restart", not as a
+    // first Kick Off Meeting the owner rightly said this assistant should not be having.
+    const restarting = !data.attention && !data.blocked
+        && (data.lifecycleStatus === 'paused' || data.lifecycleStatus === 'system_paused');
     const iconEl  = document.getElementById('kickoff-icon');
     const titleEl = document.getElementById('kickoff-title');
-    if (iconEl) iconEl.textContent = data.attention ? '⚠️' : '🚀';
-    if (titleEl) titleEl.textContent = data.attention ? 'Needs your attention' : 'Kick Off Meeting';
+    if (iconEl) iconEl.textContent = data.attention ? '⚠️' : restarting ? '⏸️' : '🚀';
+    if (titleEl) titleEl.textContent = data.attention ? 'Needs your attention' : restarting ? 'Your assistant is stopped' : 'Kick Off Meeting';
 
     // US5 AC5.2: system_paused → red "Attention Required" diagnostic + targeted fix CTA,
     // replacing the normal kick-off flow (the kick-off endpoint also 409s on system_paused).
@@ -11566,12 +11575,17 @@ async function _renderKickOff(assistantId) {
     card.classList.remove('hidden');
     btn.classList.remove('hidden');
     const outstanding = items.filter(i => i.required && !i.done);
+    btn.textContent = restarting ? 'Restart working' : 'Confirm & Start Working';
     if (data.allRequiredDone) {
-        subEl.textContent = 'Everything is ready — kick off to put your assistant to work.';
+        subEl.textContent = restarting
+            ? 'Everything is ready — restart it to put your assistant back to work.'
+            : 'Everything is ready — kick off to put your assistant to work.';
         btn.disabled = false;
         hintEl.textContent = '';
     } else {
-        subEl.textContent = 'A few things to confirm before your assistant can start working.';
+        subEl.textContent = restarting
+            ? 'A few things to confirm before your assistant can start working again.'
+            : 'A few things to confirm before your assistant can start working.';
         btn.disabled = true;
         hintEl.textContent = outstanding.length
             ? `Outstanding: ${outstanding.map(i => i.label).join(', ')}`
@@ -11599,7 +11613,7 @@ async function _renderKickOff(assistantId) {
                 return;
             }
             // Reflect the new working state: refresh the kick-off card + the status pill.
-            window.showToast?.('Your assistant is now working! 🚀', { icon: '🚀' });
+            window.showToast?.(restarting ? 'Your assistant is working again.' : 'Your assistant is now working! 🚀', { icon: '🚀' });
             window.fireConfetti?.();
             await _renderKickOff(assistantId);
             if (window._detailCurrentData) { window._detailCurrentData.lifecycleStatus = 'working'; window._detailCurrentData.isActive = true; }
