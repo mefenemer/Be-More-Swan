@@ -29,7 +29,8 @@ import { DEAD_CONNECTION_STATUSES } from '../config/connection-status';
 import { transitionAssistantStatus } from './assistant-lifecycle';
 import { checkResumeCapacity } from './assistant-capacity';
 import { CONNECTION_RESTORED_TYPES, resolveActionNotifications } from './notification-actions';
-import { resolveLiveSocialPlatforms } from './live-social-connections';
+import { resolveLiveSocialPlatforms, WORKSPACE_BACKED_PLATFORMS } from './live-social-connections';
+import { SOCIAL_PLATFORMS } from '../config/platform-formats';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -197,19 +198,25 @@ async function resumeSystemPausedAssistants(
     // restarting when something it can post to is still live. Resuming one with nothing connected
     // would leave it "working" with nowhere to draft for (and kick-off refuses that state anyway).
     if (opts.requireLiveConnection) {
+        // A SOCIAL account it may use: an ads connection or an API key is no place to post. Scoped like
+        // guard 2, so another assistant's own account doesn't count. Threads/YouTube tokens live in
+        // workspace_integrations, which is org-wide.
         const [sysLive] = await db.select({ id: systemConnections.id })
             .from(systemConnections)
             .where(and(
                 eq(systemConnections.organisationId, organisationId),
                 eq(systemConnections.isActive, true),
                 eq(systemConnections.status, 'active'),
+                inArray(systemConnections.serviceName, SOCIAL_PLATFORMS),
                 assistantId
                     ? or(isNull(systemConnections.assistantId), eq(systemConnections.assistantId, assistantId))
                     : undefined,
             ))
             .limit(1);
-        if (!sysLive && !(await resolveLiveSocialPlatforms(db, organisationId)).length) {
-            console.log(`[connection-recovery] org ${organisationId}: nothing left connected — leaving assistants system_paused`);
+        const workspaceLive = sysLive ? [] : (await resolveLiveSocialPlatforms(db, organisationId))
+            .filter((p) => WORKSPACE_BACKED_PLATFORMS.has(p));
+        if (!sysLive && !workspaceLive.length) {
+            console.log(`[connection-recovery] org ${organisationId}: no social account left — leaving assistants system_paused`);
             return 0;
         }
     }
@@ -294,6 +301,8 @@ export async function releaseDisconnectedConnectionDependents(
         assistantId?: number | null;
         serviceName: string;
         userId?: number | null;
+        /** scheduled_posts.rejection_reason for the cancelled posts; a move passes 'connection_moved'. */
+        rejectionReason?: string;
     },
 ): Promise<ReleaseResult> {
     const { connectionId, organisationId, assistantId, serviceName, userId } = opts;
@@ -302,7 +311,7 @@ export async function releaseDisconnectedConnectionDependents(
 
     try {
         const cancelled = await db.update(scheduledPosts)
-            .set({ status: 'cancelled', cancelledAt: new Date(), rejectionReason: 'oauth_revoked', updatedAt: new Date() })
+            .set({ status: 'cancelled', cancelledAt: new Date(), rejectionReason: opts.rejectionReason ?? 'oauth_revoked', updatedAt: new Date() })
             .where(and(
                 eq(scheduledPosts.connectionId, connectionId),
                 eq(scheduledPosts.status, 'paused'),
@@ -316,7 +325,9 @@ export async function releaseDisconnectedConnectionDependents(
         });
 
         const notificationsCleared = userId
-            ? await resolveActionNotifications(db, userId, [...CONNECTION_RESTORED_TYPES, `${serviceName}_token_refresh_failed`])
+            // Only THIS platform's prompt: the reconnect list also holds other platforms' cards
+            // (e.g. instagram_token_refresh_failed), and one still broken must keep explaining the pause.
+            ? await resolveActionNotifications(db, userId, [`${serviceName}_token_refresh_failed`])
             : 0;
 
         if (cancelled.length || assistantsResumed) {

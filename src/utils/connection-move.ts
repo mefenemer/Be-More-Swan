@@ -98,7 +98,7 @@ export async function moveConnectionOut(db: Db, attemptId: number, caller: { use
     for (const row of rows) {
         const released = await releaseDisconnectedConnectionDependents(db, {
             connectionId: row.id, organisationId: row.organisationId, assistantId: row.assistantId,
-            serviceName: check.platform, userId: row.userId,
+            serviceName: check.platform, userId: row.userId, rejectionReason: 'connection_moved',
         });
         cancelledCount += released.postsCancelled;
     }

@@ -128,6 +128,15 @@ const prodAfterDisconnect = () => ({
         }
     });
 
+    await check('review #975: only a SOCIAL account counts as "still live", and only this platform\'s prompt closes', () => {
+        const text = readFileSync(new URL('../src/utils/connection-recovery.ts', import.meta.url), 'utf8');
+        const body = text.slice(text.indexOf('export async function releaseDisconnectedConnectionDependents'));
+        assert.ok(/inArray\(systemConnections\.serviceName, SOCIAL_PLATFORMS\)/.test(text),
+            'an ads connection or API key would count as somewhere to post');
+        assert.ok(!body.includes('CONNECTION_RESTORED_TYPES'),
+            'a disconnect of X would close a still-broken Instagram\'s reconnect card');
+    });
+
     await check('the chat no longer says it drafts for a disconnected platform', async () => {
         const mod = await import('../src/utils/chat-platforms') as Record<string, any>;
         assert.strictEqual(typeof mod.draftingLine, 'function', 'no draftingLine — the sentence listed every ticked platform');
