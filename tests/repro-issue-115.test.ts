@@ -68,7 +68,7 @@ function fakeDb(rows: Record<string, unknown[]>) {
 const prodAfterDisconnect = () => ({
     // "is anything ELSE still dead?" → no (X is now 'disconnected'); "is anything still live?" → yes.
     system_connections: [] as unknown[],
-    system_connections_live: [{ id: 2 }],
+    system_connections_live: [{ id: 2, serviceName: 'linkedin', vaultRefKey: 'vault/li' }],
     ai_assistants: [{ id: 1, userId: 38, lifecycleStatus: 'system_paused', organisationId: 37 }],
     audit_logs: [{ newState: { reason: 'token_refresh_failed:x' } }],
     paused_posts: [{ id: 5672 }, { id: 5691 }, { id: 5715 }, { id: 5736 }],
@@ -121,6 +121,16 @@ const prodAfterDisconnect = () => ({
         assert.strictEqual(res.postsCancelled, 4, 'the paused posts still go — the platform is gone');
     });
 
+    await check('review #975: switched on only for X → stays paused even though LinkedIn is live', async () => {
+        assert.ok(release, 'no clean-up to call');
+        const rows = prodAfterDisconnect();
+        rows.ai_assistants = [{ ...rows.ai_assistants[0], onboardingContext: { primary_platforms: ['x'] }, configuration: null } as any];
+        const { db, writes } = fakeDb(rows);
+        const res = await release!(db, { connectionId: 1, organisationId: 37, serviceName: 'x', userId: 38 });
+        assert.strictEqual(res.assistantsResumed, 0);
+        assert.ok(!writes.some((w) => w.table === 'ai_assistants'), 'would show Working while drafting for nothing');
+    });
+
     await check('both disconnect paths call the clean-up', () => {
         for (const path of ['netlify/functions/integrations.ts', 'src/utils/connection-move.ts']) {
             const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -131,8 +141,8 @@ const prodAfterDisconnect = () => ({
     await check('review #975: only a SOCIAL account counts as "still live", and only this platform\'s prompt closes', () => {
         const text = readFileSync(new URL('../src/utils/connection-recovery.ts', import.meta.url), 'utf8');
         const body = text.slice(text.indexOf('export async function releaseDisconnectedConnectionDependents'));
-        assert.ok(/inArray\(systemConnections\.serviceName, SOCIAL_PLATFORMS\)/.test(text),
-            'an ads connection or API key would count as somewhere to post');
+        assert.ok(/resolveLiveSocialPlatforms\(db, organisationId\)/.test(text),
+            'the "still live" check must use the live-social resolver (no ads rows, API keys or token-less shadow rows)');
         assert.ok(!body.includes('CONNECTION_RESTORED_TYPES'),
             'a disconnect of X would close a still-broken Instagram\'s reconnect card');
     });

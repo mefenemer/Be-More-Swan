@@ -29,8 +29,8 @@ import { DEAD_CONNECTION_STATUSES } from '../config/connection-status';
 import { transitionAssistantStatus } from './assistant-lifecycle';
 import { checkResumeCapacity } from './assistant-capacity';
 import { CONNECTION_RESTORED_TYPES, resolveActionNotifications } from './notification-actions';
-import { resolveLiveSocialPlatforms, WORKSPACE_BACKED_PLATFORMS } from './live-social-connections';
-import { SOCIAL_PLATFORMS } from '../config/platform-formats';
+import { resolveLiveSocialPlatforms } from './live-social-connections';
+import { resolveAssistantEnabledPlatforms } from './assistant-platform-selection';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -195,30 +195,13 @@ async function resumeSystemPausedAssistants(
     }
 
     // After a DISCONNECT the platform is gone rather than back, so an assistant is only worth
-    // restarting when something it can post to is still live. Resuming one with nothing connected
-    // would leave it "working" with nowhere to draft for (and kick-off refuses that state anyway).
-    if (opts.requireLiveConnection) {
-        // A SOCIAL account it may use: an ads connection or an API key is no place to post. Scoped like
-        // guard 2, so another assistant's own account doesn't count. Threads/YouTube tokens live in
-        // workspace_integrations, which is org-wide.
-        const [sysLive] = await db.select({ id: systemConnections.id })
-            .from(systemConnections)
-            .where(and(
-                eq(systemConnections.organisationId, organisationId),
-                eq(systemConnections.isActive, true),
-                eq(systemConnections.status, 'active'),
-                inArray(systemConnections.serviceName, SOCIAL_PLATFORMS),
-                assistantId
-                    ? or(isNull(systemConnections.assistantId), eq(systemConnections.assistantId, assistantId))
-                    : undefined,
-            ))
-            .limit(1);
-        const workspaceLive = sysLive ? [] : (await resolveLiveSocialPlatforms(db, organisationId))
-            .filter((p) => WORKSPACE_BACKED_PLATFORMS.has(p));
-        if (!sysLive && !workspaceLive.length) {
-            console.log(`[connection-recovery] org ${organisationId}: no social account left — leaving assistants system_paused`);
-            return 0;
-        }
+    // restarting when a platform it is switched ON for is still live (a real token, not an ads
+    // connection, API key or Threads/YouTube shadow row — resolveLiveSocialPlatforms already knows).
+    // Resuming one with nowhere to post would show "Working" while it drafts for nothing.
+    const livePlatforms = opts.requireLiveConnection ? await resolveLiveSocialPlatforms(db, organisationId) : null;
+    if (livePlatforms && !livePlatforms.length) {
+        console.log(`[connection-recovery] org ${organisationId}: no social account left — leaving assistants system_paused`);
+        return 0;
     }
 
     const conds = [
@@ -227,7 +210,10 @@ async function resumeSystemPausedAssistants(
     ];
     if (assistantId) conds.push(eq(aiAssistants.id, assistantId));
 
-    const candidates = await db.select({ id: aiAssistants.id, userId: aiAssistants.userId }).from(aiAssistants).where(and(...conds));
+    const candidates = await db.select({
+        id: aiAssistants.id, userId: aiAssistants.userId,
+        onboardingContext: aiAssistants.onboardingContext, configuration: aiAssistants.configuration,
+    }).from(aiAssistants).where(and(...conds));
 
     const wanted = new Set(connectionPauseReasons(serviceName));
     let resumed = 0;
@@ -250,6 +236,17 @@ async function resumeSystemPausedAssistants(
         // No recorded reason → leave it alone. Rows predating the reason argument exist, and a
         // silent auto-resume of an assistant we cannot explain is worse than a manual click.
         if (!reason || !wanted.has(reason)) continue;
+
+        if (livePlatforms) {
+            // null = no switches recorded = every connected platform (resolveAssistantEnabledPlatforms).
+            const enabled = await resolveAssistantEnabledPlatforms(db, {
+                organisationId, onboardingContext: a.onboardingContext, configuration: a.configuration,
+            });
+            if (enabled && !livePlatforms.some((p) => enabled.has(p))) {
+                console.log(`[connection-recovery] assistant ${a.id}: none of its platforms is still connected — leaving system_paused`);
+                continue;
+            }
+        }
 
         // system_paused frees the seat, so the org may have filled it while this one was down.
         // Leave it paused rather than run past the plan limit; kicking it off by hand gives the
