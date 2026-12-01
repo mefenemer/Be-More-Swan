@@ -660,12 +660,13 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 ))
                 .limit(1);
 
-            // Domain precedence: the discovery row first (normalised at insert — lowercased, no
-            // www, and it is the dedupe key), then whatever the record carries. A CSV import writes
-            // `website`; the Add-a-lead form writes the same key.
+            // Domain precedence: the lead's own Website first, then the discovery row's domain. A
+            // search sets Website from that same domain, so the two only differ when someone
+            // CORRECTED the website in Edit lead (or a CSV import / Add lead supplied one) — and then
+            // the corrected one is the site to read, the one the panel links to. Reduced to its host
+            // (`https://acme.com/` → `acme.com`), as the scraper expects.
             const recordSite = str(data.website as string, 300) || str((data.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            // A typed website (`https://acme.com/`) is reduced to its host, as the scraper expects.
-            const domain = lead?.domain || normaliseDomain(recordSite) || null;
+            const domain = normaliseDomain(recordSite) || lead?.domain || null;
 
             // Clear the stamps FIRST, so the pass below is not skipped by its own history and so a
             // failure between here and the enrichment leaves the lead genuinely eligible rather
@@ -816,12 +817,12 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 ))
                 .limit(1);
 
-            // Same precedence as send_back_for_enrichment: the discovery row's normalised domain
-            // first, then whatever the record itself carries, so imported and hand-added leads —
-            // which have no discovery row at all — are reachable here too.
+            // Same precedence as send_back_for_enrichment: the lead's own Website first (a corrected
+            // one is the site to research), then the discovery row's domain. Imported and hand-added
+            // leads — which have no discovery row at all — are reachable here too.
             const site = str(recData.website as string, 300)
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = link?.domain || normaliseDomain(site) || null;
+            const domain = normaliseDomain(site) || link?.domain || null;
             if (!domain) {
                 return json(400, { error: 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }

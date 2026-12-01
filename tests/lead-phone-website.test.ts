@@ -130,5 +130,14 @@ check('an old lead with only a domain still shows a website; unsafe links never 
     assert.strictEqual(helpers.websiteOf({ data: { website: 'javascript:alert(1)' } }), null);
 });
 
+check('the call link drops a printed (0)', () => {
+    assert.ok(hub.includes(".replace(/\\(0\\)/g, '').replace(/[^\\d+]/g, '')"), 'tel: link must strip (0) before the other characters');
+});
+check('Research and Look again read a corrected Website before the found domain', () => {
+    const lg = read('netlify/functions/lead-generation.ts');
+    assert.ok(lg.includes('normaliseDomain(recordSite) || lead?.domain'), 'Look again must prefer the lead\'s Website');
+    assert.ok(lg.includes('normaliseDomain(site) || link?.domain'), 'Research must prefer the lead\'s Website');
+});
+
 console.log(`\n${passed}/${total} passed`);
 if (passed !== total) process.exit(1);

@@ -2474,6 +2474,7 @@
     // person to contact when the search named nobody, so it is a link that opens in a new tab.
     const site = websiteOf(record);
     const phone = phoneOf(record);
+    // The call link drops a printed "(0)" — "+44 (0)1603 123456" dials +441603123456, not +4401603….
     const phoneNote = d.phoneSource === 'website'
       ? (typeof d.phoneFoundOn === 'string' && /^https:\/\//.test(d.phoneFoundOn)
         ? ` <a href="${esc(d.phoneFoundOn)}" target="_blank" rel="noopener noreferrer nofollow" class="underline">on their website</a>`
@@ -2484,7 +2485,7 @@
     lines.className = 'mt-3 space-y-1';
     lines.innerHTML = `
       <p class="flex items-baseline text-sm text-gray-900">${label('Phone')}<span class="min-w-0">${phone
-        ? `<a href="tel:${esc(phone.replace(/[^\d+]/g, ''))}" class="font-semibold underline">${esc(phone)}</a>${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
+        ? `<a href="tel:${esc(phone.replace(/\(0\)/g, '').replace(/[^\d+]/g, ''))}" class="font-semibold underline">${esc(phone)}</a>${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
         : `<span class="text-gray-500">${d.phoneCleared ? 'None — removed by you' : d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
       <p class="flex items-baseline text-sm text-gray-900">${label('Website')}<span class="min-w-0">${site
         ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer nofollow" class="font-semibold underline break-all">${esc(site.replace(/^https?:\/\//i, ''))} &#8599;</a>`
