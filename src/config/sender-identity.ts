@@ -25,6 +25,7 @@
 
 import { SPECIAL_CATEGORY_RULE } from '../constants/special-category-rule';
 import type { ResolvedOutreachOffer } from './outreach-offer';
+import { businessInfoSignature } from '../utils/outreach-signature';
 
 /**
  * The sender's own business, as the prospect should perceive it. Every field except `businessName`
@@ -54,6 +55,11 @@ export interface SenderIdentity {
      */
     signature?: string | null;
     /**
+     * 'typed' = the assistant's own signature; 'business_info' = built in code from the business name
+     * and website because none was typed (#121) — either way the draft must not sign off.
+     */
+    signatureSource?: 'typed' | 'business_info' | null;
+    /**
      * What this assistant's outreach offers (src/config/outreach-offer.ts), resolved against the
      * workspace's real forms and intro offer. Rendered by outreachFirstEmailBlock /
      * outreachFollowUpBlock, NOT here — the first email and a follow-up are told different things.
@@ -74,13 +80,15 @@ export function senderIdentityBlock(sender: SenderIdentity): string {
     const name = (sender.businessName || '').trim();
     const lines: string[] = [];
 
-    const signature = (sender.signature || '').trim();
+    // No typed signature → the one built from Business Information (#121), which every send site
+    // appends too (src/utils/outreach-signature.ts appendSignature). Resolved HERE as well as in the
+    // loader so a prompt fed a hand-built sender (the enrichment sweep) agrees with the send site.
+    const signature = (sender.signature || '').trim() || businessInfoSignature({ name, websiteUrl: sender.websiteUrl });
     if (signature) {
         // ⚠️ Checked FIRST: with a signature set, every sign-off instruction below would double it.
         lines.push(`${name ? `You are writing on behalf of ${name}. Every email here comes FROM ${name}. ` : ''}END THE EMAIL WITH ITS LAST SENTENCE — do NOT add a sign-off ("Best", "Kind regards", "Thanks"), a name, a job title or a company name. The sender's email signature is added automatically below your last line, and a second sign-off would print twice. For reference, it reads:\n${signature}`);
-    } else if (name) {
-        lines.push(`You are writing on behalf of ${name}. Every email here comes FROM ${name} — sign off as ${name} and no one else.`);
     } else {
+        // Reached only with no business name AND no website (a name alone still builds a signature).
         lines.push('The sender business has not been named in this workspace. Do NOT guess a name, do NOT borrow one from anywhere in these instructions, and do NOT invent a sign-off — end the email with the sender\'s first name only, or with no company name at all.');
     }
 

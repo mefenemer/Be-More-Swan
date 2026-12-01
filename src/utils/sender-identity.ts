@@ -11,7 +11,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, organisations } from '../../db/schema';
-import { signatureFromContext } from './outreach-signature';
+import { outreachSignatureFor, type OutreachSignature } from './outreach-signature';
 import type { SenderIdentity } from '../config/sender-identity';
 import { loadProductsBlock } from './org-products';
 import { loadSiteDirectoryBlock } from './site-directory-store';
@@ -41,14 +41,16 @@ export async function loadSenderIdentity(db: Db, organisationId: number, assista
             .from(organisations)
             .where(eq(organisations.id, organisationId))
             .limit(1);
-        let signature: string | null = null;
+        // The signature every email carries: the typed one, else the business's name + website from
+        // Business Information (#121) — so the prompts never leave the contact details to the model.
+        let sig: OutreachSignature | null = outreachSignatureFor(null, { name: org?.name, websiteUrl: org?.websiteUrl });
         // And what its emails offer (src/utils/outreach-offer.ts) — every outreach prompt loads the
         // sender, so carrying the offer here means no seam can draft without it. Never throws.
         let outreachOffer: ResolvedOutreachOffer | null = null;
         if (assistantId) {
             const [a] = await db.select({ ctx: aiAssistants.onboardingContext }).from(aiAssistants)
                 .where(and(eq(aiAssistants.id, assistantId), eq(aiAssistants.organisationId, organisationId))).limit(1);
-            signature = signatureFromContext(a?.ctx) || null;
+            sig = outreachSignatureFor(a?.ctx, { name: org?.name, websiteUrl: org?.websiteUrl });
             outreachOffer = await resolveOutreachOffer(db, organisationId, a?.ctx);
         }
         return {
@@ -60,7 +62,8 @@ export async function loadSenderIdentity(db: Db, organisationId: number, assista
             productsBlock: await loadProductsBlock(db, organisationId, org?.name ?? null),
             // The pages of their website (site-directory-store.ts). Never throws.
             siteDirectoryBlock: await loadSiteDirectoryBlock(db, organisationId),
-            signature,
+            signature: sig?.text ?? null,
+            signatureSource: sig?.source ?? null,
             outreachOffer,
         };
     } catch (err) {

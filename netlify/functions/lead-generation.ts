@@ -65,7 +65,7 @@ import {
 import { EDIT_NOTE_MAX, EDIT_REASONS, isEditReason } from '../../src/config/template-feedback';
 import { isEnrichEligible } from '../../src/config/lead-contact-state';
 import { appendOutreachFooter, buildOutreachFooter, isUsablePostalAddress } from '../../src/config/outreach-footer';
-import { appendSignature, signatureFromContext } from '../../src/utils/outreach-signature';
+import { appendSignature, outreachSignatureFor } from '../../src/utils/outreach-signature';
 import { SENDER_IDENTITY_RULE, senderIdentityBlock, type SenderIdentity } from '../../src/config/sender-identity';
 import { parseModelJson, parseModelJsonArray } from '../../src/utils/model-json';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
@@ -1393,7 +1393,7 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             }
 
             const [orgRow] = await db
-                .select({ name: organisations.name, postalAddress: organisations.outreachPostalAddress })
+                .select({ name: organisations.name, postalAddress: organisations.outreachPostalAddress, websiteUrl: organisations.websiteUrl })
                 .from(organisations)
                 .where(eq(organisations.id, orgId))
                 .limit(1);
@@ -1521,8 +1521,9 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
                 const outgoing = {
                     to: recipient,
                     subject,
-                    // Message → the assistant's signature (if set) → the compliance footer.
-                    body: appendOutreachFooter(appendSignature(bodyText, signatureFromContext(assistant.onboardingContext)), footer),
+                    // Message → the signature (typed, else name + website from Business Information,
+                    // #121) → the compliance footer.
+                    body: appendOutreachFooter(appendSignature(bodyText, outreachSignatureFor(assistant.onboardingContext, { name: orgRow?.name, websiteUrl: orgRow?.websiteUrl })), footer),
                     ...(thread ? { replyTo: replyAddress(thread.replyToken) } : {}),
                     ...(footer.listUnsubscribe ? { listUnsubscribe: footer.listUnsubscribe } : {}),
                 };
@@ -1650,10 +1651,11 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
         // blocked the send. One judge.
         if (action === 'outreach_readiness') {
             const [orgRow] = await db
-                .select({ postalAddress: organisations.outreachPostalAddress })
+                .select({ postalAddress: organisations.outreachPostalAddress, name: organisations.name, websiteUrl: organisations.websiteUrl })
                 .from(organisations)
                 .where(eq(organisations.id, orgId))
                 .limit(1);
+            const sig = outreachSignatureFor(assistant.onboardingContext, { name: orgRow?.name, websiteUrl: orgRow?.websiteUrl });
 
             const provider = str(onboarding.outreachEmailProvider, 40);
             return json(200, {
@@ -1664,7 +1666,9 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
                 followUps: String(onboarding.outreachFollowUps ?? '') === 'none' ? 'none' : 'automatic',
                 // The signature added under every email, so the review card can show it beneath the
                 // draft — and the reviewer can see a sign-off in an older draft would print twice.
-                signature: signatureFromContext(assistant.onboardingContext) || null,
+                // Typed, else built from Business Information (#121) — signatureSource says which.
+                signature: sig?.text ?? null,
+                signatureSource: sig?.source ?? null,
                 // What the emails offer (src/utils/outreach-offer.ts): the owner's choice, what it
                 // resolves to (a gift that can't be used falls back to a question, and says why), and
                 // the gift forms to choose from — for the Outreach tab's offer strip.
