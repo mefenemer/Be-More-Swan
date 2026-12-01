@@ -63,6 +63,33 @@ export function websiteFromDomain(domain: string | null | undefined): string | n
 }
 
 /**
+ * The lead's data after a later search files a company already on the list (promoteOne).
+ *
+ * - A DIFFERENT company with the same name (`sameCompany` false): the new card replaces the data,
+ *   as it always did — the old details belong to someone else.
+ * - The SAME company: everything a person entered or the product learned is kept (contact name and
+ *   email, Phone, notes, research, outreach state, erasure markers). The card's own fields are
+ *   cleared and refreshed from the new card. An email draft already on the lead is kept unless the
+ *   new verdict is do-not-contact. Website is filled only when the lead has none and the user did
+ *   not remove it — the same rule as a search (recordEnrichment).
+ */
+export function mergeRefoundLead(
+    old: Record<string, unknown>, fresh: Record<string, unknown>, sameCompany: boolean,
+): Record<string, unknown> {
+    if (!sameCompany) return { ...fresh };
+    const { website: site, ...card } = fresh;
+    const out: Record<string, unknown> = { ...old };
+    for (const k of SCORING_CARD_KEYS) delete out[k];
+    Object.assign(out, card);
+    if (card.doNotContact !== true && old.outreachDraft && typeof old.outreachDraft === 'object') {
+        out.outreachDraft = old.outreachDraft;
+    }
+    const hasSite = typeof old.website === 'string' && old.website.trim() !== '';
+    if (site && !hasSite && !old.websiteCleared) out.website = site;
+    return out;
+}
+
+/**
  * A Website as the user typed it, kept WHOLE — `facebook.com/acmebakery` stays that page, it does
  * not become Facebook's home page — with `https://` added when no scheme was given. Null unless it
  * is an http(s) address on a dotted host. The same rule Edit lead applies in the browser
@@ -140,6 +167,17 @@ export interface NamedContact {
 export const NAMED_CONTACT_RECORD_KEYS = [
     'contactName', 'contactTitle', 'contactNameSource', 'contactNameSourceUrl',
     'contactPersonEmail', 'contactPersonEmailSource', 'foundEmails', 'companiesHouse',
+] as const;
+
+/**
+ * Every key the scoring card owns (src/lib/discovery-scoring.ts LeadScoringCard), including the
+ * OPTIONAL ones a card leaves out when they do not apply — `scoringFailed` is written only when true,
+ * `outsideArea` / `prospectType` only when known. Cleared from the old data before a new card is
+ * merged in, or a lead filed unscored would keep `scoringFailed: true` after a later search scored it.
+ */
+export const SCORING_CARD_KEYS = [
+    'type', 'leadName', 'score', 'rating', 'reasons', 'suggestedNextStep', 'outreachDraft',
+    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed',
 ] as const;
 
 /**

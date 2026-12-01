@@ -28,7 +28,7 @@ import { resolveSearchArea } from '../../src/lib/discovery-search-area';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { search, isSearchConfigured, normaliseDomain, fetchSiteIdentity, SearchNotConfiguredError } from '../../src/lib/discovery-search';
 import { ENRICH_ELIGIBLE_SQL, PAID_ENRICH_ELIGIBLE_SQL, isPaidEnrichEligible } from '../../src/config/lead-contact-state';
-import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain, ownSiteDomain, type ContactWaterfallResult } from '../../src/utils/lead-enrichment';
+import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain, ownSiteDomain, mergeRefoundLead, type ContactWaterfallResult } from '../../src/utils/lead-enrichment';
 import type { SenderIdentity } from '../../src/config/sender-identity';
 import {
     isEnrichProviderConfigured,
@@ -1229,23 +1229,10 @@ async function promoteOne(
         }
         const newSite = lead.domain ? lead.domain.toLowerCase().replace(/^www\./, '') : null;
         const sameCompany = !oldSite || !newSite || oldSite === newSite;
-        const { website: siteFromDomain, ...freshCard } = data as Record<string, unknown>;
-        // An email draft already on the lead (possibly edited, with its own `to`) is kept — unless
-        // the new verdict is do-not-contact, when a draft has nothing left to be for.
-        const keepDraft = freshCard.doNotContact !== true;
+        // The merge itself is a plain function so it can be tested across two searches
+        // (tests/lead-phone-website.test.ts): mergeRefoundLead in src/utils/lead-enrichment.ts.
         await db.update(assistantRecords)
-            .set({
-                status: lead.rating,
-                data: sameCompany
-                    ? sql`COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb
-                          || CASE WHEN ${keepDraft}::boolean AND jsonb_typeof(${assistantRecords.data} -> 'outreachDraft') = 'object'
-                                  THEN jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft') ELSE '{}'::jsonb END
-                          || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
-                                   AND ${assistantRecords.data} ->> 'websiteCleared' IS NULL
-                                  THEN ${JSON.stringify(siteFromDomain ? { website: siteFromDomain } : {})}::jsonb ELSE '{}'::jsonb END`
-                    : data,
-                source: 'integration', updatedAt: new Date(),
-            })
+            .set({ status: lead.rating, data: mergeRefoundLead(old, data as Record<string, unknown>, sameCompany), source: 'integration', updatedAt: new Date() })
             .where(eq(assistantRecords.id, existing.id));
         recordId = existing.id;
     } else {

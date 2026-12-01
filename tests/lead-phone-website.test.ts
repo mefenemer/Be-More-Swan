@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanPhone, extractPhones } from '../src/lib/discovery-enrich';
-import { websiteFromDomain, ownSiteDomain, websiteAsTyped } from '../src/utils/lead-enrichment';
+import { websiteFromDomain, ownSiteDomain, websiteAsTyped, mergeRefoundLead, SCORING_CARD_KEYS } from '../src/utils/lead-enrichment';
 
 let passed = 0;
 let total = 0;
@@ -173,21 +173,76 @@ check('the background search honours a removed or corrected Website', () => {
     assert.ok(w.includes('if (!overBudget && !lead.website_removed) {'), 'the research pass must not read a removed Website');
     assert.strictEqual((w.match(/siteToRead\(lead\.website, lead\.domain/g) || []).length, 2, 'both steps must read a corrected Website');
 });
-check('a company found again keeps the lead\'s details: merged, not replaced', () => {
+check('a company found again keeps the lead\'s details: merged, not replaced (promoteOne wiring)', () => {
     const w = read('netlify/functions/process-discovery-jobs.ts');
     const start = w.indexOf('async function promoteOne(');
     const fn = w.slice(start, w.indexOf('\n}\n', start));
     const upd = fn.slice(fn.indexOf('if (existing) {'), fn.indexOf('} else {'));
-    assert.ok(upd.includes("COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb"), 'the update must merge into the existing data');
-    assert.ok(upd.includes("jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft')"), 'an existing email draft must be kept');
-    assert.ok(upd.includes("->> 'websiteCleared' IS NULL"), 'a removed Website must not come back');
-    assert.ok(!/\.set\(\{ status: lead\.rating, data, /.test(upd), 'the update must not replace data wholesale');
-    // Two companies with one name: merge only onto the same site; a different site replaces, as before.
+    assert.ok(upd.includes('data: mergeRefoundLead(old, data as Record<string, unknown>, sameCompany)'), 'the update must go through mergeRefoundLead');
     assert.ok(upd.includes('const sameCompany = !oldSite || !newSite || oldSite === newSite;'));
-    assert.ok(/data: sameCompany\s*\?/.test(upd) && upd.includes(': data,'), 'a different company must replace, not merge');
-    // A new do-not-contact verdict drops the old draft.
-    assert.ok(upd.includes("const keepDraft = freshCard.doNotContact !== true;") && upd.includes('CASE WHEN ${keepDraft}::boolean AND'));
+    assert.ok(!/\.set\(\{ status: lead\.rating, data, /.test(upd), 'the update must not replace data wholesale');
 });
+
+console.log('A company found by two searches (mergeRefoundLead)');
+const firstSearch = {
+    type: 'lead_scoring_card', leadName: 'Acme', score: 0, rating: 'cold', reasons: ['could not be scored'],
+    suggestedNextStep: 'Run the search again', outreachDraft: null, excludedBy: null, doNotContact: false,
+    doNotContactReason: null, scoringFailed: true, outsideArea: 'Ohio, United States', prospectType: 'aggregator',
+    domain: 'acme.com', website: 'https://acme.com',
+};
+const userTouched = {
+    ...firstSearch,
+    contactName: 'Jane Doe', contactEmail: 'jane@acme.com', emailSource: 'manual', phone: '0800 123 4567',
+    phoneSource: 'manual', notes: 'Met at the fair', intel: { gatheredAt: '2026-11-01' },
+    outreachDraft: { to: 'jane@acme.com', subject: 'Hello', body: 'Edited by me' },
+};
+const secondSearch = {
+    type: 'lead_scoring_card', leadName: 'Acme', score: 82, rating: 'hot', reasons: ['great fit'],
+    suggestedNextStep: 'Email them', outreachDraft: { to: null, subject: 'New', body: 'Model draft' },
+    excludedBy: null, doNotContact: false, doNotContactReason: null, prospectType: 'target_business',
+    domain: 'acme.com', website: 'https://acme.com',
+};
+check('a lead filed unscored and then scored loses "not scored" and the old area/type', () => {
+    const out = mergeRefoundLead(firstSearch, secondSearch, true);
+    assert.strictEqual(out.scoringFailed, undefined, 'scoringFailed must not survive a real score');
+    assert.strictEqual(out.outsideArea, undefined, 'a stale outsideArea must not survive');
+    assert.strictEqual(out.prospectType, 'target_business');
+    assert.strictEqual(out.score, 82);
+    assert.strictEqual(out.rating, 'hot');
+    assert.deepStrictEqual(out.reasons, ['great fit']);
+});
+check('what the user entered survives, and their edited draft is kept', () => {
+    const out = mergeRefoundLead(userTouched, secondSearch, true);
+    for (const k of ['contactName', 'contactEmail', 'emailSource', 'phone', 'phoneSource', 'notes', 'intel']) {
+        assert.deepStrictEqual(out[k], (userTouched as Record<string, unknown>)[k], `${k} was lost`);
+    }
+    assert.deepStrictEqual(out.outreachDraft, userTouched.outreachDraft);
+});
+check('a new do-not-contact verdict drops the old draft', () => {
+    const out = mergeRefoundLead(userTouched, { ...secondSearch, doNotContact: true, doNotContactReason: 'asked', outreachDraft: null }, true);
+    assert.strictEqual(out.outreachDraft, null);
+    assert.strictEqual(out.doNotContact, true);
+});
+check('a removed Website does not come back; a corrected one is kept', () => {
+    const removed = mergeRefoundLead({ ...firstSearch, website: undefined, websiteCleared: true }, secondSearch, true);
+    assert.strictEqual(removed.website, undefined);
+    assert.strictEqual(removed.websiteCleared, true);
+    const corrected = mergeRefoundLead({ ...firstSearch, website: 'https://acme-shop.com' }, secondSearch, true);
+    assert.strictEqual(corrected.website, 'https://acme-shop.com');
+});
+check('a different company with the same name replaces the lead', () => {
+    const other = { ...secondSearch, domain: 'acme.co.uk', website: 'https://acme.co.uk' };
+    const out = mergeRefoundLead(userTouched, other, false);
+    assert.deepStrictEqual(out, other);
+});
+check('every optional scoring-card field is in the cleared list', () => {
+    const scoring = read('src/lib/discovery-scoring.ts');
+    const body = scoring.slice(scoring.indexOf('export interface LeadScoringCard {'), scoring.indexOf('\n}\n', scoring.indexOf('export interface LeadScoringCard {')));
+    const keys = [...body.matchAll(/^    ([a-zA-Z]+)\??:/gm)].map((m) => m[1]);
+    assert.ok(keys.length >= 10, 'could not read LeadScoringCard');
+    for (const k of keys) assert.ok((SCORING_CARD_KEYS as readonly string[]).includes(k), `SCORING_CARD_KEYS misses ${k}`);
+});
+
 check('older leads get their found domain, so the panel can show a website', () => {
     const api = read('netlify/functions/assistant-records.ts');
     assert.ok(api.includes('return { ...r, data: { ...d, domain: dom } };'), 'the records API must fill data.domain from the discovery row');
