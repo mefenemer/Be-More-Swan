@@ -1,6 +1,6 @@
-// The chat panel beside a role's work tabs (owner, 2026-11-06): the Social Media Assistant's Posts, the Blog Writer's
-// Blogs, and the Lead Generator's Searches, All leads and Outreach. One conversation across those tabs; its ✕ closes it and the right-hand
-// menu's Chat brings it back. On any other tab the panel steps aside and Chat opens the pop-up.
+// The chat panel docked on the right of the assistant page (owner, 2026-11-06). Since Fix pipeline #114 (2026-12-01)
+// it docks on EVERY main tab of every role, one conversation across them; its ✕ closes it and the right-hand menu's
+// Chat brings it back. It steps aside only on a tab that docks its own chat (Briefs, Videos, Campaigns, Mentor, Website).
 
 import { test, expect, openWorkspace, type ApiStub } from './fixtures';
 import type { Page } from '@playwright/test';
@@ -19,7 +19,7 @@ const closeBtn = (page: Page) => page.locator('#tabchat-chat-host [data-chatpane
 test.describe('wide screen', () => {
     test.use({ viewport: { width: 1600, height: 1000 } });
 
-    test('Social Media Assistant: the chat sits beside Posts and steps aside on the Calendar', async ({ page, api, signedIn, pageErrors }) => {
+    test('Social Media Assistant: the chat sits beside Posts and stays beside the Calendar', async ({ page, api, signedIn, pageErrors }) => {
         stubRole(api, 'social_media_manager');
         await open(page);
         await expect(page.locator('#maintab-btn-review-queue')).toHaveAttribute('aria-selected', 'true');
@@ -30,7 +30,9 @@ test.describe('wide screen', () => {
 
         await page.locator('#maintab-btn-calendar').click();
         await expect(page.locator('#maintab-calendar')).toBeVisible();
-        await expect(input(page)).toBeHidden();
+        await expect(input(page)).toBeVisible();
+        const cal = await page.locator('#maintab-calendar').boundingBox();
+        expect(cal!.x + cal!.width).toBeLessThanOrEqual((await page.locator('#tabchat-chat-col').boundingBox())!.x);
         await page.locator('#maintab-btn-review-queue').click();
         await expect(input(page)).toBeVisible();
         expect(pageErrors).toEqual([]);
@@ -91,8 +93,10 @@ test.describe('wide screen', () => {
             await expect(reply).toBeVisible();
         }
         await expect(page.locator('#tabchat-chat-host [data-chat-input]')).toHaveCount(1);
-        await page.locator('#maintab-btn-calendar').click();
-        await expect(input(page)).toBeHidden();
+        for (const tab of ['calendar', 'goals', 'activity']) {
+            await page.locator(`#maintab-btn-${tab}`).click();
+            await expect(reply).toBeVisible();
+        }
         expect(pageErrors).toEqual([]);
     });
 
@@ -121,7 +125,7 @@ test.describe('wide screen', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('Blog Writer: the chat sits beside Blogs and steps aside on the Calendar', async ({ page, api, signedIn, pageErrors }) => {
+    test('Blog Writer: the chat sits beside Blogs and stays beside the Calendar', async ({ page, api, signedIn, pageErrors }) => {
         stubRole(api, 'blog_writer');
         await open(page);
         await expect(page.locator('#maintab-btn-review-queue')).toHaveAttribute('aria-selected', 'true');
@@ -132,7 +136,7 @@ test.describe('wide screen', () => {
         expect(list!.x + list!.width).toBeLessThanOrEqual(chat!.x);
 
         await page.locator('#maintab-btn-calendar').click();
-        await expect(input(page)).toBeHidden();
+        await expect(input(page)).toBeVisible();
         await page.locator('#maintab-btn-review-queue').click();
         await expect(input(page)).toBeVisible();
         expect(pageErrors).toEqual([]);
@@ -178,13 +182,39 @@ test.describe('wide screen', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('a role with a chat of its own gets no second one', async ({ page, api, signedIn, pageErrors }) => {
+    test('a tab with a chat of its own gets no second one, and its other tabs get the docked chat', async ({ page, api, signedIn, pageErrors }) => {
         stubRole(api, 'business_mentor');
         await open(page);
         await expect(page.locator('#mentoroverview-chat-host [data-chat-input]')).toBeVisible();
-        await expect(page.locator('#tabchat-layout')).toHaveCount(0);
+        await expect(input(page)).toBeHidden();
+        // The same header controls on both panes: past chats, new chat, collapse and ✕.
+        for (const host of ['#mentoroverview-chat-host']) {
+            for (const ctl of ['[data-chatpane-history]', '[data-chatpane-new]', '[data-chatpane-collapse]', '[data-chatpane-close]']) await expect(page.locator(`${host} ${ctl}`)).toHaveCount(1);
+        }
+        await page.locator('#maintab-btn-activity').click();
+        await expect(input(page)).toBeVisible();
+        for (const ctl of ['[data-chatpane-history]', '[data-chatpane-new]', '[data-chatpane-collapse]', '[data-chatpane-close]']) await expect(page.locator(`#tabchat-chat-host ${ctl}`)).toHaveCount(1);
+        await expect(page.locator('#assistant-chat-modal')).toHaveCount(0);
         expect(pageErrors).toEqual([]);
     });
+
+    // Fix pipeline #114: every role, every tab it shows. The Website Assistant lands on its site editor, which needs a
+    // stubbed site (tests/site-chat-pane.test.ts covers its pane).
+    for (const role of ['social_media_manager', 'newsletter_editor', 'blog_writer', 'campaign_orchestrator', 'brand_designer', 'video_producer', 'business_mentor', 'mystery_shopper', 'lead_qualifier', 'accounts_receivable_clerk', 'crm_enricher', 'meeting_note_taker', 'email_assistant', 'shopkeeper']) {
+        test(`${role}: the chat is docked on every tab it shows, never the pop-up`, async ({ page, api, signedIn, pageErrors }) => {
+            stubRole(api, role);
+            await open(page);
+            const tabs = await page.locator('.main-tab-btn:visible').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.maintab!));
+            expect(tabs.length).toBeGreaterThan(1);
+            for (const tab of tabs) {
+                await page.locator(`#maintab-btn-${tab}`).click();
+                const docked = page.locator('[data-chatpane] [data-chat-input]:visible');   // a docked pane (ChatPane), never the pop-up
+                await expect(docked, `${role} ▸ ${tab}`).toHaveCount(1);
+            }
+            await expect(page.locator('#assistant-chat-modal')).toHaveCount(0);
+            expect(pageErrors).toEqual([]);
+        });
+    }
 });
 
 test.describe('phone', () => {

@@ -16,10 +16,11 @@ const reg = ctx.window.AssistantDashboardRegistry;
 const cfg = reg.REGISTRY.meeting_note_taker;
 assert.ok(cfg, 'the Note Taker has a registry entry');
 assert.ok(cfg.tabChat, 'the Note Taker has a docked chat');
-assert.deepStrictEqual([...cfg.tabChat.tabs], ['review-queue', 'datahub'], 'beside the Inbox and Meeting Notes');
+// Since #114 the chat docks on every main tab of every role (registry chatDocksOn), the Inbox and Meeting Notes included.
+for (const tab of ['review-queue', 'datahub']) assert.ok(reg.chatDocksOn(cfg, tab), `docked beside ${tab}`);
 assert.ok(/transcript/i.test(cfg.tabChat.placeholder), 'the box says what it takes');
 
 // Like the others.
-for (const role of ['social_media_manager', 'blog_writer', 'lead_qualifier']) assert.ok(reg.REGISTRY[role]?.tabChat, `${role} has one too`);
+for (const role of ['social_media_manager', 'blog_writer', 'lead_qualifier']) assert.ok(reg.chatDocksOn(reg.REGISTRY[role], 'datahub'), `${role} has one too`);
 
 console.log('repro-issue-70: the Note Taker has a docked chat ✓');
