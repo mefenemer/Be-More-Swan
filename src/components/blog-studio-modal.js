@@ -245,6 +245,18 @@
     // Eight sections now live on the left (publishing controls included), so on a narrow screen the
     // two columns stack rather than crushing the editor.
     + '@media (max-width:860px){.bs-grid{grid-template-columns:minmax(0,1fr);}}'
+    // Phone (issue #118, a customer: "cramped… a struggle scrolling up and down"). Stacked, the
+    // eight sections came FIRST, with Images & media open, so the article's title started ~1,000px
+    // down: every visit began with a screen and a half of scrolling to reach the post. The article
+    // goes first and the sections follow it. The media tiles' own 320px scroll box is dropped too:
+    // a scroll area inside the scrolling page catches the finger and stops the page moving.
+    + '@media (max-width:860px){#bs-workspace > div:nth-child(2){order:-1;}'
+    + '#bs-media-picker{max-height:none;overflow:visible;}}'
+    // ...and the padding: panel 24 + editor 20 on each side left ~285px of a 375px screen for words.
+    + '@media (max-width:640px){.bms-blog-panel{padding:16px 12px;}'
+    + '#bms-blog-backdrop:not(.bs-page) .bms-blog-panel{margin:0;border-radius:0;min-height:100%;}'
+    + '.bms-blog-close{top:12px;right:12px;width:40px;height:40px;}'
+    + '#bms-blog-backdrop .bs-editor{padding:12px 12px 20px;}#bms-blog-backdrop .bs-title-input{font-size:22px;}}'
     + '.bs-panel{border:1px solid #e5e7eb;border-radius:12px;padding:16px;background:#fff;}'
     + '.bs-panel h3{margin:0 0 12px;font-size:14px;font-weight:600;}'
     // The left pane's sections — titled and collapsible, in the same shape as the social post
