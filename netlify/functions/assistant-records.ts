@@ -35,7 +35,7 @@
 // query is tenant-scoped and the assistant is ownership-checked (IDOR guard).
 
 import { Handler } from '@netlify/functions';
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { actionItems, activeScenarios, aiAssistants, assistantRecords, contentRules, discoveredLeads, integrationScenarios } from '../../db/schema';
 import { FEEDBACK_RECORD_TYPES } from '../../src/utils/assistant-rules-prompt';
@@ -656,8 +656,25 @@ export default withLambda(async (event) => {
                         AND j.status IN ('queued','processing')`,
                 );
                 const inFlight = new Set(live.map((r) => r.assistant_record_id));
+                // The domain the search found each lead on. A promoted lead's `data` is its scoring
+                // card, which never carried one, so leads filed before the Website field existed had
+                // no site to show. Filled into `data.domain` only where the record has none — the key
+                // the panel (websiteOf), erasure, the hand-off and the site watch already read — so the
+                // panel's Website falls back to it. Same org scope as the query above.
+                const ids = enriched.map((r) => r.id);
+                const found = await db
+                    .select({ assistantRecordId: discoveredLeads.assistantRecordId, domain: discoveredLeads.domain })
+                    .from(discoveredLeads)
+                    .where(and(eq(discoveredLeads.organisationId, orgId), inArray(discoveredLeads.assistantRecordId, ids), isNotNull(discoveredLeads.domain)));
+                const domainOf = new Map(found.map((f) => [f.assistantRecordId, f.domain]));
+                const withDomain = (r: (typeof enriched)[number]) => {
+                    const d = (r.data && typeof r.data === 'object' && !Array.isArray(r.data)) ? r.data as Record<string, unknown> : null;
+                    const dom = domainOf.get(r.id);
+                    if (!d || !dom || (typeof d.domain === 'string' && d.domain.trim())) return r;
+                    return { ...r, data: { ...d, domain: dom } };
+                };
                 return json(200, {
-                    records: enriched.map((r) => ({ ...r, enrichmentInFlight: inFlight.has(r.id) })),
+                    records: enriched.map((r) => ({ ...withDomain(r), enrichmentInFlight: inFlight.has(r.id) })),
                 });
             }
             // Meetings: the tools switched on for this assistant, so each Inbox card can say where it went and offer

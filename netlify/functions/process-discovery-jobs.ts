@@ -1179,7 +1179,10 @@ async function promoteOne(
     // A website already on the card (it never is today) is left alone.
     const cardObj = (lead.scoringCard && typeof lead.scoringCard === 'object') ? lead.scoringCard as Record<string, unknown> : {};
     const site = websiteFromDomain(lead.domain);
-    const data = (site && !cardObj.website) ? { ...cardObj, website: site } : cardObj;
+    // `domain` rides along too: the scoring card never carried one, yet the panel, erasure, the
+    // hand-off and the site watch all read `data.domain`, and the same-company check below needs it.
+    const withDomain = lead.domain && !cardObj.domain ? { ...cardObj, domain: lead.domain } : cardObj;
+    const data = (site && !withDomain.website) ? { ...withDomain, website: site } : withDomain;
 
     const [existing] = await db
         .select({ id: assistantRecords.id, data: assistantRecords.data })
@@ -1207,8 +1210,21 @@ async function promoteOne(
         // replace — stays: merging would pin the first company's Website, contacts and draft onto
         // the second, and its contact search would then read the wrong site.
         const old = (existing.data && typeof existing.data === 'object') ? existing.data as Record<string, unknown> : {};
-        const oldSite = (typeof old.domain === 'string' && old.domain.trim().toLowerCase().replace(/^www\./, ''))
+        // A lead filed before `domain` was stored has only its discovery row to say which site it was
+        // found on — read it (any earlier row for this record, not the one being promoted now).
+        let oldSite = (typeof old.domain === 'string' && old.domain.trim().toLowerCase().replace(/^www\./, ''))
             || ownSiteDomain(typeof old.website === 'string' ? old.website : null);
+        if (!oldSite) {
+            const [prior] = await db.select({ domain: discoveredLeads.domain }).from(discoveredLeads)
+                .where(and(
+                    eq(discoveredLeads.organisationId, organisationId),
+                    eq(discoveredLeads.assistantRecordId, existing.id),
+                    sql`${discoveredLeads.id} <> ${lead.id}`,
+                    sql`${discoveredLeads.domain} IS NOT NULL`,
+                ))
+                .limit(1);
+            oldSite = prior?.domain ? prior.domain.toLowerCase().replace(/^www\./, '') : null;
+        }
         const newSite = lead.domain ? lead.domain.toLowerCase().replace(/^www\./, '') : null;
         const sameCompany = !oldSite || !newSite || oldSite === newSite;
         const { website: siteFromDomain, ...freshCard } = data as Record<string, unknown>;

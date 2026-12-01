@@ -188,6 +188,23 @@ check('a company found again keeps the lead\'s details: merged, not replaced', (
     // A new do-not-contact verdict drops the old draft.
     assert.ok(upd.includes("const keepDraft = freshCard.doNotContact !== true;") && upd.includes('CASE WHEN ${keepDraft}::boolean AND'));
 });
+check('older leads get their found domain, so the panel can show a website', () => {
+    const api = read('netlify/functions/assistant-records.ts');
+    assert.ok(api.includes('return { ...r, data: { ...d, domain: dom } };'), 'the records API must fill data.domain from the discovery row');
+    assert.ok(api.includes('eq(discoveredLeads.organisationId, orgId), inArray(discoveredLeads.assistantRecordId, ids)'), 'the lookup must be org-scoped');
+    const w = read('netlify/functions/process-discovery-jobs.ts');
+    assert.ok(w.includes('const withDomain = lead.domain && !cardObj.domain ? { ...cardObj, domain: lead.domain } : cardObj;'), 'new leads must store their domain');
+    assert.ok(w.includes('eq(discoveredLeads.assistantRecordId, existing.id),'), 'the same-company check must read an older lead\'s discovery row');
+    const chat = read('netlify/functions/chat-orchestrator.ts');
+    assert.ok(chat.includes('SELECT dl.domain FROM discovered_leads dl'), 'chat must fall back to the discovery row\'s domain');
+});
+check('a removed Website is not described as "we checked their website"', () => {
+    const start = hub.indexOf('// 4c. Contact');
+    const body = hub.slice(start, hub.indexOf("leadSection('contact'", start));
+    assert.ok(body.includes("const siteRemoved = !!d.websiteCleared"));
+    assert.ok(body.includes('you removed this lead’s website, so there was no site to check'));
+    assert.ok(body.includes("siteRemoved ? 'Not known — no website to check'"));
+});
 check('the nightly research sweep follows the Website rule', () => {
     const sw = read('netlify/functions/lead-enrichment-sweep.ts');
     assert.ok(sw.includes("NOT (${assistantRecords.data} ->> 'websiteCleared' IS NOT NULL AND COALESCE(${assistantRecords.data} ->> 'website', '') = '')"), 'the sweep must skip a removed Website');

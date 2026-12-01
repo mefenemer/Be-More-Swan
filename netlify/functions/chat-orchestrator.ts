@@ -763,7 +763,9 @@ async function buildLeadsSnapshot(
                     CASE WHEN ${assistantRecords.data} ->> 'websiteCleared' IS NULL
                          THEN coalesce(
                              CASE WHEN ${assistantRecords.data} #>> '{lead,website}' LIKE '%.%' THEN ${assistantRecords.data} #>> '{lead,website}' END,
-                             ${assistantRecords.data} ->> 'domain') END)`,
+                             ${assistantRecords.data} ->> 'domain',
+                             (SELECT dl.domain FROM discovered_leads dl
+                               WHERE dl.assistant_record_id = ${assistantRecords.id} AND dl.domain IS NOT NULL LIMIT 1)) END)`,
                 // What the assistant can do next (leadAssistantStep) and the model's suggestion. Only
                 // the keys the rule reads, so a page of researched leads does not haul their intel.
                 stepData: sql<Record<string, unknown> | null>`jsonb_build_object(

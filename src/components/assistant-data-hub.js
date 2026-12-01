@@ -2448,6 +2448,9 @@
 
     // 4c. Contact — who to write to, the address, what kind it is, and any profiles.
     const email = contactEmailOf(record);
+    // A lead whose Website the user removed is still stamped as looked-at, but nothing was read —
+    // so "we checked their website" would be untrue for it.
+    const siteRemoved = !!d.websiteCleared && !(typeof d.website === 'string' && d.website.trim());
     const contact = document.createElement('div');
     const cs = contactState(record);
     // The named person (docs/lead-search-one-pass-plan.md §3): name, title, and where each came
@@ -2474,7 +2477,9 @@
          ${d.emailKind === 'personal'
            ? '<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">This looks like a named person’s own inbox rather than a general one like info@. You’ll be asked to confirm before anything is sent to it.</p>'
            : '<p class="text-xs text-gray-500 mt-1">A general company inbox — the usual place to send a first email.</p>'}`
-      : `<p class="text-sm text-gray-700">${d.enrichAttemptedAt
+      : `<p class="text-sm text-gray-700">${siteRemoved
+           ? 'No email address — you removed this lead’s website, so there was no site to check.'
+           : d.enrichAttemptedAt
            ? `No email address — we checked their website${d.paidLookupAt ? ' and our email-lookup service' : ''} on ${esc(fmtDate(d.enrichAttemptedAt))} and found none published.`
            : 'No email address yet — this lead hasn’t been checked.'} Add one with Edit lead if you have it.</p>`);
     // The company's phone number and website. The website is where a user goes to find the best
@@ -2497,7 +2502,7 @@
     lines.innerHTML = `
       <p class="flex items-baseline text-sm text-gray-900">${label('Phone')}<span class="min-w-0">${phone
         ? `${dialable ? `<a href="tel:${esc(dialable)}" class="font-semibold underline">${esc(phone)}</a>` : `<span class="font-semibold">${esc(phone)}</span>`}${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
-        : `<span class="text-gray-500">${d.phoneCleared ? 'None — removed by you' : d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
+        : `<span class="text-gray-500">${d.phoneCleared ? 'None — removed by you' : siteRemoved ? 'Not known — no website to check' : d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
       <p class="flex items-baseline text-sm text-gray-900">${label('Website')}<span class="min-w-0">${site
         ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer nofollow" class="font-semibold underline break-all">${esc(site.replace(/^https?:\/\//i, ''))} &#8599;</a>`
         : `<span class="text-gray-500">${d.websiteCleared ? 'None — removed by you' : 'Not known — add one with Edit lead'}</span>`}</span></p>`;
