@@ -2563,10 +2563,12 @@ function _rqMeetingSendTo(r) {
 function _rqSignatureNote() {
     const sig = _rqReadiness && _rqReadiness.signature;
     if (!sig) return '';
+    // #121: with no signature typed, it is built from Business Information (name + website).
+    const fromInfo = _rqReadiness.signatureSource === 'business_info';
     return `<div class="mt-2 rounded-lg border border-dashed border-gray-200 px-2.5 py-2">
-        <p class="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-0.5">Added when it sends — your signature</p>
+        <p class="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-0.5">${fromInfo ? 'Added when it sends — your contact details from Business Information' : 'Added when it sends — your signature'}</p>
         <pre class="text-xs text-gray-500 whitespace-pre-wrap font-sans">${_rqEsc(sig)}</pre>
-        <p class="text-[10px] text-gray-500 mt-1">If the message above already signs off, remove that line so it is not signed twice.</p>
+        <p class="text-[10px] text-gray-500 mt-1">${fromInfo ? 'To use your own wording, type a signature in this assistant’s Operational set-up.' : 'If the message above already signs off, remove that line so it is not signed twice.'}</p>
       </div>`;
 }
 
