@@ -35,6 +35,7 @@ import { resolvePostingSchedule } from '../config/posting-cadence';
 import { groundMarkdownLinks } from './layout-ir';
 import { stripCodeFences } from './model-json';
 import { BLOG_MODEL, DEFAULT_TONE, buildBlueprintGuardrailsBlock } from './blog-generate';
+import { adaptForModel, replyText } from '../config/model-options';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -132,7 +133,8 @@ export async function resizeBlogBody(
 
     const { text, media } = protectMedia(original);
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await anthropic.messages.create({
+    // adaptForModel + replyText: BLOG_MODEL thinks first (5.5), so the first block held no text (#103).
+    const response = await anthropic.messages.create(adaptForModel({
         model: BLOG_MODEL,
         max_tokens: 6000,
         system:
@@ -144,9 +146,9 @@ export async function resizeBlogBody(
             + 'Keep links only as they already appear; add no new ones. Match the language of the original.'
             + (guardrails ? `\n\n${guardrails}` : ''),
         messages: [{ role: 'user', content: `Article:\n"""\n${text}\n"""\n\nTask: ${instruction ? reviseDirective(instruction, before) : resizeDirective(opts.direction as BlogResizeDirection, before)}` }],
-    });
+    }, BLOG_MODEL, 'low') as Anthropic.MessageCreateParamsNonStreaming);
 
-    const raw = stripCodeFences(((response.content[0] as { text?: string })?.text ?? '').trim()).trim();
+    const raw = stripCodeFences(replyText(response.content).trim()).trim();
     await logAiUsage({
         userId: opts.userId, workspaceId: opts.organisationId, model: BLOG_MODEL,
         inputTokens: response.usage?.input_tokens ?? 0, outputTokens: response.usage?.output_tokens ?? 0,

@@ -52,7 +52,9 @@ check('every file that calls a 5.5 Haiku/Sonnet directly adapts the request and 
     const bad: string[] = [];
     for (const f of sources) {
         const src = read(f);
-        if (!/messages\.create\(/.test(src) || !/'claude-(haiku|sonnet)-5-5'/.test(src)) continue;
+        // The model by NAME, or by a constant that holds a 5.5 model (issue #103: blog-add-images, blog-resize
+        // and newsletter-suggest called BLOG_MODEL / NEWSLETTER_MODEL, so this check never looked at them).
+        if (!/messages\.create\(/.test(src) || !/'claude-(haiku|sonnet)-5-5'|\b(BLOG_MODEL|NEWSLETTER_MODEL)\b/.test(src)) continue;
         if (f === 'src/utils/provider-balance.ts') continue;          // a 1-token credit probe, thinking off
         if (!src.includes('adaptForModel(')) bad.push(`${f}: no adaptForModel`);
         if (/\.content\[0\]/.test(src)) bad.push(`${f}: reads content[0]`);
