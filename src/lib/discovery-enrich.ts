@@ -354,6 +354,12 @@ export function cleanPhone(raw: string): string | null {
     let s = raw;
     try { s = decodeURIComponent(s); } catch { /* keep as is */ }
     s = s.replace(/^tel:/i, '').split(/[?;,]/)[0].replace(/\s+/g, ' ').trim();
+    // Opening hours printed after the number ("01603 123456 (9am-5pm)", "01603 123456 - 9am to 5pm")
+    // leave a tail of a bracket or dash and one or two digits. Cut an unclosed bracket and what
+    // follows it, then a dash or slash followed by a short digit group, so the link dials the number.
+    const open = s.lastIndexOf('(');
+    if (open > 0 && s.indexOf(')', open) < 0) s = s.slice(0, open);
+    s = s.replace(/\s*[-/]\s*\d{1,2}$/, '').replace(/[\s(.-]+$/, '').trim();
     if (!/^\+?[\d\s().-]+$/.test(s)) return null;
     const digits = s.replace(/\D/g, '');
     // E.164 caps a number at 15 digits; anything under 7 is an extension or a fragment.
@@ -388,8 +394,13 @@ export function extractPhones(html: string): string[] {
     });
     $('script, style, noscript, svg').remove();
     $('body').find('*').each((_, el) => { $(el).after('\n'); });
-    for (const m of $('body').text().matchAll(PHONE_LABEL_RE)) {
-        const p = cleanPhone(m[1]);
+    const text = $('body').text();
+    for (const m of text.matchAll(PHONE_LABEL_RE)) {
+        let num = m[1];
+        // "Tel: 01603 123456 9am" — the match stops at the "a", so its last digit group belongs to
+        // the word after it, not the number.
+        if (/^[a-z]/i.test(text.slice((m.index ?? 0) + m[0].length))) num = num.replace(/[\s(.\/-]+\d+$/, '');
+        const p = cleanPhone(num);
         if (p) found.push(p);
     }
     const seen = new Set<string>();

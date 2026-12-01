@@ -37,6 +37,12 @@ check('a labelled number never runs on into the next element', () => {
     assert.deepStrictEqual(extractPhones('<p>Call us on 01603 123456</p><span>9</span>'), ['01603 123456']);
     assert.deepStrictEqual(extractPhones('<p>Phone: 01603 123456</p><p>01603 654321</p>'), ['01603 123456']);
 });
+check('opening hours after the number are not part of it', () => {
+    assert.deepStrictEqual(extractPhones('<p>Call us on 01603 123456 (9am-5pm)</p>'), ['01603 123456']);
+    assert.deepStrictEqual(extractPhones('<p>Tel: 01603 123456 - 9am to 5pm</p>'), ['01603 123456']);
+    assert.deepStrictEqual(extractPhones('<p>Tel: 01603 123456 9am to 5pm</p>'), ['01603 123456']);
+    assert.deepStrictEqual(extractPhones('<p>Tel: +44 (0)1603 123456</p>'), ['+44 (0)1603 123456']);
+});
 check('a bare run of digits is NOT taken', () => {
     assert.deepStrictEqual(extractPhones('<p>Company number 01234567. Order 445566778.</p>'), []);
 });
