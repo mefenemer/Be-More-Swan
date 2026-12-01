@@ -1064,11 +1064,26 @@
   // A rewrite pressed in the chat beside the Blogs list, on an article that is NOT open yet: the list is right
   // there, so it can be opened mid-rewrite. openWorkspace locks it the same way, or it shows the old words and
   // the next autosave puts them back over the rewrite.
+  // ONE rewrite per article at a time, open or not (#104), remembered for EVERY job however it started. A
+  // second card pressed while the first job still ran was let through once the article was closed: its quick
+  // failure released the lock on the reopened editor, the first job's "done" then skipped the reload, and
+  // the autosave put the old picture back. Kept while the chat says the job is still running (it stopped
+  // waiting after 3 minutes); forgotten after REWRITE_HOLD_MS so a job that never reports back can't lock
+  // an article for the rest of the session.
   var rewritesRunning = {};
+  var REWRITE_HOLD_MS = 10 * 60 * 1000;
+  function rewriteRunning(postId) {
+    var at = rewritesRunning[Number(postId)];
+    if (at && Date.now() - at < REWRITE_HOLD_MS) return true;
+    delete rewritesRunning[Number(postId)];
+    return false;
+  }
   document.addEventListener('blog:rewriteStarting', function (e) {
     var d = e.detail || {};
-    if (!isOpenHere(d.postId)) { rewritesRunning[Number(d.postId)] = true; return; }
+    if (rewriteRunning(d.postId)) { d.busy = true; return; }
+    if (!isOpenHere(d.postId)) { rewritesRunning[Number(d.postId)] = Date.now(); return; }
     if (state.aiDraftJobId || state.chatRewriting) { d.busy = true; return; }
+    rewritesRunning[Number(d.postId)] = Date.now();
     d.open = true;
     setSelecting(false);
     state.chatRewriting = state.postId;
@@ -1095,7 +1110,7 @@
   });
   document.addEventListener('blog:rewriteFinished', function (e) {
     var d = e.detail || {};
-    delete rewritesRunning[Number(d.postId)];
+    if (d.outcome !== 'running') delete rewritesRunning[Number(d.postId)];
     if (state.chatRewriting == null || Number(d.postId) !== Number(state.chatRewriting)) return;
     // Still running: stays locked, because the worker has yet to write. Closing the article releases it.
     if (d.outcome === 'running') { setBanner('bs-action-status', 'Still working \u2014 close this article and reopen it in a minute to see the new version.', 'info'); return; }
@@ -1182,7 +1197,7 @@
     renderHooks(post);
     setSelecting(false);
     if (state.chatRewriting && Number(state.chatRewriting) !== Number(postId)) { state.chatRewriting = null; aiDraftBusy(false); }
-    if (rewritesRunning[Number(postId)]) {
+    if (rewriteRunning(postId)) {
       state.chatRewriting = postId;
       aiDraftBusy(true);
       setBanner('bs-action-status', 'Your assistant is working on this article… about a minute.', 'info');
