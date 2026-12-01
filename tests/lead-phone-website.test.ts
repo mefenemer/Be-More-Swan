@@ -189,6 +189,16 @@ check('a website stored the old way (lead.website) is shown, after Website and b
     const chat = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(chat.includes("#>> '{lead,website}'"), 'chat must see lead.website too');
 });
+check('emptying an unreadable stored Website removes the junk, not the domain behind it', () => {
+    const next: Record<string, unknown> = { domain: 'acme.com' };
+    helpers.stampPhoneWebsite({ website: 'acme', domain: 'acme.com' }, next);
+    assert.strictEqual(next.websiteCleared, undefined, 'junk removal must not mark the website removed');
+    assert.strictEqual(helpers.websiteOf({ data: next }), 'https://acme.com');
+});
+check('chat skips a stored website that is not a web address', () => {
+    const chat = read('netlify/functions/chat-orchestrator.ts');
+    assert.ok(chat.includes("->> 'website' LIKE '%.%'") && chat.includes("#>> '{lead,website}' LIKE '%.%'"));
+});
 check('an unreadable stored Website is shown in Edit lead, not silently dropped on save', () => {
     const modal = hub.slice(hub.indexOf('function openEditLeadModal('));
     assert.ok(modal.includes("const siteBox = storedSite && !typedWebsite(storedSite) ? storedSite : (websiteOf(record) ?? '');"));

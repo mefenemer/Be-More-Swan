@@ -757,9 +757,13 @@ async function buildLeadsSnapshot(
                 // A website the user removed (`websiteCleared`) is not brought back from the domain.
                 // Same order as the lead panel (assistant-data-hub.js websiteOf): Website, an older
                 // import's lead.website, then the search's domain.
-                website: sql<string | null>`coalesce(nullif(${assistantRecords.data} ->> 'website', ''),
+                // A value with no dot ("acme") is not a web address and is skipped, as the panel does.
+                website: sql<string | null>`coalesce(
+                    CASE WHEN ${assistantRecords.data} ->> 'website' LIKE '%.%' THEN ${assistantRecords.data} ->> 'website' END,
                     CASE WHEN ${assistantRecords.data} ->> 'websiteCleared' IS NULL
-                         THEN coalesce(nullif(${assistantRecords.data} #>> '{lead,website}', ''), ${assistantRecords.data} ->> 'domain') END)`,
+                         THEN coalesce(
+                             CASE WHEN ${assistantRecords.data} #>> '{lead,website}' LIKE '%.%' THEN ${assistantRecords.data} #>> '{lead,website}' END,
+                             ${assistantRecords.data} ->> 'domain') END)`,
                 // What the assistant can do next (leadAssistantStep) and the model's suggestion. Only
                 // the keys the rule reads, so a page of researched leads does not haul their intel.
                 stepData: sql<Record<string, unknown> | null>`jsonb_build_object(

@@ -4109,7 +4109,11 @@
     // the next search's fill-only merge (lead-enrichment.ts) would write the value straight back.
     // "Had one" is what the panel SHOWED, so an older lead whose website is only its domain can
     // have it removed too.
+    // ⚠️ Emptying a box that held an UNREADABLE stored value ("acme") is removing that junk, not
+    // the site: marking it removed would also hide the good domain behind it (and stop Research).
+    const prevStored = typeof prevData.website === 'string' ? prevData.website.trim() : '';
     if (nextData.website) delete nextData.websiteCleared;
+    else if (prevStored && !typedWebsite(prevStored)) delete nextData.websiteCleared;
     else if (websiteOf({ data: prevData })) nextData.websiteCleared = true;
     const before = String(prevData.phone || '').trim();
     const after = String(nextData.phone || '').trim();
