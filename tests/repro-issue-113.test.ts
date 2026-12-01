@@ -87,4 +87,16 @@ check('Retry only sends rows the column showed as failed; Restore one call per c
     assert.ok(fn.includes("body: JSON.stringify({ postId: Number(card.split(',')[0]) })"));
 });
 
+check('all-refused is reported as "0 of N" and still refreshes; only failed requests are an error', () => {
+    const fn = js.slice(js.indexOf('window._detailRqRunBulk = async function('), js.indexOf('function _detailRqGroupSection('));
+    assert.ok(fn.includes("if (!done && !partial && !refused) throw new Error('requests failed');"));
+    assert.ok(!fn.includes("if (!done) throw"), 'a fully-skipped batch must not read as a failure');
+    assert.ok(fn.indexOf('window.detailRqRefresh?.()') > fn.indexOf('const kept = cards.length - done;'));
+    assert.ok(fn.includes('${why}'), 'restore-post / retry refusal reason is shown');
+});
+check('Publish again counts a card done only when every platform row re-queued', () => {
+    const fn = js.slice(js.indexOf('window._detailRqRunBulk = async function('), js.indexOf('function _detailRqGroupSection('));
+    assert.ok(fn.includes('if (okRows === rowIds.length) done++; else if (okRows) partial++;'));
+});
+
 console.log(`\n${passed} checks passed${process.exitCode ? ' — SOME FAILED' : ''}`);

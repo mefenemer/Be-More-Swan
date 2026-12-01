@@ -2075,8 +2075,18 @@ window._detailRqRunBulk = async function(action) {
     const busy = bar?.querySelector(`[data-rq-bulk-act="${action}"]`);
     if (busy) busy.textContent = { remove: 'Removing…', retry: 'Re-queuing…', restore: 'Bringing back…' }[action];
 
-    let done = 0;     // cards the action reached
+    let done = 0;       // cards the action fully reached
+    let partial = 0;    // Publish again: cards where only some platform rows re-queued
+    let refused = 0;    // rows/cards the server answered and turned down (gone out, changed, 4xx)
+    let reason = '';    // the first refusal's own words, e.g. restore-post's 409
     let mediaGone = 0;
+    // A row the server ANSWERED and refused is an outcome to report ("0 of 3 …"), not an error:
+    // only a request that never got a proper answer (network, 5xx) counts as "it didn't work".
+    const refusedBy = async (res) => {
+        if (!res || res.status >= 500) return;
+        refused++;
+        if (!reason) reason = String((await res.json().catch(() => ({}))).error || '').trim();
+    };
     try {
         if (action === 'remove') {
             const res = await fetch(`/.netlify/functions/${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' });
@@ -2085,19 +2095,22 @@ window._detailRqRunBulk = async function(action) {
             if (blog) _forgetBlogPosts();
             const skipped = new Set(data.skippedIds || []);
             done = cards.filter(k => k.split(',').some(id => !skipped.has(Number(id)))).length;
+            refused = cards.length - done;
         } else if (action === 'retry') {
             // One row at a time, like the failure panel: every platform row of a card here is a
             // failed row this column listed, and one that won't re-queue must not stop the rest.
+            // A card counts as done only when EVERY platform row went back in the queue.
             for (const card of cards) {
-                let any = false;
-                for (const id of card.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)) {
+                const rowIds = card.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
+                let okRows = 0;
+                for (const id of rowIds) {
                     const res = await fetch('/.netlify/functions/retry-failed-post', {
                         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ postId: id }),
                     }).catch(() => null);
-                    if (res && res.ok) any = true;
+                    if (res && res.ok) okRows++; else await refusedBy(res);
                 }
-                if (any) done++;
+                if (okRows === rowIds.length) done++; else if (okRows) partial++;
             }
         } else if (action === 'restore') {
             // restore-post brings a whole cross-post back from any one of its rows.
@@ -2106,13 +2119,15 @@ window._detailRqRunBulk = async function(action) {
                     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ postId: Number(card.split(',')[0]) }),
                 }).catch(() => null);
-                if (!res || !res.ok) continue;
+                if (!res || !res.ok) { await refusedBy(res); continue; }
                 done++;
                 const d = await res.json().catch(() => ({}));
                 if (d.mediaGone) mediaGone++;
             }
         }
-        if (!done) throw new Error('nothing changed');
+        // Nothing reached and nothing answered: the requests themselves failed. Anything the
+        // server answered (even "0 of 3") falls through to the toast below and the refresh.
+        if (!done && !partial && !refused) throw new Error('requests failed');
     } catch {
         window.showToast?.({
             remove: 'Could not remove those posts — please try again.',
@@ -2126,6 +2141,7 @@ window._detailRqRunBulk = async function(action) {
 
     const kept = cards.length - done;
     const nounN = (n) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    const why = reason ? ` (${reason.replace(/\.$/, '')})` : '';
     let msg;
     if (action === 'remove') {
         msg = kept
@@ -2133,11 +2149,11 @@ window._detailRqRunBulk = async function(action) {
             : `Removed ${nounN(done)}. ${done === 1 ? 'It’s' : 'They’re'} under Archived.`;
     } else if (action === 'retry') {
         msg = kept
-            ? `${done} of ${cards.length} back in the queue — ${kept} could not be re-queued. Open ${kept === 1 ? 'it' : 'them'} to see why.`
+            ? `${done} of ${cards.length} back in the queue — ${kept} could not be re-queued${partial ? ` (${partial} only on some platforms)` : ''}${why}. Open ${kept === 1 ? 'it' : 'them'} to see why.`
             : `${nounN(done)} back in the queue — ${done === 1 ? 'it goes' : 'they go'} out on the next publishing run.`;
     } else {
         msg = kept
-            ? `Brought back ${done} of ${cards.length} — ${kept} could not be brought back.`
+            ? `Brought back ${done} of ${cards.length} — ${kept} could not be brought back${why}.`
             : `Brought back ${nounN(done)} — ${done === 1 ? 'it’s' : 'they’re'} in Review.`;
         if (mediaGone) msg += ` ${mediaGone === 1 ? 'One had lost its picture' : `${mediaGone} had lost their pictures`}; add a new one before approving.`;
     }
