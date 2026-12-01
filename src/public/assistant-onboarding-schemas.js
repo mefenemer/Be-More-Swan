@@ -368,11 +368,12 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
         fields: [
           {
             key: 'siteUrl',
-            label: 'Which website should it check?',
+            label: 'Which page should it check?',
             type: 'text',
             required: true,
             placeholder: 'yourbusiness.co.uk',
-            helpText: 'Your homepage, or the page most visitors land on.',
+            // Named as Settings names it ("The page it scores", Website tab ▸ Checks), so the chat can point there (#109).
+            helpText: 'Your homepage, or the page most visitors land on. You can change it later in Settings on the Website tab.',
           },
           {
             key: 'idealCustomer',

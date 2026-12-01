@@ -22,7 +22,7 @@ export const TEAM_FEATURES: Readonly<Record<string, readonly TeamFeature[]>> = {
     ...(DISCUSSIONS_ENABLED ? { lead_qualifier: [{
         since: '2026-10-30',
         name: 'Discussions tab',
-        text: 'finds public forum threads from the last week where someone asks for what this business sells, or for advice it can give — on Reddit and in LinkedIn posts only (other forums were removed 2026-11-11). It drafts a helpful reply ending with a disclosure line; the USER posts it from their own account — nothing is ever posted for them. Set up on the Lead Generator\'s Discussions tab (up to 5 topics, written the way a customer would ask) or by asking the Lead Generator in chat. One scan = one task; a daily morning scan is optional. Help Centre: "Finding Forum Threads Worth Replying To".',
+        text: 'finds public forum threads from the last week where someone asks for what this business sells, or for advice it can give — on Reddit and in LinkedIn posts only (other forums were removed 2026-11-11). It drafts a helpful reply that says the writer works at the business; the USER posts it from their own account — nothing is ever posted for them. Set up on the Lead Generator\'s Discussions tab (up to 5 topics, written the way a customer would ask) or by asking the Lead Generator in chat. One scan = one task; a daily morning scan is optional. Help Centre: "Finding Forum Threads Worth Replying To".',
     }] } : {}),
     // docs/brand-designer-flyers-plan.md. Ships with the flyers code (b4a4a38b), so the Mentor only
     // reads this where flyers exist.

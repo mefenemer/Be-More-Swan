@@ -1,0 +1,130 @@
+// Issues #107–#110 (prod, org 37, 2026-12-01): four reports from one look at the Mystery Shopper's Website tab.
+//   #107 "Why your score isn't higher" showed its count but no reasons.
+//   #108 the competitor changes each weekly check finds were no longer shown anywhere.
+//   #109 the page that gets scored could not be changed from Settings, as the assistant said it could.
+//   #110 the score chart joined two different pages into one line (home page 90 → /how-it-works 55).
+
+import { test, expect, openWorkspace, type ApiStub } from './fixtures';
+import type { Page } from '@playwright/test';
+
+test.use({ viewport: { width: 1600, height: 1000 } });
+
+const HOME = 'https://bemoreswan.com/';
+const HOW = 'https://bemoreswan.com/how-it-works';
+const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
+
+function stubShopper(api: ApiStub) {
+    const saves: Record<string, unknown>[] = [];
+    const latest = {
+        id: 39, kind: 'baseline', status: 'done', overallScore: 55, createdAt: day(0), finishedAt: day(0),
+        scores: {
+            lenses: { first: { score: 50 }, trust: { score: 60 }, compete: { score: 55 } },
+            outcomes: [
+                { id: 'h1-benefit', lens: 'first', weight: 3, result: 'fail', label: 'The headline says what the buyer gets' },
+                { id: 'proof-near-cta', lens: 'trust', weight: 2, result: 'fail', label: 'Proof sits beside the main button' },
+                { id: 'price-visible', lens: 'compete', weight: 1, result: 'fail', label: 'A price or starting price is shown' },
+                { id: 'https', lens: 'trust', weight: 1, result: 'pass', label: 'The page is served over HTTPS' },
+            ],
+        },
+        report: {
+            summary: 'A clear page, but the headline talks about you rather than the buyer.',
+            competitorChanges: [
+                { url: 'https://rival.example', changes: ['Headline now: "Hire an AI team in a day"', 'Starting price dropped to £19'] },
+                { url: 'https://other.example', changes: [] },
+            ],
+            competitorsUnread: [], handoffs: [],
+        },
+    };
+    const data = {
+        audit: { id: 1, url: HOW, icp: 'Founders', conversionGoal: '', competitorUrls: ['https://rival.example', 'https://other.example', 'https://new.example'], checkWeekday: 1, targetScore: 85, status: 'active', currentScore: 55, baselineScore: 55 },
+        latest,
+        runs: [{ id: 39, kind: 'baseline', status: 'done', overallScore: 55, createdAt: day(0), finishedAt: day(0) }, { id: 37, kind: 'weekly', status: 'done', overallScore: 90, createdAt: day(1), finishedAt: day(1) }],
+        fixes: [], checkWork: [], checkWorkAvailable: true, briefs: [], team: [],
+        vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3 },
+        scoreHistory: [
+            { at: day(15), score: 80, page: HOME }, { at: day(8), score: 90, page: HOME }, { at: day(1), score: 90, page: HOME },
+            { at: day(0), score: 55, page: HOW },
+        ],
+    };
+    api.set('get-assistant-context', { id: 9, name: 'Sherlock', role: 'Mystery Shopper', roleKey: 'mystery_shopper', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
+    api.set('site-audits', (_route, body) => {
+        const b = (body || {}) as Record<string, unknown>;
+        if (b.action === 'save') { saves.push(b); return { audit: { ...data.audit, url: b.url }, started: false }; }
+        if (b.action === 'performance') return { hasData: true, score: 55, waiting: 0, done: 0, competitorChanges: 2, competitorCount: 2 };
+        return data;
+    });
+    return { saves };
+}
+
+async function openWebsiteTab(page: Page) {
+    await openWorkspace(page);
+    await page.evaluate(() => (window as any).loadView('assistant-detail', 9));
+    await expect(page.locator('#maintab-btn-website')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#site-audit-host [data-sa-run]')).toBeVisible();
+}
+
+test('#107: opening "Why your score isn\'t higher" shows every reason with its buttons', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.getByText('Why your score isn\'t higher').click();
+    for (const reason of ['The headline says what the buyer gets', 'Proof sits beside the main button', 'A price or starting price is shown']) {
+        await expect(host.getByText(reason)).toBeVisible();
+    }
+    await expect(host.getByRole('button', { name: 'I\'ll work on this' }).first()).toBeVisible();
+    await page.screenshot({ path: 'test-results/repro-issue-107.png' });
+    expect(pageErrors).toEqual([]);
+});
+
+test('#108: the competitor changes from the last check are on the Checks tab', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    // Cards on these tabs start closed (fold.js); the heading opens it.
+    await host.getByText('What your competitors changed').click();
+    await expect(host.getByText('Starting price dropped to £19')).toBeVisible();
+    await expect(host.getByText('rival.example').first()).toBeVisible();
+    const item = (name: string) => host.locator('li', { hasText: name }).first();
+    await expect(item('other.example')).toContainText('no change spotted');   // read, nothing changed
+    await expect(item('new.example')).toContainText('added since the last check'); // not read yet (review of #987)
+    expect(pageErrors).toEqual([]);
+});
+
+test('#109: Settings changes the page that gets scored', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    const { saves } = stubShopper(api);
+    page.on('dialog', (d) => d.accept());
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.locator('[data-sa-settings-open]').click();
+    const url = host.locator('[data-sa-settings] input[name="url"]');
+    await expect(url).toBeVisible();
+    // Named for what it is — the PAGE that gets scored, not "Your website" — and the chat names it the same way.
+    await expect(host.locator('[data-sa-settings]').getByText('The page it scores')).toBeVisible();
+    await expect(host.locator('[data-sa-settings]').getByText(/any other page/)).toBeVisible();
+    await url.fill('https://bemoreswan.com/pricing');
+    await host.locator('[data-sa-settings] button[type="submit"]').click();
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0].url).toBe('https://bemoreswan.com/pricing');
+    await page.screenshot({ path: 'test-results/repro-issue-109.png' });
+    expect(pageErrors).toEqual([]);
+});
+
+test('#110: the score chart shows one page at a time and says which', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    await page.locator('#maintab-btn-goals').click();
+    const card = page.locator('#site-audit-results-host');
+    await card.getByText('Website score over time').click();             // cards start closed (fold.js)
+    await expect(card.locator('select[data-sa-chart-page]')).toBeVisible();
+    await card.locator('[data-sa-range="month"]').click();
+    // The page being checked now, alone: one check (55), not a line down from the home page's 90.
+    await expect(card).toContainText('how-it-works');
+    await expect(card.locator('table tbody tr')).toHaveCount(1);
+    // The other page's history is one choice away, under its own name.
+    const pick = card.locator('select[data-sa-chart-page]');
+    await expect(pick).toBeVisible();
+    await pick.selectOption(HOME);
+    await expect(card.locator('table tbody tr')).toHaveCount(3);
+    await page.screenshot({ path: 'test-results/repro-issue-110.png' });
+    expect(pageErrors).toEqual([]);
+});

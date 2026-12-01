@@ -22,8 +22,9 @@ import {
 } from '../../src/utils/discussions';
 import {
     DISCUSSIONS_ENABLED, DISCUSSION_SITES, DISCUSSION_SITE_KEYS, DISCUSSION_STATUSES, MAX_OWN_FORUMS, MAX_TOPICS, SUGGESTED_FORUMS,
-    normaliseForumAddress, type DiscussionStatus,
+    inlineDisclosurePattern, normaliseForumAddress, type DiscussionStatus,
 } from '../../src/config/discussion-sites';
+import { loadSenderIdentity } from '../../src/utils/sender-identity';
 
 function json(statusCode: number, body: unknown) {
     return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -70,7 +71,10 @@ export default withLambda(async (event) => {
 
     try {
         if (action === 'list') {
-            return json(200, { ...(await listDiscussions(db, orgId, assistantId)), sites: SITES, maxTopics: MAX_TOPICS, suggestedForums: SUGGESTED_FORUMS, maxOwnForums: MAX_OWN_FORUMS });
+            const [listed, sender] = await Promise.all([listDiscussions(db, orgId, assistantId), loadSenderIdentity(db, orgId, assistantId)]);
+            // The card's live "says who it is from" check uses the server's own pattern (src/config/discussion-sites.ts).
+            const inline = inlineDisclosurePattern(sender.businessName);
+            return json(200, { ...listed, sites: SITES, maxTopics: MAX_TOPICS, suggestedForums: SUGGESTED_FORUMS, maxOwnForums: MAX_OWN_FORUMS, inlineDisclosure: inline ? inline.source : null });
         }
         if (action === 'save_watch') {
             // An own forum that can't be watched is said out loud, not silently dropped.

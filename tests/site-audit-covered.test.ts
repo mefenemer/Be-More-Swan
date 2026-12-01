@@ -168,7 +168,8 @@ check('each bar is green if it went up since the last check, red if down — wit
     assert.match(tab, /const TREND = \{ up: '#15803d', down: '#dc2626', flat: '#9ca3af' \};/);
     assert.match(tab, /`\$\{d > 0 \? '▲ \+' : '▼ '\}\$\{Math\.abs\(d\)\} since last check`/, 'never colour alone');
     const api = read('netlify/functions/site-audits.ts');
-    assert.match(api, /previousLenses = latest && scored\.length > 1 && scored\[scored\.length - 1\]\.id === latest\.id/);
+    // Compared with the check before only when it scored the SAME page (#110): a new page's first check has nothing before it.
+    assert.match(api, /previousLenses = before && samePage\(before\.page, latestScored!\.page\) \? before\.lenses : null/);
 });
 
 check('the score over time: month, quarter or year, one line against the target, hover and a table view', () => {
@@ -187,7 +188,11 @@ console.log('\nThe Website tab and My Assistants');
 
 check('competitors are edited in Settings, which Needs attention opens at them', () => {
     const tab = read('src/components/assistant-site-audit.js');
-    assert.ok(!tab.includes('function competitorsBlock('), 'the Competitors card is gone from Checks (owner, 2026-10-21)');
+    // 2026-10-21 the Competitors card left Checks; it took the only view of what competitors CHANGED with it.
+    // #108 (owner, 2026-12-01) brought the changes back: a read-only card, still edited only in Settings.
+    const block = tab.slice(tab.indexOf('function competitorsBlock('), tab.indexOf('function checksPanel('));
+    assert.ok(block.includes('What your competitors changed') && block.includes('competitorChanges'), 'the changes are shown on Checks (#108)');
+    assert.ok(!/<input|<textarea|<select/.test(block), 'the card shows changes; the addresses are edited in Settings');
     assert.match(tab, /data-sa-edit-competitors[^>]*>Edit competitors</);
     assert.match(tab, /name="competitor"/);
     assert.match(tab, /t\('\[data-sa-edit-competitors\]'\)[\s\S]{0,120}state\.settingsOpen = true;/);

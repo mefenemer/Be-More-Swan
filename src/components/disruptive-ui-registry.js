@@ -6934,7 +6934,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${ui.draftReply ? `<p class="text-xs text-gray-600 mt-3">${ui.action === 'redraft' ? 'The reply as it is now:' : 'The drafted reply:'}</p>
         <div class="mt-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 max-h-56 overflow-y-auto" tabindex="0"><p class="text-sm text-gray-900 whitespace-pre-wrap break-words">${esc(ui.draftReply)}</p></div>` : ''}
         ${ui.action === 'redraft' ? `<p class="text-sm text-gray-800 mt-2"><span class="font-bold">What to change:</span> ${esc(ui.instruction || 'improve it generally')}</p>
-        <p class="text-xs text-gray-600 mt-2">Pressing the button rewrites the reply on the Discussions tab, disclosure line included. Nothing is posted.</p>` : ''}
+        <p class="text-xs text-gray-600 mt-2">Pressing the button rewrites the reply on the Discussions tab — it still says you work at the business. Nothing is posted.</p>` : ''}
         ${ui.action === 'mark_replied' ? '<p class="text-xs text-gray-600 mt-2">Only mark it once you’ve posted the reply yourself — this just files the thread under Replied.</p>' : ''}
         ${ui.action === 'dismiss' ? '<p class="text-xs text-gray-600 mt-2">It moves to Dismissed and won’t be suggested again. You can put it back from there.</p>' : ''}`;
     }
