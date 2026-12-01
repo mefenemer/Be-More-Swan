@@ -5,7 +5,7 @@
 // site-audits.ts `check_work`; a later check that passes the line confirms it here. Done means the CHECK
 // passed, not that some text went away, which is what makes this different from site_audit_fixes.
 
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { siteAuditCheckWork, siteAuditItemChecks, siteAuditRuns } from '../../db/schema';
 import type { CheckOutcome } from './site-score';
@@ -123,7 +123,9 @@ export function itemRunStatus(
     const hit = from.find((r) => pageKey(r.page || mainUrl) === want);
     if (hit) return hit.status;
     if (from.some((r) => r.status === 'queued' || r.status === 'running')) return 'running';
-    return from.find((r) => r.id === item.runId)?.status ?? null;
+    // No check of the item's page followed: the tied run read another page, so it says nothing about this one.
+    const tied = from.find((r) => r.id === item.runId);
+    return tied && !tied.page ? tied.status : null;
 }
 
 /** Every item check of an audit with the status of the run that answers it (itemRunStatus). */
@@ -142,7 +144,8 @@ export async function loadItemChecks(db: Db, auditId: number, mainUrl: string, o
     const runs = ids.length ? await db.select({
         id: siteAuditRuns.id, status: siteAuditRuns.status,
         page: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
-    }).from(siteAuditRuns).where(and(eq(siteAuditRuns.auditId, auditId), sql`${siteAuditRuns.id} >= ${Math.min(...ids)}`)).limit(500) : [];
+    }).from(siteAuditRuns).where(and(eq(siteAuditRuns.auditId, auditId), sql`${siteAuditRuns.id} >= ${Math.min(...ids)}`))
+        .orderBy(asc(siteAuditRuns.id)).limit(500) : [];
     return rows.map((r) => ({ kind: r.kind, itemId: r.itemId, runId: r.runId, websiteAskedAt: r.websiteAskedAt, runStatus: itemRunStatus(runs, r, mainUrl) }));
 }
 

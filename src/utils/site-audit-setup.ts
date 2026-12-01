@@ -122,6 +122,10 @@ export function validateSettings(
             if (!sameSite(p, url)) return { ok: false, error: `${p} isn't on your website (${new URL(url).host}). The other pages it scores must be pages of your own site.` };
             if (p !== url && !extraPages.includes(p)) extraPages.push(p);
         }
+        // Pages already on the list keep their place; new ones go at the end. A new page's first check then goes
+        // on only to the other NEW pages after it, never re-checking (and charging) an existing one (review of #998).
+        const before = current?.extraPages ?? [];
+        extraPages = [...before.filter((p) => extraPages.includes(p)), ...extraPages.filter((p) => !before.includes(p))];
         if (extraPages.length > MAX_EXTRA_PAGES) return { ok: false, error: `Up to ${MAX_EXTRA_PAGES} other pages.` };
     } else if (current && !sameSite(url, current.url)) {
         // A different website: the old site's pages don't come with it.

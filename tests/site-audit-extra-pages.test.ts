@@ -137,8 +137,10 @@ check('"is it done?" is answered by a check of the item\'s OWN page', () => {
     assert.strictEqual(itemRunStatus(runs, { runId: 10, itemPage: HOW }, HOME), 'done');
     assert.strictEqual(itemRunStatus(runs, { runId: 10, itemPage: null }, HOME), 'unchanged');      // a main-page item
     assert.strictEqual(itemRunStatus(runs.slice(0, 1).concat({ id: 11, status: 'running', page: PRICING }), { runId: 10, itemPage: HOW }, HOME), 'running'); // not reached yet
-    assert.strictEqual(itemRunStatus([{ id: 10, status: 'failed', page: HOME }], { runId: 10, itemPage: HOW }, HOME), 'failed'); // chain stopped: the tied run's status
-    assert.strictEqual(itemRunStatus([{ id: 9, status: 'done', page: HOW }, { id: 10, status: 'done', page: HOME }], { runId: 10, itemPage: HOW }, HOME), 'done'); // an older run never counts
+    // Chain stopped before the item's page: the tied run read another page, so there is no answer (not "nothing changed").
+    assert.strictEqual(itemRunStatus([{ id: 10, status: 'unchanged', page: HOME }], { runId: 10, itemPage: HOW }, HOME), null);
+    assert.strictEqual(itemRunStatus([{ id: 10, status: 'failed', page: null }], { runId: 10, itemPage: HOW }, HOME), 'failed'); // never got as far as a page
+    assert.strictEqual(itemRunStatus([{ id: 9, status: 'done', page: HOW }, { id: 10, status: 'done', page: HOME }], { runId: 10, itemPage: HOW }, HOME), null); // an older run of the page never counts
     assert.strictEqual(itemRunStatus(runs, { runId: null, itemPage: HOW }, HOME), null);
 });
 check('"Check if this is done" is one page only; the chain stops when the assistant stops working', () => {
@@ -146,6 +148,10 @@ check('"Check if this is done" is one page only; the chain stops when the assist
     assert.match(engine, /if \(claimed\.singlePage\) return;/);
     assert.match(engine, /if \(!audit \|\| audit\.status === 'paused' \|\| !audit\.isActive \|\| !CHAIN_STATES\.has\(String\(audit\.lifecycle\)\)\) return;/);
     assert.ok(read('db/z-mystery-shopper-extra-pages.sql').includes('ALTER TABLE site_audit_runs ADD COLUMN IF NOT EXISTS single_page BOOLEAN NOT NULL DEFAULT false;'));
+});
+check('new pages go at the end, existing pages keep their place', () => {
+    const v = validateSettings({ extraPages: [PRICING, HOW] }, current);   // HOW was already on the list
+    assert.ok(v.ok && v.settings.extraPages.join() === [HOW, PRICING].join());
 });
 check('the score history keeps the NEWEST 400 checks', () => {
     assert.match(read('netlify/functions/site-audits.ts'), /\)\)\.orderBy\(desc\(siteAuditRuns\.id\)\)\.limit\(400\)\)\.reverse\(\);/);
