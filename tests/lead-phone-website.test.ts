@@ -173,6 +173,16 @@ check('the background search honours a removed or corrected Website', () => {
     assert.ok(w.includes('if (!overBudget && !lead.website_removed) {'), 'the research pass must not read a removed Website');
     assert.strictEqual((w.match(/siteToRead\(lead\.website, lead\.domain/g) || []).length, 2, 'both steps must read a corrected Website');
 });
+check('a company found again keeps the lead\'s details: merged, not replaced', () => {
+    const w = read('netlify/functions/process-discovery-jobs.ts');
+    const start = w.indexOf('async function promoteOne(');
+    const fn = w.slice(start, w.indexOf('\n}\n', start));
+    const upd = fn.slice(fn.indexOf('if (existing) {'), fn.indexOf('} else {'));
+    assert.ok(upd.includes("COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb"), 'the update must merge into the existing data');
+    assert.ok(upd.includes("jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft')"), 'an existing email draft must be kept');
+    assert.ok(upd.includes("->> 'websiteCleared' IS NULL"), 'a removed Website must not come back');
+    assert.ok(!/\.set\(\{ status: lead\.rating, data, /.test(upd), 'the update must not replace data wholesale');
+});
 check('an old lead whose website is only its domain can have it removed', () => {
     const next: Record<string, unknown> = { domain: 'old.com' };
     helpers.stampPhoneWebsite({ domain: 'old.com' }, next);
@@ -209,8 +219,10 @@ check('an old lead with only a domain still shows a website; unsafe links never 
     assert.strictEqual(helpers.websiteOf({ data: { website: 'javascript:alert(1)' } }), null);
 });
 
-check('the call link drops a printed (0)', () => {
+check('the call link drops a printed (0), and a phone with no real number is plain text', () => {
     assert.ok(hub.includes(".replace(/\\(0\\)/g, '').replace(/[^\\d+]/g, '')"), 'tel: link must strip (0) before the other characters');
+    assert.ok(hub.includes("const dialable = dialDigits.replace(/\\D/g, '').length >= 7 ? dialDigits : '';"), 'a phone under 7 digits must not get a tel: link');
+    assert.ok(hub.includes('${dialable ? `<a href="tel:${esc(dialable)}"'), 'the tel: link must be drawn only when dialable');
 });
 check('Research and Look again read a corrected Website before the found domain', () => {
     const lg = read('netlify/functions/lead-generation.ts');

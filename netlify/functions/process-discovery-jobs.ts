@@ -1194,8 +1194,26 @@ async function promoteOne(
 
     let recordId: number;
     if (existing) {
+        // ⚠️ MERGED, not replaced. A later search finding a company already on the list used to
+        // overwrite the lead's whole `data` with the new scoring card — losing everything a person
+        // had entered or the product had learned since: the contact name and email typed in Edit
+        // lead, the Phone and Website (including one the user removed), notes, research, the
+        // outreach state, even an erasure marker. The new card now refreshes the scoring fields
+        // (score, rating, reasons, next step, do-not-contact), and Website is filled only under the
+        // same rule as a search (empty, not removed).
+        const { website: newSite, ...freshCard } = data as Record<string, unknown>;
         await db.update(assistantRecords)
-            .set({ status: lead.rating, data, source: 'integration', updatedAt: new Date() })
+            .set({
+                status: lead.rating,
+                // An email draft already on the lead (possibly edited, with its own `to`) is kept too.
+                data: sql`COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify(freshCard)}::jsonb
+                          || CASE WHEN jsonb_typeof(${assistantRecords.data} -> 'outreachDraft') = 'object'
+                                  THEN jsonb_build_object('outreachDraft', ${assistantRecords.data} -> 'outreachDraft') ELSE '{}'::jsonb END
+                          || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
+                                   AND ${assistantRecords.data} ->> 'websiteCleared' IS NULL
+                                  THEN ${JSON.stringify(newSite ? { website: newSite } : {})}::jsonb ELSE '{}'::jsonb END`,
+                source: 'integration', updatedAt: new Date(),
+            })
             .where(eq(assistantRecords.id, existing.id));
         recordId = existing.id;
     } else {
