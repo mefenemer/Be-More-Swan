@@ -1,7 +1,8 @@
 // src/lib/discussion-triage.ts
 // The model half of the Discussions tab: is this forum thread someone this business could genuinely
 // help, and what would a good reply say? src/utils/discussions.ts gathers the threads; this judges
-// them. The disclosure line is NOT the model's job — withDisclosure() adds it after, in code.
+// them. The reply says in its own words that the writer works at the business, where it names it;
+// withDisclosure() adds a disclosure line in code whenever it doesn't (src/config/discussion-sites.ts).
 //
 // ── The reply is help first ──────────────────────────────────────────────────────────────────────
 // A reply that is an advert gets removed and gets the account banned, and it is the thing the DMCC
@@ -41,7 +42,7 @@ export interface TriageVerdict {
     relevance: number;
     fit: DiscussionFit;
     why: string;
-    /** Without the disclosure line. Null when the model judged it not worth a reply. */
+    /** Before withDisclosure(). Null when the model judged it not worth a reply. */
     reply: string | null;
 }
 
@@ -112,16 +113,18 @@ export const PLATFORM_WEBSITE_PUBLISH_FACT = 'The Website Assistant never publis
 
 /** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
 export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
+    const name = (sender.businessName || '').trim() || 'the business';
     const platformRule = senderIsPlatform(sender)
         ? `- Never mention AI writing this reply, or an assistant drafting it. Be More Swan IS the business here: name it as the rule above says.
 - ${PLATFORM_WEBSITE_PUBLISH_FACT}`
         : '- Never mention Be More Swan, this platform, AI, or an assistant.';
     return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
 - Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
-- Answer the question first, properly: the advice a knowledgeable, honest person would give, useful even to a reader who never buys anything. Name other good options where they are relevant, but AT MOST TWO, each in a few words — a reply that only points at one business reads as an advert and forums remove adverts, while a tour of five rivals buries the advice and the business.
-- Mention the business at most ONCE, and only where it genuinely fits what they asked. Never invent features, prices, offers, reviews or results — name a product only as it is described above. A setting or behaviour described for one product (approvals, auto-publishing, limits) belongs to that product only — never say another product has it.
+- Answer the question first, properly: the advice a knowledgeable, honest person would give, useful even to a reader who never buys anything.
+- Other companies' products (competitors): AT MOST TWO named in the whole reply, COUNTING the one the poster already uses, together in ONE short sentence. Never describe a competitor at length. Still never make the reply only about the business — forums remove adverts.
+- Mention the business at most ONCE, and only where it genuinely fits what they asked. When it fits, give it two or three sentences: what it does for this exact need, concretely, as described above. In that same passage say plainly, in the first person, that you work there — for example "I work at ${name}, and …" — never hide it. Never invent features, prices, offers, reviews or results — name a product only as it is described above. A setting or behaviour described for one product (approvals, auto-publishing, limits) belongs to that product only — never say another product has it.
 - Plain, conversational, no marketing language, no headings, no emojis, no hashtags, no sign-off. Under 150 words.
-- Do NOT add any disclosure, "I work at…" line, or link — a disclosure line is added automatically after your last sentence, and a second one would print twice.
+- Do NOT add a separate "(Full disclosure …)" line, a sign-off or a link. If the reply names the business without saying you work there, a disclosure line is added automatically.
 - Never claim to be a customer, a neutral user, or anyone other than someone from this business.
 ${platformRule}
 ${SPECIAL_CATEGORY_RULE}`;
@@ -216,7 +219,7 @@ export async function triageThreads(candidates: TriageCandidate[], sender: Discu
 
 /**
  * Rewrite one reply — "Redraft" on a card, or the chat's redraft card. `instruction` is what the
- * user asked for, in their words. Returns the reply without the disclosure line, or null on failure.
+ * user asked for, in their words. Returns the reply before withDisclosure(), or null on failure.
  */
 export async function redraftReply(
     c: TriageCandidate & { currentReply: string | null },

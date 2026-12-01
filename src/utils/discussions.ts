@@ -8,7 +8,8 @@
 //  2. Keep results that are on that site, look like a thread, are recent, and are not already a row.
 //  3. Read each thread page where its robots.txt lets us (Reddit's does not: snippet only).
 //  4. The model judges relevance and drafts a reply (src/lib/discussion-triage.ts).
-//  5. Keep what scored MIN_RELEVANCE or more, with the disclosure line added in code.
+//  5. Keep what scored MIN_RELEVANCE or more; withDisclosure() adds the disclosure line unless the
+//     reply already says, where it names the business, that the writer works there.
 // A scan is ONE task (`lead_search` — it is a search for prospects), asked before and counted after,
 // like every other piece of background work (src/utils/work-metering.ts).
 //
@@ -418,7 +419,7 @@ export async function setDiscussionStatus(
     return row ? discussionView(row) : null;
 }
 
-/** The user's own edit of a draft. Saved as typed — the tab warns if the disclosure line is gone. */
+/** The user's own edit of a draft. Saved as typed — the tab warns if it no longer says who it is from. */
 export async function saveDraft(db: Db, organisationId: number, assistantId: number, id: number, text: string): Promise<DiscussionView | null> {
     const draft = text.replace(/\r\n/g, '\n').trim().slice(0, 4000);
     if (!draft) return null;
@@ -511,7 +512,7 @@ export async function buildDiscussionsChatBlock(db: Db, organisationId: number, 
         const fresh = rows.filter((r) => r.status === 'new').slice(0, CHAT_SNAPSHOT_THREADS);
         const siteLabels = watch.sites.map((s) => sourceInfo(s).label).join(', ') || 'none';
         const lines = fresh.map((r) => `#${r.id} · ${r.siteLabel} · relevance ${r.relevance} · ${r.fitLabel} · "${r.title.replace(/\s+/g, ' ').slice(0, 120)}"`);
-        return `YOUR DISCUSSIONS TAB — public Reddit threads and LinkedIn posts where someone is asking for what this business sells, each with a reply you drafted. You only LISTEN: nothing is ever posted for the user. On each thread the user presses "Copy reply & open thread", pastes the reply and posts it from their own account, then presses "Mark replied". Every draft ends with a disclosure line ("Full disclosure: I work at …"), added automatically — never tell the user to remove it: posting a recommendation without saying it is from the business breaks the sites' rules and UK consumer law.
+        return `YOUR DISCUSSIONS TAB — public Reddit threads and LinkedIn posts where someone is asking for what this business sells, each with a reply you drafted. You only LISTEN: nothing is ever posted for the user. On each thread the user presses "Copy reply & open thread", pastes the reply and posts it from their own account, then presses "Mark replied". Every draft says the writer works at the business — in the sentence that names it ("I work at …, and …"), or else in a disclosure line added automatically — never tell the user to remove it: posting a recommendation without saying it is from the business breaks the sites' rules and UK consumer law.
 What it watches: topics ${watch.topics.length ? watch.topics.map((t) => `"${t}"`).join(', ') : '(none yet — nothing is scanned until there is at least one)'}; sites ${siteLabels}; daily scan ${watch.enabled ? 'on' : 'off'}${watch.scanning ? '; a scan is running now' : ''}${watch.lastScannedAt ? `; last scanned ${watch.lastScannedAt.slice(0, 10)}` : '; never scanned'}.
 Threads: ${counts.new} new, ${counts.replied} replied, ${counts.dismissed} dismissed.${fresh.length ? `\nNew threads${counts.new > fresh.length ? ` (the ${fresh.length} most recent of ${counts.new})` : ''}:\n${lines.join('\n')}` : ''}
 

@@ -8,7 +8,8 @@
 // product posts to any of these sites, and nothing should: Reddit's Responsible Builder Policy bans
 // promotional bots, most communities ban undisclosed self-promotion, and the DMCC Act 2024 makes
 // hiding that a recommendation comes from the business itself an unfair practice. So the reply is
-// drafted here and posted by a person, from their own account, with the disclosure line on it.
+// drafted here and posted by a person, from their own account, and it says who it is from: in the
+// sentence that names the business ("I work at …, and …"), or else in a disclosure line added in code.
 //
 // ── Why Google and not each site's API ───────────────────────────────────────────────────────────
 // Reddit's Data API now needs advance approval and a negotiated licence for commercial use; Quora
@@ -304,9 +305,29 @@ export function discussionDisclosure(businessName: string | null | undefined): s
 /** Matches any disclosure line we would have added, so a redraft never stacks two. */
 const DISCLOSURE_RE = /\n*\(Full disclosure:[^)]*\)\s*$/i;
 
-/** The reply as it is stored and shown: the model's words, then exactly one disclosure line. */
+/**
+ * The writer saying, in their own words, that the business is theirs: "I work at …", "where I work",
+ * "I'm the founder of …", "I run …". 2026-12-01 owner: the "(Full disclosure: …, so I'm biased.)"
+ * tagline read oddly — the reply now says it where it names the business, and the tagline is only
+ * the fallback. ⚠️ Kept in step with INLINE_DISCLOSURE_RE in src/components/assistant-discussions.js
+ * (the card's live warning); tests/discussions.test.ts compares the two.
+ */
+export const INLINE_DISCLOSURE_RE = /\b(?:I\s+work\s+(?:at|for|with)|where\s+I\s+work|I\s+(?:run|own|founded|co-founded)|I(?:'|’|\s+a)?m\s+(?:the\s+|a\s+)?(?:founder|co-founder|owner)\s+(?:of|at)|I(?:'|’|\s+a)?m\s+(?:part\s+of|on|one\s+of)\s+the\s+team\s+at)\b/i;
+
+/** True when the reply names the business AND says in its own words that the writer works there. */
+export function disclosesInline(reply: string | null | undefined, businessName: string | null | undefined): boolean {
+    const name = (businessName || '').trim().toLowerCase();
+    if (!reply || !name) return false;
+    return reply.toLowerCase().includes(name) && INLINE_DISCLOSURE_RE.test(reply);
+}
+
+/**
+ * The reply as it is stored and shown. Disclosed in its own words → as written. Otherwise → the
+ * model's words, then exactly one disclosure line (never two, even after a redraft).
+ */
 export function withDisclosure(reply: string, businessName: string | null | undefined): string {
     const body = reply.replace(DISCLOSURE_RE, '').trim();
+    if (disclosesInline(body, businessName)) return body;
     return `${body}\n\n${discussionDisclosure(businessName)}`;
 }
 
@@ -322,9 +343,14 @@ export function plainForSite(reply: string, site: DiscussionSource): string {
         .replace(/`([^`\n]+)`/g, '$1');
 }
 
-/** True when the stored reply still carries a disclosure line (the user may edit the draft). */
-export function hasDisclosure(reply: string | null | undefined): boolean {
-    return !!reply && DISCLOSURE_RE.test(reply);
+/**
+ * True when the reply still says who it is from (the user may edit the draft): the disclosure line,
+ * or the writer's own words. Without a business name, any own-words disclosure counts.
+ */
+export function hasDisclosure(reply: string | null | undefined, businessName?: string | null): boolean {
+    if (!reply) return false;
+    if (DISCLOSURE_RE.test(reply)) return true;
+    return businessName ? disclosesInline(reply, businessName) : INLINE_DISCLOSURE_RE.test(reply);
 }
 
 export const DISCUSSION_STATUSES = ['new', 'replied', 'dismissed'] as const;

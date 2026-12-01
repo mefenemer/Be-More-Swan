@@ -258,7 +258,7 @@
   function rulesHtml() {
     return `
       <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <span class="font-bold">You post, not us.</span> Copy a reply, open the thread and post it from your own account. Every reply ends with a disclosure line saying you work at the business — keep it in. The sites’ rules and UK consumer law both expect you to say when you’re recommending your own business.
+        <span class="font-bold">You post, not us.</span> Copy a reply, open the thread and post it from your own account. Every reply says you work at the business — in the sentence that names it, or in a line at the end. Keep it in. The sites’ rules and UK consumer law both expect you to say when you’re recommending your own business.
       </div>`;
   }
 
@@ -268,10 +268,18 @@
     return `<div class="flex flex-wrap gap-2" role="group" aria-label="Show threads">${chip('new', 'New')}${chip('replied', 'Replied')}${chip('dismissed', 'Dismissed')}</div>`;
   }
 
+  // Says who it is from: the "(Full disclosure: …)" line, or the writer's own words ("I work at …").
+  // ⚠️ INLINE_DISCLOSURE_RE is kept in step with src/config/discussion-sites.ts (tests compare them).
+  const TAGLINE_RE = /\(Full disclosure:[^)]*\)\s*$/i;
+  const INLINE_DISCLOSURE_RE = /\b(?:I\s+work\s+(?:at|for|with)|where\s+I\s+work|I\s+(?:run|own|founded|co-founded)|I(?:'|’|\s+a)?m\s+(?:the\s+|a\s+)?(?:founder|co-founder|owner)\s+(?:of|at)|I(?:'|’|\s+a)?m\s+(?:part\s+of|on|one\s+of)\s+the\s+team\s+at)\b/i;
+  function isDisclosed(text) {
+    return TAGLINE_RE.test(text || '') || INLINE_DISCLOSURE_RE.test(text || '');
+  }
+
   function cardHtml(t) {
     const text = state.edits[t.id] !== undefined ? state.edits[t.id] : (t.draftReply || '');
     const dirty = state.edits[t.id] !== undefined && state.edits[t.id] !== (t.draftReply || '');
-    const disclosed = /\(Full disclosure:[^)]*\)\s*$/i.test(text);
+    const disclosed = isDisclosed(text);
     const busy = state.busy === t.id;
     const actions = t.status === 'new' ? `
         <button type="button" data-disc-copy="${t.id}" class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${busy ? 'disabled' : ''}>Copy reply &amp; open thread</button>
@@ -296,7 +304,7 @@
         ${t.readFrom === 'snippet' ? '<p class="text-xs text-amber-800 mt-2">Drafted from Google’s summary only — this site doesn’t let us read the thread. Read it before you reply.</p>' : ''}
         <label class="block text-xs font-bold text-gray-700 mt-3" for="disc-reply-${t.id}">Your reply</label>
         <textarea id="disc-reply-${t.id}" data-disc-reply="${t.id}" rows="6" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" ${t.status !== 'new' ? 'readonly' : ''}>${esc(text)}</textarea>
-        ${!disclosed && text ? '<p class="text-xs text-red-600 mt-1">The disclosure line is missing. Add it back before you post — e.g. “(Full disclosure: I work at …, so I’m biased.)”</p>' : ''}
+        ${!disclosed && text ? '<p class="text-xs text-red-600 mt-1">It no longer says you work at the business. Add it back before you post — e.g. “I work at …, and …” or “(Full disclosure: I work at …, so I’m biased.)”</p>' : ''}
         ${dirty ? `<button type="button" data-disc-save-draft="${t.id}" class="btn-secondary border px-3 py-1.5 mt-2 text-xs font-bold rounded-lg transition disabled:opacity-50" ${busy ? 'disabled' : ''}>Save my changes</button>` : ''}
         <p class="text-xs text-gray-500 mt-2">${esc(t.promotionNote)}</p>
         <div class="flex flex-wrap items-center gap-2 mt-3">${actions}</div>
@@ -494,11 +502,11 @@
       const id = Number(e.target.dataset.discReply);
       const t = find(id);
       const before = state.edits[id] !== undefined && state.edits[id] !== (t?.draftReply || '');
+      const shown = state.edits[id] !== undefined ? state.edits[id] : (t?.draftReply || '');
       state.edits[id] = e.target.value;
       const after = e.target.value !== (t?.draftReply || '');
       // Re-render only when the Save button or the disclosure warning has to appear or go.
-      const disclosedBefore = /\(Full disclosure:[^)]*\)\s*$/i.test(t?.draftReply || '');
-      if (before !== after || /\(Full disclosure:[^)]*\)\s*$/i.test(e.target.value) !== disclosedBefore) render();
+      if (before !== after || isDisclosed(e.target.value) !== isDisclosed(shown)) render();
       return;
     }
     if (e.target.matches('[data-disc-topics]')) {
