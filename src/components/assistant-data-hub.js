@@ -132,12 +132,19 @@
     const d = record.data || {};
     // `websiteCleared`: the user emptied the box in Edit lead — no fallback, and no search refills it.
     if (d.websiteCleared && !(typeof d.website === 'string' && d.website.trim())) return null;
-    const raw = (typeof d.website === 'string' && d.website.trim()) || (typeof d.domain === 'string' && d.domain.trim()) || '';
-    if (!raw) return null;
-    try {
-      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-      return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href.replace(/\/$/, '') : null;
-    } catch { return null; }
+    // In order: the Website field; an older CSV import's or hand-added lead's `lead.website` (Research
+    // and Look again read it too — lead-generation.ts); the domain the search found. The first one
+    // that is a real web address wins, so an unreadable stored value never hides a good one.
+    const candidates = [d.website, d.lead && typeof d.lead === 'object' ? d.lead.website : null, d.domain];
+    for (const c of candidates) {
+      const raw = typeof c === 'string' ? c.trim() : '';
+      if (!raw) continue;
+      try {
+        const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+        if (/^https?:$/.test(u.protocol) && u.hostname.includes('.')) return u.href.replace(/\/$/, '');
+      } catch { /* try the next one */ }
+    }
+    return null;
   }
 
   /** The company's main phone number, as printed or typed, or null. */
@@ -4116,8 +4123,13 @@
     const data = record.data && typeof record.data === 'object' ? record.data : {};
     // Website shows what the panel shows — on an older lead that is its domain — so emptying the
     // box removes exactly what the user saw (stampPhoneWebsite marks it `websiteCleared`).
+    // ⚠️ A stored Website that is not a web address (an old "acme") is shown AS STORED, not hidden:
+    // an empty box would delete it on the next save, for any reason, without a word. Shown, the
+    // "doesn't look like a web address" check asks the user to correct it instead.
+    const storedSite = typeof data.website === 'string' ? data.website.trim() : '';
+    const siteBox = storedSite && !typedWebsite(storedSite) ? storedSite : (websiteOf(record) ?? '');
     const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '')
-      : f.key === 'website' ? (websiteOf(record) ?? '') : (data[f.key] ?? '');
+      : f.key === 'website' ? siteBox : (data[f.key] ?? '');
     const ph = (f) => f.ph;
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm';

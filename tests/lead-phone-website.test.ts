@@ -179,6 +179,21 @@ check('an old lead whose website is only its domain can have it removed', () => 
     assert.strictEqual(next.websiteCleared, true);
     assert.strictEqual(helpers.websiteOf({ data: next }), null);
 });
+check('a website stored the old way (lead.website) is shown, after Website and before the domain', () => {
+    assert.strictEqual(helpers.websiteOf({ data: { lead: { website: 'acme.co.uk' } } }), 'https://acme.co.uk');
+    assert.strictEqual(helpers.websiteOf({ data: { lead: { website: 'acme.co.uk' }, domain: 'other.com' } }), 'https://acme.co.uk');
+    assert.strictEqual(helpers.websiteOf({ data: { website: 'https://new.com', lead: { website: 'old.com' } } }), 'https://new.com');
+    assert.strictEqual(helpers.websiteOf({ data: { websiteCleared: true, lead: { website: 'old.com' } } }), null);
+    // An unreadable stored Website does not hide a good one behind it.
+    assert.strictEqual(helpers.websiteOf({ data: { website: 'acme', domain: 'acme.com' } }), 'https://acme.com');
+    const chat = read('netlify/functions/chat-orchestrator.ts');
+    assert.ok(chat.includes("#>> '{lead,website}'"), 'chat must see lead.website too');
+});
+check('an unreadable stored Website is shown in Edit lead, not silently dropped on save', () => {
+    const modal = hub.slice(hub.indexOf('function openEditLeadModal('));
+    assert.ok(modal.includes("const siteBox = storedSite && !typedWebsite(storedSite) ? storedSite : (websiteOf(record) ?? '');"));
+    assert.ok(modal.includes("f.key === 'website' ? siteBox"));
+});
 check('an old lead with only a domain still shows a website; unsafe links never do', () => {
     assert.strictEqual(helpers.websiteOf({ data: { domain: 'old.com' } }), 'https://old.com');
     assert.strictEqual(helpers.websiteOf({ data: { website: 'javascript:alert(1)' } }), null);
