@@ -757,3 +757,10 @@ export async function sendTasterEmail(runId: number, result: TasterResult, to: s
         console.error('[site-taster] result email failed', err instanceof Error ? err.message : err);
     }
 }
+
+/** Two checks scored the same page (null = an older check that didn't record it: treated as the same). Pure. */
+export function samePage(a: string | null | undefined, b: string | null | undefined): boolean {
+    if (!a || !b) return true;
+    const norm = (u: string) => u.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+    return norm(a) === norm(b);
+}

@@ -75,6 +75,11 @@
     if (card.matches('form') || card.querySelector(':scope > form')) return;
     const h = headerOf(card);
     if (!h) return;
+    // Already a fold of its own: a card whose heading sits inside its own <details> (#107, the Mystery
+    // Shopper's "Why your score isn't higher"). Wrapping it moved its <summary> out, so the outer fold
+    // opened onto a <details> that could no longer be opened — the count showed, the reasons never did.
+    const own = h.parent.closest('details');
+    if (own && card.contains(own)) return;
     const rest = [...h.parent.children].filter((el) => el !== h.first);
     if (trivial(rest)) return;
     const heading = words(h.first.matches(HEADING) ? h.first : h.first.querySelector(HEADING));

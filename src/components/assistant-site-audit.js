@@ -63,6 +63,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     rendered: false,
     settingsOpen: false,
     range: 'month',        // the Results tab's score chart: month | quarter | year
+    chartPage: null,       // the page the chart shows (#110); null = the page being scored now
     pastOpen: false,       // "View past checks"
     whyOpen: false,        // "Why your score isn't higher" expanded
     watching: new Set(),   // "kind:id" of items a "Check if this is done" click is waiting on
@@ -178,8 +179,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <form data-sa-settings class="space-y-4">
         <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">Your website <span class="text-red-500">*</span></label>
+          <label class="block text-xs font-bold text-gray-700 mb-1">The page it scores <span class="text-red-500">*</span></label>
           <input name="url" type="text" required class="${inputCls}" placeholder="yourbusiness.co.uk" value="${esc(audit?.url || '')}">
+          <p class="text-xs text-gray-500 mt-1">${audit
+            ? 'Your homepage or any other page, e.g. yourbusiness.co.uk/pricing. Change it to score a different page: that page gets its own score, starting with a first check.'
+            : 'Your homepage, or the page most visitors land on. You can change it later.'}</p>
         </div>
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">Who is it for?</label>
@@ -256,27 +260,48 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const RANGES = [['month', 'Month', 31], ['quarter', 'Quarter', 92], ['year', 'Year', 366]];
   const LINE = '#d6006b';
   const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  // One page's history at a time (#110): "The page it scores" can change, and its old scores stay. Joined into
+  // one line, a home page at 90 and a new page's first 55 read as a drop. Same normalising as site-audit.ts samePage.
+  const pageKey = (u) => String(u || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+  const chartPage = () => state.chartPage || state.data?.audit?.url || null;
+  /** Pages with scores, the one being scored now first. A check that didn't record its page counts as the current one. */
+  function chartPages() {
+    const now = state.data?.audit?.url || null;
+    const seen = new Map(now ? [[pageKey(now), now]] : []);
+    for (const h of state.data?.scoreHistory || []) if (h.page && !seen.has(pageKey(h.page))) seen.set(pageKey(h.page), h.page);
+    return [...seen.values()];
+  }
   function historyIn(days) {
     const from = Date.now() - days * 864e5;
-    return (state.data?.scoreHistory || []).filter((h) => h.score !== null && new Date(h.at).getTime() >= from);
+    const want = pageKey(chartPage());
+    const now = pageKey(state.data?.audit?.url);
+    return (state.data?.scoreHistory || []).filter((h) => h.score !== null && new Date(h.at).getTime() >= from
+      && (h.page ? pageKey(h.page) === want : want === now));
   }
   function trendCardHtml(audit) {
     const range = RANGES.find((r) => r[0] === state.range) || RANGES[0];
     const pts = historyIn(range[2]);
+    const pages = chartPages();
+    const shown = chartPage();
+    const isNow = pageKey(shown) === pageKey(audit.url);
+    const picker = pages.length > 1 ? `<label class="flex items-center gap-2 text-xs text-gray-600 mt-2">Page
+        <select data-sa-chart-page class="border border-gray-300 rounded-lg px-2 py-1 text-xs">${pages.map((u) => `
+          <option value="${esc(u)}" ${pageKey(u) === pageKey(shown) ? 'selected' : ''}>${esc(pageName(u))}${pageKey(u) === pageKey(audit.url) ? ' (scored now)' : ''}</option>`).join('')}</select></label>` : '';
     return `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-black text-gray-900">Website score over time</h3>
         <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-gray-100" role="group" aria-label="Time range">${RANGES.map(([k, l]) => `
           <button type="button" data-sa-range="${k}" aria-pressed="${state.range === k}" class="metrics-period-btn px-2.5 py-1 text-xs font-bold rounded-md transition ${state.range === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}">${l}</button>`).join('')}</div>
       </div>
-      <p class="text-xs text-gray-500 mt-1">Every check in the last ${esc(range[1].toLowerCase())}, out of 100. The line across is your target (${esc(audit.targetScore)}).</p>
+      <p class="text-xs text-gray-500 mt-1">Every check of <span class="font-semibold text-gray-700">${esc(pageName(shown))}</span>${isNow ? '' : ' (no longer scored)'} in the last ${esc(range[1].toLowerCase())}, out of 100. The line across is your target (${esc(audit.targetScore)}).${pages.length > 1 ? ' Each page has its own scores.' : ''}</p>
+      ${picker}
       ${pts.length
         ? `<div data-sa-chart class="relative mt-3" style="height:220px" tabindex="0" aria-label="Website score over the last ${esc(range[1].toLowerCase())}: ${pts.length} check${pts.length === 1 ? '' : 's'}, from ${esc(pts[0].score)} to ${esc(pts[pts.length - 1].score)}"></div>
            ${pts.length === 1 ? '<p class="text-xs text-gray-500 mt-1">One check so far in this range — the line appears from the next one.</p>' : ''}
            <details class="mt-2"><summary class="text-xs text-gray-500 cursor-pointer">Show as a table</summary>
              <table class="mt-2 text-xs w-full"><thead><tr class="text-left text-gray-500"><th class="py-1 font-semibold">Check</th><th class="py-1 font-semibold">Score</th></tr></thead>
              <tbody>${pts.slice().reverse().map((h) => `<tr class="border-t border-gray-100"><td class="py-1 text-gray-700">${esc(when(h.at))}</td><td class="py-1 text-gray-900 font-semibold">${esc(h.score)}</td></tr>`).join('')}</tbody></table></details>`
-        : `<p class="text-sm text-gray-500 mt-3">No checks in the last ${esc(range[1].toLowerCase())}. Run one from the Website tab's Checks.</p>`}`;
+        : `<p class="text-sm text-gray-500 mt-3">No checks of this page in the last ${esc(range[1].toLowerCase())}.${isNow ? " Run one from the Website tab's Checks." : ''}</p>`}`;
   }
 
   let chartObserver = null;
@@ -775,6 +800,34 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ${b.archived.length > state.historyShown ? `<button type="button" data-sa-history-more class="mt-3 text-xs text-gray-500 underline">Show more (${b.archived.length - state.historyShown} older)</button>` : ''}`);
   }
 
+  /**
+   * What each competitor changed, as the last check found it (#108). The Competitors card went when Checks
+   * was trimmed to buttons (2026-10-21) and took the only place these changes were shown with it. Read-only:
+   * the addresses are edited in Settings ("Edit competitors" opens it at them).
+   */
+  function competitorsBlock(audit, latest) {
+    const comps = audit?.competitorUrls || [];
+    const edit = `<button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">${comps.length ? 'Edit competitors' : 'Add competitors'}</button>`;
+    const at = latest ? (latest.finishedAt || latest.createdAt) : null;
+    const head = `<div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What your competitors changed</h3>${edit}</div>`;
+    if (!comps.length) {
+      return `${head}<p class="text-xs text-gray-500 mt-1">Add up to three and every check compares you side by side, and tells you when they change their headline, prices or offer.</p>`;
+    }
+    const changes = latest?.report?.competitorChanges || [];
+    const unread = latest?.report?.competitorsUnread || [];
+    return `
+      ${head}
+      <p class="text-xs text-gray-500 mt-1">${at ? `At the last check, ${esc(when(at))}.` : 'Shown after the first check.'}</p>
+      <ul class="mt-2 space-y-2">${comps.map((u) => {
+        const c = changes.find((x) => x.url === u);
+        const miss = unread.find((x) => x.url === u);
+        return `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(u))}</span>
+          ${miss ? `<span class="text-amber-700"> — not read last time: ${esc(miss.message)}</span>`
+            : c && c.changes && c.changes.length ? `<ul class="list-disc pl-5 mt-1">${c.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+            : '<span class="text-gray-500"> — no change spotted at the last check</span>'}</li>`;
+      }).join('')}</ul>`;
+  }
+
   function checksPanel(audit, latest) {
     const run = inFlight();
     const runs = state.data?.runs || [];
@@ -799,7 +852,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What the last check said</h3>${lastAt ? `<span class="text-xs text-gray-500">${esc(when(lastAt))}</span>` : ''}</div>
         <p class="text-sm text-gray-700 mt-2">${esc(latest.report.summary)}</p>
         ${(latest.report.partialLenses || []).length ? `<p class="text-xs text-amber-700 mt-2">The ${esc(latest.report.partialLenses.map((k) => (LENSES.find((l) => l[0] === k) || [k, k])[1]).join(' and '))} part didn't come back from the AI in a usable form this time, so it was scored on the automatic checks alone (the ones that don't need AI) and may read lower than it should. Nothing extra was charged, and the next check tries it again.</p>` : ''}`) : ''}
-      ${latest ? card(missingBlock(latest) || '<p class="text-xs text-gray-500">Every check passed at the last look.</p>') : ''}`;
+      ${latest ? card(missingBlock(latest) || '<p class="text-xs text-gray-500">Every check passed at the last look.</p>') : ''}
+      ${latest ? card(competitorsBlock(audit, latest)) : ''}`;
   }
 
   // Why a past check's score moved (site-audit-prompts.ts scoreChangesLine, same words; Fix pipeline #63).
@@ -1131,6 +1185,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (label) label.textContent = d.open ? 'Hide' : 'Show';
   }, true);
 
+  // The chart's page picker (#110). A <select> says what it chose on `change`, not on click.
+  document.addEventListener('change', (e) => {
+    const pick = e.target.closest && e.target.closest('#site-audit-results-host select[data-sa-chart-page]');
+    if (!pick) return;
+    state.chartPage = pick.value || null;
+    renderResults(state.data?.audit, state.data?.latest);
+  });
+
   document.addEventListener('siteaudit:changed', (e) => {
     const id = e.detail && e.detail.assistantId;
     if (!state.assistantId || Number(id) !== Number(state.assistantId)) return;
@@ -1148,6 +1210,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.settingsOpen = false;
       state.tab = 'checks';
       state.historyShown = HISTORY_PAGE;
+      state.chartPage = null;
       state.note = null;
       // Eager: the count of undecided fixes drives the tab badge, visible from every tab.
       load();
