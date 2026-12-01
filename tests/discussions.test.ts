@@ -23,7 +23,7 @@ import {
 import { buildDiscussionsChatBlock, dispatchDueScans, startScan } from '../src/utils/discussions';
 import { TEAM_FEATURES } from '../src/config/team-features';
 import { discussionActionFromUiElement } from '../src/utils/chat-discussion-action';
-import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, topicSuggestionsFromModel } from '../src/lib/discussion-triage';
+import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel } from '../src/lib/discussion-triage';
 import { renderMentorSnapshot, renderTeamFeatures } from '../src/utils/mentor-snapshot';
 
 let passed = 0;
@@ -273,6 +273,29 @@ check('every Discussions prompt sees the site pages, Brand Knowledge, Rules and 
     assert.strictEqual((s.match(/loadSenderIdentity\(/g) ?? []).length, 1, 'only loadDiscussionSender loads the bare sender');
     const fn = s.slice(s.indexOf('export async function loadDiscussionSender'), s.indexOf('/** "Redraft"'));
     for (const l of ['loadBusinessKnowledgeBlock(db, organisationId)', 'loadAssistantRulesBlock(db, { assistantId, organisationId })', 'getIcpSnapshot(db, { aiAssistantId: assistantId })']) assert.ok(fn.includes(l), l);
+});
+// 2026-12-01: a Be More Swan draft for "simple 1-page website" named Wix, Squarespace, Shopify,
+// WordPress and Google Sites — never Be More Swan — then said "Full disclosure: I work at Be More
+// Swan". "Never mention Be More Swan" (for customers) beat "mention the business once". It also
+// answered Google Sites, which the poster never raised (Reddit is snippet-only).
+check('Be More Swan may name itself; every other business still never names the platform', () => {
+    assert.ok(senderIsPlatform({ businessName: 'Be More Swan' }));
+    assert.ok(senderIsPlatform({ businessName: ' be more swan ltd' }));
+    assert.ok(!senderIsPlatform({ businessName: 'Love Cat Cafe' }));
+    assert.ok(!senderIsPlatform({ businessName: '' }));
+    const own = replyRules({ businessName: 'Be More Swan' });
+    assert.doesNotMatch(own, /Never mention Be More Swan/);
+    assert.match(own, /Be More Swan IS the business here/);
+    assert.match(own, /Never mention AI writing this reply/);
+    const other = replyRules({ businessName: 'Love Cat Cafe' });
+    assert.match(other, /- Never mention Be More Swan, this platform, AI, or an assistant\./);
+    for (const r of [own, other]) {
+        assert.match(r, /Answer what the ORIGINAL POSTER asked/);
+        assert.match(r, /Mention the business at most ONCE/);
+    }
+    const tri = read('src/lib/discussion-triage.ts');
+    assert.strictEqual((tri.match(/\$\{replyRules\(sender\)\}/g) ?? []).length, 2, 'scan and Redraft both use it');
+    assert.doesNotMatch(tri, /REPLY_RULES/);
 });
 check('audience block: target industries and exclusions, null when unanswered', () => {
     assert.strictEqual(discussionAudienceBlock({ targetIndustries: ['salons', ' ', 'cafés'], excludeProfile: 'agencies' }), 'Who it sells to: salons, cafés.\nNot its customers: agencies.');
