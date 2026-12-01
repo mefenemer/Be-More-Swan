@@ -37,7 +37,7 @@ check('a reply that only offers the card is kept', () => {
 });
 
 check('a claiming reply over a live card becomes a neutral one', () => {
-    assert.strictEqual(confirmCardReply('Schedule updated to Tuesdays.', live), 'Here it is — nothing changes until you confirm on the card below.');
+    assert.strictEqual(confirmCardReply('Schedule updated to Tuesdays.', live), 'Here it is — nothing changes until you press the button below.');
 });
 
 check('a refused card’s reply says it was refused, whatever the model wrote', () => {

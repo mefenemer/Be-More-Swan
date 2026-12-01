@@ -132,7 +132,7 @@ import { buildSearchTrendsBlock, SEARCH_TREND_ROLES } from '../../src/utils/chat
 import { resolveSearchTermsCard, SEARCH_TERMS_CARD_TYPE } from '../../src/utils/chat-search-terms-card';
 import { buildMyAccountBlock } from '../../src/utils/chat-my-account';
 import { LEAD_EMAIL_WORDING_BUDGET, LEAD_EMAIL_WORDING_RULE, LEAD_SENT_EMAILS_SHOWN, quoteLeadEmails, type LeadEmailLine } from '../../src/utils/lead-email-wording';
-import { CARD_FORMAT_RETRY, JSON_FORMAT_RETRY, strictJsonReplyIsProse, cardRetryTimeoutMs, confirmCardReply, droppedCardRecord, firstCard, missingCardReply, MORE_CARDS_NOTE, pictureReply, proseReplyLostItsCard, replyClaimsPicture, siteNoCardReply } from '../../src/utils/confirm-card-reply';
+import { CARD_FORMAT_RETRY, CONFIRM_BELOW_REPLY, JSON_FORMAT_RETRY, pendingCardReply, strictJsonReplyIsProse, cardRetryTimeoutMs, confirmCardReply, droppedCardRecord, firstCard, missingCardReply, MORE_CARDS_NOTE, pictureReply, proseReplyLostItsCard, replyClaimsPicture, siteNoCardReply } from '../../src/utils/confirm-card-reply';
 import { blogBlockEditFromUiElement, type BlogBlockEditCard } from '../../src/utils/blog-block-edit';
 import { normaliseSitePictureCard, SITE_PICTURE_TYPE, MAX_PICTURE_SECTIONS } from '../../src/utils/site-picture-card';
 import { emailPartCardFromUiElement, isEmailPartType, EMAIL_PICTURE_TYPE, type EmailPartCard } from '../../src/utils/chat-email-parts';
@@ -177,7 +177,8 @@ import { MEETING_BOT_PROPOSAL_TYPE, buildMeetingBotsSnapshot, meetingBotFromUiEl
 import { MEETING_MINUTES_MAX_TOKENS, MEETING_MINUTES_MODEL, buildMeetingMinutesPrompt, meetingHubRecord, normaliseMinutesCard } from '../../src/utils/meeting-minutes';
 import { chatRevisionTarget, persistHubRecords, type HubRecord } from '../../src/utils/hub-records';
 import { extractAssistantNote, recordAssistantNote } from '../../src/utils/assistant-notes';
-import { ASSISTANT_PAGE_LAYOUT, OUTSIDE_PRODUCTS_RULE, PLATFORM_NOTE_PROMPT, SUPPORT_REQUEST_PROMPT } from '../../src/constants/assistant-shared-prompts';
+import { ASSISTANT_PAGE_LAYOUT, CUSTOMER_WORDING_RULE, OUTSIDE_PRODUCTS_RULE, PLATFORM_NOTE_PROMPT, SUPPORT_REQUEST_PROMPT } from '../../src/constants/assistant-shared-prompts';
+import { plainCardWording } from '../../src/utils/customer-wording';
 import { linkedPagesBlock } from '../../src/utils/chat-links';
 // The craft standards the background drafters use, now in the chats that write the same thing (FR#17 gaps,
 // owner 2026-11-14): a post, email or article part written in chat is held to the same expert standard.
@@ -504,7 +505,7 @@ const defaultRoute: AssistantRoute = {
 const MENTOR_REPLY_FORMAT_REMINDER = 'REPLY FORMAT (always, every turn, however long the answer): one STRICT JSON object and nothing else: {"reply": "<your message>", "uiElement": <one card from CARDS, or null>}. Never answer in plain prose. uiElement is ONE card object, never a list: when several changes are worth making, send the most important one as the card, and say you will send the next when they have dealt with it. If your reply mentions a card or a button below, that card MUST be the uiElement; if you are not including one, do not mention it.';
 
 /** Shown when the model sent a card and no words: the card says the rest. */
-const CARD_ONLY_REPLY = 'Here it is — nothing changes until you confirm it on the card.';
+const CARD_ONLY_REPLY = 'Here it is — nothing changes until you press the button below.';
 /** Shown when the model sent nothing at all (an empty reply, staging 2026-11-17). Never an empty bubble. */
 const EMPTY_REPLY_FALLBACK = 'Sorry — no reply came through that time. Could you send that again?';
 
@@ -3872,7 +3873,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             help.text ? `<help_centre>\n${help.text}\n</help_centre>` : 'The Help Centre could not be read just now: say so, and offer the mentor_support_request card.',
         ].join('\n\n');
     })() : '';
-    const promptWithRules = [rolePrompt, rulesBlock, productsBlock, knowledgeBlock, siteDirectoryBlock, siteDirectoryCardBlock, teamBlock, teamThreadBlock, settingsBlock, settingsCardBlock, rulesListBlock, rulesCardBlock, planBlock, goalsBlock, goalsCardBlock, introOfferCardBlock, ctaCardBlock, scheduleBlock, setupFieldBlock, pillarsBlock, platformsBlock, libraryBlock, myContentBlock, reviewsBlock, searchQueriesBlock, searchTrendsBlock, myAccountBlock, mentorPointerBlock, mentorNoPlanBlock, offersOwnCards ? SUPPORT_REQUEST_PROMPT : null, takeMeThereBlock, ASSISTANT_PAGE_LAYOUT, OUTSIDE_PRODUCTS_RULE, PLATFORM_NOTE_PROMPT].filter(Boolean).join('\n\n');
+    const promptWithRules = [rolePrompt, rulesBlock, productsBlock, knowledgeBlock, siteDirectoryBlock, siteDirectoryCardBlock, teamBlock, teamThreadBlock, settingsBlock, settingsCardBlock, rulesListBlock, rulesCardBlock, planBlock, goalsBlock, goalsCardBlock, introOfferCardBlock, ctaCardBlock, scheduleBlock, setupFieldBlock, pillarsBlock, platformsBlock, libraryBlock, myContentBlock, reviewsBlock, searchQueriesBlock, searchTrendsBlock, myAccountBlock, mentorPointerBlock, mentorNoPlanBlock, offersOwnCards ? SUPPORT_REQUEST_PROMPT : null, takeMeThereBlock, ASSISTANT_PAGE_LAYOUT, CUSTOMER_WORDING_RULE, OUTSIDE_PRODUCTS_RULE, PLATFORM_NOTE_PROMPT].filter(Boolean).join('\n\n');
 
     const builtSystem = buildSystemPrompt(
         // Appended last so it wins: the SMM role prompt states that every draft is saved and linked,
@@ -4915,6 +4916,13 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
             content = confirmCardReply(content, uiElement as { blocked?: unknown; settled?: unknown });
         }
+        // Every other card that waits for a click (site_changes, site_words, *_proposal, *_edit): never "I've set up the
+        // new headline: it now says…" over a change nobody has pressed (Fix pipeline #119, prod 2026-11-15, org 41).
+        if (uiElement) {
+            const fixed = pendingCardReply(content, uiElement);
+            if (fixed !== content) console.warn('[chat-orchestrator] reply said a change was made beside a card still waiting for its click', { role: assistantRow.roleKey, sessionId: session.id, type: (uiElement as { type?: unknown }).type });
+            content = fixed;
+        }
         // The Website Assistant can't make, find or place a picture in a reply — only its site_picture
         // card can, on a click (staging 2026-11-05: "I'm generating it now… I'll add it", then nothing).
         // Beside ANOTHER card (a site_changes that removes a picture, say) the canned "I can't make a
@@ -4924,7 +4932,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         if (assistantRow.roleKey === 'website_assistant') {
             const cardType = (uiElement as { type?: unknown } | null)?.type;
             if (uiElement && cardType !== 'site_picture') {
-                if (replyClaimsPicture(content)) content = 'Here it is — nothing changes until you confirm on the card below.';
+                if (replyClaimsPicture(content)) content = CONFIRM_BELOW_REPLY;
             } else {
                 content = pictureReply(content, cardType === 'site_picture');
             }
@@ -4936,7 +4944,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             }
         }
         if (postPartCard?.type === POST_PICTURE_TYPE) content = pictureReply(content, true);
-        if (emailPartCard?.type === EMAIL_PICTURE_TYPE && replyClaimsPicture(content)) content = 'Here it is: press the button on the card below to choose a picture. Nothing changes until you do.';
+        if (emailPartCard?.type === EMAIL_PICTURE_TYPE && replyClaimsPicture(content)) content = 'Here it is: press the button below to choose a picture. Nothing changes until you do.';
 
         // And the newsletter route's. Identical shape: it never persists on the turn, so the only
         // unbacked claim available to it is claiming an issue it did not write.
@@ -5012,6 +5020,10 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 }
             }
         }
+
+        // Plain words last, after every check above has read the model's own "card below" wording (Fix pipeline #120,
+        // prod 2026-12-01, org 41: customers don't know what a "card" is). Quoted proposed wording is left as written.
+        content = plainCardWording(content, { userMessage: typed });
 
         // Written before the reply so a meeting card can carry its record's id: its Approve button
         // uses the Inbox's own PATCH, the one way anything leaves the workspace (finish plan step 3).
