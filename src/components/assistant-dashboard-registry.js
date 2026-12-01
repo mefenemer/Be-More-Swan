@@ -770,6 +770,9 @@
       siteAuditTab: {
         label: 'Website',
       },
+      // The chat docked beside the Website tab, as on every other assistant's page (#106: it had none, so the
+      // right-hand menu's Chat opened the centred pop-up).
+      tabChat: { tabs: ['website'], placeholder: 'Ask about your site or its score…' },
       // Calendar tab: past checks on the day they ran (calendar.js _datedItems).
       calendarItems: 'checks',
       // Rules tab: read by its chat AND by the rewrites every check suggests (site-audit.ts).
