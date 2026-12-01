@@ -22,10 +22,41 @@ import { createNotification } from '../../src/utils/notify';
 import { postsPerWeekFor } from '../../src/config/posting-cadence';
 import { SMM_ROLE_KEYS } from '../../src/constants/roles';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { resolveConnectedDraftPlatforms } from '../../src/utils/auto-publish-runtime';
 
 // At most one scheduled conversion post per assistant per this many days. Tunable; a conversion
 // post is a direct ask, so it should stay infrequent relative to value-first content.
 const CONVERSION_INTERVAL_DAYS = 7;
+
+/**
+ * The conversion job's row. Issue #101 (prod, 2026-11-30): it was queued with no `platforms` list,
+ * and process-content-jobs drafts a job without one for a SINGLE platform — so the weekly sales post
+ * went to Instagram only while every planned post went to Instagram, Facebook and LinkedIn. Now it
+ * carries the same fan-out a planned draft does: the list when there is one, and one cross-post group
+ * when it names 2+ platforms. An empty list keeps the old single-platform fallback.
+ */
+export function conversionJobValues(opts: {
+    jobId: string;
+    blueprintId: number;
+    assistant: { id: number; organisationId: number; userId: number };
+    targetPlatforms: string[];
+}) {
+    const platforms = [...new Set(opts.targetPlatforms)];
+    return {
+        jobId: opts.jobId,
+        blueprintId: opts.blueprintId,
+        assistantId: opts.assistant.id,
+        organisationId: opts.assistant.organisationId,
+        userId: opts.assistant.userId,
+        status: 'queued',
+        attempt: 0,
+        maxAttempts: 3,
+        triggerType: 'conversion',
+        platform: null,
+        platforms: platforms.length ? platforms : null,
+        crosspostGroupId: platforms.length > 1 ? randomUUID() : null,
+    };
+}
 
 export default withLambda(async (event) => {
     // Allow scheduled invocations and manual POST (for testing), matching draft-horizon-fill.
@@ -45,6 +76,8 @@ export default withLambda(async (event) => {
             organisationId: aiAssistants.organisationId,
             name: aiAssistants.name,
             onboardingContext: aiAssistants.onboardingContext,
+            // The per-assistant platform switches' connection-id half (assistant-platform-selection.ts).
+            configuration: aiAssistants.configuration,
         })
         .from(aiAssistants)
         .innerJoin(masterAssistants, eq(aiAssistants.masterAssistantId, masterAssistants.id))
@@ -100,19 +133,19 @@ export default withLambda(async (event) => {
         const blockingGaps = ((bp.missingFields as Array<{ severity: string }>) || []).filter(f => f.severity === 'blocking');
         if (blockingGaps.length > 0) { skipped.blocking_gaps++; continue; }
 
-        // Enqueue the conversion generation job — process-content-jobs picks it up next tick.
+        // Enqueue the conversion generation job — process-content-jobs picks it up next tick. For every
+        // platform the assistant drafts for, exactly as a planned draft is (schedule-gap-fill.ts).
+        const targetPlatforms = await resolveConnectedDraftPlatforms(db, assistant.organisationId, {
+            onboardingContext: assistant.onboardingContext,
+            configuration: assistant.configuration,
+        });
         const jobId = randomUUID();
-        await db.insert(contentGenerationJobs).values({
+        await db.insert(contentGenerationJobs).values(conversionJobValues({
             jobId,
             blueprintId: bp.id,
-            assistantId: assistant.id,
-            organisationId: assistant.organisationId,
-            userId: assistant.userId,
-            status: 'queued',
-            attempt: 0,
-            maxAttempts: 3,
-            triggerType: 'conversion',
-        });
+            assistant,
+            targetPlatforms,
+        }));
 
         await createNotification(db, 'post_generation_queued_conversion', {
             userId: assistant.userId,
