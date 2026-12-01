@@ -754,7 +754,9 @@ async function buildLeadsSnapshot(
                 // The company's main number and website, so "what's Bloom's number?" or "which site
                 // should I look at to find who to contact?" is answered from the record.
                 phone: sql<string | null>`${assistantRecords.data} ->> 'phone'`,
-                website: sql<string | null>`coalesce(${assistantRecords.data} ->> 'website', ${assistantRecords.data} ->> 'domain')`,
+                // A website the user removed (`websiteCleared`) is not brought back from the domain.
+                website: sql<string | null>`coalesce(${assistantRecords.data} ->> 'website',
+                    CASE WHEN ${assistantRecords.data} ->> 'websiteCleared' IS NULL THEN ${assistantRecords.data} ->> 'domain' END)`,
                 // What the assistant can do next (leadAssistantStep) and the model's suggestion. Only
                 // the keys the rule reads, so a page of researched leads does not haul their intel.
                 stepData: sql<Record<string, unknown> | null>`jsonb_build_object(

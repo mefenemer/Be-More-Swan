@@ -67,6 +67,7 @@ check('a domain becomes an https link', () => {
 
 console.log('Never overwrite what is already on the lead');
 const enrichment = read('src/utils/lead-enrichment.ts');
+const hub = read('src/components/assistant-data-hub.js');
 check('phone and website merge only while the record has none', () => {
     assert.ok(enrichment.includes(`COALESCE(\${assistantRecords.data} ->> 'phone', '') = ''`), 'phone must be fill-only');
     assert.ok(enrichment.includes(`COALESCE(\${assistantRecords.data} ->> 'website', '') = ''`), 'website must be fill-only');
@@ -77,11 +78,56 @@ check('erasure clears the phone keys', () => {
     assert.ok(erasure.includes(`- 'phone'`), 'erasure must strip signals.phone');
 });
 check('Edit lead offers Phone and Website', () => {
-    const hub = read('src/components/assistant-data-hub.js');
     const start = hub.indexOf('const EDIT_LEAD_FIELDS = [');
     assert.ok(start >= 0, 'EDIT_LEAD_FIELDS not found');
     const block = hub.slice(start, hub.indexOf('];', start));
     assert.ok(block.includes(`key: 'phone'`) && block.includes(`key: 'website'`));
+});
+
+console.log('The lead panel');
+check('the Contact section still shows the email address and its inbox notices', () => {
+    const start = hub.indexOf('// 4c. Contact');
+    const end = hub.indexOf("leadSection('contact'", start);
+    assert.ok(start >= 0 && end > start, 'Contact section not found');
+    const body = hub.slice(start, end);
+    assert.ok(body.includes("contact.insertAdjacentHTML('beforeend', email"), 'the email address is no longer drawn in the Contact body');
+    assert.ok(body.includes('named person’s own inbox'), 'the personal-inbox notice is gone');
+    assert.ok(body.includes('A general company inbox'), 'the role-inbox line is gone');
+    assert.ok(body.includes('No email address — we checked their website'), 'the no-address sentence is gone');
+    assert.ok(body.indexOf("insertAdjacentHTML('beforeend', email") < body.indexOf("label('Phone')"), 'email must come before Phone/Website');
+});
+
+// The Edit lead helpers, run for real: pulled out of the IIFE by name.
+function grab(name: string): string {
+    const i = hub.indexOf(`function ${name}(`);
+    let depth = 0;
+    for (let k = hub.indexOf('{', i); k < hub.length; k++) {
+        if (hub[k] === '{') depth++;
+        if (hub[k] === '}' && --depth === 0) return hub.slice(i, k + 1);
+    }
+    throw new Error(`${name} not found`);
+}
+// eslint-disable-next-line no-new-func
+const helpers = new Function(`${grab('websiteOf')}${grab('stampPhoneWebsite')}return { websiteOf, stampPhoneWebsite };`)() as {
+    websiteOf: (r: { data: Record<string, unknown> }) => string | null;
+    stampPhoneWebsite: (prev: Record<string, unknown>, next: Record<string, unknown>) => void;
+};
+check('a typed website gets https://, a changed phone becomes the user\'s', () => {
+    const next: Record<string, unknown> = { website: 'acme.com', phone: '0800 123 4567' };
+    helpers.stampPhoneWebsite({ phone: '01603 123456', phoneSource: 'website', phoneFoundOn: 'https://acme.com/contact' }, next);
+    assert.deepStrictEqual(next, { website: 'https://acme.com', phone: '0800 123 4567', phoneSource: 'manual' });
+});
+check('emptying Website or Phone sticks: marked, and no domain fallback', () => {
+    const next: Record<string, unknown> = { domain: 'acme.com' };
+    helpers.stampPhoneWebsite({ domain: 'acme.com', website: 'https://acme.com', phone: '01603 123456', phoneSource: 'website' }, next);
+    assert.strictEqual(next.websiteCleared, true);
+    assert.strictEqual(next.phoneCleared, true);
+    assert.strictEqual(helpers.websiteOf({ data: next }), null);
+    assert.ok(enrichment.includes(`->> 'phoneCleared' IS NULL`) && enrichment.includes(`->> 'websiteCleared' IS NULL`), 'a search must not refill a cleared box');
+});
+check('an old lead with only a domain still shows a website; unsafe links never do', () => {
+    assert.strictEqual(helpers.websiteOf({ data: { domain: 'old.com' } }), 'https://old.com');
+    assert.strictEqual(helpers.websiteOf({ data: { website: 'javascript:alert(1)' } }), null);
 });
 
 console.log(`\n${passed}/${total} passed`);

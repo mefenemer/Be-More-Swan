@@ -65,7 +65,8 @@ export function websiteFromDomain(domain: string | null | undefined): string | n
 /**
  * The jsonb fragments for phone and website, ONE PER KEY so each is merged only while the record
  * has none. ⚠️ Both are typed by hand too (Edit lead → "Phone" / "Website"), and a search that
- * overwrote them would silently replace the number the user chose — the contactName rule.
+ * overwrote them would silently replace the number the user chose — the contactName rule. A box the
+ * user EMPTIED carries `phoneCleared` / `websiteCleared`, and a search never refills it.
  */
 function phoneWebsiteJson(found: EnrichmentFound): { phone: Record<string, unknown>; website: Record<string, unknown> } {
     const phone: Record<string, unknown> = {};
@@ -262,8 +263,10 @@ export async function recordEnrichment(
             })}::jsonb) || CASE WHEN COALESCE(${assistantRecords.data} ->> 'contactName', '') = ''
                                THEN ${JSON.stringify(name)}::jsonb ELSE '{}'::jsonb END
                          || CASE WHEN COALESCE(${assistantRecords.data} ->> 'phone', '') = ''
+                                  AND ${assistantRecords.data} ->> 'phoneCleared' IS NULL
                                THEN ${JSON.stringify(pw.phone)}::jsonb ELSE '{}'::jsonb END
                          || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
+                                  AND ${assistantRecords.data} ->> 'websiteCleared' IS NULL
                                THEN ${JSON.stringify(pw.website)}::jsonb ELSE '{}'::jsonb END`,
             updatedAt: new Date(),
         })

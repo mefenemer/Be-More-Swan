@@ -130,6 +130,8 @@
    */
   function websiteOf(record) {
     const d = record.data || {};
+    // `websiteCleared`: the user emptied the box in Edit lead — no fallback, and no search refills it.
+    if (d.websiteCleared && !(typeof d.website === 'string' && d.website.trim())) return null;
     const raw = (typeof d.website === 'string' && d.website.trim()) || (typeof d.domain === 'string' && d.domain.trim()) || '';
     if (!raw) return null;
     try {
@@ -2460,6 +2462,14 @@
       p.innerHTML = personHtml;
       contact.appendChild(p);
     }
+    contact.insertAdjacentHTML('beforeend', email
+      ? `<p class="text-sm font-semibold text-gray-900 break-all">${esc(email)}</p>
+         ${d.emailKind === 'personal'
+           ? '<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">This looks like a named person’s own inbox rather than a general one like info@. You’ll be asked to confirm before anything is sent to it.</p>'
+           : '<p class="text-xs text-gray-500 mt-1">A general company inbox — the usual place to send a first email.</p>'}`
+      : `<p class="text-sm text-gray-700">${d.enrichAttemptedAt
+           ? `No email address — we checked their website${d.paidLookupAt ? ' and our email-lookup service' : ''} on ${esc(fmtDate(d.enrichAttemptedAt))} and found none published.`
+           : 'No email address yet — this lead hasn’t been checked.'} Add one with Edit lead if you have it.</p>`);
     // The company's phone number and website. The website is where a user goes to find the best
     // person to contact when the search named nobody, so it is a link that opens in a new tab.
     const site = websiteOf(record);
@@ -2475,10 +2485,10 @@
     lines.innerHTML = `
       <p class="flex items-baseline text-sm text-gray-900">${label('Phone')}<span class="min-w-0">${phone
         ? `<a href="tel:${esc(phone.replace(/[^\d+]/g, ''))}" class="font-semibold underline">${esc(phone)}</a>${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
-        : `<span class="text-gray-500">${d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
+        : `<span class="text-gray-500">${d.phoneCleared ? 'None — removed by you' : d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
       <p class="flex items-baseline text-sm text-gray-900">${label('Website')}<span class="min-w-0">${site
         ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer nofollow" class="font-semibold underline break-all">${esc(site.replace(/^https?:\/\//i, ''))} &#8599;</a>`
-        : '<span class="text-gray-500">Not known — add one with Edit lead</span>'}</span></p>`;
+        : `<span class="text-gray-500">${d.websiteCleared ? 'None — removed by you' : 'Not known — add one with Edit lead'}</span>`}</span></p>`;
     contact.appendChild(lines);
     const social = socialBanner(record);
     if (social) { social.classList.remove('mb-4'); social.classList.add('mt-3'); contact.appendChild(social); }
@@ -4064,11 +4074,16 @@
     if (typeof nextData.website === 'string' && nextData.website && !/^https?:\/\//i.test(nextData.website)) {
       nextData.website = `https://${nextData.website.replace(/^\/+/, '')}`;
     }
+    // Emptying a box the lead had a value in is a decision, and it has to stick: without a marker
+    // the next search's fill-only merge (lead-enrichment.ts) would write the value straight back.
+    if (nextData.website) delete nextData.websiteCleared;
+    else if (prevData.website) nextData.websiteCleared = true;
     const before = String(prevData.phone || '').trim();
     const after = String(nextData.phone || '').trim();
     if (before === after) return;
     delete nextData.phoneFoundOn;
-    if (after) nextData.phoneSource = 'manual'; else delete nextData.phoneSource;
+    if (after) { nextData.phoneSource = 'manual'; delete nextData.phoneCleared; }
+    else { delete nextData.phoneSource; nextData.phoneCleared = true; }
   }
 
   function openEditLeadModal(record, opts) {
