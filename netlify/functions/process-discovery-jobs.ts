@@ -1231,9 +1231,28 @@ async function promoteOne(
         const sameCompany = !oldSite || !newSite || oldSite === newSite;
         // The merge itself is a plain function so it can be tested across two searches
         // (tests/lead-phone-website.test.ts): mergeRefoundLead in src/utils/lead-enrichment.ts.
-        await db.update(assistantRecords)
-            .set({ status: lead.rating, data: mergeRefoundLead(old, data as Record<string, unknown>, sameCompany), source: 'integration', updatedAt: new Date() })
-            .where(eq(assistantRecords.id, existing.id));
+        //
+        // ⚠️ Written ONLY IF the lead is still as it was read. Between the read above and this write
+        // another job's contact search or the user's Edit lead can change the same lead, and a plain
+        // write would silently throw that away. A changed lead is re-read and merged again; after a
+        // few tries the latest version is merged and written regardless, so promotion never stalls.
+        let current: Record<string, unknown> = old;
+        for (let attempt = 1; ; attempt++) {
+            const next = mergeRefoundLead(current, data as Record<string, unknown>, sameCompany);
+            const unchanged = attempt < 4
+                ? sql`${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(existing.data ?? null)}::jsonb`
+                : sql`TRUE`;
+            const written = await db.update(assistantRecords)
+                .set({ status: lead.rating, data: next, source: 'integration', updatedAt: new Date() })
+                .where(and(eq(assistantRecords.id, existing.id), unchanged))
+                .returning({ id: assistantRecords.id });
+            if (written.length > 0) break;
+            const [fresh] = await db.select({ data: assistantRecords.data }).from(assistantRecords)
+                .where(eq(assistantRecords.id, existing.id)).limit(1);
+            if (!fresh) break;
+            existing.data = fresh.data;
+            current = (fresh.data && typeof fresh.data === 'object') ? fresh.data as Record<string, unknown> : {};
+        }
         recordId = existing.id;
     } else {
         const [created] = await db.insert(assistantRecords)

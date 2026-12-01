@@ -178,7 +178,10 @@ check('a company found again keeps the lead\'s details: merged, not replaced (pr
     const start = w.indexOf('async function promoteOne(');
     const fn = w.slice(start, w.indexOf('\n}\n', start));
     const upd = fn.slice(fn.indexOf('if (existing) {'), fn.indexOf('} else {'));
-    assert.ok(upd.includes('data: mergeRefoundLead(old, data as Record<string, unknown>, sameCompany)'), 'the update must go through mergeRefoundLead');
+    assert.ok(upd.includes('const next = mergeRefoundLead(current, data as Record<string, unknown>, sameCompany);'), 'the update must go through mergeRefoundLead');
+    // Written only if the lead is unchanged since it was read; a changed lead is re-read and merged again.
+    assert.ok(upd.includes('${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(existing.data ?? null)}::jsonb'), 'the write must be conditional on the data read');
+    assert.ok(upd.includes('if (written.length > 0) break;') && upd.includes('existing.data = fresh.data;'), 'a lost race must re-read and retry');
     assert.ok(upd.includes('const sameCompany = !oldSite || !newSite || oldSite === newSite;'));
     assert.ok(!/\.set\(\{ status: lead\.rating, data, /.test(upd), 'the update must not replace data wholesale');
 });
