@@ -28,12 +28,15 @@ function stubShopper(api: ApiStub) {
         },
         report: {
             summary: 'A clear page, but the headline talks about you rather than the buyer.',
-            competitorChanges: [{ url: 'https://rival.example', changes: ['Headline now: "Hire an AI team in a day"', 'Starting price dropped to £19'] }],
+            competitorChanges: [
+                { url: 'https://rival.example', changes: ['Headline now: "Hire an AI team in a day"', 'Starting price dropped to £19'] },
+                { url: 'https://other.example', changes: [] },
+            ],
             competitorsUnread: [], handoffs: [],
         },
     };
     const data = {
-        audit: { id: 1, url: HOW, icp: 'Founders', conversionGoal: '', competitorUrls: ['https://rival.example', 'https://other.example'], checkWeekday: 1, targetScore: 85, status: 'active', currentScore: 55, baselineScore: 55 },
+        audit: { id: 1, url: HOW, icp: 'Founders', conversionGoal: '', competitorUrls: ['https://rival.example', 'https://other.example', 'https://new.example'], checkWeekday: 1, targetScore: 85, status: 'active', currentScore: 55, baselineScore: 55 },
         latest,
         runs: [{ id: 39, kind: 'baseline', status: 'done', overallScore: 55, createdAt: day(0), finishedAt: day(0) }, { id: 37, kind: 'weekly', status: 'done', overallScore: 90, createdAt: day(1), finishedAt: day(1) }],
         fixes: [], checkWork: [], checkWorkAvailable: true, briefs: [], team: [],
@@ -81,7 +84,9 @@ test('#108: the competitor changes from the last check are on the Checks tab', a
     await host.getByText('What your competitors changed').click();
     await expect(host.getByText('Starting price dropped to £19')).toBeVisible();
     await expect(host.getByText('rival.example').first()).toBeVisible();
-    await expect(host.getByText(/other\.example/).first()).toBeVisible();      // no change spotted: still listed
+    const item = (name: string) => host.locator('li', { hasText: name }).first();
+    await expect(item('other.example')).toContainText('no change spotted');   // read, nothing changed
+    await expect(item('new.example')).toContainText('added since the last check'); // not read yet (review of #987)
     expect(pageErrors).toEqual([]);
 });
 

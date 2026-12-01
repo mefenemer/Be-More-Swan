@@ -824,7 +824,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         return `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(u))}</span>
           ${miss ? `<span class="text-amber-700"> — not read last time: ${esc(miss.message)}</span>`
             : c && c.changes && c.changes.length ? `<ul class="list-disc pl-5 mt-1">${c.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
-            : '<span class="text-gray-500"> — no change spotted at the last check</span>'}</li>`;
+            : c ? '<span class="text-gray-500"> — no change spotted at the last check</span>'
+            : '<span class="text-gray-500"> — added since the last check; the next check reads it</span>'}</li>`;
       }).join('')}</ul>`;
   }
 
@@ -941,6 +942,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     try {
       const data = await post({ action: 'save', assistantId: state.assistantId, ...readSettings(form) });
       state.settingsOpen = false;
+      state.chartPage = null;      // the chart follows the page now scored (#110)
       form.reset();
       say(data.started ? 'Saved. Your first check has started.' : 'Saved.');
     } catch (err) {

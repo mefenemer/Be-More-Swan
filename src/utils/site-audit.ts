@@ -764,3 +764,21 @@ export function samePage(a: string | null | undefined, b: string | null | undefi
     const norm = (u: string) => u.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
     return norm(a) === norm(b);
 }
+
+/**
+ * Give every check in a score history the page it scored, as the owner TYPED it (#110), oldest first. Pure;
+ * fills `page` in place and returns the rows.
+ *   • a scored check stores the typed address in scores.url → `page` already set;
+ *   • a check where nothing changed ('unchanged') stores no scores → the page of the check before it (a page
+ *     change empties the hashes, so the next check on a new page always scores in full first);
+ *   • an older scored check from before scores.url → the page as read (`readPage`, after redirects).
+ * Never `readPage` where a typed address exists: a bare domain redirecting to /home would match nothing.
+ */
+export function keyHistoryPages<T extends { status: string; page: string | null; readPage: string | null }>(rows: T[]): T[] {
+    let carried: string | null = null;
+    for (const h of rows) {
+        if (!h.page) h.page = h.status === 'unchanged' && carried ? carried : (h.readPage ?? carried);
+        carried = h.page;
+    }
+    return rows;
+}

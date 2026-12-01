@@ -33,7 +33,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { failAuditRun, MAX_COMPETITORS, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { failAuditRun, keyHistoryPages, MAX_COMPETITORS, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -123,13 +123,17 @@ export default withLambda(async (event) => {
             lenses: sql<Record<string, { score: number | null }> | null>`${siteAuditRuns.scores} -> 'lenses'`,
             // The page this check scored (#110). One audit keeps its history when "The page it scores" changes,
             // so the chart joined two pages into one line (home page 90 → /how-it-works 55, read as a drop).
-            page: sql<string | null>`${siteAuditRuns.pages} -> 'site' ->> 'url'`,
+            // The address the owner TYPED (scores.url, = audit.url at the time), never pages.site.url: that one is
+            // the address after redirects, and a bare domain that redirects to /home would match nothing.
+            page: sql<string | null>`${siteAuditRuns.scores} ->> 'url'`,
+            readPage: sql<string | null>`${siteAuditRuns.pages} -> 'site' ->> 'url'`,
         }).from(siteAuditRuns).where(and(
             eq(siteAuditRuns.auditId, audit.id),
             inArray(siteAuditRuns.status, ['done', 'unchanged']),
             sql`${siteAuditRuns.overallScore} IS NOT NULL`,
             sql`${siteAuditRuns.createdAt} > now() - interval '366 days'`,
         )).orderBy(asc(siteAuditRuns.id)).limit(400));
+        keyHistoryPages(history);
         const scored = history.filter((h) => h.status === 'done' && h.lenses);
         // Up / down on each part compares the same page only: a first check of a new page has nothing before it.
         const latestScored = scored.length && latest && scored[scored.length - 1].id === latest.id ? scored[scored.length - 1] : null;
