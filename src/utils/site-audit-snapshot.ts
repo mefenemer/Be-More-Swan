@@ -9,7 +9,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, siteAuditBriefs, siteAuditCheckWork, siteAuditFixes, siteAuditItemChecks, siteAuditRuns, siteAudits } from '../../db/schema';
-import { itemVerdict } from './site-audit-check-work';
+import { itemVerdict, loadItemChecks } from './site-audit-check-work';
 import { auditPageList } from './site-audit';
 import { websiteHelperFor } from './site-audit-recheck';
 import { WEEKDAYS } from './site-audit-setup';
@@ -183,9 +183,8 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         const work = await db.select({ id: siteAuditCheckWork.id, label: siteAuditCheckWork.label }).from(siteAuditCheckWork).where(and(
             eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.pageUrl, audit.url), eq(siteAuditCheckWork.status, 'accepted'),
         )).limit(30);
-        const asks = await db.select({ kind: siteAuditItemChecks.itemKind, itemId: siteAuditItemChecks.itemId, askedAt: siteAuditItemChecks.websiteAskedAt, runStatus: siteAuditRuns.status })
-            .from(siteAuditItemChecks).leftJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditItemChecks.runId))
-            .where(eq(siteAuditItemChecks.auditId, audit.id)).limit(500);
+        // Each answered by a check of the item's own page (FR#76).
+        const asks = (await loadItemChecks(db, audit.id, audit.url)).map((a) => ({ ...a, askedAt: a.websiteAskedAt }));
         const FOUND = { checking: 'being checked now', not_checked: 'the check could not read the page, so not confirmed', incomplete: 'NOT done at the last check', nothing_changed: 'NOT done at the last check (nothing on the page had changed)' } as const;
         const found = (kind: string, id: number) => {
             const a = asks.find((x) => x.kind === kind && x.itemId === id);

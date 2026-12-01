@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { auditPageList, MAX_EXTRA_PAGES, nextPageAfter, overallScoreOf } from '../src/utils/site-audit';
 import { rawFromSetup, setupAnswersFor, validateSettings, type SiteAuditSettings } from '../src/utils/site-audit-setup';
+import { itemRunStatus } from '../src/utils/site-audit-check-work';
 
 let passed = 0;
 let total = 0;
@@ -124,6 +125,30 @@ check('the migration is additive', () => {
         'ALTER TABLE site_audit_runs ADD COLUMN IF NOT EXISTS page_url TEXT;',
     ]) assert.ok(sqlText.includes(line), line);
     assert.ok(!/\bDROP\b|\bRENAME\b/i.test(sqlText.replace(/^--.*$/gm, '')));
+});
+
+console.log('\nReview of #998');
+check('"is it done?" is answered by a check of the item\'s OWN page', () => {
+    const runs = [
+        { id: 10, status: 'unchanged', page: HOME },     // tied run: the main page, after a publish
+        { id: 11, status: 'done', page: HOW },           // the chain reached the fix's page
+        { id: 12, status: 'running', page: PRICING },
+    ];
+    assert.strictEqual(itemRunStatus(runs, { runId: 10, itemPage: HOW }, HOME), 'done');
+    assert.strictEqual(itemRunStatus(runs, { runId: 10, itemPage: null }, HOME), 'unchanged');      // a main-page item
+    assert.strictEqual(itemRunStatus(runs.slice(0, 1).concat({ id: 11, status: 'running', page: PRICING }), { runId: 10, itemPage: HOW }, HOME), 'running'); // not reached yet
+    assert.strictEqual(itemRunStatus([{ id: 10, status: 'failed', page: HOME }], { runId: 10, itemPage: HOW }, HOME), 'failed'); // chain stopped: the tied run's status
+    assert.strictEqual(itemRunStatus([{ id: 9, status: 'done', page: HOW }, { id: 10, status: 'done', page: HOME }], { runId: 10, itemPage: HOW }, HOME), 'done'); // an older run never counts
+    assert.strictEqual(itemRunStatus(runs, { runId: null, itemPage: HOW }, HOME), null);
+});
+check('"Check if this is done" is one page only; the chain stops when the assistant stops working', () => {
+    assert.match(read('netlify/functions/site-audits.ts'), /kind: 'manual', userId, pageUrl, singlePage: true \}\);/);
+    assert.match(engine, /if \(claimed\.singlePage\) return;/);
+    assert.match(engine, /if \(!audit \|\| audit\.status === 'paused' \|\| !audit\.isActive \|\| !CHAIN_STATES\.has\(String\(audit\.lifecycle\)\)\) return;/);
+    assert.ok(read('db/z-mystery-shopper-extra-pages.sql').includes('ALTER TABLE site_audit_runs ADD COLUMN IF NOT EXISTS single_page BOOLEAN NOT NULL DEFAULT false;'));
+});
+check('the score history keeps the NEWEST 400 checks', () => {
+    assert.match(read('netlify/functions/site-audits.ts'), /\)\)\.orderBy\(desc\(siteAuditRuns\.id\)\)\.limit\(400\)\)\.reverse\(\);/);
 });
 
 console.log(`\n${passed}/${total} passed`);

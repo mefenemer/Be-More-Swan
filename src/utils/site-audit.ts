@@ -54,6 +54,8 @@ const REVIEW_FAILED_MESSAGE = 'The review couldn\'t be completed this time — n
 
 /** Lifecycle states in which an assistant is not a teammate to hand work to (assistant-lifecycle.ts). */
 const INACTIVE_STATES = new Set(['paused', 'system_paused', 'archived']);
+/** Lifecycle states in which a week's check goes on to the next page (= site-audit-schedule.ts WORKING_STATES). */
+const CHAIN_STATES = new Set(['ready_for_work', 'working']);
 
 export const MAX_COMPETITORS = 3;
 /** Pages read on each competitor's site beyond its homepage (plan §3.6). */
@@ -450,12 +452,12 @@ export async function fetchSitePageLive(url: string): Promise<FetchResult> {
  */
 export async function requestAuditRun(
     db: Db,
-    opts: { auditId: number; organisationId: number; kind: AuditInput['kind']; userId: number | null; pageUrl?: string | null },
+    opts: { auditId: number; organisationId: number; kind: AuditInput['kind']; userId: number | null; pageUrl?: string | null; singlePage?: boolean },
 ): Promise<{ runId: number; alreadyRunning: boolean }> {
     // pageUrl: an extra page (FR#76). Absent = the main page, filled in when the check starts.
     const inserted = await db.execute<{ id: number }>(sql`
-        INSERT INTO site_audit_runs (audit_id, organisation_id, requested_by, kind, status, page_url)
-        VALUES (${opts.auditId}, ${opts.organisationId}, ${opts.userId}, ${opts.kind}, 'queued', ${opts.pageUrl ?? null})
+        INSERT INTO site_audit_runs (audit_id, organisation_id, requested_by, kind, status, page_url, single_page)
+        VALUES (${opts.auditId}, ${opts.organisationId}, ${opts.userId}, ${opts.kind}, 'queued', ${opts.pageUrl ?? null}, ${opts.singlePage === true})
         ON CONFLICT (audit_id) WHERE status IN ('queued', 'running') AND audit_id IS NOT NULL DO NOTHING
         RETURNING id`);
     const row = (inserted as unknown as Array<{ id: number }>)[0];
@@ -511,10 +513,16 @@ export async function executeAuditRun(db: Db, runId: number, opts: { emailTo?: s
  */
 async function queueNextPage(db: Db, claimed: typeof siteAuditRuns.$inferSelect, page: string): Promise<void> {
     const [ended] = await db.select({ status: siteAuditRuns.status, error: siteAuditRuns.error }).from(siteAuditRuns).where(eq(siteAuditRuns.id, claimed.id)).limit(1);
+    if (claimed.singlePage) return;   // "Check if this is done": that item's page only
     if (!ended || (ended.status === 'failed' && ended.error === TASK_LIMIT_MESSAGE)) return;
-    const [audit] = await db.select({ id: siteAudits.id, url: siteAudits.url, extraPages: siteAudits.extraPages, status: siteAudits.status })
-        .from(siteAudits).where(eq(siteAudits.id, claimed.auditId!)).limit(1);
-    if (!audit || audit.status === 'paused') return;
+    // Only while the assistant still works, as the weekly scheduler requires (site-audit-schedule.ts) — one
+    // archived or paused mid-week must not go on checking, and charging, the remaining pages (review of #998).
+    const [audit] = await db.select({
+        id: siteAudits.id, url: siteAudits.url, extraPages: siteAudits.extraPages, status: siteAudits.status,
+        isActive: aiAssistants.isActive, lifecycle: aiAssistants.lifecycleStatus,
+    }).from(siteAudits).innerJoin(aiAssistants, eq(aiAssistants.id, siteAudits.aiAssistantId))
+        .where(eq(siteAudits.id, claimed.auditId!)).limit(1);
+    if (!audit || audit.status === 'paused' || !audit.isActive || !CHAIN_STATES.has(String(audit.lifecycle))) return;
     const next = nextPageAfter(auditPageList(audit), page);
     if (!next) return;
     // A page that has never been read gets a first check; otherwise the same kind as the check that started the week.

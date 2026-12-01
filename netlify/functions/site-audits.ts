@@ -38,7 +38,7 @@ import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/uti
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
 import { plainLocation, type CheckOutcome } from '../../src/utils/site-score';
-import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
+import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, loadItemChecks, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
 import { websiteHelperFor } from '../../src/utils/site-audit-recheck';
 import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract';
 
@@ -138,7 +138,9 @@ export default withLambda(async (event) => {
             inArray(siteAuditRuns.status, ['done', 'unchanged']),
             sql`${siteAuditRuns.overallScore} IS NOT NULL`,
             sql`${siteAuditRuns.createdAt} > now() - interval '366 days'`,
-        )).orderBy(asc(siteAuditRuns.id)).limit(400));
+        // The NEWEST 400, oldest first: a week's check is up to five runs now (FR#76), and the oldest 400 would
+        // freeze the chart and the per-page scores within a year (review of #998).
+        )).orderBy(desc(siteAuditRuns.id)).limit(400)).reverse();
         keyHistoryPages(history);
         const scored = history.filter((h) => h.status === 'done' && h.lenses);
         // Up / down on each part compares the same page only: a first check of a new page has nothing before it.
@@ -238,13 +240,8 @@ export default withLambda(async (event) => {
         }
         let itemChecks: Array<{ kind: string; itemId: number; runId: number | null; verdict: ReturnType<typeof itemVerdict>; websiteAskedAt: Date | null }> = [];
         try {
-            itemChecks = (await db.select({
-                kind: siteAuditItemChecks.itemKind, itemId: siteAuditItemChecks.itemId, runId: siteAuditItemChecks.runId,
-                websiteAskedAt: siteAuditItemChecks.websiteAskedAt, runStatus: siteAuditRuns.status,
-            }).from(siteAuditItemChecks)
-                .leftJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditItemChecks.runId))
-                .where(and(eq(siteAuditItemChecks.auditId, audit.id), eq(siteAuditItemChecks.organisationId, orgId)))
-                .limit(500))
+            // Each answered by a check of the item's OWN page (FR#76, loadItemChecks).
+            itemChecks = (await loadItemChecks(db, audit.id, audit.url, orgId))
                 .map(({ runStatus, ...c }) => ({ ...c, verdict: itemVerdict(runStatus) }));
         } catch (err) {
             if (!isCheckWorkTableMissing(err)) throw err;
@@ -505,7 +502,8 @@ export default withLambda(async (event) => {
             await sweepStuckAuditRuns(db, audit.id);
             // The item's own page (FR#76): a fix for an extra page is checked on that page, not the main one.
             const pageUrl = itemPage && itemPage !== audit.url && auditPageList(audit).includes(itemPage) ? itemPage : null;
-            const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: orgId, kind: 'manual', userId, pageUrl });
+            // One page only: "Check if this is done" re-checks that item's page, not every page after it (review of #998).
+            const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: orgId, kind: 'manual', userId, pageUrl, singlePage: true });
             if (!alreadyRunning && !(await triggerSiteAudit(runId))) {
                 await failAuditRun(db, runId, 'The check couldn\'t be started. Nothing was charged — try again.');
                 return json(503, { error: 'The check couldn\'t be started. Nothing was charged — try again.', runId });

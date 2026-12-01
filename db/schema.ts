@@ -6080,6 +6080,8 @@ export const siteAuditRuns = pgTable("site_audit_runs", {
   urlHash: text("url_hash"),
   // FR#76: the page this check read. NULL on older checks = the audit's page at the time.
   pageUrl: text("page_url"),
+  // FR#76: true = this page only ("Check if this is done"); false = the week goes on to the next page.
+  singlePage: boolean("single_page").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   startedAt: timestamp("started_at"),
   finishedAt: timestamp("finished_at"),
