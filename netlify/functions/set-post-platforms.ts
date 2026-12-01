@@ -30,6 +30,11 @@
 // delete it — that post is a commitment, and silently removing it from the editor's platform picker
 // would be a way to lose scheduled work with no warning and no undo. Those platforms are reported
 // back as `locked` so the editor can show them as unchangeable rather than pretend the change stuck.
+//
+// A SETTLED row (published, rejected, cancelled…) is not a destination at all any more: the editor
+// does not list it, so its absence from a request means nothing, and it is neither deleted nor
+// reported. Prod #116 — a LinkedIn Document published weeks earlier blocked every later change to
+// the post with "already scheduled, so it stays". See src/utils/platform-change.ts.
 
 import { randomUUID } from 'crypto';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -40,14 +45,12 @@ import { collectPostAssetIds, releaseAssets } from '../../src/utils/release-post
 import { platformFormat } from '../../src/config/platform-formats';
 import { postFormatSpec } from '../../src/config/post-formats';
 import { parseDestinations, destinationKey, canonicalPlatform, legacyPostFormat } from '../../src/utils/post-destinations';
+import { MUTABLE, planRemovals, countsAsExisting, lockedNote } from '../../src/utils/platform-change';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
-
-/** Statuses whose rows may still be created or destroyed by editing the platform list. */
-const MUTABLE = ['draft', 'pending_approval', 'in_review'];
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -88,10 +91,11 @@ export default withLambda(async (event) => {
 
     const byDestination = new Map(
         siblings
-            .filter(s => s.platform)
+            .filter(s => countsAsExisting(s))
             .map(s => [destinationKey({ platform: s.platform!, formatKey: s.formatKey ?? null }), s]),
     );
     const locked: string[] = [];
+    const lockedRows: { label: string; status: string }[] = [];
     /** How a destination reads in a message: "Instagram" or, once declared, "Instagram Reel". */
     const destLabel = (platform: string, formatKey: string | null) => {
         const base = platformFormat(canonicalPlatform(platform)).label;
@@ -100,10 +104,14 @@ export default withLambda(async (event) => {
     };
 
     // ── Remove ──────────────────────────────────────────────────────────────────────────────────
-    const toDelete = siblings.filter(s =>
-        s.platform && !wantedKeys.has(destinationKey({ platform: s.platform, formatKey: s.formatKey ?? null })));
-    const deletable = toDelete.filter(s => MUTABLE.includes(s.status));
-    for (const s of toDelete) if (!MUTABLE.includes(s.status)) locked.push(destLabel(s.platform!, s.formatKey ?? null));
+    const plan = planRemovals(siblings, wantedKeys, destinationKey);
+    const lock = (s: { platform: string | null; formatKey: string | null; status: string }) => {
+        const label = destLabel(s.platform!, s.formatKey ?? null);
+        locked.push(label);
+        lockedRows.push({ label, status: s.status });
+    };
+    for (const s of plan.locked) lock(s);
+    let deletable = plan.deletable;
     // Media of the rows about to go. Collected BEFORE the delete because scheduled_post_assets is
     // destroyed with them (explicitly on the next line, and by cascade anyway), and afterwards there
     // is no way left to discover which assets they held. Released at the very END of this handler —
@@ -120,8 +128,18 @@ export default withLambda(async (event) => {
 
     if (deletable.length) {
         const ids = deletable.map(s => s.id);
-        await db.delete(scheduledPostAssets).where(inArray(scheduledPostAssets.scheduledPostId, ids));
-        await db.delete(scheduledPosts).where(inArray(scheduledPosts.id, ids));
+        // The status is re-checked IN the delete. A row approved in another tab between the read above
+        // and this line is now a commitment (and may already be on its way out); it is kept and
+        // reported, never destroyed. Its assets are only deleted for rows that actually went.
+        const gone = await db.delete(scheduledPosts)
+            .where(and(inArray(scheduledPosts.id, ids), inArray(scheduledPosts.status, MUTABLE)))
+            .returning({ id: scheduledPosts.id });
+        const goneIds = new Set(gone.map(r => r.id));
+        for (const s of deletable) if (!goneIds.has(s.id)) lock({ ...s, status: 'scheduled' });
+        deletable = deletable.filter(s => goneIds.has(s.id));
+        if (goneIds.size) {
+            await db.delete(scheduledPostAssets).where(inArray(scheduledPostAssets.scheduledPostId, [...goneIds]));
+        }
     }
 
     // ── Add ─────────────────────────────────────────────────────────────────────────────────────
@@ -274,6 +292,6 @@ export default withLambda(async (event) => {
         ok: true,
         anchorId: anchorStillThere ? postId : (finalRows[0]?.id ?? null),
         posts: finalRows,
-        ...(locked.length ? { locked } : {}),
+        ...(locked.length ? { locked, lockedNote: lockedNote(lockedRows) } : {}),
     });
 });

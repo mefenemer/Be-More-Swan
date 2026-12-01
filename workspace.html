@@ -12867,9 +12867,11 @@ async function rqReviewRemovePlatform(id) {
         if (!d) return;
         // `locked` means the server kept a destination this asked to remove, because that one is
         // already committed. Saying "removed" would be a lie the tab strip is about to contradict.
+        // `lockedNote` is the server's own sentence for WHY (scheduled / publishing / failed) — it
+        // knows the status; a fixed "already scheduled" here once described a published post (#116).
         window.showToast?.(
             d.locked?.length
-                ? `${d.locked.join(', ')} is already scheduled, so it stays. Reschedule it first if you want it gone.`
+                ? (d.lockedNote || `${d.locked.join(', ')} is already scheduled, so it was not removed.`)
                 : `No longer posting this to ${label}.`,
             { icon: d.locked?.length ? '⚠️' : '✅' },
         );
@@ -15285,7 +15287,7 @@ async function _pceTogglePostPlatform(platformId) {
             // `locked` now arrives as written labels ("Instagram Reel"), because a bare platform id
             // could not say WHICH of a platform's destinations was the committed one.
             d.locked?.length
-                ? `${d.locked.join(', ')} already scheduled — not removed.`
+                ? (d.lockedNote || `${d.locked.join(', ')} already scheduled — not removed.`)
                 : 'Platforms updated.',
             d.locked?.length ? 'error' : 'ok',
         );
@@ -15622,7 +15624,7 @@ async function pceConfirmDestinations() {
             if (d) {
                 window.showToast?.(
                     d.locked?.length
-                        ? `${d.locked.join(', ')} is already scheduled, so it stays. Reschedule it first if you want it gone.`
+                        ? (d.lockedNote || `${d.locked.join(', ')} is already scheduled, so it was not removed.`)
                         : 'Destinations updated.',
                     { icon: d.locked?.length ? '⚠️' : '✅' },
                 );

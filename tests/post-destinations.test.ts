@@ -134,8 +134,10 @@ check('set-post-platforms keys its sibling map by destination', () => {
 
 check('set-post-platforms still refuses to delete a committed row', () => {
     const src = read('netlify/functions/set-post-platforms.ts');
-    assert.match(src, /const MUTABLE = \['draft', 'pending_approval', 'in_review'\]/);
-    assert.match(src, /if \(!MUTABLE\.includes\(s\.status\)\) locked\.push\(destLabel\(/,
+    const rule = read('src/utils/platform-change.ts');
+    assert.match(rule, /export const MUTABLE = \['draft', 'pending_approval', 'in_review'\]/);
+    assert.match(rule, /locked: toDelete\.filter\(s => !MUTABLE\.includes\(s\.status\)\)/);
+    assert.match(src, /const label = destLabel\(s\.platform!, s\.formatKey \?\? null\);\s*locked\.push\(label\)/,
         'a locked destination must be reported by name — a bare platform id cannot say WHICH of its destinations was committed');
 });
 
