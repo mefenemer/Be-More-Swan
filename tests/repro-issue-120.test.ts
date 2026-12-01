@@ -54,12 +54,11 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
         assert.ok(mod, 'src/utils/customer-wording.ts is missing');
         const { plainCardWording } = mod!;
         const cases: Array<[string, string]> = [
-            ["I've started with the next one, #2991. Press the button on the card and I'll rewrite and save it using your wording.",
-                "I've started with the next one, #2991. Press the button below and I'll rewrite and save it using your wording."],
+            ["I've started with the next one, #2991. Press the button on the card below and I'll rewrite and save it.",
+                "I've started with the next one, #2991. Press the button below and I'll rewrite and save it."],
             ['There are 139 emails waiting. The card below rewrites #2991 next.',
                 'There are 139 emails waiting. The box below rewrites #2991 next.'],
-            ['When I propose a search, it appears as a card under my reply. Nothing is saved until you press the approve button on that card.',
-                'When I propose a search, it appears as a box under my reply. Nothing is saved until you press the approve button below.'],
+            ['Pick one of the cards below.', 'Pick one of the boxes below.'],
             ['Got it — the card below will swap the photo. Nothing changes until you confirm on the card below.',
                 'Got it — the box below will swap the photo. Nothing changes until you confirm below.'],
         ];
@@ -79,6 +78,11 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
             // Round 2: a real card beside "the button below" too.
             'Click the button below to add a new card to your billing.',
             'Press the button below to update your card details.',
+            // Round 4 (coordinator: only "card(s) below/above" is rewritten).
+            '£29 is taken on the card you have on file.',
+            'Put your QR code on the card so people can scan it.',
+            'Here is the caption that goes on the card for your Christmas range.',
+            'Press the button on the card and I will save it.',
         ]) assert.strictEqual(plainCardWording(real, { userMessage: 'How do I change how I pay?' }), real);
     });
 
@@ -101,6 +105,9 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
             "Tell me which page and I'll put a button below for you to press.",
             'If you like, I can set that up and you can press Save below.',
             'Click the link below to read the guide.',
+            // Round 4: a choice among items written in the reply itself.
+            'Click on any of the ideas below to see more.',
+            "Tap on one of the options below and I'll write it.",
             'Press Publish on the Website tab when you are ready.',
             // The report note points at the box in an EARLIER message: no NO_CARD_NOTE under it.
             report.REPORT_CARD_WAITING_NOTE,

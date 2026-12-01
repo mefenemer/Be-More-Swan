@@ -68,8 +68,8 @@ const POINTS_AT_CARD = new RegExp([
     /\bthe card to (?:confirm|approve|send|check|accept)\b/.source,
     // Without the word "card" (review round 3 on #995): CUSTOMER_WORDING_RULE has the model say "Press Save below",
     // "press the button below", "Click Approve below", so these must count too or #33/#39/#58 come back. Not "click
-    // the link below" or "press … the steps below": those point at text in the reply. Only "below": "press Send report above" can mean a box in an earlier message.
-    /\b(?:press|click|tap|hit)\b(?![^.\n]{0,40}\b(?:link|links|steps?|list)\b)[^.\n]{0,40}\bbelow\b/.source,
+    // the link below" or "press … the steps below": those point at text in the reply, and neither does "Click on any of the ideas below" (review round 4). Only "below": "press Send report above" can mean a box in an earlier message.
+    /\b(?:press|click|tap|hit)\b(?![^.\n]{0,40}\b(?:links?|steps?|lists?|ideas?|options?|questions?|headlines?|examples?|suggestions?|items?|topics?|choices?|posts?|articles?|one of|any of|each of|some of)\b)[^.\n]{0,40}\bbelow\b/.source,
     /\bthe (?:box|button) below\b/.source,
     /\btap (?:the|an?) (?:button|answer) below\b/.source,
     // "Here it is now, and nothing is saved until you confirm on it" over no card (prod 2026-11-07, org 40).
@@ -344,7 +344,7 @@ const PRESENT: Record<string, string> = {
 };
 const FUTURE: Record<string, string> = { says: 'say', reads: 'read', shows: 'show', has: 'have', is: 'be', includes: 'include', uses: 'use', goes: 'go', sits: 'sit' };
 const BARE_OBJECT = /^\s*(?:this|it|that|them|these|those|everything)(?:\s+(?:one|up|in|out))?(?:\s+for you)?\s*(?:now|already)?\s*[.!]*\s*$/i;
-const FIRST_PERSON_DONE = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(set\s+up|filled\s+in|[a-z]+)\b/i;
+const FIRST_PERSON_DONE_ALL = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(set\s+up|filled\s+in|[a-z]+)\b/gi;
 
 /**
  * A claim sentence said as what the change WILL do: "I've added a testimonial section" → "Adds a testimonial section"
@@ -354,16 +354,16 @@ const FIRST_PERSON_DONE = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+
 function asProposal(sentence: string, o: { bullet: boolean }): string | null {
     let out = sentence.replace(/\bnow\s+(says|reads|shows|has|is|includes|uses|goes|sits)\b/gi, (_m, v: string) => `will ${FUTURE[v.toLowerCase()]}`)
         .replace(/\b(?:is|are|has been|have been)\s+(?:now\s+)?(updated|changed|saved|live|applied|published|set up|in place)\b/gi, (_m, st: string) => `will be ${st}`);
-    const m = FIRST_PERSON_DONE.exec(out);
-    if (m) {
-        const verb = PRESENT[m[1].toLowerCase().replace(/\s+/g, ' ')];
-        if (!verb) return null;
+    // Every "I've <verb>" in turn, not just the first (review round 4 on #995: "I've drafted a new headline and I've
+    // updated the intro" lost the whole sentence because "drafted" came first). One that can't be reworded is left.
+    out = out.replace(FIRST_PERSON_DONE_ALL, (whole: string, word: string, at: number, all: string) => {
+        const verb = PRESENT[word.toLowerCase().replace(/\s+/g, ' ')];
+        if (!verb) return whole;
         // Nothing but a pronoun after it ("I've set this up for you."): "This change sets this up" says nothing.
-        if (BARE_OBJECT.test(out.slice(m.index + m[0].length))) return null;
-        const atStart = !out.slice(0, m.index).trim();
-        const lead = atStart ? (o.bullet ? verb.charAt(0).toUpperCase() + verb.slice(1) : `This change ${verb}`) : `this change ${verb}`;
-        out = out.slice(0, m.index) + lead + out.slice(m.index + m[0].length);
-    }
+        if (BARE_OBJECT.test(all.slice(at + whole.length))) return whole;
+        const atStart = !all.slice(0, at).trim();
+        return atStart ? (o.bullet ? verb.charAt(0).toUpperCase() + verb.slice(1) : `This change ${verb}`) : `this change ${verb}`;
+    });
     return out === sentence ? null : out;
 }
 

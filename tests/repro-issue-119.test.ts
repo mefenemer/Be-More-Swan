@@ -57,6 +57,11 @@ check('a claim is said as what the change will do, with a line that nothing has 
         pendingCardReply("Great idea! I've added a testimonial section with three quotes.", site),
         'Great idea! This change adds a testimonial section with three quotes.\n\n' + cardReply.PENDING_CHANGE_NOTE,
     );
+    // Round 4: every "I've <verb>" in turn, not only the first.
+    assert.strictEqual(
+        pendingCardReply("I've drafted a new headline and I've updated the intro to match.", site),
+        "I've drafted a new headline and this change updates the intro to match.\n\n" + cardReply.PENDING_CHANGE_NOTE,
+    );
     // A claim with nothing to reword is dropped.
     assert.strictEqual(pendingCardReply("I've set this up for you.", site), cardReply.CONFIRM_BELOW_REPLY);
 });
