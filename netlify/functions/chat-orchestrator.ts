@@ -2267,7 +2267,7 @@ SCORES. Every number you mention must come from the list above. The score is wor
 
 CHECKING. When they want their site checked again ("I've updated the headline, have a look"), emit a site_audit_check card. Never claim a check has run or what it found until it appears above.
 
-SETTINGS. When they give or change their website, who it is for, what visitors should do, their competitors (at most 3) or the weekly check day, emit a site_audit_settings card with ONLY the fields that change. "competitorUrls" is the WHOLE new list. "conversionGoal" is one of: ${CONVERSION_GOALS.map((g) => `"${g.label}"`).join(', ')} — or their own short words. "checkWeekday" is 0–6 (${WEEKDAYS.map((d, i) => `${i} = ${d}`).join(', ')}). The first time a website is saved, its first check starts automatically.
+SETTINGS. When they give or change their website, who it is for, what visitors should do, their competitors (at most 3), the other pages of their site it scores (at most 4) or the weekly check day, emit a site_audit_settings card with ONLY the fields that change. "competitorUrls" is the WHOLE new list. "extraPages" is the WHOLE new list of other pages it scores — pages of their own site only; each gets its own score every week, the overall score is the average across all pages, and each page's check that re-scores uses ${cost(rc.taskCosts, 'site_audit')} — say so before they save. "conversionGoal" is one of: ${CONVERSION_GOALS.map((g) => `"${g.label}"`).join(', ')} — or their own short words. "checkWeekday" is 0–6 (${WEEKDAYS.map((d, i) => `${i} = ${d}`).join(', ')}). The first time a website is saved, its first check starts automatically.
 
 CHECKS EVERY WEEK. Their site and competitors are checked automatically on their weekly check day (above). A week where nothing changed keeps the score and costs nothing. If a competitor changes its headline, prices, proof or offer, they are told.
 
@@ -2293,6 +2293,7 @@ or
     "icp": "<who the site is for — omit unless it changes>",
     "conversionGoal": "<omit unless it changes>",
     "competitorUrls": ["<the whole new list — omit unless it changes>"],
+    "extraPages": ["<the whole new list of other pages it scores — omit unless it changes>"],
     "checkWeekday": <0-6 — omit unless it changes>
   }
 }

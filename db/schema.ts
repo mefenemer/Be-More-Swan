@@ -6045,6 +6045,11 @@ export const siteAudits = pgTable("site_audits", {
   status: text().notNull().default("active"),
   lastHashes: jsonb("last_hashes").notNull().default({}),
   lastRunId: integer("last_run_id"),
+  // FR#76 (db/z-mystery-shopper-extra-pages.sql): the other pages it scores, their last hashes, and the
+  // average of every listed page's latest score. current_score stays the main page's own.
+  extraPages: jsonb("extra_pages").notNull().default([]),
+  pageHashes: jsonb("page_hashes").notNull().default({}),
+  overallScore: integer("overall_score"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [
@@ -6073,6 +6078,10 @@ export const siteAuditRuns = pgTable("site_audit_runs", {
   charged: boolean().notNull().default(false),
   emailHash: text("email_hash"),
   urlHash: text("url_hash"),
+  // FR#76: the page this check read. NULL on older checks = the audit's page at the time.
+  pageUrl: text("page_url"),
+  // FR#76: true = this page only ("Check if this is done"); false = the week goes on to the next page.
+  singlePage: boolean("single_page").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   startedAt: timestamp("started_at"),
   finishedAt: timestamp("finished_at"),

@@ -29,7 +29,7 @@ const WORKERS: Array<[string, string, string]> = [
     ['netlify/functions/draft-newsletter-issues.ts', 'email_issue', ".set({ status: 'pending_approval', updatedAt: new Date() })"],
     ['src/utils/campaign-email-order.ts', 'email_campaign', 'const customKeys = await loadCustomFieldKeys'],
     // The Mystery Shopper: only a run that re-scored is charged, after the done+charged latch.
-    ['src/utils/site-audit.ts', 'site_audit', 'if (!latched) return;'],
+    ['src/utils/site-audit.ts', 'site_audit', 'if (!latched) return pageRead;'],
     // The Website Assistant's whole-site draft: charged after the draft is saved under its claim.
     ['src/utils/site-store.ts', 'site_draft', 'if (!saved) return;'],
     // "Add your own words": charged once a proposal exists (nothing saved yet — the owner applies it).
