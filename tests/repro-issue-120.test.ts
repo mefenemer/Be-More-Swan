@@ -76,6 +76,9 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
             'Each card in our Christmas range is hand-painted, and every card comes with an envelope.',
             'You can pay per card or buy a pack of five cards.',
             'There are 139 emails waiting, but only one email per card.',
+            // Round 2: a real card beside "the button below" too.
+            'Click the button below to add a new card to your billing.',
+            'Press the button below to update your card details.',
         ]) assert.strictEqual(plainCardWording(real, { userMessage: 'How do I change how I pay?' }), real);
     });
 

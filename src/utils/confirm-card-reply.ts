@@ -303,6 +303,8 @@ const DONE_CLAIM = new RegExp([
     /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
     /\b(?:it|this|that|the\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
     /\b(?:all|it(?:'|’)s|that(?:'|’)s)\s+(?:done|sorted|all set)\b/.source,
+    // A bare "Done." / "All set!" (review round 2 on #995: it stayed, followed by "Nothing has changed yet").
+    /^\s*(?:done|all done|all set|sorted)\s*[.!]*\s*$/.source,
 ].join('|'), 'i');
 /** The sentence itself points at the click or is a condition: not a claim. */
 // approv\w* / confirm\w*: "Thanks for approving the banner earlier: I've updated it" is about a click that happened (review on #995).
@@ -316,12 +318,45 @@ function claimsDone(sentence: string): boolean {
     return DONE_CLAIM.test(s);
 }
 
-const SENTENCE_BREAK = /(?<=[.!?])\s+/;
+// Not after "e.g." / "i.e." / "etc." and the like (review round 2 on #995: "(e.g. "Training …"). Let me know." was cut
+// in two and the customer saw the fragment).
+export const SENTENCE_BREAK = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|approx|vs|Mr|Mrs|Ms|Dr|St|No)\.)\s+/i;
 const QUOTED_LINE = /^\s*>/;
 
 /** True when a line of the reply (outside a quoted "> " line of proposed wording) says the change is made. */
 export function replyClaimsDone(content: string): boolean {
     return content.split('\n').some((line) => !QUOTED_LINE.test(line) && line.split(SENTENCE_BREAK).some(claimsDone));
+}
+
+const LIST_ITEM = /^\s*(?:[-*•]|\d+[.)])\s+/;
+const QUOTATION = /["“”]/;
+const PRESENT: Record<string, string> = {
+    updated: 'updates', changed: 'changes', saved: 'saves', switched: 'switches', added: 'adds', removed: 'removes', deleted: 'deletes',
+    'set up': 'sets up', set: 'sets', rewritten: 'rewrites', rewrote: 'rewrites', replaced: 'replaces', renamed: 'renames', moved: 'moves',
+    applied: 'applies', turned: 'turns', published: 'publishes', scheduled: 'schedules', rescheduled: 'reschedules', booked: 'books',
+    fixed: 'fixes', 'filled in': 'fills in', filled: 'fills', placed: 'places', swapped: 'swaps', centred: 'centres', centered: 'centers',
+    reworded: 'rewords',
+};
+const FUTURE: Record<string, string> = { says: 'say', reads: 'read', shows: 'show', has: 'have', is: 'be', includes: 'include', uses: 'use', goes: 'go', sits: 'sit' };
+const FIRST_PERSON_DONE = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(set\s+up|filled\s+in|[a-z]+)\b/i;
+
+/**
+ * A claim sentence said as what the change WILL do: "I've added a testimonial section" → "Adds a testimonial section"
+ * (a list item) or "This change adds …"; "The new headline now reads: "…"" → "The new headline will read: "…"". Null
+ * when there is no plain way to say it, and the sentence is dropped instead.
+ */
+function asProposal(sentence: string, o: { bullet: boolean }): string | null {
+    let out = sentence.replace(/\bnow\s+(says|reads|shows|has|is|includes|uses|goes|sits)\b/gi, (_m, v: string) => `will ${FUTURE[v.toLowerCase()]}`)
+        .replace(/\b(?:is|are|has been|have been)\s+(?:now\s+)?(updated|changed|saved|live|applied|published|set up|in place)\b/gi, (_m, st: string) => `will be ${st}`);
+    const m = FIRST_PERSON_DONE.exec(out);
+    if (m) {
+        const verb = PRESENT[m[1].toLowerCase().replace(/\s+/g, ' ')];
+        if (!verb) return null;
+        const atStart = !out.slice(0, m.index).trim();
+        const lead = atStart ? (o.bullet ? verb.charAt(0).toUpperCase() + verb.slice(1) : `This change ${verb}`) : `this change ${verb}`;
+        out = out.slice(0, m.index) + lead + out.slice(m.index + m[0].length);
+    }
+    return out === sentence ? null : out;
 }
 
 /** Says the click is what makes the change: no line is added when the reply already does. */
@@ -337,10 +372,22 @@ export function pendingCardReply(content: string, card: unknown): string {
     if (!isPendingActionCard(card) || !replyClaimsDone(content)) return content;
     const kept = content.split('\n').map((line) => {
         if (QUOTED_LINE.test(line)) return line;
-        const parts = line.split(SENTENCE_BREAK);
-        const left = parts.filter((p) => !claimsDone(p));
-        if (left.length === parts.length) return line;
-        return left.length ? left.join(' ') : null;
+        const bullet = LIST_ITEM.exec(line)?.[0] ?? '';
+        const parts = line.slice(bullet.length).split(SENTENCE_BREAK);
+        let changed = false;
+        const left = parts.flatMap((p, i) => {
+            if (!claimsDone(p)) return [p];
+            changed = true;
+            // Proposed wording inside the claim ("now reads: "…"") or a list of what the change does is kept, said as
+            // what WILL happen (review round 2 on #995); any other claim sentence goes.
+            if (bullet || QUOTATION.test(p)) {
+                const told = asProposal(p, { bullet: !!bullet });
+                if (told && !claimsDone(told)) return [told];
+            }
+            return [];
+        });
+        if (!changed) return line;
+        return left.length ? bullet + left.join(' ') : null;
     }).filter((l): l is string => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (!kept) return CONFIRM_BELOW_REPLY;
     return SAYS_CLICK_NEEDED.test(kept) ? kept : `${kept}\n\n${PENDING_CHANGE_NOTE}`;

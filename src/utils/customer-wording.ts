@@ -32,6 +32,8 @@ const RULES: readonly Rule[] = [
  * caption ("Each card in our range…") are real cards and must come through unchanged.
  */
 const UI_SENTENCE = /\b(?:below|above|button|press\w*|click\w*|tap|confirm\w*|approv\w*|under (?:my|this) reply)\b/i;
+/** A payment or gift card, even beside "the button below" (review round 2 on #995: "add a new card to your billing"). */
+const REAL_CARD = /\b(?:billing|payments?|pay|debit|credit|gift|bank card|card on file|card details|card number)\b/i;
 const CATCH_ALL: readonly Rule[] = [
     [/\b(the|this|that|its|a|each|every|one|another|new|first|next|separate)\s+card\b(?!s)/gi, (_m, det: string) => `${det} box`],
     [/\b(the|these|those|two|three|several|separate|more|both)\s+cards\b/gi, (_m, det: string) => `${det} boxes`],
@@ -49,10 +51,10 @@ export function plainCardWording(content: string, opts: { userMessage?: string }
     if (opts.userMessage && USER_SAYS_CARD.test(opts.userMessage)) return content;
     return content.split('\n').map((line) => {
         if (/^\s*>/.test(line)) return line;
-        return line.split(/(?<=[.!?])\s+/).map((sentence) => {
+        return line.split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|approx|vs|Mr|Mrs|Ms|Dr|St|No)\.)\s+/i).map((sentence) => {
             let out = sentence;
             for (const [re, to] of RULES) out = out.replace(re, to as never);
-            if (UI_SENTENCE.test(sentence)) for (const [re, to] of CATCH_ALL) out = out.replace(re, to as never);
+            if (UI_SENTENCE.test(sentence) && !REAL_CARD.test(sentence)) for (const [re, to] of CATCH_ALL) out = out.replace(re, to as never);
             return out;
         }).join(' ');
     }).join('\n');

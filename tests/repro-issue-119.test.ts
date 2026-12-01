@@ -72,6 +72,31 @@ check('honest replies beside a pending card are kept as written', () => {
     ]) assert.strictEqual(pendingCardReply(honest, { type: 'lead_action_proposal' }), honest);
 });
 
+check('review round 2 on #995: proposed wording and lists survive, said as what will happen', () => {
+    assert.strictEqual(
+        pendingCardReply('The new headline now reads: "Training for busy managers".', site),
+        'The new headline will read: "Training for busy managers".\n\n' + cardReply.PENDING_CHANGE_NOTE,
+    );
+    assert.strictEqual(
+        pendingCardReply("Here's the change:\n- I've added a testimonial section\n- I've moved the contact form to the bottom", site),
+        "Here's the change:\n- Adds a testimonial section\n- Moves the contact form to the bottom\n\n" + cardReply.PENDING_CHANGE_NOTE,
+    );
+    assert.strictEqual(
+        pendingCardReply('I\'ve updated the banner to say "Book by Friday". Let me know.', site),
+        'This change updates the banner to say "Book by Friday". Let me know.\n\n' + cardReply.PENDING_CHANGE_NOTE,
+    );
+});
+
+check('review round 2 on #995: no split after "e.g.", and a bare "Done." goes', () => {
+    const out = pendingCardReply('I\'ve set up the new headline (e.g. "Training for managers"). Let me know.', site);
+    assert.ok(!/^"Training for managers"\)/.test(out), out);
+    assert.ok(!/I've set up/.test(out), out);
+    assert.ok(out.includes('(e.g. "Training for managers")'), out);
+    const done = pendingCardReply('Done. The headline now says who the training is for.', site);
+    assert.ok(!/^Done\./.test(done), done);
+    assert.ok(!/now says/.test(done), done);
+});
+
 check('only cards still waiting for a click count', () => {
     assert.ok(isPendingActionCard(site));
     assert.ok(isPendingActionCard({ type: 'post_action_proposal' }));
