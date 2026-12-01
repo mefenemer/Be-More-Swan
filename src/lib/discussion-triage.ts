@@ -64,7 +64,7 @@ export type DiscussionSender = SenderIdentity & {
 };
 
 /** Everything the model knows about the business, for all three Discussions prompts. Pure. */
-export function businessBlock(sender: DiscussionSender): string {
+export function businessBlock(sender: DiscussionSender, opts: { discussionReply?: boolean } = {}): string {
     const lines: string[] = [];
     const name = (sender.businessName || '').trim();
     lines.push(name ? `The business: ${name}.` : 'The business has not been named in this workspace.');
@@ -74,7 +74,7 @@ export function businessBlock(sender: DiscussionSender): string {
     if (sender.productsBlock?.trim()) lines.push(sender.productsBlock.trim());
     if (sender.audienceBlock?.trim()) lines.push(sender.audienceBlock.trim());
     // A forum reply carries no link (replyRules) — here the pages only say what the business offers.
-    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${SITE_PAGES_IN_DISCUSSIONS}`);
+    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${opts.discussionReply && senderIsPlatform(sender) ? PLATFORM_SITE_PAGES_IN_DISCUSSIONS : SITE_PAGES_IN_DISCUSSIONS}`);
     if (sender.knowledgeBlock?.trim()) lines.push(sender.knowledgeBlock.trim());
     lines.push(`Everything above together is what the business offers — a service named anywhere in it (its website's pages included) is one it really provides, even when the description or Products & Services leave it out.`);
     if (sender.rulesBlock?.trim()) lines.push(sender.rulesBlock.trim());
@@ -92,6 +92,9 @@ export function discussionAudienceBlock(icp: Record<string, unknown> | null | un
 }
 
 export const SITE_PAGES_IN_DISCUSSIONS = 'In Discussions these pages only tell you what the business offers: never put a link or web address in a forum reply.';
+/** Be More Swan's own drafts: the same, but leaves room for PLATFORM_LINK_RULE (review of PR #999 — the flat
+ *  "never put a … web address" came first and would have silenced the link-when-asked exception). */
+export const PLATFORM_SITE_PAGES_IN_DISCUSSIONS = 'In Discussions these pages only tell you what the business offers: never link to them or put their addresses in a forum reply. The reply rules below allow one exception, for the home page address only.';
 
 /**
  * True when the workspace IS Be More Swan. 2026-12-01: every Be More Swan draft named five rivals
@@ -119,13 +122,22 @@ export const PLATFORM_WEBSITE_PUBLISH_FACT = 'The Website Assistant never publis
  */
 export const PLATFORM_SITE_IMPORT_FACT = 'The Website Assistant can import an existing website from Wix, Squarespace, WordPress, Shopify, Webflow, GoDaddy and most other site builders: it copies the pages\' words, pictures, menu and colours, with a close match to their fonts, into a draft the owner checks before publishing. Shop products, bookings, members\' areas and other apps are not copied and have to be set up again. So when the poster is moving from another builder, never say moving to the business means rebuilding from scratch.';
 
+/**
+ * Be More Swan's own drafts only (owner, 2026-12-01). The owner wanted www.bemoreswan.com on every reply;
+ * a repeated same-domain link reads as promotion (r/smallbusiness rule 2) and trips Reddit's spam filters,
+ * so it goes in ONLY when the poster asks for a recommendation. The profile bio carries it otherwise.
+ */
+export const PLATFORM_SITE_ADDRESS = 'www.bemoreswan.com';
+export const PLATFORM_LINK_RULE = `The one exception to "no link": ONLY when the original poster directly asks for a recommendation, a tool, or what people use, end the sentences about Be More Swan with the bare address ${PLATFORM_SITE_ADDRESS} — once, no other link, never on a line of its own. When they did not ask, no link at all.`;
+
 /** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
 export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
     const name = (sender.businessName || '').trim() || 'the business';
     const platformRule = senderIsPlatform(sender)
         ? `- Never mention AI writing this reply, or an assistant drafting it. Be More Swan IS the business here: name it as the rule above says.
 - ${PLATFORM_WEBSITE_PUBLISH_FACT}
-- ${PLATFORM_SITE_IMPORT_FACT}`
+- ${PLATFORM_SITE_IMPORT_FACT}
+- ${PLATFORM_LINK_RULE}`
         : '- Never mention Be More Swan, this platform, AI, or an assistant.';
     return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
 - Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
@@ -133,7 +145,7 @@ export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): stri
 - Other companies' products (competitors): AT MOST TWO named in the whole reply, COUNTING the one the poster already uses, together in ONE short sentence. Never describe a competitor at length. Still never make the reply only about the business — forums remove adverts.
 - Mention the business at most ONCE, and only where it genuinely fits what they asked. When it fits, give it two or three sentences: what it does for this exact need, concretely, as described above. In that same passage say plainly, in the first person, that you work there — for example "I work at ${name}, and …" — never hide it. Never invent features, prices, offers, reviews or results — name a product only as it is described above. A setting or behaviour described for one product (approvals, auto-publishing, limits) belongs to that product only — never say another product has it.
 - Plain, conversational, no marketing language, no headings, no emojis, no hashtags, no sign-off. Under 150 words.
-- Do NOT add a separate "(Full disclosure …)" line, a sign-off or a link. If the reply names the business without saying you work there, a disclosure line is added automatically.
+- Do NOT add a separate "(Full disclosure …)" line, a sign-off or a link${senderIsPlatform(sender) ? ' (one exception below)' : ''}. If the reply names the business without saying you work there, a disclosure line is added automatically.
 - Never claim to be a customer, a neutral user, or anyone other than someone from this business.
 ${platformRule}
 ${SPECIAL_CATEGORY_RULE}`;
@@ -142,7 +154,7 @@ ${SPECIAL_CATEGORY_RULE}`;
 function systemPrompt(sender: DiscussionSender): string {
     return `You find public forum threads where a small business could genuinely help someone, and draft the reply a person from that business would post.
 
-${businessBlock(sender)}
+${businessBlock(sender, { discussionReply: true })}
 
 For each thread, decide:
 - "relevance" 0-100: how well what this business offers answers what the person is asking. 80+ = they are asking for exactly this kind of product or service; 50-79 = the business has real expertise to offer on the question; below 50 = only a keyword overlap, not a fit. Be strict: most threads that match a keyword are NOT a fit.
@@ -243,7 +255,7 @@ export async function redraftReply(
             max_tokens: 1024,
             system: `You draft the reply a person from this business would post on a public forum thread.
 
-${businessBlock(sender)}
+${businessBlock(sender, { discussionReply: true })}
 
 ${replyRules(sender)}
 
