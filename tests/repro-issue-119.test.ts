@@ -128,16 +128,12 @@ check('review round 5 on #995: a lead outcome string is the card\'s own field, n
     assert.ok(!/^I've marked the deal as won\.$/.test(out) || out.includes('press'), out);
 });
 
-check('review round 5 on #995: thanks for an earlier saved change is not reworded as pending', () => {
-    const a = pendingCardReply("Thanks, that's saved. I've updated your home page headline. Here's the next change: a shorter intro.", site);
-    assert.ok(a.includes("I've updated your home page headline."), a);
-    assert.ok(!a.includes(cardReply.PENDING_CHANGE_NOTE), a);
-    assert.ok(a.includes(cardReply.NEXT_CHANGE_NOTE), a);
-    const b = pendingCardReply("Thanks for approving that. The headline is now live. Next, the intro.", site);
-    assert.ok(b.includes('is now live'), b);
-    // Still caught when nothing acknowledges an earlier click.
-    const c = pendingCardReply("I've updated your home page headline.", site);
-    assert.ok(!c.startsWith("I've updated"), c);
+check('review round 6 on #995: an opening "that\'s done" or a button edit does not slip the claim through', () => {
+    for (const r of ["That's done. I've set up the new headline for your home page.", 'All done! I\'ve updated your home page headline.', "Sure. I've changed the button colour to green."]) {
+        const out = pendingCardReply(r, site);
+        assert.notStrictEqual(out, r, r);
+        assert.ok(out.includes(cardReply.PENDING_CHANGE_NOTE) || /press|below/i.test(out), out);
+    }
 });
 
 check('the Social "I\'ve rewritten the Ipswich post" with no draft stays caught (#78)', () => {

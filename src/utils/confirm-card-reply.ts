@@ -316,7 +316,9 @@ const DONE_CLAIM = new RegExp([
 ].join('|'), 'i');
 /** The sentence itself points at the click or is a condition: not a claim. */
 // approv\w* / confirm\w*: "Thanks for approving the banner earlier: I've updated it" is about a click that happened (review on #995).
-const ABOUT_THE_CLICK = /\b(?:below|above|card|button|press\w*|click\w*|tap\w*|approv\w*|confirm\w*|once you|when you|after you|if you|until you)\b/i;
+// "card"/"button" only when they point at the click ("the button below", "press the button"): "I've changed the button
+// colour to green" is a website edit and still counts as a claim (review round 6 on #995).
+const ABOUT_THE_CLICK = /\b(?:below|above|(?:card|button|box)\s+(?:below|above)|press\w*|click\w*|tap\w*|approv\w*|confirm\w*|once you|when you|after you|if you|until you)\b/i;
 const NEGATED_SENTENCE = /\b(?:haven(?:'|’)?t|hasn(?:'|’)?t|have not|has not|didn(?:'|’)?t|did not|won(?:'|’)?t|will not|can(?:'|’)?t|cannot|isn(?:'|’)?t|nothing|not yet)\b/i;
 
 function claimsDone(sentence: string): boolean {
@@ -371,7 +373,7 @@ function asProposal(sentence: string, o: { bullet: boolean }): string | null {
 }
 
 /** Says the click is what makes the change: no line is added when the reply already does. */
-const SAYS_CLICK_NEEDED = /\b(?:press|click|tap|approve|confirm|below|button|nothing (?:changes|is saved|goes live|is sent|runs|happens))\b/i;
+const SAYS_CLICK_NEEDED = /\b(?:press|click|tap|approve|confirm|below|button\s+(?:below|above)|nothing (?:changes|is saved|goes live|is sent|runs|happens))\b/i;
 export const PENDING_CHANGE_NOTE = 'Nothing has changed yet: it only happens when you press the button below.';
 
 /**
@@ -379,20 +381,8 @@ export const PENDING_CHANGE_NOTE = 'Nothing has changed yet: it only happens whe
  * out, and when nothing left says the click is needed, a line saying so is added. The rest (the proposed wording, what
  * it will do) stays as the model wrote it. A reply that was only the claim becomes CONFIRM_BELOW_REPLY.
  */
-/**
- * The reply opens by thanking for / confirming a change the user already pressed (the Website Assistant's one change at
- * a time: "Thanks, that's saved. I've updated your home page headline. Here's the next change…"). Its claims are about
- * that earlier click, so they stay as written; only a line about the NEW card is added (review round 5 on #995).
- */
-const ACK_EARLIER = /^\s*(?:(?:thanks|thank you|great|perfect|lovely|brilliant|done)\b[^.!?\n]*[.!,—–-]\s*)?(?:that(?:'|’)s|it(?:'|’)s|this is|all)\s+(?:now\s+)?(?:been\s+)?(?:saved|live|done|applied|in place|updated)\b/i;
-const THANKS_FOR_CLICK = /^\s*(?:thanks|thank you)\s+for\s+(?:approving|confirming|pressing|saving|applying)\b/i;
-export const NEXT_CHANGE_NOTE = 'The next change only happens when you press the button below.';
-
 export function pendingCardReply(content: string, card: unknown): string {
     if (!isPendingActionCard(card) || !replyClaimsDone(content)) return content;
-    if (ACK_EARLIER.test(content) || THANKS_FOR_CLICK.test(content)) {
-        return SAYS_CLICK_NEEDED.test(content) ? content : `${content}\n\n${NEXT_CHANGE_NOTE}`;
-    }
     const kept = content.split('\n').map((line) => {
         if (QUOTED_LINE.test(line)) return line;
         const bullet = LIST_ITEM.exec(line)?.[0] ?? '';
