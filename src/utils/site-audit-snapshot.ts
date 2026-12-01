@@ -6,10 +6,11 @@
 // the Website tab shows, so the two cannot disagree. Ids are printed so a card can name them; the
 // prompt forbids any id that is not listed.
 
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, siteAuditBriefs, siteAuditCheckWork, siteAuditFixes, siteAuditItemChecks, siteAuditRuns, siteAudits } from '../../db/schema';
 import { itemVerdict } from './site-audit-check-work';
+import { auditPageList } from './site-audit';
 import { websiteHelperFor } from './site-audit-recheck';
 import { WEEKDAYS } from './site-audit-setup';
 import { asUtcDate, nextCheckDate } from './site-audit-schedule';
@@ -43,6 +44,8 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         `Ideal customer: ${audit.icp || '(not given)'}`,
         `What visitors should do: ${audit.conversionGoal || '(not given)'}`,
         `Competitors: ${competitors.length ? competitors.join(', ') : '(none)'}`,
+        // FR#76: the other pages it scores — each checked after the main page, each with its own score.
+        `Other pages it scores: ${auditPageList(audit).slice(1).join(', ') || '(none — only the page above)'}`,
         `Weekly check day: ${WEEKDAYS[audit.checkWeekday] ?? 'Monday'}`,
     ];
     if (audit.status === 'goal_met') lines.push(`The page has reached its target (${audit.targetScore}). It is still checked weekly; the Website tab offers the next page to work on.`);
@@ -50,7 +53,8 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     const runs = await db.select({
         id: siteAuditRuns.id, kind: siteAuditRuns.kind, status: siteAuditRuns.status, overallScore: siteAuditRuns.overallScore,
         error: siteAuditRuns.error, createdAt: siteAuditRuns.createdAt, scores: siteAuditRuns.scores, report: siteAuditRuns.report,
-    }).from(siteAuditRuns).where(eq(siteAuditRuns.auditId, audit.id)).orderBy(desc(siteAuditRuns.id)).limit(5);
+        pageUrl: siteAuditRuns.pageUrl,
+    }).from(siteAuditRuns).where(eq(siteAuditRuns.auditId, audit.id)).orderBy(desc(siteAuditRuns.id)).limit(10);
 
     const lastCheck = runs.find((r) => r.status !== 'failed');
     if (audit.status !== 'paused') {
@@ -70,7 +74,21 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
             .orderBy(desc(siteAuditBriefs.id)).limit(10);
     } catch { /* table not there yet */ }
 
-    const latestDone = runs.find((r) => r.status === 'done');
+    // The main page's latest scored check — an extra page's check (FR#76) follows it and has its own score, listed below.
+    const latestDone = runs.find((r) => r.status === 'done' && (!r.pageUrl || r.pageUrl === audit.url));
+    const extras = auditPageList(audit).slice(1);
+    if (extras.length) {
+        const perPage: string[] = [];
+        for (const page of extras) {
+            const [r] = await db.select({ score: siteAuditRuns.overallScore, at: siteAuditRuns.createdAt }).from(siteAuditRuns).where(and(
+                eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, page),
+                inArray(siteAuditRuns.status, ['done', 'unchanged']), sql`${siteAuditRuns.overallScore} IS NOT NULL`,
+            )).orderBy(desc(siteAuditRuns.id)).limit(1);
+            perPage.push(`${page}: ${r ? `${r.score}/100 (${day(r.at)})` : 'not scored yet'}`);
+        }
+        lines.push(`Overall score (the average of every page's latest score; the target is for this): ${audit.overallScore ?? 'not scored yet'}${audit.overallScore !== null ? '/100' : ''}.`);
+        lines.push(`Main page ${audit.url}: ${audit.currentScore ?? 'not scored yet'}${audit.currentScore !== null ? '/100' : ''}. Other pages — ${perPage.join('; ')}.`);
+    }
     if (latestDone) {
         const lenses = ((latestDone.scores as { lenses?: Record<Lens, LensScore> } | null)?.lenses) ?? null;
         const lensText = lenses

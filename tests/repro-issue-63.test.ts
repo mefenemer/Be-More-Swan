@@ -111,8 +111,9 @@ const brief = { url: SITE, icp: 'Small business owners', conversionGoal: 'Start 
     // Review on PR #856 (second round): stored answers carry the audited URL, and only a run on the same URL is used —
     // a thin read just after a page switch saves new hashes while the last scored run is still the old page's.
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src/utils/site-audit.ts'), 'utf8') as string;
-    assert.ok(src.includes('answers: outcome.answers, url: audit.url }'), 'the URL is stored with the answers');
-    assert.ok(src.includes('normaliseSiteUrl(prevScoresRaw.url) === normaliseSiteUrl(audit.url) ? prevScoresRaw : {}'), 'and must match the page audited now');
+    // FR#76: the page this check read (the main page, or one of the other pages it scores).
+    assert.ok(src.includes('answers: outcome.answers, url: pageUrl }'), 'the URL is stored with the answers');
+    assert.ok(src.includes('normaliseSiteUrl(prevScoresRaw.url) === normaliseSiteUrl(pageUrl) ? prevScoresRaw : {}'), 'and must match the page audited now');
 
     // The pure pieces.
     const prev = [{ id: 'a', yes: true, evidence: '' }, { id: 'b', yes: true, evidence: '' }];

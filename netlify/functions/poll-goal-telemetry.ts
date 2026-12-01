@@ -613,7 +613,8 @@ async function fetchMetric(
         // could not be read) is "no figure yet", never 0.
         case 'site_health_score': {
             try {
-                const [row] = await db.select({ v: siteAudits.currentScore }).from(siteAudits).where(and(
+                // The overall score across the pages it scores (FR#76) — what the target is set against.
+                const [row] = await db.select({ v: sql<number | null>`coalesce(${siteAudits.overallScore}, ${siteAudits.currentScore})` }).from(siteAudits).where(and(
                     eq(siteAudits.aiAssistantId, goal.assistantId),
                     eq(siteAudits.organisationId, goal.organisationId),
                 )).limit(1);

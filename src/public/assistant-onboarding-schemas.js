@@ -407,6 +407,14 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
             placeholder: 'competitor-one.co.uk\ncompetitor-two.com',
             helpText: 'Optional. One per line. It reads their homepage and up to two more pages, and tells you when they change their headline, prices or offer.',
           },
+          {
+            key: 'extraPages',
+            label: 'Other pages of your site to score (up to 4)',
+            type: 'textarea',
+            required: false,
+            placeholder: 'yourbusiness.co.uk/pricing\nyourbusiness.co.uk/how-it-works',
+            get helpText() { return `Optional. One per line. Each page gets its own score every week, and the Results tab shows the average across all of them. Each page's check that re-scores uses ${liveCost('site_audit')}.`; },
+          },
         ],
       },
       {

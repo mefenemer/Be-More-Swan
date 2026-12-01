@@ -2194,7 +2194,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
   register('site_audit_check', renderSiteAuditCheckCard);
 
-  // { type: 'site_audit_settings', url?, icp?, conversionGoal?, competitorUrls?, checkWeekday? }
+  // { type: 'site_audit_settings', url?, icp?, conversionGoal?, competitorUrls?, extraPages?, checkWeekday? }
   // Only the fields present are sent, so a card that changes the competitors cannot blank the rest.
   function renderSiteAuditSettingsCard(ui, esc) {
     const clean = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
@@ -2204,6 +2204,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (clean(ui.icp, 400)) change.icp = clean(ui.icp, 400);
     if (clean(ui.conversionGoal, 200)) change.conversionGoal = clean(ui.conversionGoal, 200);
     if (Array.isArray(ui.competitorUrls)) change.competitorUrls = ui.competitorUrls.map((x) => clean(x, 500)).filter(Boolean).slice(0, 3);
+    // FR#76: the other pages of their site it scores. The server checks they're on the same site.
+    if (Array.isArray(ui.extraPages)) change.extraPages = ui.extraPages.map((x) => clean(x, 500)).filter(Boolean).slice(0, 4);
     const wd = Number(ui.checkWeekday);
     if (ui.checkWeekday !== undefined && ui.checkWeekday !== null && Number.isInteger(wd) && wd >= 0 && wd <= 6) change.checkWeekday = wd;
     const row = (label, v) => `<p class="text-xs text-gray-700 mt-1"><span class="font-bold">${label}:</span> ${v}</p>`;
@@ -2212,6 +2214,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       change.icp !== undefined ? row('Who it is for', esc(change.icp)) : '',
       change.conversionGoal !== undefined ? row('Visitors should', esc(change.conversionGoal)) : '',
       change.competitorUrls !== undefined ? row('Competitors', change.competitorUrls.length ? change.competitorUrls.map(esc).join(', ') : 'none') : '',
+      change.extraPages !== undefined ? row('Other pages it scores', change.extraPages.length ? change.extraPages.map(esc).join(', ') : 'none') : '',
       change.checkWeekday !== undefined ? row('Weekly check', esc(DAYS[change.checkWeekday])) : '',
     ].join('');
     const any = Object.keys(change).length > 0;
@@ -2220,7 +2223,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Website check settings · Approval needed</p>
       ${any ? rows : '<p class="text-xs text-amber-700 mt-2">Nothing to change was given.</p>'}
-      <p class="text-xs text-gray-600 mt-2">Saved to the Website tab. If this is the first time your website is saved, its first check starts straight away (${window.taskCost('site_audit')}).</p>
+      <p class="text-xs text-gray-600 mt-2">Saved to the Website tab. If this is the first time your website is saved, its first check starts straight away (${window.taskCost('site_audit')}).${change.extraPages && change.extraPages.length ? ` Each page gets its own check every week; each check that re-scores uses ${window.taskCost('site_audit')}.` : ''}</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <button type="button" data-sas-save ${any ? '' : 'disabled'} class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Save</button>
         <button type="button" data-sas-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>
