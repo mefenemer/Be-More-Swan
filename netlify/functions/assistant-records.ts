@@ -665,8 +665,12 @@ export default withLambda(async (event) => {
                 const found = await db
                     .select({ assistantRecordId: discoveredLeads.assistantRecordId, domain: discoveredLeads.domain })
                     .from(discoveredLeads)
-                    .where(and(eq(discoveredLeads.organisationId, orgId), inArray(discoveredLeads.assistantRecordId, ids), isNotNull(discoveredLeads.domain)));
-                const domainOf = new Map(found.map((f) => [f.assistantRecordId, f.domain]));
+                    .where(and(eq(discoveredLeads.organisationId, orgId), inArray(discoveredLeads.assistantRecordId, ids), isNotNull(discoveredLeads.domain)))
+                    // ⚠️ NEWEST row per lead. An older lead can have two rows with different domains
+                    // (a same-name company once replaced it); the newest is the one its data describes.
+                    .orderBy(desc(discoveredLeads.id));
+                const domainOf = new Map<number | null, string | null>();
+                for (const f of found) if (!domainOf.has(f.assistantRecordId)) domainOf.set(f.assistantRecordId, f.domain);
                 const withDomain = (r: (typeof enriched)[number]) => {
                     const d = (r.data && typeof r.data === 'object' && !Array.isArray(r.data)) ? r.data as Record<string, unknown> : null;
                     const dom = domainOf.get(r.id);

@@ -1222,6 +1222,8 @@ async function promoteOne(
                     sql`${discoveredLeads.id} <> ${lead.id}`,
                     sql`${discoveredLeads.domain} IS NOT NULL`,
                 ))
+                // The newest earlier row: the one the lead's data describes now.
+                .orderBy(sql`${discoveredLeads.id} DESC`)
                 .limit(1);
             oldSite = prior?.domain ? prior.domain.toLowerCase().replace(/^www\./, '') : null;
         }

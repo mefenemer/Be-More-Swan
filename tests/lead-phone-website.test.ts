@@ -197,6 +197,10 @@ check('older leads get their found domain, so the panel can show a website', () 
     assert.ok(w.includes('eq(discoveredLeads.assistantRecordId, existing.id),'), 'the same-company check must read an older lead\'s discovery row');
     const chat = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(chat.includes('SELECT dl.domain FROM discovered_leads dl'), 'chat must fall back to the discovery row\'s domain');
+    // All three read the NEWEST discovery row, never whichever comes first.
+    assert.ok(api.includes('.orderBy(desc(discoveredLeads.id));') && api.includes('if (!domainOf.has(f.assistantRecordId))'), 'records API must keep the newest row per lead');
+    assert.ok(chat.includes('ORDER BY dl.id DESC LIMIT 1'), 'chat must take the newest row');
+    assert.ok(w.includes('.orderBy(sql`${discoveredLeads.id} DESC`)'), 'the same-company check must take the newest earlier row');
 });
 check('a removed Website is not described as "we checked their website"', () => {
     const start = hub.indexOf('// 4c. Contact');
