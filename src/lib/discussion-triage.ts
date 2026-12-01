@@ -72,7 +72,7 @@ export function businessBlock(sender: DiscussionSender): string {
     if (sender.websiteUrl?.trim()) lines.push(`Website: ${sender.websiteUrl.trim()}`);
     if (sender.productsBlock?.trim()) lines.push(sender.productsBlock.trim());
     if (sender.audienceBlock?.trim()) lines.push(sender.audienceBlock.trim());
-    // A forum reply carries no link (REPLY_RULES) — here the pages only say what the business offers.
+    // A forum reply carries no link (replyRules) — here the pages only say what the business offers.
     if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${SITE_PAGES_IN_DISCUSSIONS}`);
     if (sender.knowledgeBlock?.trim()) lines.push(sender.knowledgeBlock.trim());
     lines.push(`Everything above together is what the business offers — a service named anywhere in it (its website's pages included) is one it really provides, even when the description or Products & Services leave it out.`);
@@ -92,14 +92,31 @@ export function discussionAudienceBlock(icp: Record<string, unknown> | null | un
 
 export const SITE_PAGES_IN_DISCUSSIONS = 'In Discussions these pages only tell you what the business offers: never put a link or web address in a forum reply.';
 
-const REPLY_RULES = `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
+/**
+ * True when the workspace IS Be More Swan. 2026-12-01: every Be More Swan draft named five rivals
+ * and never Be More Swan — "Never mention Be More Swan" (meant to keep customers' replies from
+ * naming the platform they draft on) overrode "Mention the business at most ONCE" when the
+ * business and the platform were the same.
+ */
+export function senderIsPlatform(sender: Pick<DiscussionSender, 'businessName'>): boolean {
+    return /^\s*be\s*more\s*swan\b/i.test(sender.businessName || '');
+}
+
+/** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
+export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
+    const platformRule = senderIsPlatform(sender)
+        ? '- Never mention AI writing this reply, or an assistant drafting it. Be More Swan IS the business here: name it as the rule above says.'
+        : '- Never mention Be More Swan, this platform, AI, or an assistant.';
+    return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
+- Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
 - Answer the question first, properly: the advice a knowledgeable, honest person would give, useful even to a reader who never buys anything. Name other good options where they are relevant — a reply that only points at one business reads as an advert, and forums remove adverts.
 - Mention the business at most ONCE, and only where it genuinely fits what they asked. Never invent features, prices, offers, reviews or results — name a product only as it is described above.
 - Plain, conversational, no marketing language, no headings, no emojis, no hashtags, no sign-off. Under 150 words.
 - Do NOT add any disclosure, "I work at…" line, or link — a disclosure line is added automatically after your last sentence, and a second one would print twice.
 - Never claim to be a customer, a neutral user, or anyone other than someone from this business.
-- Never mention Be More Swan, this platform, AI, or an assistant.
+${platformRule}
 ${SPECIAL_CATEGORY_RULE}`;
+}
 
 function systemPrompt(sender: DiscussionSender): string {
     return `You find public forum threads where a small business could genuinely help someone, and draft the reply a person from that business would post.
@@ -112,7 +129,7 @@ For each thread, decide:
 - "why": one sentence for the business owner — what the person needs and why this business can help. Quote nothing private.
 - "reply": the reply to post, for relevance 50 or above; null below 50, or when the thread is a complaint, a news story, a job post, already answered and closed, or not something a business should step into.
 
-${REPLY_RULES}
+${replyRules(sender)}
 
 Only the thread text given is known — do not assume anything else about the thread or the person.`;
 }
@@ -207,7 +224,7 @@ export async function redraftReply(
 
 ${businessBlock(sender)}
 
-${REPLY_RULES}
+${replyRules(sender)}
 
 Return STRICT JSON only (no markdown): { "reply": "<the reply>" }`,
             messages: [{
