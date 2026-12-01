@@ -45,16 +45,16 @@ check('the card can carry a checkbox BESIDE its button, holding every platform r
     assert.ok(card.includes('data-rq-ids="${ids}"'));
     assert.ok(card.indexOf('class="rq-select') < card.indexOf('${card}'), 'the input must sit outside the <button>');
 });
-check('only the Review column is selectable and gets the bar', () => {
-    assert.match(js, /statusKey === 'review' \? \(d\) => rqRenderSocialCard\(d, \{ selectable: true \}\) : rqRenderSocialCard/);
-    assert.match(js, /if \(statusKey !== 'review' \|\| groupKey !== 'posts'\) return '';/);
+check('a column is selectable and gets the bar only when it has bulk actions (#113: every column, not just Review)', () => {
+    assert.match(js, /_detailRqBulkActions\(statusKey\)\.length \? \(d\) => rqRenderSocialCard\(d, \{ selectable: true \}\) : rqRenderSocialCard/);
+    assert.ok(js.includes("if (!acts.length || groupKey !== 'posts') return '';"));
 });
 check('selection is cleared on every render pass', () => {
     const render = js.slice(js.indexOf('async function _detailRqRenderGroups('), js.indexOf('/** "Show more" under the list'));
     assert.ok(render.includes('_detailRqSelected.clear()'));
 });
 check('Remove confirms, uses the bulk path and says it teaches nothing', () => {
-    const fn = js.slice(js.indexOf('window._detailRqRemoveSelected = async function()'), js.indexOf('function _detailRqGroupSection('));
+    const fn = js.slice(js.indexOf('window._detailRqRunBulk = async function('), js.indexOf('function _detailRqGroupSection('));
     assert.ok(fn.includes('window.confirmModal('));
     assert.ok(fn.includes("${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' }"));
     assert.ok(fn.includes('Reject and redraft instead'));
@@ -100,7 +100,7 @@ check('blog Review cards carry a checkbox and the same bar; selection clears on 
     assert.ok(render.includes("_detailRqBulkBar(statusKey, 'posts')"));
 });
 check('Remove picks the blog endpoint for a blog queue and forgets the cached list', () => {
-    const fn = js.slice(js.indexOf('window._detailRqRemoveSelected = async function()'), js.indexOf('function _detailRqGroupSection('));
+    const fn = js.slice(js.indexOf('window._detailRqRunBulk = async function('), js.indexOf('function _detailRqGroupSection('));
     assert.ok(fn.includes("${blog ? 'blog-posts' : 'scheduled-posts'}?ids="));
     assert.ok(fn.includes('if (blog) _forgetBlogPosts();'));
     assert.ok(!fn.includes('reject-blog-post'), 'Remove must not create a rule');

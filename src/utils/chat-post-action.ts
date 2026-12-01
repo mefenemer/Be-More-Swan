@@ -40,7 +40,7 @@ export const POST_ACTIONS = ['approve', 'reject', 'retry', 'reschedule', 'remove
 export type PostAction = typeof POST_ACTIONS[number];
 
 /** Which rows each action applies to — the statuses its endpoint accepts. */
-const ACTIONABLE: Record<PostAction, readonly string[]> = {
+export const ACTIONABLE: Record<PostAction, readonly string[]> = {
     // approve-post: draft / in_review / pending_approval only.
     approve: ['draft', 'pending_approval', 'in_review'],
     // reject-post refuses rejected / published / cancelled and takes the group itself; listed
