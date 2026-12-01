@@ -49,9 +49,16 @@ check('"I\'ve set this up for you" goes; the proposed wording (quoted) stays exa
     assert.ok(out.includes('> Early bird offer available until 31 December 2026. £250 per delegate afterwards.'));
 });
 
-check('a reply that was only the claim says nothing changes until the button is pressed', () => {
+check('a claim is said as what the change will do, with a line that nothing has changed yet', () => {
     const out = pendingCardReply("I've updated your posting schedule to Tuesdays and Thursdays.", { type: 'schedule_proposal' });
-    assert.match(out, /nothing changes until you press the button below/i);
+    assert.strictEqual(out, 'This change updates your posting schedule to Tuesdays and Thursdays.\n\n' + cardReply.PENDING_CHANGE_NOTE);
+    // Round 3 on #995: every claim sentence, not just quotes and lists.
+    assert.strictEqual(
+        pendingCardReply("Great idea! I've added a testimonial section with three quotes.", site),
+        'Great idea! This change adds a testimonial section with three quotes.\n\n' + cardReply.PENDING_CHANGE_NOTE,
+    );
+    // A claim with nothing to reword is dropped.
+    assert.strictEqual(pendingCardReply("I've set this up for you.", site), cardReply.CONFIRM_BELOW_REPLY);
 });
 
 check('a claim with nothing left about the click gets a line saying it has not changed yet', () => {

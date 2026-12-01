@@ -66,6 +66,11 @@ const POINTS_AT_CARD = new RegExp([
     // "Here's the card to confirm" over no card (issue #51, Video Producer, prod 2026-11-12).
     /\bhere(?:'|’)?s (?:the|a|your) card\b/.source,
     /\bthe card to (?:confirm|approve|send|check|accept)\b/.source,
+    // Without the word "card" (review round 3 on #995): CUSTOMER_WORDING_RULE has the model say "Press Save below",
+    // "press the button below", "Click Approve below", so these must count too or #33/#39/#58 come back. Not "click
+    // the link below" or "press … the steps below": those point at text in the reply. Only "below": "press Send report above" can mean a box in an earlier message.
+    /\b(?:press|click|tap|hit)\b(?![^.\n]{0,40}\b(?:link|links|steps?|list)\b)[^.\n]{0,40}\bbelow\b/.source,
+    /\bthe (?:box|button) below\b/.source,
     /\btap (?:the|an?) (?:button|answer) below\b/.source,
     // "Here it is now, and nothing is saved until you confirm on it" over no card (prod 2026-11-07, org 40).
     /\bhere it is now\b[^\n]{0,80}\bconfirm\b/.source,
@@ -228,7 +233,7 @@ export function pictureReply(content: string, hasPictureCard: boolean): string {
  * the draft) and "I can add that" (an offer) are kept.
  */
 const SITE_CHANGE_CLAIM = new RegExp([
-    /\b(?:I(?:'|’)?ve|I have)\s+(?:now\s+|just\s+|also\s+)?(?:filled(?: in)?|added|updated|changed|written|rewritten|wrote|removed|deleted|moved|replaced|created|built|made|put|placed|switched|turned|renamed|reworded|fixed|copied|imported|applied|set up)\b(?![^.\n]{0,40}\bcard\b)/.source,
+    /\b(?:I(?:'|’)?ve|I have)\s+(?:now\s+|just\s+|also\s+)?(?:filled(?: in)?|added|updated|changed|written|rewritten|wrote|removed|deleted|moved|replaced|created|built|made|put|placed|switched|turned|renamed|reworded|fixed|copied|imported|applied|set up)\b(?![^.\n]{0,40}\b(?:card|below|above|button)\b)/.source,
     /\b(?:is|are) now (?:on|in) your (?:site|website|draft|page|home page)\b/.source,
     /\b(?:all|it(?:'|’)?s|that(?:'|’)?s) done\b/.source,
 ].join('|'), 'i');
@@ -338,6 +343,7 @@ const PRESENT: Record<string, string> = {
     reworded: 'rewords',
 };
 const FUTURE: Record<string, string> = { says: 'say', reads: 'read', shows: 'show', has: 'have', is: 'be', includes: 'include', uses: 'use', goes: 'go', sits: 'sit' };
+const BARE_OBJECT = /^\s*(?:this|it|that|them|these|those|everything)(?:\s+(?:one|up|in|out))?(?:\s+for you)?\s*(?:now|already)?\s*[.!]*\s*$/i;
 const FIRST_PERSON_DONE = /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(set\s+up|filled\s+in|[a-z]+)\b/i;
 
 /**
@@ -352,6 +358,8 @@ function asProposal(sentence: string, o: { bullet: boolean }): string | null {
     if (m) {
         const verb = PRESENT[m[1].toLowerCase().replace(/\s+/g, ' ')];
         if (!verb) return null;
+        // Nothing but a pronoun after it ("I've set this up for you."): "This change sets this up" says nothing.
+        if (BARE_OBJECT.test(out.slice(m.index + m[0].length))) return null;
         const atStart = !out.slice(0, m.index).trim();
         const lead = atStart ? (o.bullet ? verb.charAt(0).toUpperCase() + verb.slice(1) : `This change ${verb}`) : `this change ${verb}`;
         out = out.slice(0, m.index) + lead + out.slice(m.index + m[0].length);
@@ -378,13 +386,10 @@ export function pendingCardReply(content: string, card: unknown): string {
         const left = parts.flatMap((p, i) => {
             if (!claimsDone(p)) return [p];
             changed = true;
-            // Proposed wording inside the claim ("now reads: "…"") or a list of what the change does is kept, said as
-            // what WILL happen (review round 2 on #995); any other claim sentence goes.
-            if (bullet || QUOTATION.test(p)) {
-                const told = asProposal(p, { bullet: !!bullet });
-                if (told && !claimsDone(told)) return [told];
-            }
-            return [];
+            // Every claim is said as what the change WILL do (review rounds 2 and 3 on #995), so proposed wording and
+            // lists survive; only a claim with no plain rewording ("I've set this up for you.", "Done.") goes.
+            const told = asProposal(p, { bullet: !!bullet });
+            return told && !claimsDone(told) ? [told] : [];
         });
         if (!changed) return line;
         return left.length ? bullet + left.join(' ') : null;

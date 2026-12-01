@@ -89,6 +89,26 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
         assert.ok(at < orch.indexOf(".values({ chatSessionId: session.id, role: 'assistant', content, uiElementJson: uiElement })"), 'before the reply is saved');
     });
 
+    await check('round 3 on #995: plain "press … below" wording still counts as pointing at the box', () => {
+        const pointing = ['Press Save below to put it live.', 'press the button below and it goes live.', 'Click Approve below when you are happy.'];
+        for (const t of pointing) {
+            assert.ok(cardReply.replyPointsAtCard(t), t);
+            assert.strictEqual(cardReply.missingCardReply(t, false), `${t}\n\n${cardReply.NO_CARD_NOTE}`, 'NO_CARD_NOTE when nothing came');
+            assert.strictEqual(cardReply.missingCardReply(t, true), t, 'kept when the box is there');
+            assert.ok(cardReply.proseReplyLostItsCard(t, { content: t, uiElement: null }), 'the #39 JSON retry fires');
+        }
+        for (const offer of [
+            "Tell me which page and I'll put a button below for you to press.",
+            'If you like, I can set that up and you can press Save below.',
+            'Click the link below to read the guide.',
+            'Press Publish on the Website tab when you are ready.',
+            // The report note points at the box in an EARLIER message: no NO_CARD_NOTE under it.
+            report.REPORT_CARD_WAITING_NOTE,
+        ]) assert.ok(!cardReply.replyPointsAtCard(offer), offer);
+        // The Website Assistant's no-card guard treats "I've put the change below" as pointing, like "…on the card".
+        assert.ok(!cardReply.replyClaimsSiteChange("I've put the new wording below for you to approve."));
+    });
+
     await check('a shared prompt rule on every turn asks for plain words', () => {
         const rule = (shared as Record<string, unknown>).CUSTOMER_WORDING_RULE;
         assert.strictEqual(typeof rule, 'string', 'CUSTOMER_WORDING_RULE is missing');
