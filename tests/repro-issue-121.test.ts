@@ -65,14 +65,21 @@ check('a draft the owner already gave contact details is left alone', () => {
     assert.strictEqual(sigMod.appendSignature(edited, sig as never), edited);
 });
 
+check('a website mentioned in the body is not mistaken for contact details', () => {
+    const sig = fallback();
+    const draft = 'Hi Jo,\n\nSee talkalot.example.co.uk/work for examples. Worth a call?';
+    assert.ok(sigMod.appendSignature(draft, sig as never).endsWith('Kind regards,\nTalkalot\nhttps://talkalot.example.co.uk'));
+});
+
 check('the first email and follow-ups add it at send; the review card and chat card show it', () => {
     const lg = read('netlify/functions/lead-generation.ts');
     assert.match(lg, /appendSignature\(bodyText, outreachSignatureFor\(assistant\.onboardingContext, \{ name: orgRow\?\.name, websiteUrl: orgRow\?\.websiteUrl \}\)\)/);
     assert.match(lg, /signatureSource: sig\?\.source \?\? null/);
     const seq = read('netlify/functions/process-sequence-sends.ts');
     assert.match(seq, /appendOutreachFooter\(appendSignature\(draft\.body, senderSignature\(sender\)\), footer\)/);
-    assert.match(read('src/utils/chat-lead-action.ts'), /card\.signature = outreachSignatureFor\(ctx,/);
+    assert.match(read('src/utils/chat-lead-action.ts'), /card\.signatureSource = sig\?\.source \?\? null/);
     assert.match(read('assistants.js'), /signatureSource === 'business_info'/);
+    assert.match(read('src/components/disruptive-ui-registry.js'), /ui\.signatureSource === 'business_info'/);
 });
 
 console.log(`\n${passed} checks passed.`);

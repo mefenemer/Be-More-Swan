@@ -151,6 +151,8 @@ export interface LeadActionCard {
     subject?: string | null;
     body?: string | null;
     signature?: string | null;
+    /** 'typed' or 'business_info' (built from the business name + website, #121). */
+    signatureSource?: 'typed' | 'business_info' | null;
     /** send: the business name and postal address the legal footer carries. */
     footerName?: string | null;
     footerAddress?: string | null;
@@ -340,7 +342,9 @@ async function addSendContext(db: Db, organisationId: number, aiAssistantId: num
         .where(eq(organisations.id, organisationId))
         .limit(1);
     // Typed, else the business's name + website from Business Information (#121) — what the send adds.
-    card.signature = outreachSignatureFor(ctx, { name: org?.name, websiteUrl: org?.websiteUrl })?.text ?? null;
+    const sig = outreachSignatureFor(ctx, { name: org?.name, websiteUrl: org?.websiteUrl });
+    card.signature = sig?.text ?? null;
+    card.signatureSource = sig?.source ?? null;
     card.footerName = org?.name ?? null;
     card.footerAddress = org?.postalAddress ?? null;
     if (!card.blocked && !isUsablePostalAddress(org?.postalAddress)) {

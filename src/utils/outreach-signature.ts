@@ -128,9 +128,17 @@ export function appendSignature(body: string, signature: string | OutreachSignat
     if (text.endsWith(sig)) return text;
     if (sigObj?.source === 'business_info') {
         const lines = text.split('\n');
-        const tail = lines.slice(-8).join('\n').toLowerCase();
+        // Already signed with contact details = a closing line carries the website as a contact line
+        // ("Website: https://…", or the address alone). A body sentence that links to the site
+        // ("See talkalot.co.uk/work for examples.") is not a sign-off.
         const host = (sigObj.websiteUrl || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '');
-        if (host && tail.includes(host)) return text;
+        const isContactLine = (l: string) => {
+            const low = l.toLowerCase();
+            if (!host || !low.includes(host)) return false;
+            const rest = low.replace(/\S*\.\S+/g, ' ').replace(/[^a-z\s]/g, ' ').trim();
+            return (rest ? rest.split(/\s+/).length : 0) <= 2;
+        };
+        if (lines.slice(-8).some(isContactLine)) return text;
         const name = (sigObj.businessName || '').trim().toLowerCase();
         // Drop a trailing "<business name>" line, then a trailing closing line, then blank lines.
         const trimmed = lines.slice();
