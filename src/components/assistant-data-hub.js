@@ -3969,6 +3969,14 @@
         status.className = 'block text-xs font-semibold text-red-600';
         return;
       }
+      // Same check and wording as Edit lead: the server would score the lead with this website
+      // and then save it without one (lead-generation.ts websiteAsTyped), and say nothing.
+      if (lead.website && !typedWebsite(lead.website)) {
+        status.textContent = 'That website doesn’t look like a web address — try something like acme.com.';
+        status.className = 'block text-xs font-semibold text-red-600';
+        form.elements.website?.focus();
+        return;
+      }
       submit.disabled = true;
       status.textContent = 'Scoring the lead…';
       status.className = 'block text-xs font-semibold text-gray-500';

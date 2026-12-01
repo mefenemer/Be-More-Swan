@@ -28,7 +28,7 @@ import { resolveSearchArea } from '../../src/lib/discovery-search-area';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { search, isSearchConfigured, normaliseDomain, fetchSiteIdentity, SearchNotConfiguredError } from '../../src/lib/discovery-search';
 import { ENRICH_ELIGIBLE_SQL, PAID_ENRICH_ELIGIBLE_SQL, isPaidEnrichEligible } from '../../src/config/lead-contact-state';
-import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain } from '../../src/utils/lead-enrichment';
+import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain, ownSiteDomain, type ContactWaterfallResult } from '../../src/utils/lead-enrichment';
 import type { SenderIdentity } from '../../src/config/sender-identity';
 import {
     isEnrichProviderConfigured,
@@ -849,11 +849,17 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     // to refuse to learn how to contact a real company.
     // ai_assistant_id is joined in (rather than fetched separately) purely so the ledger event can
     // be attributed to the assistant — this stage has the job, not the campaign row.
-    const batch = await db.execute<{ id: number; domain: string | null; company_name: string; assistant_record_id: number | null; ai_assistant_id: number; prospect_type: string | null }>(
+    // `website` / `website_removed`: what the user did to the lead's Website in Edit lead (see
+    // siteToRead below). LEFT JOIN — the WHERE clause is unchanged, so the run's "anything left?"
+    // count still matches exactly the rows this batch can visit.
+    const batch = await db.execute<{ id: number; domain: string | null; company_name: string; assistant_record_id: number | null; ai_assistant_id: number; prospect_type: string | null; website: string | null; website_removed: boolean }>(
         `SELECT dl.id, dl.domain, dl.company_name, dl.assistant_record_id, dc.ai_assistant_id,
-                dl.scoring_card ->> 'prospectType' AS prospect_type
+                dl.scoring_card ->> 'prospectType' AS prospect_type,
+                ar.data ->> 'website' AS website,
+                (ar.data ->> 'websiteCleared') IS NOT NULL AND COALESCE(ar.data ->> 'website', '') = '' AS website_removed
            FROM discovered_leads dl
            JOIN discovery_campaigns dc ON dc.id = dl.campaign_id
+           LEFT JOIN assistant_records ar ON ar.id = dl.assistant_record_id
          WHERE dl.campaign_id = ${job.campaign_id}
            AND dl.status = 'promoted'
            AND dl.domain IS NOT NULL
@@ -886,7 +892,7 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     //
     // ⚠️ The per-run cap is ALLOCATED BEFORE the concurrent map: decrementing a shared counter inside
     // parallel callbacks would let a batch overrun the cap by however many run at once.
-    const paidEligible = batch.filter((l) => isPaidEnrichEligible({ prospectType: l.prospect_type }));
+    const paidEligible = batch.filter((l) => !l.website_removed && isPaidEnrichEligible({ prospectType: l.prospect_type }));
     let allowed = 0;
     if (paidEligible.length > 0 && isEnrichProviderConfigured()) {
         const [{ spent } = { spent: 0 }] = await db.execute<{ spent: number }>(
@@ -905,8 +911,10 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     // costs the slowest lead, not the sum.
     const results = await Promise.all(batch.map(async (lead) => ({
         lead,
-        r: await runContactWaterfall({
-            domain: lead.domain as string,
+        // A lead whose Website the user removed is stamped as looked-at and NOT read: that site
+        // was rejected, and its number or email must not fill the lead's empty boxes.
+        r: lead.website_removed ? NOTHING_READ : await runContactWaterfall({
+            domain: siteToRead(lead.website, lead.domain as string),
             companyName: lead.company_name,
             ukSearch,
             allowPaid: mayBuy.has(lead.id),
@@ -986,10 +994,12 @@ async function researchBatch(db: Db, job: JobRow, guardrails: Guardrails, counte
            AND dl.signals ->> 'researchedAt' IS NULL
            AND (dl.rating IN ('hot', 'warm') OR ${PAID_ENRICH_ELIGIBLE_SQL})
            AND COALESCE(ar.data ->> 'erasedAt', '') = ''`;
-    const batch = await db.execute<{ id: number; domain: string; assistant_record_id: number; ai_assistant_id: number; prospect_type: string | null; paid: boolean }>(
+    const batch = await db.execute<{ id: number; domain: string; assistant_record_id: number; ai_assistant_id: number; prospect_type: string | null; paid: boolean; website: string | null; website_removed: boolean }>(
         `SELECT dl.id, dl.domain, dl.assistant_record_id, dc.ai_assistant_id,
                 dl.scoring_card ->> 'prospectType' AS prospect_type,
-                (dl.signals ->> 'paidLookupAt') IS NOT NULL AS paid
+                (dl.signals ->> 'paidLookupAt') IS NOT NULL AS paid,
+                ar.data ->> 'website' AS website,
+                (ar.data ->> 'websiteCleared') IS NOT NULL AND COALESCE(ar.data ->> 'website', '') = '' AS website_removed
            FROM discovered_leads dl
            JOIN discovery_campaigns dc ON dc.id = dl.campaign_id
            JOIN assistant_records ar ON ar.id = dl.assistant_record_id
@@ -1010,14 +1020,15 @@ async function researchBatch(db: Db, job: JobRow, guardrails: Guardrails, counte
 
     await Promise.all(batch.map(async (lead) => {
         let paidAnswered = false;
-        if (!overBudget) {
+        // A removed Website is not read (see enrichBatch); the lead is still stamped below.
+        if (!overBudget && !lead.website_removed) {
             // A lead already bought for holds its cap slot; a new one takes a slot only if one is left.
             const mayBuy = isPaidEnrichEligible({ prospectType: lead.prospect_type }) && (lead.paid || paidSlots-- > 0);
             try {
                 const r = await researchAndName(db, {
                     assistantRecordId: lead.assistant_record_id,
                     discoveredLeadId: lead.id,
-                    domain: lead.domain,
+                    domain: siteToRead(lead.website, lead.domain),
                     sender: ctx.sender,
                     icp: ctx.icp,
                     ledger: { organisationId: job.organisation_id, aiAssistantId: lead.ai_assistant_id, blueprintVersion: ctx.blueprintVersion },
@@ -1227,6 +1238,21 @@ async function promoteOne(
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
+
+/**
+ * The site the worker reads for a lead: the Website the user corrected in Edit lead when it is the
+ * company's own site, else the domain the search found. The same rule as the Research and Look
+ * again buttons (lead-generation.ts). A search sets Website from that domain, so they differ only
+ * when someone changed it.
+ */
+function siteToRead(website: string | null, foundDomain: string): string {
+    return ownSiteDomain(website) || foundDomain;
+}
+
+/** The outcome of a contact search that read nothing — for a lead whose Website the user removed. */
+const NOTHING_READ: ContactWaterfallResult = {
+    found: { contact: null, handles: {} }, named: {}, paidAttempted: false, paidFailedReason: null, costGbp: 0,
+};
 
 /** The queries from a stored approved brief, flattened. Empty when none was ever approved. */
 function approvedQueriesOf(brief: unknown): string[] {

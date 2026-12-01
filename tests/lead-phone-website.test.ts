@@ -160,6 +160,19 @@ check('Edit lead checks a typed Website the way Add lead does', () => {
     const submit = hub.slice(hub.indexOf('function openEditLeadModal('));
     assert.ok(submit.includes('if (nextData.website && !typedWebsite(nextData.website))'), 'Edit lead must refuse a Website that is not a web address');
 });
+check('Add lead refuses a Website that is not a web address, as Edit lead does', () => {
+    const start = hub.indexOf('function openAddLeadModal(');
+    const body = hub.slice(start, hub.indexOf('function ', start + 30));
+    assert.ok(body.includes('if (lead.website && !typedWebsite(lead.website))'), 'Add lead must refuse an invalid Website before scoring');
+});
+check('the background search honours a removed or corrected Website', () => {
+    const w = read('netlify/functions/process-discovery-jobs.ts');
+    assert.strictEqual((w.match(/\(ar\.data ->> 'websiteCleared'\) IS NOT NULL AND COALESCE\(ar\.data ->> 'website', ''\) = '' AS website_removed/g) || []).length, 2,
+        'both worker queries (contact search, research) must read website_removed');
+    assert.ok(w.includes('r: lead.website_removed ? NOTHING_READ : await runContactWaterfall({'), 'the contact search must not read a removed Website');
+    assert.ok(w.includes('if (!overBudget && !lead.website_removed) {'), 'the research pass must not read a removed Website');
+    assert.strictEqual((w.match(/siteToRead\(lead\.website, lead\.domain/g) || []).length, 2, 'both steps must read a corrected Website');
+});
 check('an old lead whose website is only its domain can have it removed', () => {
     const next: Record<string, unknown> = { domain: 'old.com' };
     helpers.stampPhoneWebsite({ domain: 'old.com' }, next);
