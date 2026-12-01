@@ -104,6 +104,20 @@ async function readAssistant(db: Db, organisationId: number, aiAssistantId: numb
 
 const names = (ps: string[]) => ps.map(platformName).join(', ');
 
+/**
+ * The "drafts for" sentence. Pure. The switches can still name a platform that has since been
+ * disconnected (issue #115: X stayed ticked after the owner disconnected it, so the chat kept saying
+ * the assistant drafted for X). Drafting needs a live connection too, so only a connected platform
+ * is one it drafts for.
+ */
+export function draftingLine(effective: Set<SocialPlatform> | null, live: LiveConnection[]): string {
+    if (!effective) return 'No switch is on, so this assistant drafts for EVERY connected platform.';
+    const connectedOn = [...effective].filter((p) => live.some((c) => c.platform === p));
+    return connectedOn.length
+        ? `This assistant drafts for: ${names(connectedOn)}.`
+        : 'None of the platforms switched on for this assistant is connected right now, so it has nowhere to post.';
+}
+
 /** The block for this turn's prompt. Null for a role with no switches, or when the read fails. */
 export async function buildPlatformsBlock(db: Db, organisationId: number, userId: number, aiAssistantId: number): Promise<string | null> {
     try {
@@ -116,9 +130,7 @@ export async function buildPlatformsBlock(db: Db, organisationId: number, userId
         const lines = live.length
             ? live.map((c) => `- ${platformName(c.platform)}: ${on.has(c.id) ? 'ON' : 'off'}`).join('\n')
             : '- none — no social account is connected for this user yet';
-        const drafting = !effective
-            ? 'No switch is on, so this assistant drafts for EVERY connected platform.'
-            : `This assistant drafts for: ${names([...effective])}.`;
+        const drafting = draftingLine(effective, live);
         return `WHERE YOU POST — the "Use for this assistant" switches in Assistant Settings ▸ Connections, for each social account connected right now:
 ${lines}
 ${drafting} A platform not listed above is not connected; connecting one is done in Assistant Settings ▸ Connections, never from here.

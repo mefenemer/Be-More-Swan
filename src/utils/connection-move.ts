@@ -27,6 +27,7 @@ import {
 } from '../../db/schema';
 import { deleteSecret } from './vault';
 import { createNotification } from './notify';
+import { releaseDisconnectedConnectionDependents } from './connection-recovery';
 
 type Db = PostgresJsDatabase<any>;
 
@@ -91,7 +92,16 @@ export async function moveConnectionOut(db: Db, attemptId: number, caller: { use
     const cancelled = await db.update(scheduledPosts)
         .set({ status: 'cancelled', cancelledAt: new Date(), rejectionReason: 'connection_moved', updatedAt: new Date() })
         .where(and(inArray(scheduledPosts.connectionId, check.connectionIds), eq(scheduledPosts.status, 'scheduled')));
-    const cancelledCount = Number((cancelled as any).count ?? 0);
+    let cancelledCount = Number((cancelled as any).count ?? 0);
+    // Issue #115: same clean-up as a disconnect from Connections — paused posts and a system_paused
+    // assistant this connection left behind in the workspace it is leaving.
+    for (const row of rows) {
+        const released = await releaseDisconnectedConnectionDependents(db, {
+            connectionId: row.id, organisationId: row.organisationId, assistantId: row.assistantId,
+            serviceName: check.platform, userId: row.userId, rejectionReason: 'connection_moved',
+        });
+        cancelledCount += released.postsCancelled;
+    }
 
     for (const key of new Set(rows.map(r => r.vaultRefKey).filter((k): k is string => !!k))) {
         const [stillUsed] = await db.select({ id: systemConnections.id }).from(systemConnections).where(and(
