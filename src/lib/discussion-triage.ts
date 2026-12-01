@@ -109,7 +109,7 @@ export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): stri
         : '- Never mention Be More Swan, this platform, AI, or an assistant.';
     return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
 - Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
-- Answer the question first, properly: the advice a knowledgeable, honest person would give, useful even to a reader who never buys anything. Name other good options where they are relevant — a reply that only points at one business reads as an advert, and forums remove adverts.
+- Answer the question first, properly: the advice a knowledgeable, honest person would give, useful even to a reader who never buys anything. Name other good options where they are relevant, but AT MOST TWO, each in a few words — a reply that only points at one business reads as an advert and forums remove adverts, while a tour of five rivals buries the advice and the business.
 - Mention the business at most ONCE, and only where it genuinely fits what they asked. Never invent features, prices, offers, reviews or results — name a product only as it is described above.
 - Plain, conversational, no marketing language, no headings, no emojis, no hashtags, no sign-off. Under 150 words.
 - Do NOT add any disclosure, "I work at…" line, or link — a disclosure line is added automatically after your last sentence, and a second one would print twice.

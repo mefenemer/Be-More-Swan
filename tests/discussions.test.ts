@@ -277,7 +277,8 @@ check('every Discussions prompt sees the site pages, Brand Knowledge, Rules and 
 // 2026-12-01: a Be More Swan draft for "simple 1-page website" named Wix, Squarespace, Shopify,
 // WordPress and Google Sites — never Be More Swan — then said "Full disclosure: I work at Be More
 // Swan". "Never mention Be More Swan" (for customers) beat "mention the business once". It also
-// answered Google Sites, which the poster never raised (Reddit is snippet-only).
+// answered Google Sites, which the poster never raised (Reddit is snippet-only). Then a prod
+// redraft toured five rivals before naming the business; owner: at most two other options.
 check('Be More Swan may name itself; every other business still never names the platform', () => {
     assert.ok(senderIsPlatform({ businessName: 'Be More Swan' }));
     assert.ok(senderIsPlatform({ businessName: ' be more swan ltd' }));
@@ -292,6 +293,7 @@ check('Be More Swan may name itself; every other business still never names the 
     for (const r of [own, other]) {
         assert.match(r, /Answer what the ORIGINAL POSTER asked/);
         assert.match(r, /Mention the business at most ONCE/);
+        assert.match(r, /Name other good options where they are relevant, but AT MOST TWO/);
     }
     const tri = read('src/lib/discussion-triage.ts');
     assert.strictEqual((tri.match(/\$\{replyRules\(sender\)\}/g) ?? []).length, 2, 'scan and Redraft both use it');

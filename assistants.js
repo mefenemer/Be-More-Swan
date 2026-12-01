@@ -5866,8 +5866,15 @@ window._renderNeedsYou = function() {
         go.classList.toggle('hidden', !showGo);
         go.style.display = showGo ? '' : 'none';
         go.className = `${showGo ? '' : 'hidden '}${inHeader ? 'btn-primary px-4 py-2 text-sm' : 'btn-secondary px-3 py-1.5 border text-xs'} min-h-[44px] sm:min-h-0 font-bold rounded-lg transition`;
-        go.textContent = inHeader && source === 'briefs' ? `Review ${n} brief${n === 1 ? '' : 's'} →` : `Open ${where}${inHeader ? ' →' : ''}`;
-        go.onclick = () => openTarget(null);
+        // One post waiting: open THAT post (#100). "Open Posts →" only went to the Posts list, which is
+        // already on screen beside this card, so the click looked dead and never reached the post.
+        const rq = window._detailReviewQueue || {};
+        const named = window._detailNeedsYouItems || [];
+        const onePost = n === 1 && named.length === 1 && named[0].id != null && source === 'review'
+            && targetTab === 'review-queue' && rq.kind === 'posts' && !rq.source ? named[0] : null;
+        go.textContent = onePost ? `Open the post${inHeader ? ' →' : ''}`
+            : inHeader && source === 'briefs' ? `Review ${n} brief${n === 1 ? '' : 's'} →` : `Open ${where}${inHeader ? ' →' : ''}`;
+        go.onclick = () => openTarget(onePost ? onePost.id : null);
     }
     const list = document.getElementById('needs-you-list');
     if (list) {
