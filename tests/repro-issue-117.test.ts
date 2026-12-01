@@ -74,4 +74,17 @@ check('feature outcomes are reported inside the Feature image card too', () => {
     assert.ok(fa.includes("'bs-feature-status'") || fa.includes('setFeatureStatus('), 'featureAttached only reports in Images & media');
 });
 
+check('the drop box and Remove report inside the Feature image card', () => {
+    const drop = src.slice(src.indexOf("mediaEls.drop.addEventListener('drop'"), src.indexOf('function insertColumns('));
+    assert.ok(!drop.includes("setStatus('bs-media-status'"), 'the drop box reports only in the (closed) Images & media card');
+    const rm = src.slice(src.indexOf("mediaEls.remove.addEventListener('click'"), src.indexOf('function featureDragKind('));
+    assert.ok(!rm.includes("setStatus('bs-media-status'"), 'Remove reports only in the (closed) Images & media card');
+});
+
+check('opening another post clears the card\'s status line and grid', () => {
+    const fn = src.slice(src.indexOf('function clearWorkspaceState'), src.indexOf('function clearWorkspaceState') + 2500);
+    assert.ok(fn.includes("'bs-feature-status'"), 'bs-feature-status is not cleared between posts');
+    assert.ok(/el\('bs-hero-picker'\)[\s\S]{0,120}bs-hidden/.test(fn), 'bs-hero-picker is not emptied/hidden between posts');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

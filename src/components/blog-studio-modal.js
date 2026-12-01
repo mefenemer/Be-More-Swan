@@ -3203,11 +3203,11 @@
 
     mediaEls.remove.addEventListener('click', function () {
       if (!state.postId) return;
-      setStatus('bs-media-status', 'Removing…');
+      setFeatureStatus('Removing…');
       api('blog-media', { method: 'POST', body: JSON.stringify({ blogPostId: state.postId, action: 'detach', role: 'feature' }) })
         .then(function (res) {
-          if (res.ok) { renderFeature(res.body.feature); setStatus('bs-media-status', 'Feature image removed.'); }
-          else setStatus('bs-media-status', (res.body && res.body.error) || 'Could not remove it.');
+          if (res.ok) { renderFeature(res.body.feature); setFeatureStatus('Feature image removed.'); }
+          else setFeatureStatus((res.body && res.body.error) || 'Could not remove it.');
         });
     });
 
@@ -3243,7 +3243,7 @@
         catch (_) { return; }                   // malformed — never guess at what was dropped
         // The hero is images-only. Say so rather than letting blog-media reject it downstream.
         if (payload && payload.type && payload.type !== 'image') {
-          setStatus('bs-media-status', 'The feature image has to be an image — video and audio go in the post body.');
+          setFeatureStatus('The feature image has to be an image — video and audio go in the post body.');
           return;
         }
         routeFeature(attachBodyFor(payload));
@@ -3252,13 +3252,13 @@
       var file = (e.dataTransfer.files || [])[0];
       if (!file) return;
       if (!/^image\//.test(file.type || '')) {
-        setStatus('bs-media-status', 'The feature image has to be an image.');
+        setFeatureStatus('The feature image has to be an image.');
         return;
       }
-      setStatus('bs-media-status', 'Uploading…');
+      setFeatureStatus('Uploading…');
       uploadContentAsset(file)
         .then(function (asset) { routeFeature({ assetId: asset.id }); })
-        .catch(function (err) { setStatus('bs-media-status', err.message || 'Upload failed. Please try again.'); });
+        .catch(function (err) { setFeatureStatus(err.message || 'Upload failed. Please try again.'); });
     });
 
     // ── Feature image card's own controls (issue #117) ──────────────────────────────────────────
@@ -3468,11 +3468,14 @@
     // values back over whatever this one just fetched.
     state.widgetReady = false;
     state.widgetTheme = null;
-    ['bs-save-status', 'bs-media-status', 'bs-ai-draft-status', 'bs-dist-status', 'bs-widget-status'].forEach(function (id) { setStatus(id, ''); });
+    ['bs-save-status', 'bs-media-status', 'bs-feature-status', 'bs-ai-draft-status', 'bs-dist-status', 'bs-widget-status'].forEach(function (id) { setStatus(id, ''); });
     var dist = el('bs-dist-list'); if (dist) dist.innerHTML = '';
     var when = el('bs-dist-when'); if (when) when.textContent = '';
     var picker = el('bs-media-picker');
     if (picker) { picker.innerHTML = ''; picker.classList.add('bs-hidden'); }
+    // The Feature image card's own grid (issue #117) — post B must not open on post A's picks.
+    var heroPicker = el('bs-hero-picker');
+    if (heroPicker) { heroPicker.innerHTML = ''; heroPicker.classList.add('bs-hidden'); }
     ['bs-ai-form', 'bs-pexels-form'].forEach(function (id) { var e = el(id); if (e) e.classList.add('bs-hidden'); });
     ['bs-action-status'].forEach(function (id) { setBanner(id, ''); });
     var f = el('bs-ai-draft-form'); if (f) f.classList.add('bs-hidden');
