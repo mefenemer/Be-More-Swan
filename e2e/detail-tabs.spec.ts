@@ -121,11 +121,18 @@ test.describe('wide screen', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('a role with no chat panel on this tab still gets the pop-up from the menu', async ({ page, api, signedIn, pageErrors }) => {
+    // #114 (2026-12-01): every tab of every role now docks the chat, so the menu's Chat brings back the
+    // docked panel after its ✕, never the centred pop-up (this test used to expect the pop-up here).
+    test('a role that once had no chat panel now gets the docked chat from the menu, not the pop-up', async ({ page, api, signedIn, pageErrors }) => {
         stubRole(api, 'crm_enricher');
         await open(page);
+        const input = page.locator('#tabchat-chat-host [data-chat-input]');
+        await expect(input).toBeVisible();
+        await page.locator('#tabchat-chat-host [data-chatpane-close]').click();
+        await expect(input).toBeHidden();
         await page.locator('#rm-chat').click();
-        await expect(page.locator('.bms-chat-panel')).toBeVisible();
+        await expect(input).toBeVisible();
+        await expect(page.locator('.bms-chat-panel')).toHaveCount(0);
         expect(pageErrors).toEqual([]);
     });
 });

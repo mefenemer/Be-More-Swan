@@ -1782,6 +1782,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       // A bigger box to describe a site in (owner, 2026-11-05).
       tallComposer: true,
       composerRows: 4,
+      // The ✕ every docked chat has (Fix pipeline #114: the same buttons on every tab). The editor's layout keeps
+      // the chat's column, so here it folds the pane to its strip; the strip or the page's Chat opens it again.
+      onClose: () => chatPane.session?.setCollapsed(true),
     });
     chatPane.assistantId = state.assistantId;
     chatPane.mountEl = host;

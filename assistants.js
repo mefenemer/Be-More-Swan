@@ -1083,39 +1083,53 @@ function _resizeBriefAutoGrow() {
 // (deep-links, attention CTAs, child-tab clicks) can surface the right section.
 // Set up, Design, Pages and Publish are the Website tab's sub tabs (owner, 2026-11-06). An old name opens that sub tab.
 const _SITE_SUBTAB_OF = { sitesetup: 'setup', sitedesign: 'design', sitepages: 'pages', sitepublish: 'publish' };
-// The chat panel beside a role's work tabs (registry: cfg.tabChat; owner, 2026-11-06: the Social Media Assistant
-// and the Lead Generator; 2026-11-07: the Blog Writer). The tabs are moved into ONE box and that box is docked (ChatPane.dock), so switching
-// between them keeps the same conversation on screen, mid-sentence. No draftTarget: nothing is open here, so a
-// post drafted in this chat is saved as a new post, as in the pop-up chat. On any other tab the panel steps aside
-// and the page's Chat button opens the pop-up. The view is re-injected per load, so nothing here needs undoing.
+// The chat docked on the right of the assistant page (owner, 2026-11-06, first beside the Social Media Assistant's
+// Posts). Fix pipeline #114 (prod, 2026-12-01): on EVERY main tab of every role, not a per-role list of tabs — the
+// registry's chatDocksOn is the one rule. The tabs are moved into ONE box and that box is docked (ChatPane.dock), so
+// switching tabs keeps the same conversation on screen, mid-sentence. A tab that docks its own chat beside its own
+// work (registry OWN_CHAT_TABS: Briefs, Videos, Campaigns, the Mentor's two, Website) is left out of the box, and
+// this panel steps aside there for that tab's own pane (the same ChatPane, with the same header). No draftTarget:
+// nothing is open here, so a post drafted in this chat is saved as a new post, as in the pop-up chat. The page's
+// Chat button brings up whichever docked chat is on screen (ChatPane.focusOnScreen). The view is re-injected per
+// load, so nothing here needs undoing.
 let _tabChat = null;
 function _setupTabChat(cfg, data) {
     _tabChat?.dock.destroy();
     _tabChat = null;
-    const conf = cfg.tabChat;
-    const panels = (conf?.tabs || []).map((t) => document.getElementById(`maintab-${t}`)).filter(Boolean);
-    if (!panels.length || !window.ChatPane?.available?.()) return;
-    const work = document.createElement('div');
-    work.id = 'tabchat-work';
-    panels[0].parentNode.insertBefore(work, panels[0]);
-    panels.forEach((p) => work.appendChild(p));
+    const reg = window.AssistantDashboardRegistry;
+    const root = document.getElementById('assistant-detail-content');
+    if (!reg?.chatDocksOn || !root || !window.ChatPane?.available?.()) return;
+    const tabOf = (p) => p.id.replace(/^maintab-/, '');
+    // Set up again on the same page (a second call): the box from last time is reused, never nested.
+    const panels = [...root.querySelectorAll(':scope > .main-tab-content[role="tabpanel"], #tabchat-work > .main-tab-content[role="tabpanel"]')]
+        .filter((p) => reg.chatDocksOn(cfg, tabOf(p)));
+    if (!panels.length) return;
+    let work = document.getElementById('tabchat-work');
+    if (!work) {
+        work = document.createElement('div');
+        work.id = 'tabchat-work';
+        panels[0].parentNode.insertBefore(work, panels[0]);
+    }
+    panels.forEach((p) => { if (p.parentNode !== work) work.appendChild(p); });
     _tabChat = {
-        tabs: conf.tabs,
+        docksOn: (tab) => reg.chatDocksOn(cfg, tab),
         dock: window.ChatPane.dock(work, {
             prefix: 'tabchat', storageKey: 'bms-tab-chat-on',
             pane: () => ({
                 assistantId: data.id, assistantName: data.name, roleKey: data.roleKey,
                 rememberKey: `bms-tab-chat:${data.id}`,
-                placeholder: conf.placeholder,
+                placeholder: cfg.tabChat?.placeholder,
                 draftTarget: () => null,
             }),
         }),
     };
-    _syncTabChat(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
+    // The tab the page is about to land on (the HTML default is still active here): a role landing on a tab with
+    // its own chat must not open a hidden second one. _activateMainTab syncs again on every switch.
+    _syncTabChat(window._detailDefaultMainTab || document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
 }
 function _syncTabChat(name) {
     if (!_tabChat) return;
-    const here = _tabChat.tabs.includes(name);
+    const here = _tabChat.docksOn(name);
     // Inline: the dock's own CSS sets display:grid, which would beat the hidden attribute.
     _tabChat.dock.layout.style.display = here ? '' : 'none';
     if (here && !_tabChat.dock.isOn() && _tabChat.dock.wanted()) _tabChat.dock.setOn(true, false);
@@ -7872,8 +7886,10 @@ function _applyDashboardRegistry(data) {
                 paBtn.onclick = () => {
                     // A button worded as a question asks it (the Shopkeeper). Where the chat is docked beside
                     // this tab, ask it there: a pop-up over the same conversation would be a second door.
-                    const dock = pa.send && _tabChat?.dock?.connected?.() && _tabChat.tabs.includes('datahub') ? _tabChat.dock : null;
+                    const dock = pa.send && _tabChat?.dock?.connected?.() && _tabChat.docksOn(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab) ? _tabChat.dock : null;
                     if (dock) { dock.ask(pa.send); return; }
+                    // No question to ask: bring up the docked chat on screen, as the menu's Chat does (#114).
+                    if (!pa.send && window.ChatPane?.focusOnScreen?.()) return;
                     if (typeof window.openAssistantChat === 'function') window.openAssistantChat({ assistantId: data.id, ...(pa.send ? { send: pa.send } : {}) });
                     else window.location.href = `assistant-chat.html?assistantId=${data.id}`;
                 };
