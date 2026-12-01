@@ -1929,20 +1929,43 @@ function _detailRqEmptyReviewHtml(emptyMsg) {
     </div>`;
 }
 
-// ── Select several posts in Review and Remove them together ─────────────────
-// The same "Remove" as each card's own: social posts soft-cancel through scheduled-posts DELETE
-// (as the editor's rqReviewDiscardDraft does), blog drafts archive through blog-posts DELETE (as
-// the card's Remove does). Either way they move to Archived, nothing is learned and no replacement
-// is written. Review column only — booked work is a decision to take one at a time. A social card
-// stands for every platform row of its post; a blog card is one row.
+// ── Select several posts in a column and act on them together ───────────────
+// Every column of the Posts tab (Fix pipeline #113 — only Review had this, so a week of Scheduled
+// posts had to be opened and dealt with one at a time). Each column offers exactly the bulk actions
+// whose SINGLE-post rule applies to the statuses it lists — the same rules the chat follows
+// (src/utils/chat-post-action.ts ACTIONABLE), through the same endpoints:
+//   • Remove        — scheduled-posts DELETE ?ids= (the editor's "Remove it"): a soft-cancel, so the
+//                     posts land in Archived, nothing is learned and no replacement is written. The
+//                     server skips anything already out or mid-publish and reports it back.
+//   • Publish again — retry-failed-post (the failure panel's "Publish again now"), per platform row.
+//   • Bring back    — restore-post (the editor's "Bring back"), once per card: it restores the
+//                     whole cross-post to Review.
+// Posted has none: a published post can't be removed, and nothing else applies to it in bulk.
+// Reject and redraft stays one at a time — its reason becomes a rule, a per-post judgement.
+// Blog queues keep Review-only Remove: their other actions live in Blog Studio.
 //
 // Selection is keyed by the card's `data-rq-ids` (its rows, comma-joined) and cleared on every
 // render pass, so a refresh can never leave a tick on a post the user can no longer see.
 const _detailRqSelected = new Set();
 
+const _DETAIL_RQ_BULK_ACTIONS = {
+    review: ['remove'],
+    approved: ['remove'],
+    scheduled: ['remove'],
+    posted: [],
+    attention: ['retry', 'remove'],
+    archived: ['restore'],
+};
+
+/** The bulk actions the column on screen offers ([] = no checkboxes, no bar). */
+function _detailRqBulkActions(statusKey) {
+    if (_detailRqBulkIsBlog()) return statusKey === 'review' ? ['remove'] : [];
+    return _DETAIL_RQ_BULK_ACTIONS[statusKey] || [];
+}
+
 function _detailRqPostRenderer(statusKey) {
     if (typeof rqRenderSocialCard !== 'function') return () => '';
-    return statusKey === 'review' ? (d) => rqRenderSocialCard(d, { selectable: true }) : rqRenderSocialCard;
+    return _detailRqBulkActions(statusKey).length ? (d) => rqRenderSocialCard(d, { selectable: true }) : rqRenderSocialCard;
 }
 
 /** Which kind of Review list is on screen — decides the endpoint and the words. */
@@ -1950,20 +1973,29 @@ function _detailRqBulkIsBlog() {
     return (window._detailReviewQueue || {}).source === 'blog_posts';
 }
 
+// Button word and look, per action. The count and noun are added by _detailRqSyncBulkBar.
+const _DETAIL_RQ_BULK_BTN = {
+    retry:   { verb: 'Publish again', cls: 'btn-primary' },
+    restore: { verb: 'Bring back',    cls: 'btn-secondary border' },
+    remove:  { verb: 'Remove',        cls: 'btn-destructive' },
+};
+
 function _detailRqBulkBar(statusKey, groupKey) {
-    if (statusKey !== 'review' || groupKey !== 'posts') return '';
+    const acts = _detailRqBulkActions(statusKey);
+    if (!acts.length || groupKey !== 'posts') return '';
+    const buttons = acts.map((a, i) => `<button type="button" data-rq-bulk-act="${a}"${a === 'remove' ? ' id="detail-rq-remove-selected"' : ''} onclick="_detailRqRunBulk('${a}')"
+        class="${_DETAIL_RQ_BULK_BTN[a].cls} hidden ${i === 0 ? 'ml-auto ' : ''}px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">${_DETAIL_RQ_BULK_BTN[a].verb}</button>`).join('');
     return `<div id="detail-rq-bulkbar" class="flex flex-wrap items-center gap-3 py-2 border-b border-gray-100">
       <label class="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
         <input type="checkbox" id="detail-rq-select-all" class="h-4 w-4 rounded border-gray-300 text-emerald-800 focus:ring-emerald-700 cursor-pointer">
         Select all
       </label>
       <span id="detail-rq-select-count" class="text-xs text-gray-500" aria-live="polite"></span>
-      <button type="button" id="detail-rq-remove-selected" onclick="_detailRqRemoveSelected()"
-        class="btn-destructive hidden ml-auto px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">Remove</button>
+      ${buttons}
     </div>`;
 }
 
-/** Make the bar say what is ticked: the count, the Remove button, and a mixed "Select all". */
+/** Make the bar say what is ticked: the count, the action buttons, and a mixed "Select all". */
 function _detailRqSyncBulkBar() {
     const boxes = [...document.querySelectorAll('#detail-rq-groups .rq-select')];
     const n = boxes.filter(cb => cb.checked).length;
@@ -1974,12 +2006,12 @@ function _detailRqSyncBulkBar() {
     }
     const count = document.getElementById('detail-rq-select-count');
     if (count) count.textContent = n ? `${n} selected` : '';
-    const btn = document.getElementById('detail-rq-remove-selected');
-    if (btn) {
+    const noun = _detailRqBulkIsBlog() ? 'draft' : 'post';
+    document.querySelectorAll('#detail-rq-bulkbar [data-rq-bulk-act]').forEach(btn => {
         btn.classList.toggle('hidden', !n);
-        const noun = _detailRqBulkIsBlog() ? 'draft' : 'post';
-        btn.textContent = n > 1 ? `Remove ${n} ${noun}s` : `Remove ${noun}`;
-    }
+        const verb = (_DETAIL_RQ_BULK_BTN[btn.dataset.rqBulkAct] || {}).verb || '';
+        btn.textContent = n > 1 ? `${verb} ${n} ${noun}s` : `${verb} ${noun}`;
+    });
 }
 
 // Bound once on the document, never from a render path — the list is re-rendered constantly.
@@ -1999,44 +2031,120 @@ document.addEventListener('change', (e) => {
     _detailRqSyncBulkBar();
 });
 
-window._detailRqRemoveSelected = async function() {
+// The Review tab's original name, kept for anything still calling it.
+window._detailRqRemoveSelected = function() { return window._detailRqRunBulk('remove'); };
+
+window._detailRqRunBulk = async function(action) {
+    const statusKey = _detailRqCurrentStatus;
+    // Never act outside what this column offers, whatever called us.
+    if (!_detailRqBulkActions(statusKey).includes(action)) return;
     const cards = [..._detailRqSelected];
     if (!cards.length) return;
     const ids = cards.flatMap(k => k.split(',').map(Number)).filter(n => Number.isInteger(n) && n > 0);
     const blog = _detailRqBulkIsBlog();
     const noun = blog ? 'blog draft' : 'post';
-    const what = cards.length > 1 ? `these ${cards.length} ${noun}s` : `this ${noun}`;
-    const them = cards.length > 1 ? 'them' : 'it';
-    const ok = await window.confirmModal(
-        blog
-            ? `${cards.length > 1 ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — to steer the next one, open it in Blog Studio and reject it instead. If Autopilot is on, it may draft new articles for the freed slots.`
-            : `${cards.length > 1 ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — if it got something wrong, open the post and use Reject and redraft instead. If Autopilot is on, it may draft new posts for the freed dates.`,
-        { title: `Remove ${what}?`, confirmLabel: 'Yes, remove', cancelLabel: cards.length > 1 ? 'Keep them' : 'Keep it' },
-    );
+    const many = cards.length > 1;
+    const what = many ? `these ${cards.length} ${noun}s` : `this ${noun}`;
+    const them = many ? 'them' : 'it';
+    const They = many ? 'They' : 'It';
+    const keep = { cancelLabel: many ? 'Keep them' : 'Keep it' };
+
+    let ok;
+    if (action === 'remove') {
+        const body = blog
+            ? `${many ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — to steer the next one, open it in Blog Studio and reject it instead. If Autopilot is on, it may draft new articles for the freed slots.`
+            : statusKey === 'review'
+                ? `${many ? 'They move' : 'It moves'} to Archived. Your assistant won’t learn anything from ${them} or write a replacement — if it got something wrong, open the post and use Reject and redraft instead. If Autopilot is on, it may draft new posts for the freed dates.`
+                : `${They} won’t go out and ${many ? 'move' : 'moves'} to Archived, where you can bring ${them} back to Review. Your assistant won’t learn anything from ${them} or write a replacement. If Autopilot is on, it may draft new posts for the freed dates.`;
+        ok = await window.confirmModal(body, { title: `Remove ${what}?`, confirmLabel: 'Yes, remove', ...keep });
+    } else if (action === 'retry') {
+        // As public and as final as the single "Publish again now", which confirms too.
+        ok = await window.confirmModal(`${They} ${many ? 'go' : 'goes'} out on the next publishing run, within a few minutes, and can’t be unpublished from here. If a connection is broken, reconnect it first or ${many ? 'they' : 'it'} will fail again.`,
+            { title: `Publish ${what} again now?`, confirmLabel: 'Yes, publish again', cancelLabel: 'Not yet' });
+    } else if (action === 'restore') {
+        ok = await window.confirmModal(`${They} ${many ? 'go' : 'goes'} back to Review for you to check and approve again. Nothing goes out until you approve ${them}.`,
+            { title: `Bring back ${what}?`, confirmLabel: 'Yes, bring back', tone: 'primary', ...keep });
+    } else {
+        return;
+    }
     if (!ok) return;
-    const btn = document.getElementById('detail-rq-remove-selected');
-    if (btn) { btn.disabled = true; btn.textContent = 'Removing…'; }
+
+    const bar = document.getElementById('detail-rq-bulkbar');
+    const btns = bar ? [...bar.querySelectorAll('[data-rq-bulk-act]')] : [];
+    btns.forEach(b => { b.disabled = true; });
+    const busy = bar?.querySelector(`[data-rq-bulk-act="${action}"]`);
+    if (busy) busy.textContent = { remove: 'Removing…', retry: 'Re-queuing…', restore: 'Bringing back…' }[action];
+
+    let done = 0;     // cards the action reached
+    let mediaGone = 0;
     try {
-        const res = await fetch(`/.netlify/functions/${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'remove failed');
-        if (blog) _forgetBlogPosts();
-        const skipped = new Set(data.skippedIds || []);
-        const removedCards = cards.filter(k => k.split(',').some(id => !skipped.has(Number(id)))).length;
-        const keptCards = cards.length - removedCards;
-        window.showToast?.(
-            keptCards
-                ? `Removed ${removedCards} of ${cards.length} — ${keptCards} had already gone out or changed.`
-                : `Removed ${removedCards} ${noun}${removedCards === 1 ? '. It’s' : 's. They’re'} under Archived.`,
-            { icon: keptCards ? '⚠️' : '🗑️' },
-        );
+        if (action === 'remove') {
+            const res = await fetch(`/.netlify/functions/${blog ? 'blog-posts' : 'scheduled-posts'}?ids=${ids.join(',')}`, { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'remove failed');
+            if (blog) _forgetBlogPosts();
+            const skipped = new Set(data.skippedIds || []);
+            done = cards.filter(k => k.split(',').some(id => !skipped.has(Number(id)))).length;
+        } else if (action === 'retry') {
+            // One row at a time, like the failure panel: every platform row of a card here is a
+            // failed row this column listed, and one that won't re-queue must not stop the rest.
+            for (const card of cards) {
+                let any = false;
+                for (const id of card.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)) {
+                    const res = await fetch('/.netlify/functions/retry-failed-post', {
+                        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ postId: id }),
+                    }).catch(() => null);
+                    if (res && res.ok) any = true;
+                }
+                if (any) done++;
+            }
+        } else if (action === 'restore') {
+            // restore-post brings a whole cross-post back from any one of its rows.
+            for (const card of cards) {
+                const res = await fetch('/.netlify/functions/restore-post', {
+                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ postId: Number(card.split(',')[0]) }),
+                }).catch(() => null);
+                if (!res || !res.ok) continue;
+                done++;
+                const d = await res.json().catch(() => ({}));
+                if (d.mediaGone) mediaGone++;
+            }
+        }
+        if (!done) throw new Error('nothing changed');
     } catch {
-        window.showToast?.('Could not remove those posts — please try again.', { icon: '⚠️' });
-        if (btn) btn.disabled = false;
+        window.showToast?.({
+            remove: 'Could not remove those posts — please try again.',
+            retry: 'Could not put those posts back in the queue — please try again.',
+            restore: 'Could not bring those posts back — please try again.',
+        }[action], { icon: '⚠️' });
+        btns.forEach(b => { b.disabled = false; });
         _detailRqSyncBulkBar();
         return;
     }
+
+    const kept = cards.length - done;
+    const nounN = (n) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    let msg;
+    if (action === 'remove') {
+        msg = kept
+            ? `Removed ${done} of ${cards.length} — ${kept} had already gone out or changed.`
+            : `Removed ${nounN(done)}. ${done === 1 ? 'It’s' : 'They’re'} under Archived.`;
+    } else if (action === 'retry') {
+        msg = kept
+            ? `${done} of ${cards.length} back in the queue — ${kept} could not be re-queued. Open ${kept === 1 ? 'it' : 'them'} to see why.`
+            : `${nounN(done)} back in the queue — ${done === 1 ? 'it goes' : 'they go'} out on the next publishing run.`;
+    } else {
+        msg = kept
+            ? `Brought back ${done} of ${cards.length} — ${kept} could not be brought back.`
+            : `Brought back ${nounN(done)} — ${done === 1 ? 'it’s' : 'they’re'} in Review.`;
+        if (mediaGone) msg += ` ${mediaGone === 1 ? 'One had lost its picture' : `${mediaGone} had lost their pictures`}; add a new one before approving.`;
+    }
+    window.showToast?.(msg, { icon: kept ? '⚠️' : ({ remove: '🗑️', retry: '🔁', restore: '↩️' }[action]) });
+
     window.detailRqRefresh?.();
+    window._detailRqRefreshColumnCounts?.();
     if (typeof window.rqLoadItems === 'function') window.rqLoadItems();
     if (blog) {
         // The assistant's calendar caches its articles; make it fetch again next time it opens.
