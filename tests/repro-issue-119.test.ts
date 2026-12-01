@@ -121,6 +121,25 @@ check('only cards still waiting for a click count', () => {
     assert.strictEqual(pendingCardReply("I've updated the post.", { type: 'social_post_draft' }), "I've updated the post.");
 });
 
+check('review round 5 on #995: a lead outcome string is the card\'s own field, not an answer', () => {
+    const lead = { type: 'lead_action_proposal', action: 'set_outcome', outcome: 'won' };
+    assert.ok(isPendingActionCard(lead));
+    const out = pendingCardReply("I've marked the deal as won.", lead);
+    assert.ok(!/^I've marked the deal as won\.$/.test(out) || out.includes('press'), out);
+});
+
+check('review round 5 on #995: thanks for an earlier saved change is not reworded as pending', () => {
+    const a = pendingCardReply("Thanks, that's saved. I've updated your home page headline. Here's the next change: a shorter intro.", site);
+    assert.ok(a.includes("I've updated your home page headline."), a);
+    assert.ok(!a.includes(cardReply.PENDING_CHANGE_NOTE), a);
+    assert.ok(a.includes(cardReply.NEXT_CHANGE_NOTE), a);
+    const b = pendingCardReply("Thanks for approving that. The headline is now live. Next, the intro.", site);
+    assert.ok(b.includes('is now live'), b);
+    // Still caught when nothing acknowledges an earlier click.
+    const c = pendingCardReply("I've updated your home page headline.", site);
+    assert.ok(!c.startsWith("I've updated"), c);
+});
+
 check('the Social "I\'ve rewritten the Ipswich post" with no draft stays caught (#78)', () => {
     assert.ok(replyClaimsPostSaved("I've rewritten the Ipswich post with a stronger sales focus. The old version is withdrawn and the new one has a suggested slot."));
 });

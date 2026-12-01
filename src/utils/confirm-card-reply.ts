@@ -294,7 +294,10 @@ const PENDING_CARD_TYPES = new Set(['site_changes', 'site_words']);
 export function isPendingActionCard(ui: unknown): boolean {
     if (!ui || typeof ui !== 'object' || Array.isArray(ui)) return false;
     const u = ui as { type?: unknown; settled?: unknown; outcome?: unknown; blocked?: unknown };
-    if (u.settled || u.outcome || (typeof u.blocked === 'string' && u.blocked)) return false;
+    // The saved click is an object ({ status, note, at }: mentor-card-outcome.ts). A string `outcome` is the card's own
+    // field (lead_action_proposal set_outcome: "won" | "lost" | "disqualified"), not an answer (review round 5 on #995).
+    const answered = !!u.outcome && typeof u.outcome === 'object';
+    if (u.settled || answered || (typeof u.blocked === 'string' && u.blocked)) return false;
     if (typeof u.type !== 'string') return false;
     return PENDING_CARD_TYPES.has(u.type) || /_(?:proposal|edit)$/.test(u.type);
 }
@@ -305,7 +308,7 @@ export function isPendingActionCard(ui: unknown): boolean {
  * below" and "I've set this one up below — press Write it" describe what is waiting for the click, and stay.
  */
 const DONE_CLAIM = new RegExp([
-    /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
+    /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|marked|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
     /\b(?:it|this|that|the\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
     /\b(?:all|it(?:'|’)s|that(?:'|’)s)\s+(?:done|sorted|all set)\b/.source,
     // A bare "Done." / "All set!" (review round 2 on #995: it stayed, followed by "Nothing has changed yet").
@@ -339,7 +342,7 @@ const PRESENT: Record<string, string> = {
     updated: 'updates', changed: 'changes', saved: 'saves', switched: 'switches', added: 'adds', removed: 'removes', deleted: 'deletes',
     'set up': 'sets up', set: 'sets', rewritten: 'rewrites', rewrote: 'rewrites', replaced: 'replaces', renamed: 'renames', moved: 'moves',
     applied: 'applies', turned: 'turns', published: 'publishes', scheduled: 'schedules', rescheduled: 'reschedules', booked: 'books',
-    fixed: 'fixes', 'filled in': 'fills in', filled: 'fills', placed: 'places', swapped: 'swaps', centred: 'centres', centered: 'centers',
+    marked: 'marks', fixed: 'fixes', 'filled in': 'fills in', filled: 'fills', placed: 'places', swapped: 'swaps', centred: 'centres', centered: 'centers',
     reworded: 'rewords',
 };
 const FUTURE: Record<string, string> = { says: 'say', reads: 'read', shows: 'show', has: 'have', is: 'be', includes: 'include', uses: 'use', goes: 'go', sits: 'sit' };
@@ -376,8 +379,20 @@ export const PENDING_CHANGE_NOTE = 'Nothing has changed yet: it only happens whe
  * out, and when nothing left says the click is needed, a line saying so is added. The rest (the proposed wording, what
  * it will do) stays as the model wrote it. A reply that was only the claim becomes CONFIRM_BELOW_REPLY.
  */
+/**
+ * The reply opens by thanking for / confirming a change the user already pressed (the Website Assistant's one change at
+ * a time: "Thanks, that's saved. I've updated your home page headline. Here's the next change…"). Its claims are about
+ * that earlier click, so they stay as written; only a line about the NEW card is added (review round 5 on #995).
+ */
+const ACK_EARLIER = /^\s*(?:(?:thanks|thank you|great|perfect|lovely|brilliant|done)\b[^.!?\n]*[.!,—–-]\s*)?(?:that(?:'|’)s|it(?:'|’)s|this is|all)\s+(?:now\s+)?(?:been\s+)?(?:saved|live|done|applied|in place|updated)\b/i;
+const THANKS_FOR_CLICK = /^\s*(?:thanks|thank you)\s+for\s+(?:approving|confirming|pressing|saving|applying)\b/i;
+export const NEXT_CHANGE_NOTE = 'The next change only happens when you press the button below.';
+
 export function pendingCardReply(content: string, card: unknown): string {
     if (!isPendingActionCard(card) || !replyClaimsDone(content)) return content;
+    if (ACK_EARLIER.test(content) || THANKS_FOR_CLICK.test(content)) {
+        return SAYS_CLICK_NEEDED.test(content) ? content : `${content}\n\n${NEXT_CHANGE_NOTE}`;
+    }
     const kept = content.split('\n').map((line) => {
         if (QUOTED_LINE.test(line)) return line;
         const bullet = LIST_ITEM.exec(line)?.[0] ?? '';
