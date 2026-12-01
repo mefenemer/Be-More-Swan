@@ -65,6 +65,10 @@ check('honest replies beside a pending card are kept as written', () => {
         "I've written the search below. Press the button on the card to save it.",
         "I'll rewrite #2992 to promote the training. Press the button below and I'll rewrite and save it. Nothing is sent.",
         "The card below centres the heading. Your words stay exactly as they are. Nothing goes live until you press Publish.",
+        // Review on PR #995: a change the user DID approve, and a lead-in to the proposal, are not false claims.
+        "Thanks for approving the banner earlier: I've updated it and it is live. Here's the next one, below.",
+        "I've put together a new headline for your home page.\n> Restorative practice training for schools\nPress the button below to add it.",
+        "I've made a shorter version for you.\n> Short and clear.\nPress the button below to use it.",
     ]) assert.strictEqual(pendingCardReply(honest, { type: 'lead_action_proposal' }), honest);
 });
 

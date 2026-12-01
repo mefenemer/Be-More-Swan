@@ -295,16 +295,18 @@ export function isPendingActionCard(ui: unknown): boolean {
 }
 
 /**
- * A sentence that says the change is already made. Narrow on purpose: "I've drafted …", "I've written the search
+ * A sentence that says the change is already made. Narrow on purpose (no "put" or "made": "I've put together a new
+ * headline" introduces the proposal, review on #995): "I've drafted …", "I've written the search
  * below" and "I've set this one up below — press Write it" describe what is waiting for the click, and stay.
  */
 const DONE_CLAIM = new RegExp([
-    /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|made|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|fixed|filled(?:\s+in)?|put|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
+    /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
     /\b(?:it|this|that|the\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
     /\b(?:all|it(?:'|’)s|that(?:'|’)s)\s+(?:done|sorted|all set)\b/.source,
 ].join('|'), 'i');
 /** The sentence itself points at the click or is a condition: not a claim. */
-const ABOUT_THE_CLICK = /\b(?:below|above|card|button|press|click|tap|approve|confirm|once you|when you|after you|if you|until you)\b/i;
+// approv\w* / confirm\w*: "Thanks for approving the banner earlier: I've updated it" is about a click that happened (review on #995).
+const ABOUT_THE_CLICK = /\b(?:below|above|card|button|press\w*|click\w*|tap\w*|approv\w*|confirm\w*|once you|when you|after you|if you|until you)\b/i;
 const NEGATED_SENTENCE = /\b(?:haven(?:'|’)?t|hasn(?:'|’)?t|have not|has not|didn(?:'|’)?t|did not|won(?:'|’)?t|will not|can(?:'|’)?t|cannot|isn(?:'|’)?t|nothing|not yet)\b/i;
 
 function claimsDone(sentence: string): boolean {

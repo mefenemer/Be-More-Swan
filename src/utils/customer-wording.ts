@@ -24,9 +24,17 @@ const RULES: readonly Rule[] = [
     [/\bon\s+(?:the|this|that|its)\s+card\b(?!['’]s)/gi, 'below'],
     // "The card below shows …" → "The box below shows …".
     [/\b(?:the|this|that)\s+card\s+(below|above)\b/gi, (m: string, where: string) => sameCase(m, `the box ${where.toLowerCase()}`)],
-    // Any other "the card", "a card", "one email per card", "the card's button".
-    [/\b(the|this|that|its|a|each|every|one|per|another|new|first|next|separate)\s+card\b(?!s)/gi, (_m, det: string) => `${det} box`],
-    [/\b(the|these|those|two|three|four|five|several|separate|more|both)\s+cards\b/gi, (_m, det: string) => `${det} boxes`],
+];
+
+/**
+ * Any other "the card" / "a card" / "the cards", but ONLY in a sentence that is plainly about the box under the reply
+ * (review on PR #995): "add a new card" in billing help, "the card on file will be charged" and a greetings-card
+ * caption ("Each card in our range…") are real cards and must come through unchanged.
+ */
+const UI_SENTENCE = /\b(?:below|above|button|press\w*|click\w*|tap|confirm\w*|approv\w*|under (?:my|this) reply)\b/i;
+const CATCH_ALL: readonly Rule[] = [
+    [/\b(the|this|that|its|a|each|every|one|another|new|first|next|separate)\s+card\b(?!s)/gi, (_m, det: string) => `${det} box`],
+    [/\b(the|these|those|two|three|several|separate|more|both)\s+cards\b/gi, (_m, det: string) => `${det} boxes`],
 ];
 
 /** The user is talking about real cards (a gift card, a greetings card), so "the card" is their word, not ours. */
@@ -41,8 +49,11 @@ export function plainCardWording(content: string, opts: { userMessage?: string }
     if (opts.userMessage && USER_SAYS_CARD.test(opts.userMessage)) return content;
     return content.split('\n').map((line) => {
         if (/^\s*>/.test(line)) return line;
-        let out = line;
-        for (const [re, to] of RULES) out = out.replace(re, to as never);
-        return out;
+        return line.split(/(?<=[.!?])\s+/).map((sentence) => {
+            let out = sentence;
+            for (const [re, to] of RULES) out = out.replace(re, to as never);
+            if (UI_SENTENCE.test(sentence)) for (const [re, to] of CATCH_ALL) out = out.replace(re, to as never);
+            return out;
+        }).join(' ');
     }).join('\n');
 }

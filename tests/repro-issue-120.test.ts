@@ -56,8 +56,8 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
         const cases: Array<[string, string]> = [
             ["I've started with the next one, #2991. Press the button on the card and I'll rewrite and save it using your wording.",
                 "I've started with the next one, #2991. Press the button below and I'll rewrite and save it using your wording."],
-            ['There are 139 emails waiting, but only one email per card. The card below rewrites #2991 next.',
-                'There are 139 emails waiting, but only one email per box. The box below rewrites #2991 next.'],
+            ['There are 139 emails waiting. The card below rewrites #2991 next.',
+                'There are 139 emails waiting. The box below rewrites #2991 next.'],
             ['When I propose a search, it appears as a card under my reply. Nothing is saved until you press the approve button on that card.',
                 'When I propose a search, it appears as a box under my reply. Nothing is saved until you press the approve button below.'],
             ['Got it — the card below will swap the photo. Nothing changes until you confirm on the card below.',
@@ -69,6 +69,14 @@ const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
         assert.strictEqual(plainCardWording('The card below adds it.', { userMessage: 'Can you write a post about our gift card?' }), 'The card below adds it.');
         assert.strictEqual(plainCardWording('> Every bouquet comes with a card.'), '> Every bouquet comes with a card.');
         assert.strictEqual(plainCardWording('It has a branded card.'), 'It has a branded card.');
+        // Review on PR #995: real cards, in a sentence not about the box under the reply, come through unchanged.
+        for (const real of [
+            'Go to Billing and add a new card, then remove the old one.',
+            'The card on file will be charged on the 1st.',
+            'Each card in our Christmas range is hand-painted, and every card comes with an envelope.',
+            'You can pay per card or buy a pack of five cards.',
+            'There are 139 emails waiting, but only one email per card.',
+        ]) assert.strictEqual(plainCardWording(real, { userMessage: 'How do I change how I pay?' }), real);
     });
 
     await check('every chat reply goes through it, after the card checks', () => {
