@@ -359,13 +359,16 @@ export function cleanPhone(raw: string): string | null {
     // follows it, then a dash or slash followed by a short digit group, so the link dials the number.
     const open = s.lastIndexOf('(');
     if (open > 0 && s.indexOf(')', open) < 0) s = s.slice(0, open);
-    s = s.replace(/\s*[-/]\s*\d{1,2}$/, '').replace(/[\s(.-]+$/, '').trim();
+    // ⚠️ The dash must have a SPACE before it ("123456 - 9"): a dash written inside the number is
+    // part of it — "+49 30 12345-0" is a switchboard ending, not opening hours.
+    s = s.replace(/\s+[-/]\s*\d{1,2}$/, '').replace(/[\s(.-]+$/, '').trim();
     if (!/^\+?[\d\s().-]+$/.test(s)) return null;
     const digits = s.replace(/\D/g, '');
     // E.164 caps a number at 15 digits; anything under 7 is an extension or a fragment.
     if (digits.length < 7 || digits.length > 15) return null;
-    // 0000000, 1234567 — placeholder numbers left in a theme.
-    if (/^(\d)\1+$/.test(digits) || /^0?1234567/.test(digits)) return null;
+    // 0000000, 123456789 — placeholder numbers left in a theme. Only the exact counting runs:
+    // a prefix test refused real Bedford numbers (area code 01234, "01234 567xxx").
+    if (/^(\d)\1+$/.test(digits) || ['1234567', '12345678', '123456789', '1234567890', '0123456789'].includes(digits)) return null;
     return s;
 }
 

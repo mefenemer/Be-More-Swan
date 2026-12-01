@@ -4077,8 +4077,10 @@
     }
     // Emptying a box the lead had a value in is a decision, and it has to stick: without a marker
     // the next search's fill-only merge (lead-enrichment.ts) would write the value straight back.
+    // "Had one" is what the panel SHOWED, so an older lead whose website is only its domain can
+    // have it removed too.
     if (nextData.website) delete nextData.websiteCleared;
-    else if (prevData.website) nextData.websiteCleared = true;
+    else if (websiteOf({ data: prevData })) nextData.websiteCleared = true;
     const before = String(prevData.phone || '').trim();
     const after = String(nextData.phone || '').trim();
     if (before === after) return;
@@ -4089,11 +4091,11 @@
 
   function openEditLeadModal(record, opts) {
     const data = record.data && typeof record.data === 'object' ? record.data : {};
-    // ⚠️ Website shows the STORED value only, never the domain fallback the panel uses: prefilling
-    // the domain meant clearing the box and saving changed nothing, so the box lied about what was
-    // saved. A lead with only a domain shows it as the placeholder instead.
-    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '') : (data[f.key] ?? '');
-    const ph = (f) => f.key === 'website' && !data.website && typeof data.domain === 'string' && data.domain ? data.domain : f.ph;
+    // Website shows what the panel shows — on an older lead that is its domain — so emptying the
+    // box removes exactly what the user saw (stampPhoneWebsite marks it `websiteCleared`).
+    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '')
+      : f.key === 'website' ? (websiteOf(record) ?? '') : (data[f.key] ?? '');
+    const ph = (f) => f.ph;
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
     overlay.innerHTML = `

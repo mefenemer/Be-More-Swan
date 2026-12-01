@@ -43,6 +43,12 @@ check('opening hours after the number are not part of it', () => {
     assert.deepStrictEqual(extractPhones('<p>Tel: 01603 123456 9am to 5pm</p>'), ['01603 123456']);
     assert.deepStrictEqual(extractPhones('<p>Tel: +44 (0)1603 123456</p>'), ['+44 (0)1603 123456']);
 });
+check('real numbers that look like placeholders or carry a dash ending are kept', () => {
+    assert.strictEqual(cleanPhone('tel:01234567123'), '01234567123');            // Bedford, 01234
+    assert.deepStrictEqual(extractPhones('<p>Tel: 01234 567123</p>'), ['01234 567123']);
+    assert.deepStrictEqual(extractPhones('<a href="tel:+49 30 12345-0">Call</a>'), ['+49 30 12345-0']);
+    assert.deepStrictEqual(extractPhones('<p>Tel: +49 30 12345-0</p>'), ['+49 30 12345-0']);
+});
 check('a bare run of digits is NOT taken', () => {
     assert.deepStrictEqual(extractPhones('<p>Company number 01234567. Order 445566778.</p>'), []);
 });
@@ -124,6 +130,12 @@ check('emptying Website or Phone sticks: marked, and no domain fallback', () => 
     assert.strictEqual(next.phoneCleared, true);
     assert.strictEqual(helpers.websiteOf({ data: next }), null);
     assert.ok(enrichment.includes(`->> 'phoneCleared' IS NULL`) && enrichment.includes(`->> 'websiteCleared' IS NULL`), 'a search must not refill a cleared box');
+});
+check('an old lead whose website is only its domain can have it removed', () => {
+    const next: Record<string, unknown> = { domain: 'old.com' };
+    helpers.stampPhoneWebsite({ domain: 'old.com' }, next);
+    assert.strictEqual(next.websiteCleared, true);
+    assert.strictEqual(helpers.websiteOf({ data: next }), null);
 });
 check('an old lead with only a domain still shows a website; unsafe links never do', () => {
     assert.strictEqual(helpers.websiteOf({ data: { domain: 'old.com' } }), 'https://old.com');
