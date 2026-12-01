@@ -1,0 +1,48 @@
+// src/utils/customer-wording.ts
+// Fix pipeline #120 (prod 2026-12-01, org 41): "it sometimes mentions that a 'card' has been updated. I'm not quite
+// sure what that means". "Card" is the system's name for the box with a button that comes under a reply, and the role
+// prompts use it everywhere ("say the card is there to confirm"), so the model said it back to the customer: "Press
+// the button on the card below", "only one email per card", "The card below rewrites #2991 next".
+//
+// The shared prompt rule (CUSTOMER_WORDING_RULE) asks for plain words; this is the backstop, run last on every reply
+// in the chat orchestrator, after every check that reads the model's own "card below" wording. Pure, no imports.
+
+type Rule = [RegExp, string | ((...m: string[]) => string)];
+
+/** Keeps the capital when the replaced phrase started a sentence: "The card below" → "The box below". */
+function sameCase(original: string, replacement: string): string {
+    return /^[A-Z]/.test(original) ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
+}
+
+const RULES: readonly Rule[] = [
+    // "Press the button on the card below" / "press the “Write it” button on the card" → "press the … button below".
+    [/\b((?:press|click|tap|use|choose|pick)\s+(?:the|its|this)(?:\s+[“"][^”"\n]{1,40}[”"])?\s+button)\s+on\s+(?:the|this|that|its)\s+card(?:\s+(below|above))?/gi,
+        (_m, lead: string, where?: string) => `${lead} ${where ? where.toLowerCase() : 'below'}`],
+    // "confirm on the card below" → "confirm below".
+    [/\bon\s+(?:the|this|that|its)\s+card\s+(below|above)\b/gi, (_m, where: string) => where.toLowerCase()],
+    // "approve it on the card" → "approve it below".
+    [/\bon\s+(?:the|this|that|its)\s+card\b(?!['’]s)/gi, 'below'],
+    // "The card below shows …" → "The box below shows …".
+    [/\b(?:the|this|that)\s+card\s+(below|above)\b/gi, (m: string, where: string) => sameCase(m, `the box ${where.toLowerCase()}`)],
+    // Any other "the card", "a card", "one email per card", "the card's button".
+    [/\b(the|this|that|its|a|each|every|one|per|another|new|first|next|separate)\s+card\b(?!s)/gi, (_m, det: string) => `${det} box`],
+    [/\b(the|these|those|two|three|four|five|several|separate|more|both)\s+cards\b/gi, (_m, det: string) => `${det} boxes`],
+];
+
+/** The user is talking about real cards (a gift card, a greetings card), so "the card" is their word, not ours. */
+const USER_SAYS_CARD = /\bcards?\b/i;
+
+/**
+ * The reply in plain words: the UI word "card" becomes "box" or "below". Quoted lines ("> …", the proposed wording
+ * for a post or a page) are left exactly as written, and nothing changes when the user's own message says "card".
+ */
+export function plainCardWording(content: string, opts: { userMessage?: string } = {}): string {
+    if (!content || !/\bcards?\b/i.test(content)) return content;
+    if (opts.userMessage && USER_SAYS_CARD.test(opts.userMessage)) return content;
+    return content.split('\n').map((line) => {
+        if (/^\s*>/.test(line)) return line;
+        let out = line;
+        for (const [re, to] of RULES) out = out.replace(re, to as never);
+        return out;
+    }).join('\n');
+}

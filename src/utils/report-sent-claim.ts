@@ -92,9 +92,9 @@ export function reportCardState(latestCard: unknown): ReportCardState {
     return s === 'applied' ? 'sent' : s === undefined || s === null ? 'unanswered' : 'declined';
 }
 
-export const REPORT_NOT_SENT_NOTE = '(Nothing has been sent to the Be More Swan team. A report only goes when you press “Send report” on its card, and no card came with this reply. Ask me again and I’ll put it here for you to send.)';
-export const REPORT_CARD_WAITING_NOTE = 'Nothing has been sent yet: it goes to the Be More Swan team when you press “Send report” on the card above.';
-export const REPORT_CARD_READY_NOTE = 'Nothing goes to the Be More Swan team until you press “Send report” on the card below.';
+export const REPORT_NOT_SENT_NOTE = '(Nothing has been sent to the Be More Swan team. A report only goes when you press “Send report”, and that button didn’t come through with this reply. Ask me again and I’ll put it here for you to send.)';
+export const REPORT_CARD_WAITING_NOTE = 'Nothing has been sent yet: it goes to the Be More Swan team when you press “Send report” above.';
+export const REPORT_CARD_READY_NOTE = 'Nothing goes to the Be More Swan team until you press “Send report” below.';
 
 /** The reply without its claiming sentences (by position, line by line), with `note` added. Paragraphs stay. */
 function withoutClaims(content: string, note: string): string {

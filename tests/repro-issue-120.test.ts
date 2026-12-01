@@ -1,0 +1,90 @@
+// tests/repro-issue-120.test.ts
+// Issue #120 (prod, 2026-12-01, customer feedback, workspace 41): "it sometimes mentions that a 'card' has been
+// updated. I'm not quite sure what that means."
+//
+// "Card" is the system's name for the box with a button under a reply. Workspace 41's chats were full of it, from the
+// model ("Press the button on the card and I'll rewrite and save it", "only one email per card", "The card below
+// rewrites #2991 next") and from the server's own lines ("(No card came with this reply…)", "confirm on the card
+// below"). Now: every server line is in plain words, a shared prompt rule asks for plain words, and the last step on
+// every reply turns any "card" the model still writes into "box" / "below".
+//
+// Run:  npx tsx tests/repro-issue-120.test.ts
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import * as cardReply from '../src/utils/confirm-card-reply';
+import * as report from '../src/utils/report-sent-claim';
+import * as shared from '../src/constants/assistant-shared-prompts';
+
+let passed = 0;
+async function check(name: string, fn: () => Promise<void> | void) {
+    try { await fn(); passed++; console.log(`  ✓ ${name}`); }
+    catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+}
+
+const CARD = /\bcards?\b/i;
+const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
+
+(async () => {
+    await check('the lines the server writes to the customer never say "card"', () => {
+        const lines: Record<string, string> = {
+            NO_CARD_NOTE: cardReply.NO_CARD_NOTE,
+            SITE_NO_CARD_REPLY: cardReply.SITE_NO_CARD_REPLY,
+            MORE_CARDS_NOTE: cardReply.MORE_CARDS_NOTE,
+            'confirmCardReply (claim)': cardReply.confirmCardReply("I've updated it.", {}),
+            'confirmCardReply (refused)': cardReply.confirmCardReply('Done.', { blocked: 'Facebook is not connected' }),
+            'pictureReply (with)': cardReply.pictureReply("I'm generating a picture now.", true),
+            'pictureReply (without)': cardReply.pictureReply("I'm generating a picture now.", false),
+            REPORT_NOT_SENT_NOTE: report.REPORT_NOT_SENT_NOTE,
+            REPORT_CARD_WAITING_NOTE: report.REPORT_CARD_WAITING_NOTE,
+            REPORT_CARD_READY_NOTE: report.REPORT_CARD_READY_NOTE,
+        };
+        const bad = Object.entries(lines).filter(([, v]) => CARD.test(v)).map(([k, v]) => `${k}: ${v}`);
+        assert.deepStrictEqual(bad, []);
+    });
+
+    await check('the orchestrator\'s own fallback lines never say "card"', () => {
+        const m = orch.match(/const CARD_ONLY_REPLY = '([^']*)'/);
+        assert.ok(m, 'CARD_ONLY_REPLY');
+        assert.ok(!CARD.test(m![1]), m![1]);
+        assert.ok(!/content = '[^'\n]*\bcard\b[^'\n]*'/i.test(orch), 'a canned reply with "card" in it');
+    });
+
+    await check('the model\'s "card" wording is put into plain words (real replies from workspace 41)', async () => {
+        const mod = await import('../src/utils/customer-wording').catch(() => null);
+        assert.ok(mod, 'src/utils/customer-wording.ts is missing');
+        const { plainCardWording } = mod!;
+        const cases: Array<[string, string]> = [
+            ["I've started with the next one, #2991. Press the button on the card and I'll rewrite and save it using your wording.",
+                "I've started with the next one, #2991. Press the button below and I'll rewrite and save it using your wording."],
+            ['There are 139 emails waiting, but only one email per card. The card below rewrites #2991 next.',
+                'There are 139 emails waiting, but only one email per box. The box below rewrites #2991 next.'],
+            ['When I propose a search, it appears as a card under my reply. Nothing is saved until you press the approve button on that card.',
+                'When I propose a search, it appears as a box under my reply. Nothing is saved until you press the approve button below.'],
+            ['Got it — the card below will swap the photo. Nothing changes until you confirm on the card below.',
+                'Got it — the box below will swap the photo. Nothing changes until you confirm below.'],
+        ];
+        for (const [from, to] of cases) assert.strictEqual(plainCardWording(from), to);
+        for (const [from] of cases) assert.ok(!CARD.test(plainCardWording(from)));
+        // Their own words about real cards, and the proposed wording quoted for a post, are left alone.
+        assert.strictEqual(plainCardWording('The card below adds it.', { userMessage: 'Can you write a post about our gift card?' }), 'The card below adds it.');
+        assert.strictEqual(plainCardWording('> Every bouquet comes with a card.'), '> Every bouquet comes with a card.');
+        assert.strictEqual(plainCardWording('It has a branded card.'), 'It has a branded card.');
+    });
+
+    await check('every chat reply goes through it, after the card checks', () => {
+        const at = orch.indexOf('content = plainCardWording(content, { userMessage: typed });');
+        assert.ok(at > 0, 'plainCardWording is not run on the reply');
+        assert.ok(at > orch.indexOf('const fixed = missingCardReply(content, !!uiElement);'), 'it must run after the missing-card check reads "card below"');
+        assert.ok(at < orch.indexOf(".values({ chatSessionId: session.id, role: 'assistant', content, uiElementJson: uiElement })"), 'before the reply is saved');
+    });
+
+    await check('a shared prompt rule on every turn asks for plain words', () => {
+        const rule = (shared as Record<string, unknown>).CUSTOMER_WORDING_RULE;
+        assert.strictEqual(typeof rule, 'string', 'CUSTOMER_WORDING_RULE is missing');
+        assert.match(rule as string, /never say "card"/i);
+        assert.ok(orch.includes('ASSISTANT_PAGE_LAYOUT, CUSTOMER_WORDING_RULE, OUTSIDE_PRODUCTS_RULE'), 'not joined into promptWithRules');
+        assert.ok(!/\bCards on a tab\b/.test(shared.ASSISTANT_PAGE_LAYOUT), 'the page layout taught "cards" for tab sections');
+    });
+
+    console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
+})();

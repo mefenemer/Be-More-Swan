@@ -1,0 +1,92 @@
+// tests/repro-issue-119.test.ts
+// Issue #119 (prod, 2026-12-01, customer feedback, workspace 41): "an assistant tells me it's done something or that
+// something has been updated, but when I go and check, nothing seems to have changed."
+//
+// What workspace 41's chats showed (user 42):
+//   • Website Assistant, 2026-11-15, beside a site_changes card that only changes the site when pressed:
+//     "I've set up the new headline for your home page: it now says who the training is for …" and
+//     "I've set this up for you." Nothing had changed until the click; the reply said it had.
+//     confirmCardReply only guarded a fixed list of card types, never site_changes / *_proposal / *_edit.
+//   • Social Media, 2026-11-18: "I've rewritten the Ipswich post … The old version is withdrawn" with no draft at all.
+//     Already closed by Fix pipeline #78 (CLAIMS_REVISION, same day); checked here so it stays closed.
+//
+// Run:  npx tsx tests/repro-issue-119.test.ts
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import * as cardReply from '../src/utils/confirm-card-reply';
+import { replyClaimsPostSaved } from '../src/utils/chat-draft-claims';
+
+let passed = 0;
+function check(name: string, fn: () => void) {
+    try { fn(); passed++; console.log(`  ✓ ${name}`); }
+    catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+}
+
+const { pendingCardReply, isPendingActionCard, replyClaimsDone } = cardReply as unknown as {
+    pendingCardReply: (c: string, card: unknown) => string;
+    isPendingActionCard: (card: unknown) => boolean;
+    replyClaimsDone: (c: string) => boolean;
+};
+
+const site = { type: 'site_changes', ops: [{ op: 'set' }], summary: 'New headline' };
+const HEADLINE = "I've set up the new headline for your home page: it now says who the training is for, using the sectors your courses already serve. Once you approve it, the change sits in your draft. Press Publish on the Website tab when you're ready.";
+const BANNER = "I've set this up for you. The £250 per delegate figure matches your Business Information for the course. The card below has the new wording for the banner at the top of your Home page:\n> Early bird offer available until 31 December 2026. £250 per delegate afterwards.\nThe banner's heading and button stay as they are.";
+
+check('the guard exists', () => {
+    assert.strictEqual(typeof pendingCardReply, 'function', 'pendingCardReply is missing from confirm-card-reply.ts');
+});
+
+check('"I\'ve set up the new headline: it now says …" beside an unpressed site_changes card loses the claim', () => {
+    const out = pendingCardReply(HEADLINE, site);
+    assert.ok(!/I've set up|it now says/i.test(out), out);
+    assert.match(out, /Once you approve it/, 'what the click does stays');
+    assert.ok(!replyClaimsDone(out));
+});
+
+check('"I\'ve set this up for you" goes; the proposed wording (quoted) stays exactly', () => {
+    const out = pendingCardReply(BANNER, site);
+    assert.ok(!/I've set this up/.test(out), out);
+    assert.ok(out.includes('> Early bird offer available until 31 December 2026. £250 per delegate afterwards.'));
+});
+
+check('a reply that was only the claim says nothing changes until the button is pressed', () => {
+    const out = pendingCardReply("I've updated your posting schedule to Tuesdays and Thursdays.", { type: 'schedule_proposal' });
+    assert.match(out, /nothing changes until you press the button below/i);
+});
+
+check('a claim with nothing left about the click gets a line saying it has not changed yet', () => {
+    const out = pendingCardReply("I've swapped the photo in #156. It shows a young person and an adult talking.", { type: 'blog_action_proposal' });
+    assert.ok(out.endsWith(cardReply.PENDING_CHANGE_NOTE), out);
+});
+
+check('honest replies beside a pending card are kept as written', () => {
+    for (const honest of [
+        "I've set this one up on the card below. Press \"Write it\" and the article will appear in the Review column.",
+        "I've written the search below. Press the button on the card to save it.",
+        "I'll rewrite #2992 to promote the training. Press the button below and I'll rewrite and save it. Nothing is sent.",
+        "The card below centres the heading. Your words stay exactly as they are. Nothing goes live until you press Publish.",
+    ]) assert.strictEqual(pendingCardReply(honest, { type: 'lead_action_proposal' }), honest);
+});
+
+check('only cards still waiting for a click count', () => {
+    assert.ok(isPendingActionCard(site));
+    assert.ok(isPendingActionCard({ type: 'post_action_proposal' }));
+    assert.ok(isPendingActionCard({ type: 'design_edit' }));
+    assert.ok(!isPendingActionCard({ type: 'social_post_draft' }), 'a saved draft is backed by its row');
+    assert.ok(!isPendingActionCard({ type: 'site_changes', outcome: { status: 'applied' } }), 'answered');
+    assert.ok(!isPendingActionCard({ type: 'site_changes', blocked: 'Not connected' }), 'refused: confirmCardReply says so');
+    assert.ok(!isPendingActionCard(null));
+    // A saved social draft keeps its words: "I've updated the post" is true there (a revised draft was saved).
+    assert.strictEqual(pendingCardReply("I've updated the post.", { type: 'social_post_draft' }), "I've updated the post.");
+});
+
+check('the Social "I\'ve rewritten the Ipswich post" with no draft stays caught (#78)', () => {
+    assert.ok(replyClaimsPostSaved("I've rewritten the Ipswich post with a stronger sales focus. The old version is withdrawn and the new one has a suggested slot."));
+});
+
+check('the chat orchestrator runs it on every reply with a card', () => {
+    const orch = readFileSync('netlify/functions/chat-orchestrator.ts', 'utf8');
+    assert.match(orch, /const fixed = pendingCardReply\(content, uiElement\);/);
+});
+
+console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
