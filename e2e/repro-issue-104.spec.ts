@@ -36,7 +36,7 @@ const finish = (page: Page, outcome: string) => page.evaluate(([postId, o]) => {
     document.dispatchEvent(new CustomEvent('blog:rewriteFinished', { detail: { postId, outcome: o } }));
 }, [POST_ID, outcome] as const);
 
-test('a second picture job on the same article is refused while the first runs, so the swap is kept', async ({ page, api, pageErrors }) => {
+async function setup(page: Page, api: import('./fixtures').ApiStub) {
     await page.setViewportSize({ width: 1500, height: 900 });
     const store = { saved: OLD };
     api.set('get-assistants', { assistants: [{ id: 14, name: 'Quill', role: 'Blog Writer', roleKey: 'blog_writer', isActive: true, status: 'active' }] });
@@ -49,6 +49,16 @@ test('a second picture job on the same article is refused while the first runs, 
     });
     await page.route('**/e2e-blog-studio.html', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: PAGE }));
     await page.goto('/e2e-blog-studio.html');
+    return store;
+}
+const openArticle = async (page: Page) => {
+    await page.evaluate((id) => (window as any).openBlogStudio({ postId: id, assistantId: 14 }), POST_ID);
+    await expect(page.locator('#bs-editor .bmsme-block').first()).toBeVisible();
+};
+const closeArticle = (page: Page) => page.evaluate(() => (window as any).closeBlogStudio());
+
+test('a second picture job on the same article is refused while the first runs, so the swap is kept', async ({ page, api, pageErrors }) => {
+    const store = await setup(page, api);
 
     // Job 1 ("replace #2802") starts with the article closed.
     expect(await start(page)).toEqual({ open: false, busy: false });
@@ -71,5 +81,24 @@ test('a second picture job on the same article is refused while the first runs, 
     await expect.poll(() => store.saved, { timeout: 5000 }).toContain('Really.');
     expect(store.saved).toContain('asset=2809');
     expect(store.saved).not.toContain('asset=2802');
+    expect(pageErrors).toEqual([]);
+});
+
+test('started with the article OPEN, then closed: a second press is still refused (review of #983)', async ({ page, api, pageErrors }) => {
+    await setup(page, api);
+    await openArticle(page);
+    expect(await start(page)).toEqual({ open: true, busy: false });   // job 1, article open and locked
+    await closeArticle(page);
+    expect((await start(page)).busy).toBe(true);                      // the same card again, article closed
+    expect(pageErrors).toEqual([]);
+});
+
+test('a job the chat stopped waiting for is still treated as running (review of #983)', async ({ page, api, pageErrors }) => {
+    await setup(page, api);
+    expect((await start(page)).busy).toBe(false);
+    await finish(page, 'running');                                    // the chat's 3-minute wait ran out
+    expect((await start(page)).busy).toBe(true);
+    await finish(page, 'done');                                       // reported later: free again
+    expect((await start(page)).busy).toBe(false);
     expect(pageErrors).toEqual([]);
 });
