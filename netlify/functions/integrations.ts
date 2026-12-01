@@ -19,6 +19,7 @@ import { CRON_RENEWED_SERVICES } from '../../src/config/connection-renewal';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { linkedInClientFor } from '../../src/utils/linkedin-page';
 import { linkedinPageAccessEnabled } from '../../src/config/linkedin-capabilities';
+import { releaseDisconnectedConnectionDependents } from '../../src/utils/connection-recovery';
 
 const jwtSecret = process.env.JWT_SECRET;
 
@@ -549,6 +550,20 @@ export default withLambda(async (event) => {
                         eq(scheduledPosts.status, 'scheduled'),
                     ));
                 cancelledCount = (result as any).count ?? 0;
+            }
+
+            // Issue #115: a deliberate disconnect must also undo what an earlier credential failure on
+            // this connection left behind — its paused posts and a system_paused assistant. Only a
+            // reconnect did that, so removing a broken platform left the assistant stopped for good.
+            if (conn) {
+                const released = await releaseDisconnectedConnectionDependents(db, {
+                    connectionId: connIdInt,
+                    organisationId: conn.organisationId,
+                    assistantId: conn.assistantId,
+                    serviceName: svcForPost,
+                    userId: currentUserId,
+                });
+                cancelledCount += released.postsCancelled;
             }
 
             // Notification for all social platforms

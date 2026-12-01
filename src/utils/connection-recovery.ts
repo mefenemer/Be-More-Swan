@@ -29,6 +29,8 @@ import { DEAD_CONNECTION_STATUSES } from '../config/connection-status';
 import { transitionAssistantStatus } from './assistant-lifecycle';
 import { checkResumeCapacity } from './assistant-capacity';
 import { CONNECTION_RESTORED_TYPES, resolveActionNotifications } from './notification-actions';
+import { resolveLiveSocialPlatforms } from './live-social-connections';
+import { resolveAssistantEnabledPlatforms } from './assistant-platform-selection';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -95,7 +97,9 @@ export async function restoreConnectionDependents(
 
     try {
         const postsResumed = await resumePausedPosts(db, connectionId);
-        const assistantsResumed = await resumeSystemPausedAssistants(db, { organisationId, assistantId, serviceName });
+        const assistantsResumed = await resumeSystemPausedAssistants(db, {
+            organisationId, assistantId, serviceName, resumeReason: `connection_restored:${serviceName}`,
+        });
         const notificationsCleared = userId
             ? await resolveActionNotifications(db, userId, [
                 ...CONNECTION_RESTORED_TYPES,
@@ -164,9 +168,9 @@ async function resumePausedPosts(db: Db, connectionId: number): Promise<number> 
  */
 async function resumeSystemPausedAssistants(
     db: Db,
-    opts: { organisationId: number; assistantId?: number | null; serviceName: string },
+    opts: { organisationId: number; assistantId?: number | null; serviceName: string; resumeReason: string; requireLiveConnection?: boolean },
 ): Promise<number> {
-    const { organisationId, assistantId, serviceName } = opts;
+    const { organisationId, assistantId, serviceName, resumeReason } = opts;
 
     // Guard 2 — anything else still dead in scope blocks the resume. An assistant-scoped
     // connection is blocked by its own assistant's connections plus the org pool (assistant_id
@@ -190,13 +194,26 @@ async function resumeSystemPausedAssistants(
         return 0;
     }
 
+    // After a DISCONNECT the platform is gone rather than back, so an assistant is only worth
+    // restarting when a platform it is switched ON for is still live (a real token, not an ads
+    // connection, API key or Threads/YouTube shadow row — resolveLiveSocialPlatforms already knows).
+    // Resuming one with nowhere to post would show "Working" while it drafts for nothing.
+    const livePlatforms = opts.requireLiveConnection ? await resolveLiveSocialPlatforms(db, organisationId) : null;
+    if (livePlatforms && !livePlatforms.length) {
+        console.log(`[connection-recovery] org ${organisationId}: no social account left — leaving assistants system_paused`);
+        return 0;
+    }
+
     const conds = [
         eq(aiAssistants.organisationId, organisationId),
         eq(aiAssistants.lifecycleStatus, 'system_paused'),
     ];
     if (assistantId) conds.push(eq(aiAssistants.id, assistantId));
 
-    const candidates = await db.select({ id: aiAssistants.id, userId: aiAssistants.userId }).from(aiAssistants).where(and(...conds));
+    const candidates = await db.select({
+        id: aiAssistants.id, userId: aiAssistants.userId,
+        onboardingContext: aiAssistants.onboardingContext, configuration: aiAssistants.configuration,
+    }).from(aiAssistants).where(and(...conds));
 
     const wanted = new Set(connectionPauseReasons(serviceName));
     let resumed = 0;
@@ -220,6 +237,17 @@ async function resumeSystemPausedAssistants(
         // silent auto-resume of an assistant we cannot explain is worse than a manual click.
         if (!reason || !wanted.has(reason)) continue;
 
+        if (livePlatforms) {
+            // null = no switches recorded = every connected platform (resolveAssistantEnabledPlatforms).
+            const enabled = await resolveAssistantEnabledPlatforms(db, {
+                organisationId, onboardingContext: a.onboardingContext, configuration: a.configuration,
+            });
+            if (enabled && !livePlatforms.some((p) => enabled.has(p))) {
+                console.log(`[connection-recovery] assistant ${a.id}: none of its platforms is still connected — leaving system_paused`);
+                continue;
+            }
+        }
+
         // system_paused frees the seat, so the org may have filled it while this one was down.
         // Leave it paused rather than run past the plan limit; kicking it off by hand gives the
         // user the refusal and what to pause instead.
@@ -229,11 +257,85 @@ async function resumeSystemPausedAssistants(
             continue;
         }
 
-        const res = await transitionAssistantStatus(db, a.id, 'working', {
-            reason: `connection_restored:${serviceName}`,
-        });
+        const res = await transitionAssistantStatus(db, a.id, 'working', { reason: resumeReason });
         if (res.ok && !res.noop) resumed++;
     }
 
     return resumed;
+}
+
+export interface ReleaseResult {
+    postsCancelled: number;
+    assistantsResumed: number;
+    notificationsCleared: number;
+}
+
+/**
+ * The user DISCONNECTED this connection on purpose (Assistant Settings ▸ Connections, or a move to
+ * another workspace). Undo what an earlier credential failure on it left behind, because nothing
+ * else ever will: restoreConnectionDependents only runs on a RECONNECT.
+ *
+ * Issue #115 (prod, 2026-12-01): X's token died on 2026-11-11, which paused 4 X posts and put the
+ * Social Media Assistant into system_paused ("Attention Required"). Three weeks later the owner
+ * disconnected X deliberately — and the assistant stayed stopped, the posts stayed "paused waiting
+ * for a reconnection", for a platform the user had just said they no longer use.
+ *
+ *   • paused posts on this connection → cancelled. They were waiting for a reconnect that is now
+ *     not coming; 'paused' only ever means "credential failure" (see resumePausedPosts).
+ *   • the assistant comes back to 'working' under the same two guards as a reconnect (its last
+ *     system-pause named THIS service; no other connection in scope is dead), plus one more: some
+ *     other platform must still be live, or there is nothing for it to post to.
+ *   • the open "reconnect X" prompts are resolved — the user has answered them.
+ *
+ * Call AFTER the row is marked disconnected. Best-effort: the disconnect itself must never fail
+ * because this half did.
+ */
+export async function releaseDisconnectedConnectionDependents(
+    db: Db,
+    opts: {
+        connectionId: number;
+        organisationId: number | null | undefined;
+        assistantId?: number | null;
+        serviceName: string;
+        userId?: number | null;
+        /** scheduled_posts.rejection_reason for the cancelled posts; a move passes 'connection_moved'. */
+        rejectionReason?: string;
+    },
+): Promise<ReleaseResult> {
+    const { connectionId, organisationId, assistantId, serviceName, userId } = opts;
+    const none: ReleaseResult = { postsCancelled: 0, assistantsResumed: 0, notificationsCleared: 0 };
+    if (!organisationId || !serviceName) return none;
+
+    try {
+        const cancelled = await db.update(scheduledPosts)
+            .set({ status: 'cancelled', cancelledAt: new Date(), rejectionReason: opts.rejectionReason ?? 'oauth_revoked', updatedAt: new Date() })
+            .where(and(
+                eq(scheduledPosts.connectionId, connectionId),
+                eq(scheduledPosts.status, 'paused'),
+            ))
+            .returning({ id: scheduledPosts.id });
+
+        const assistantsResumed = await resumeSystemPausedAssistants(db, {
+            organisationId, assistantId, serviceName,
+            resumeReason: `connection_removed:${serviceName}`,
+            requireLiveConnection: true,
+        });
+
+        const notificationsCleared = userId
+            // Only THIS platform's prompt: the reconnect list also holds other platforms' cards
+            // (e.g. instagram_token_refresh_failed), and one still broken must keep explaining the pause.
+            ? await resolveActionNotifications(db, userId, [`${serviceName}_token_refresh_failed`])
+            : 0;
+
+        if (cancelled.length || assistantsResumed) {
+            console.log(
+                `[connection-recovery] conn ${connectionId} (${serviceName}) disconnected: ` +
+                `${cancelled.length} paused post(s) cancelled, ${assistantsResumed} assistant(s) resumed`,
+            );
+        }
+        return { postsCancelled: cancelled.length, assistantsResumed, notificationsCleared };
+    } catch (err) {
+        console.error(`[connection-recovery] conn ${connectionId} (${serviceName}) release failed:`, err);
+        return none;
+    }
 }
