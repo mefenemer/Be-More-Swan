@@ -12,7 +12,8 @@
 --                             so an extra page that hasn't changed keeps its score, free — as url does
 --                             with last_hashes.
 -- site_audits.overall_score — the average of each listed page's latest score. current_score stays the
---                             main page's own score (the pipeline compares against it). NULL = no score yet.
+--                             main page's own score (the pipeline compares against it). NULL until the next
+--                             scored check or settings save; readers use coalesce(overall_score, current_score).
 -- site_audit_runs.page_url  — the page a check read. NULL on checks before this change = the audit's
 --                             page at the time (scores.url says which).
 
@@ -22,8 +23,5 @@ ALTER TABLE site_audits ADD COLUMN IF NOT EXISTS extra_pages JSONB NOT NULL DEFA
 ALTER TABLE site_audits ADD COLUMN IF NOT EXISTS page_hashes JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE site_audits ADD COLUMN IF NOT EXISTS overall_score INTEGER;
 ALTER TABLE site_audit_runs ADD COLUMN IF NOT EXISTS page_url TEXT;
-
--- Every audit today scores one page, so its overall score is that page's score.
-UPDATE site_audits SET overall_score = current_score WHERE overall_score IS NULL AND current_score IS NOT NULL;
 
 COMMIT;
