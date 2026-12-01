@@ -115,9 +115,9 @@ export const PLATFORM_WEBSITE_PUBLISH_FACT = 'The Website Assistant never publis
  * Be More Swan's own drafts only. 2026-12-01 a prod draft for "moving off Wix" said "switching means
  * rebuilding rather than copying across" and never offered the Website import — the prompt didn't know
  * it exists. The builders named here each have an adapter in src/utils/site-builders/index.ts (tests
- * check it); shop products, bookings and app widgets are not copied (docs/site-import-platforms/wix.md).
+ * check it); shop products, bookings and app widgets are not copied (docs/site-import-platforms/wix.md); fonts are matched to a hosted pairing, not copied (fontKeyFor in src/utils/site-import-theme.ts).
  */
-export const PLATFORM_SITE_IMPORT_FACT = 'The Website Assistant can import an existing website from Wix, Squarespace, WordPress, Shopify, Webflow, GoDaddy and most other site builders: it copies the pages\' words, pictures, menu, colours and fonts into a draft the owner checks before publishing. Shop products, bookings, members\' areas and other apps are not copied and have to be set up again. So when the poster is moving from another builder, never say moving to the business means rebuilding from scratch.';
+export const PLATFORM_SITE_IMPORT_FACT = 'The Website Assistant can import an existing website from Wix, Squarespace, WordPress, Shopify, Webflow, GoDaddy and most other site builders: it copies the pages\' words, pictures, menu and colours, with a close match to their fonts, into a draft the owner checks before publishing. Shop products, bookings, members\' areas and other apps are not copied and have to be set up again. So when the poster is moving from another builder, never say moving to the business means rebuilding from scratch.';
 
 /** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
 export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
