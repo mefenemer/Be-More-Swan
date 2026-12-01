@@ -4071,10 +4071,25 @@
    * on (`phoneSource: 'manual'`) and the page it was found on no longer describes it; a search never
    * overwrites a number already on the lead (lead-enrichment.ts phoneWebsiteJson).
    */
+  /**
+   * A typed Website, kept whole with `https://` added when no scheme was given; null unless it is
+   * an http(s) address on a dotted host. The browser twin of lead-enrichment.ts `websiteAsTyped`,
+   * which Add lead uses, so the two forms accept and store the same thing.
+   */
+  function typedWebsite(raw) {
+    const typed = String(raw || '').trim();
+    if (!typed) return null;
+    const withScheme = /^https?:\/\//i.test(typed) ? typed : `https://${typed.replace(/^\/+/, '')}`;
+    try {
+      const u = new URL(withScheme);
+      if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+      return u.pathname === '/' && !u.search && !u.hash ? `${u.protocol}//${u.host}` : withScheme;
+    } catch { return null; }
+  }
+
   function stampPhoneWebsite(prevData, nextData) {
-    if (typeof nextData.website === 'string' && nextData.website && !/^https?:\/\//i.test(nextData.website)) {
-      nextData.website = `https://${nextData.website.replace(/^\/+/, '')}`;
-    }
+    // The submit handler has already refused a Website typedWebsite cannot read.
+    if (nextData.website) nextData.website = typedWebsite(nextData.website) || nextData.website;
     // Emptying a box the lead had a value in is a decision, and it has to stick: without a marker
     // the next search's fill-only merge (lead-enrichment.ts) would write the value straight back.
     // "Had one" is what the panel SHOWED, so an older lead whose website is only its domain can
@@ -4143,6 +4158,14 @@
         if (f.envelope) continue;
         const v = form.elements[f.key]?.value?.trim();
         if (v) nextData[f.key] = v; else delete nextData[f.key];
+      }
+      // A Website that is not a web address ("acme", "acme .com") would be saved, then shown as
+      // "Not known" while Research quietly read another site. Say so here instead.
+      if (nextData.website && !typedWebsite(nextData.website)) {
+        status.textContent = 'That website doesn’t look like a web address — try something like acme.com.';
+        status.className = 'block text-xs font-semibold text-red-600';
+        form.elements.website?.focus();
+        return;
       }
       stampContactProvenance(data, nextData);
       stampPhoneWebsite(data, nextData);

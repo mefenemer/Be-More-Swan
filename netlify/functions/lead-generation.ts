@@ -669,7 +669,11 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // or directory page (`facebook.com/acme`) is not their site to read: ownSiteDomain
             // returns null and the search's domain is used.
             const recordSite = str(data.website as string, 300) || str((data.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = ownSiteDomain(recordSite) || lead?.domain || null;
+            // ⚠️ A Website the user REMOVED (`websiteCleared`, set by Edit lead) means "not this
+            // site" — often because it belonged to another company — so the search's domain is not
+            // read either, or that site's phone and email would land on the lead.
+            const websiteRemoved = !!data.websiteCleared && !str(data.website as string, 300);
+            const domain = websiteRemoved ? null : (ownSiteDomain(recordSite) || lead?.domain || null);
 
             // Clear the stamps FIRST, so the pass below is not skipped by its own history and so a
             // failure between here and the enrichment leaves the lead genuinely eligible rather
@@ -825,10 +829,14 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // leads — which have no discovery row at all — are reachable here too.
             const site = str(recData.website as string, 300)
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = ownSiteDomain(site) || link?.domain || null;
+            // A Website the user removed is not read at all — see send_back_for_enrichment.
+            const websiteRemoved = !!recData.websiteCleared && !str(recData.website as string, 300);
+            const domain = websiteRemoved ? null : (ownSiteDomain(site) || link?.domain || null);
             if (!domain) {
                 // A Website that is only a social or directory page is not a site we can read.
-                return json(400, { error: site
+                return json(400, { error: websiteRemoved
+                    ? 'You removed this lead’s website, so there is no site to research. Add the right one with Edit first.'
+                    : site
                     ? 'The website on this lead is a social media or directory page, not the company’s own site, so there is nothing to research. Add their own website with Edit first.'
                     : 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }

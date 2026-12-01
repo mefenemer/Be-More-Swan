@@ -133,7 +133,7 @@ function grab(name: string): string {
     throw new Error(`${name} not found`);
 }
 // eslint-disable-next-line no-new-func
-const helpers = new Function(`${grab('websiteOf')}${grab('stampPhoneWebsite')}return { websiteOf, stampPhoneWebsite };`)() as {
+const helpers = new Function(`${grab('websiteOf')}${grab('typedWebsite')}${grab('stampPhoneWebsite')}return { websiteOf, stampPhoneWebsite };`)() as {
     websiteOf: (r: { data: Record<string, unknown> }) => string | null;
     stampPhoneWebsite: (prev: Record<string, unknown>, next: Record<string, unknown>) => void;
 };
@@ -149,6 +149,16 @@ check('emptying Website or Phone sticks: marked, and no domain fallback', () => 
     assert.strictEqual(next.phoneCleared, true);
     assert.strictEqual(helpers.websiteOf({ data: next }), null);
     assert.ok(enrichment.includes(`->> 'phoneCleared' IS NULL`) && enrichment.includes(`->> 'websiteCleared' IS NULL`), 'a search must not refill a cleared box');
+});
+check('Edit lead checks a typed Website the way Add lead does', () => {
+    const typedWebsite = new Function(`${grab('typedWebsite')}return typedWebsite;`)() as (r: string) => string | null;
+    for (const raw of ['facebook.com/acmebakery', 'acme.com', 'https://acme.com/', 'http://acme.com/shop', 'acme', 'acme .com', 'javascript:alert(1)']) {
+        assert.strictEqual(typedWebsite(raw), websiteAsTyped(raw), `the two forms disagree on "${raw}"`);
+    }
+    assert.strictEqual(typedWebsite('acme'), null);
+    assert.strictEqual(typedWebsite('acme .com'), null);
+    const submit = hub.slice(hub.indexOf('function openEditLeadModal('));
+    assert.ok(submit.includes('if (nextData.website && !typedWebsite(nextData.website))'), 'Edit lead must refuse a Website that is not a web address');
 });
 check('an old lead whose website is only its domain can have it removed', () => {
     const next: Record<string, unknown> = { domain: 'old.com' };
@@ -168,6 +178,12 @@ check('Research and Look again read a corrected Website before the found domain'
     const lg = read('netlify/functions/lead-generation.ts');
     assert.ok(lg.includes('ownSiteDomain(recordSite) || lead?.domain'), 'Look again must prefer the lead\'s Website');
     assert.ok(lg.includes('ownSiteDomain(site) || link?.domain'), 'Research must prefer the lead\'s Website');
+});
+check('a Website the user removed stops Research and Look again reading the found domain', () => {
+    const lg = read('netlify/functions/lead-generation.ts');
+    assert.ok(lg.includes("const websiteRemoved = !!data.websiteCleared && !str(data.website as string, 300);"), 'Look again must honour a removed Website');
+    assert.ok(lg.includes("const websiteRemoved = !!recData.websiteCleared && !str(recData.website as string, 300);"), 'Research must honour a removed Website');
+    assert.ok(lg.includes('websiteRemoved ? null : (ownSiteDomain(recordSite)') && lg.includes('websiteRemoved ? null : (ownSiteDomain(site)'));
 });
 check('a Website that is a social or directory page is not the site Research reads', () => {
     assert.strictEqual(ownSiteDomain('https://www.acmebakery.co.uk/'), 'acmebakery.co.uk');
