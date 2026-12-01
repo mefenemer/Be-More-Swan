@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanPhone, extractPhones } from '../src/lib/discovery-enrich';
-import { websiteFromDomain, ownSiteDomain } from '../src/utils/lead-enrichment';
+import { websiteFromDomain, ownSiteDomain, websiteAsTyped } from '../src/utils/lead-enrichment';
 
 let passed = 0;
 let total = 0;
@@ -77,6 +77,17 @@ check('a domain becomes an https link', () => {
     assert.strictEqual(websiteFromDomain('https://www.Acme.com/about'), 'https://www.acme.com');
     assert.strictEqual(websiteFromDomain(''), null);
     assert.strictEqual(websiteFromDomain('not a domain'), null);
+});
+
+check('Add lead keeps a typed Website whole, as Edit lead does', () => {
+    assert.strictEqual(websiteAsTyped('facebook.com/acmebakery'), 'https://facebook.com/acmebakery');
+    assert.strictEqual(websiteAsTyped('acme.com'), 'https://acme.com');
+    assert.strictEqual(websiteAsTyped('https://acme.com/'), 'https://acme.com');
+    assert.strictEqual(websiteAsTyped('http://acme.com/shop'), 'http://acme.com/shop');
+    assert.strictEqual(websiteAsTyped('javascript:alert(1)'), null);
+    assert.strictEqual(websiteAsTyped('not a site'), null);
+    const lg = read('netlify/functions/lead-generation.ts');
+    assert.ok(lg.includes('websiteAsTyped(str(lead.website, 300))'), 'score_lead must keep the typed Website whole');
 });
 
 console.log('Never overwrite what is already on the lead');

@@ -62,6 +62,25 @@ export function websiteFromDomain(domain: string | null | undefined): string | n
     }
 }
 
+/**
+ * A Website as the user typed it, kept WHOLE — `facebook.com/acmebakery` stays that page, it does
+ * not become Facebook's home page — with `https://` added when no scheme was given. Null unless it
+ * is an http(s) address on a dotted host. The same rule Edit lead applies in the browser
+ * (assistant-data-hub.js stampPhoneWebsite); the scraper's bare host comes from ownSiteDomain.
+ */
+export function websiteAsTyped(raw: string | null | undefined): string | null {
+    const typed = (raw ?? '').trim();
+    if (!typed) return null;
+    const withScheme = /^https?:\/\//i.test(typed) ? typed : `https://${typed.replace(/^\/+/, '')}`;
+    try {
+        const u = new URL(withScheme);
+        if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+        return u.pathname === '/' && !u.search && !u.hash ? `${u.protocol}//${u.host}` : withScheme;
+    } catch {
+        return null;
+    }
+}
+
 // Sites that host a company's PAGE rather than being the company's own site. A Website typed as
 // `facebook.com/acmebakery` is a fine link for a person to open, but reading "facebook.com" for an
 // address or a phone number would find Facebook's, not the bakery's.

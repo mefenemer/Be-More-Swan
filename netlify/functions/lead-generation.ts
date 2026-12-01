@@ -57,7 +57,7 @@ import { IntegrationError } from '../../src/utils/workspace-integrations';
 import { recordEvent, cycleDaysBetween } from '../../src/utils/revenue-ledger';
 import { getBlueprintVersion } from '../../src/utils/blueprint-version';
 import { makeIcpSnapshotCache } from '../../src/utils/icp-snapshot';
-import { enrichOneLead, deepEnrichLead, researchAndName, websiteFromDomain, ownSiteDomain } from '../../src/utils/lead-enrichment';
+import { enrichOneLead, deepEnrichLead, researchAndName, websiteAsTyped, ownSiteDomain } from '../../src/utils/lead-enrichment';
 import {
     OUTCOMES, LOSS_REASONS, EVENT_FOR_OUTCOME, OUTCOMES_REQUIRING_LOSS_REASON,
     isOutcome, isLossReason, type LossReason,
@@ -407,7 +407,8 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // The Website and Phone the user typed are kept on the lead, not only shown to the model.
             // The website was sent for scoring and then dropped, so "Research this lead" on a
             // hand-added lead said there was no website on file when one had been typed.
-            const submittedSite = websiteFromDomain(str(lead.website, 300));
+            // Kept WHOLE, as Edit lead keeps it: `facebook.com/acmebakery` stays that page.
+            const submittedSite = websiteAsTyped(str(lead.website, 300));
             if (submittedSite) card.website = submittedSite;
             const submittedPhone = str(lead.phone, 40);
             if (submittedPhone) {
@@ -826,7 +827,10 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
             const domain = ownSiteDomain(site) || link?.domain || null;
             if (!domain) {
-                return json(400, { error: 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
+                // A Website that is only a social or directory page is not a site we can read.
+                return json(400, { error: site
+                    ? 'The website on this lead is a social media or directory page, not the company’s own site, so there is nothing to research. Add their own website with Edit first.'
+                    : 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }
 
             // researchAndName runs the same deep pass, then names the person to write to — the
