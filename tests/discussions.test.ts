@@ -23,7 +23,7 @@ import {
 import { buildDiscussionsChatBlock, dispatchDueScans, startScan } from '../src/utils/discussions';
 import { TEAM_FEATURES } from '../src/config/team-features';
 import { discussionActionFromUiElement } from '../src/utils/chat-discussion-action';
-import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT, PLATFORM_SITE_IMPORT_FACT } from '../src/lib/discussion-triage';
+import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT, PLATFORM_SITE_IMPORT_FACT, PLATFORM_LINK_RULE } from '../src/lib/discussion-triage';
 import { renderMentorSnapshot, renderTeamFeatures } from '../src/utils/mentor-snapshot';
 
 let passed = 0;
@@ -54,7 +54,7 @@ check('hasDisclosure spots a reply the user stripped it from', () => {
 check('the prompt asks for "I work at …" where the business is named, never a separate disclosure line', () => {
     const r = replyRules({ businessName: 'Petal & Stem' });
     assert.match(r, /say plainly, in the first person, that you work there — for example "I work at Petal & Stem, and …" — never hide it/);
-    assert.match(r, /Do NOT add a separate "\(Full disclosure …\)" line, a sign-off or a link\. If the reply names the business without saying you work there, a disclosure line is added automatically\./);
+    assert.match(r, /Do NOT add a separate "\(Full disclosure …\)" line, a sign-off or a link( \(one exception below\))?\. If the reply names the business without saying you work there, a disclosure line is added automatically\./);
     assert.doesNotMatch(r, /Do NOT add any disclosure/);
     assert.match(read('src/utils/discussions.ts'), /draftReply: withDisclosure\(plainForSite\(v\.reply, c\.site\), sender\.businessName\)/);
 });
@@ -397,6 +397,18 @@ check('Be More Swan drafts know the Website import; customers never get it', () 
     for (const file of ['wix', 'squarespace', 'wordpress', 'shopify', 'webflow', 'godaddy']) {
         assert.match(index, new RegExp(`from '\\./${file}';`), `${file} adapter is imported`);
     }
+});
+// 2026-12-01 (owner): www.bemoreswan.com only when the poster asks for a recommendation — never a footer.
+check('Be More Swan drafts link the site only when asked; customers never get the link rule', () => {
+    const own = replyRules({ businessName: 'Be More Swan' });
+    const other = replyRules({ businessName: 'Love Cat Cafe' });
+    assert.ok(own.includes(PLATFORM_LINK_RULE));
+    assert.ok(!other.includes(PLATFORM_LINK_RULE));
+    assert.ok(!other.includes('www.bemoreswan.com'), 'customers never get Be More Swan’s address');
+    assert.match(own, /a sign-off or a link \(one exception below\)\./);
+    assert.match(other, /a sign-off or a link\. If the reply/, 'customers keep the plain no-link rule');
+    assert.match(PLATFORM_LINK_RULE, /ONLY when the original poster directly asks for a recommendation, a tool, or what people use/);
+    assert.match(PLATFORM_LINK_RULE, /www\.bemoreswan\.com — once, no other link, never on a line of its own\. When they did not ask, no link at all\./);
 });
 check('audience block: target industries and exclusions, null when unanswered', () => {
     assert.strictEqual(discussionAudienceBlock({ targetIndustries: ['salons', ' ', 'cafés'], excludeProfile: 'agencies' }), 'Who it sells to: salons, cafés.\nNot its customers: agencies.');

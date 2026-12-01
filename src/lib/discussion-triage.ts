@@ -119,13 +119,22 @@ export const PLATFORM_WEBSITE_PUBLISH_FACT = 'The Website Assistant never publis
  */
 export const PLATFORM_SITE_IMPORT_FACT = 'The Website Assistant can import an existing website from Wix, Squarespace, WordPress, Shopify, Webflow, GoDaddy and most other site builders: it copies the pages\' words, pictures, menu and colours, with a close match to their fonts, into a draft the owner checks before publishing. Shop products, bookings, members\' areas and other apps are not copied and have to be set up again. So when the poster is moving from another builder, never say moving to the business means rebuilding from scratch.';
 
+/**
+ * Be More Swan's own drafts only (owner, 2026-12-01). The owner wanted www.bemoreswan.com on every reply;
+ * a repeated same-domain link reads as promotion (r/smallbusiness rule 2) and trips Reddit's spam filters,
+ * so it goes in ONLY when the poster asks for a recommendation. The profile bio carries it otherwise.
+ */
+export const PLATFORM_SITE_ADDRESS = 'www.bemoreswan.com';
+export const PLATFORM_LINK_RULE = `The one exception to "no link": ONLY when the original poster directly asks for a recommendation, a tool, or what people use, end the sentences about Be More Swan with the bare address ${PLATFORM_SITE_ADDRESS} — once, no other link, never on a line of its own. When they did not ask, no link at all.`;
+
 /** How the reply is written. The platform rule names Be More Swan only for other businesses. Pure. */
 export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): string {
     const name = (sender.businessName || '').trim() || 'the business';
     const platformRule = senderIsPlatform(sender)
         ? `- Never mention AI writing this reply, or an assistant drafting it. Be More Swan IS the business here: name it as the rule above says.
 - ${PLATFORM_WEBSITE_PUBLISH_FACT}
-- ${PLATFORM_SITE_IMPORT_FACT}`
+- ${PLATFORM_SITE_IMPORT_FACT}
+- ${PLATFORM_LINK_RULE}`
         : '- Never mention Be More Swan, this platform, AI, or an assistant.';
     return `HOW THE REPLY IS WRITTEN — it is posted by a real person from the business, under their own name, on a public forum:
 - Answer what the ORIGINAL POSTER asked, in their words. The snippet or thread text may include other people's replies — do not answer those instead, and do not bring in products, platforms or needs the poster never raised.
@@ -133,7 +142,7 @@ export function replyRules(sender: Pick<DiscussionSender, 'businessName'>): stri
 - Other companies' products (competitors): AT MOST TWO named in the whole reply, COUNTING the one the poster already uses, together in ONE short sentence. Never describe a competitor at length. Still never make the reply only about the business — forums remove adverts.
 - Mention the business at most ONCE, and only where it genuinely fits what they asked. When it fits, give it two or three sentences: what it does for this exact need, concretely, as described above. In that same passage say plainly, in the first person, that you work there — for example "I work at ${name}, and …" — never hide it. Never invent features, prices, offers, reviews or results — name a product only as it is described above. A setting or behaviour described for one product (approvals, auto-publishing, limits) belongs to that product only — never say another product has it.
 - Plain, conversational, no marketing language, no headings, no emojis, no hashtags, no sign-off. Under 150 words.
-- Do NOT add a separate "(Full disclosure …)" line, a sign-off or a link. If the reply names the business without saying you work there, a disclosure line is added automatically.
+- Do NOT add a separate "(Full disclosure …)" line, a sign-off or a link${senderIsPlatform(sender) ? ' (one exception below)' : ''}. If the reply names the business without saying you work there, a disclosure line is added automatically.
 - Never claim to be a customer, a neutral user, or anyone other than someone from this business.
 ${platformRule}
 ${SPECIAL_CATEGORY_RULE}`;
