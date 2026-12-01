@@ -23,7 +23,7 @@ import {
 import { buildDiscussionsChatBlock, dispatchDueScans, startScan } from '../src/utils/discussions';
 import { TEAM_FEATURES } from '../src/config/team-features';
 import { discussionActionFromUiElement } from '../src/utils/chat-discussion-action';
-import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel } from '../src/lib/discussion-triage';
+import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT } from '../src/lib/discussion-triage';
 import { renderMentorSnapshot, renderTeamFeatures } from '../src/utils/mentor-snapshot';
 
 let passed = 0;
@@ -298,6 +298,19 @@ check('Be More Swan may name itself; every other business still never names the 
     const tri = read('src/lib/discussion-triage.ts');
     assert.strictEqual((tri.match(/\$\{replyRules\(sender\)\}/g) ?? []).length, 2, 'scan and Redraft both use it');
     assert.doesNotMatch(tri, /REPLY_RULES/);
+});
+// 2026-12-01: a prod redraft said the Website Assistant's work waits for approval "unless you choose
+// otherwise" — the Draft Approvals wording (posts, articles, emails) carried over to websites, which
+// only go live from the Publish button.
+check('replies never carry one product’s publishing setting over to another; websites never auto-publish', () => {
+    const own = replyRules({ businessName: 'Be More Swan' });
+    const other = replyRules({ businessName: 'Love Cat Cafe' });
+    for (const r of [own, other]) assert.match(r, /A setting or behaviour described for one product \(approvals, auto-publishing, limits\) belongs to that product only/);
+    assert.ok(own.includes(PLATFORM_WEBSITE_PUBLISH_FACT), 'Be More Swan drafts get the website fact');
+    assert.ok(!other.includes(PLATFORM_WEBSITE_PUBLISH_FACT), 'customers never get a Be More Swan product fact');
+    assert.match(PLATFORM_WEBSITE_PUBLISH_FACT, /stay a draft until the owner presses Publish/);
+    // The fact is only true while the chat can't publish a site — fail here if that changes.
+    assert.match(read('netlify/functions/sites.ts'), /address \/ publish \/ unpublish \/ restore are buttons on the Website tab's Publish card ONLY — the\n\/\/ chat cards never send them/);
 });
 check('audience block: target industries and exclusions, null when unanswered', () => {
     assert.strictEqual(discussionAudienceBlock({ targetIndustries: ['salons', ' ', 'cafés'], excludeProfile: 'agencies' }), 'Who it sells to: salons, cafés.\nNot its customers: agencies.');
