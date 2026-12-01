@@ -258,7 +258,7 @@ check('the on-demand path reaches leads the worker never could', () => {
     // been enriched by anything in the product's history.
     const shared = read('src/utils/lead-enrichment.ts');
     assert.match(shared, /leadId: number \| null/, 'the shared writer cannot handle a lead with no discovery row');
-    assert.match(SEND_BACK, /normaliseDomain\(recordSite\) \|\| lead\?\.domain/,
+    assert.match(SEND_BACK, /ownSiteDomain\(recordSite\) \|\| lead\?\.domain/,
         'the domain must fall back to the record itself, or imported leads stay unreachable');
 });
 

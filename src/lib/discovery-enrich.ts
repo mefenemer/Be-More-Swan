@@ -373,6 +373,19 @@ export function cleanPhone(raw: string): string | null {
 }
 
 /**
+ * Text after a "Call" / "Tel" label is not always a number: "Call us 09.00 - 17.30", "Call
+ * 01.01.2024", "Call 2024-2025". Opening hours and dates are refused, and a labelled number must
+ * start the way a dialled number does — `+`, `0`, or a US-style `(` area code. `tel:` links and
+ * schema.org data are not held to this: the site marked those as phone numbers itself.
+ */
+function looksLikeLabelledPhone(p: string): boolean {
+    if (!/^(\+|0|\(\d)/.test(p)) return false;
+    if (/(^|[^\d])\d{1,2}[.:]\d{2}($|[^\d])/.test(p)) return false;                    // 09.00, 9:30
+    if (/(^|[^\d])\d{1,2}[./-]\d{1,2}[./-]\d{2,4}($|[^\d])/.test(p)) return false;    // 01.01.2024
+    return true;
+}
+
+/**
  * Phone numbers a page states, best first: `tel:` links, then schema.org `telephone`, then
  * labelled text. Deduped on the digits, so `tel:+441603123456` and "01603 123456" are not both
  * returned when the page prints the same number twice in two forms.
@@ -404,7 +417,7 @@ export function extractPhones(html: string): string[] {
         // the word after it, not the number.
         if (/^[a-z]/i.test(text.slice((m.index ?? 0) + m[0].length))) num = num.replace(/[\s(.\/-]+\d+$/, '');
         const p = cleanPhone(num);
-        if (p) found.push(p);
+        if (p && looksLikeLabelledPhone(p)) found.push(p);
     }
     const seen = new Set<string>();
     const out: string[] = [];

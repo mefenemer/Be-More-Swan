@@ -48,7 +48,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import { logAiUsage } from '../../src/utils/ai-usage';
 import { activeCampaignCapacity, campaignCapacityMessage, createDiscoveryRun } from '../../src/utils/discovery';
 import { triggerDiscoveryDrain } from '../../src/utils/trigger-drain';
-import { isSearchConfigured, normaliseDomain } from '../../src/lib/discovery-search';
+import { isSearchConfigured } from '../../src/lib/discovery-search';
 import { sendGmailMessage } from '../../src/utils/gmail';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from '../../src/utils/work-metering';
 import { isUnifiedTaskMetering } from '../../src/utils/task-metering-flag';
@@ -57,7 +57,7 @@ import { IntegrationError } from '../../src/utils/workspace-integrations';
 import { recordEvent, cycleDaysBetween } from '../../src/utils/revenue-ledger';
 import { getBlueprintVersion } from '../../src/utils/blueprint-version';
 import { makeIcpSnapshotCache } from '../../src/utils/icp-snapshot';
-import { enrichOneLead, deepEnrichLead, researchAndName, websiteFromDomain } from '../../src/utils/lead-enrichment';
+import { enrichOneLead, deepEnrichLead, researchAndName, websiteFromDomain, ownSiteDomain } from '../../src/utils/lead-enrichment';
 import {
     OUTCOMES, LOSS_REASONS, EVENT_FOR_OUTCOME, OUTCOMES_REQUIRING_LOSS_REASON,
     isOutcome, isLossReason, type LossReason,
@@ -664,9 +664,11 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // search sets Website from that same domain, so the two only differ when someone
             // CORRECTED the website in Edit lead (or a CSV import / Add lead supplied one) — and then
             // the corrected one is the site to read, the one the panel links to. Reduced to its host
-            // (`https://acme.com/` → `acme.com`), as the scraper expects.
+            // (`https://acme.com/` → `acme.com`), as the scraper expects. A Website that is a social
+            // or directory page (`facebook.com/acme`) is not their site to read: ownSiteDomain
+            // returns null and the search's domain is used.
             const recordSite = str(data.website as string, 300) || str((data.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = normaliseDomain(recordSite) || lead?.domain || null;
+            const domain = ownSiteDomain(recordSite) || lead?.domain || null;
 
             // Clear the stamps FIRST, so the pass below is not skipped by its own history and so a
             // failure between here and the enrichment leaves the lead genuinely eligible rather
@@ -822,7 +824,7 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // leads — which have no discovery row at all — are reachable here too.
             const site = str(recData.website as string, 300)
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = normaliseDomain(site) || link?.domain || null;
+            const domain = ownSiteDomain(site) || link?.domain || null;
             if (!domain) {
                 return json(400, { error: 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }

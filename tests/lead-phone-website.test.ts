@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanPhone, extractPhones } from '../src/lib/discovery-enrich';
-import { websiteFromDomain } from '../src/utils/lead-enrichment';
+import { websiteFromDomain, ownSiteDomain } from '../src/utils/lead-enrichment';
 
 let passed = 0;
 let total = 0;
@@ -48,6 +48,14 @@ check('real numbers that look like placeholders or carry a dash ending are kept'
     assert.deepStrictEqual(extractPhones('<p>Tel: 01234 567123</p>'), ['01234 567123']);
     assert.deepStrictEqual(extractPhones('<a href="tel:+49 30 12345-0">Call</a>'), ['+49 30 12345-0']);
     assert.deepStrictEqual(extractPhones('<p>Tel: +49 30 12345-0</p>'), ['+49 30 12345-0']);
+});
+check('a labelled time or date is not a phone number', () => {
+    assert.deepStrictEqual(extractPhones('<p>Call us 09.00 - 17.30</p>'), []);
+    assert.deepStrictEqual(extractPhones('<p>Call 01.01.2024</p>'), []);
+    assert.deepStrictEqual(extractPhones('<p>Call 2024-2025</p>'), []);
+    // …and it no longer beats the real number further down the page.
+    assert.deepStrictEqual(extractPhones('<p>Call us 09.00 - 17.30</p><p>Tel: 01603 123456</p>'), ['01603 123456']);
+    assert.deepStrictEqual(extractPhones('<p>Phone: (555) 123-4567</p>'), ['(555) 123-4567']);
 });
 check('a bare run of digits is NOT taken', () => {
     assert.deepStrictEqual(extractPhones('<p>Company number 01234567. Order 445566778.</p>'), []);
@@ -147,8 +155,17 @@ check('the call link drops a printed (0)', () => {
 });
 check('Research and Look again read a corrected Website before the found domain', () => {
     const lg = read('netlify/functions/lead-generation.ts');
-    assert.ok(lg.includes('normaliseDomain(recordSite) || lead?.domain'), 'Look again must prefer the lead\'s Website');
-    assert.ok(lg.includes('normaliseDomain(site) || link?.domain'), 'Research must prefer the lead\'s Website');
+    assert.ok(lg.includes('ownSiteDomain(recordSite) || lead?.domain'), 'Look again must prefer the lead\'s Website');
+    assert.ok(lg.includes('ownSiteDomain(site) || link?.domain'), 'Research must prefer the lead\'s Website');
+});
+check('a Website that is a social or directory page is not the site Research reads', () => {
+    assert.strictEqual(ownSiteDomain('https://www.acmebakery.co.uk/'), 'acmebakery.co.uk');
+    assert.strictEqual(ownSiteDomain('facebook.com/acmebakery'), null);
+    assert.strictEqual(ownSiteDomain('https://m.facebook.com/acmebakery'), null);
+    assert.strictEqual(ownSiteDomain('instagram.com/acme'), null);
+    assert.strictEqual(ownSiteDomain('linktr.ee/acme'), null);
+    assert.strictEqual(ownSiteDomain('acme.business.site'), null);
+    assert.strictEqual(ownSiteDomain(''), null);
 });
 
 console.log(`\n${passed}/${total} passed`);

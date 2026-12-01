@@ -62,6 +62,29 @@ export function websiteFromDomain(domain: string | null | undefined): string | n
     }
 }
 
+// Sites that host a company's PAGE rather than being the company's own site. A Website typed as
+// `facebook.com/acmebakery` is a fine link for a person to open, but reading "facebook.com" for an
+// address or a phone number would find Facebook's, not the bakery's.
+const NOT_OWN_SITE = [
+    'facebook.com', 'fb.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',
+    'youtube.com', 'youtu.be', 'pinterest.com', 'threads.net', 'linktr.ee', 'google.com', 'goo.gl',
+    'business.site', 'wa.me', 'whatsapp.com', 'yell.com', 'yelp.com', 'tripadvisor.com', 'tripadvisor.co.uk',
+    'etsy.com', 'amazon.com', 'amazon.co.uk', 'ebay.com', 'ebay.co.uk', 'nextdoor.com', 'checkatrade.com',
+];
+
+/**
+ * The host to READ for a lead's Website (Research, Look again), or null when the Website is not
+ * the company's own site — a social or directory page — so the caller falls back to the domain the
+ * search found. Bare host, as the scraper expects.
+ */
+export function ownSiteDomain(website: string | null | undefined): string | null {
+    const url = websiteFromDomain(website);
+    if (!url) return null;
+    const host = url.slice('https://'.length).replace(/^www\./, '');
+    if (NOT_OWN_SITE.some((d) => host === d || host.endsWith(`.${d}`))) return null;
+    return host;
+}
+
 /**
  * The jsonb fragments for phone and website, ONE PER KEY so each is merged only while the record
  * has none. ⚠️ Both are typed by hand too (Edit lead → "Phone" / "Website"), and a search that
