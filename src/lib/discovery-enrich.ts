@@ -337,6 +337,70 @@ function classify(email: string, leadDomain: string | null): EmailKind | null {
     return roleOrPersonal(prefix);
 }
 
+// ── Phone numbers ────────────────────────────────────────────────────────────
+// The company's main number, read from the same pages already fetched for an address. Extraction
+// only, like every address here: a number is returned only when the page itself states it — as a
+// `tel:` link (the site's own "call us" button), as schema.org `telephone` data, or as text with
+// a label in front of it ("Tel: 01603 123456"). A bare run of digits is NEVER taken: order numbers,
+// company numbers and dates look exactly like phone numbers, and a wrong number is worse than none.
+
+const PHONE_LABEL_RE = /(?:^|[^a-z])(?:tel(?:ephone)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d\s().-]{5,20}\d)/gi;
+
+/** A plausible phone number as printed, tidied; null if it is not one. Exported for the tests. */
+export function cleanPhone(raw: string): string | null {
+    let s = raw;
+    try { s = decodeURIComponent(s); } catch { /* keep as is */ }
+    s = s.replace(/^tel:/i, '').split(/[?;,]/)[0].replace(/\s+/g, ' ').trim();
+    if (!/^\+?[\d\s().-]+$/.test(s)) return null;
+    const digits = s.replace(/\D/g, '');
+    // E.164 caps a number at 15 digits; anything under 7 is an extension or a fragment.
+    if (digits.length < 7 || digits.length > 15) return null;
+    // 0000000, 1234567 — placeholder numbers left in a theme.
+    if (/^(\d)\1+$/.test(digits) || /^0?1234567/.test(digits)) return null;
+    return s;
+}
+
+/**
+ * Phone numbers a page states, best first: `tel:` links, then schema.org `telephone`, then
+ * labelled text. Deduped on the digits, so `tel:+441603123456` and "01603 123456" are not both
+ * returned when the page prints the same number twice in two forms.
+ */
+export function extractPhones(html: string): string[] {
+    const $ = cheerio.load(html);
+    const found: string[] = [];
+    $('a[href^="tel:" i]').each((_, el) => {
+        const p = cleanPhone($(el).attr('href') || '');
+        if (p) found.push(p);
+    });
+    $('script[type="application/ld+json"]').each((_, el) => {
+        const raw = $(el).contents().text();
+        for (const m of raw.matchAll(/"telephone"\s*:\s*"([^"]{5,40})"/gi)) {
+            const p = cleanPhone(m[1]);
+            if (p) found.push(p);
+        }
+    });
+    $('[itemprop="telephone"]').each((_, el) => {
+        const p = cleanPhone($(el).attr('content') || $(el).text());
+        if (p) found.push(p);
+    });
+    $('script, style, noscript, svg').remove();
+    $('body').find('*').each((_, el) => { $(el).after('\n'); });
+    for (const m of $('body').text().matchAll(PHONE_LABEL_RE)) {
+        const p = cleanPhone(m[1]);
+        if (p) found.push(p);
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of found) {
+        // Compare on the national digits so +44 1603… and 01603… are one number.
+        const key = p.replace(/\D/g, '').replace(/^44/, '0').replace(/^00/, '').replace(/^0+/, '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(p);
+    }
+    return out;
+}
+
 /** One address seen on the company's own site, with the page it was printed on. */
 export interface FoundEmail {
     email: string;
@@ -361,6 +425,12 @@ export interface EnrichmentOutcome {
      * own site prints is the same company (src/lib/companies-house.ts).
      */
     postcodes?: string[];
+    /**
+     * The company's main phone number, as printed, and the page it was on. The first number found
+     * wins — the homepage is read first, and its header or footer is where a business puts the
+     * number it wants called. Optional so older callers' literals still type.
+     */
+    phone?: { number: string; foundOn: string } | null;
 }
 
 const NOTHING: EnrichmentOutcome = { contact: null, handles: {}, emails: [], postcodes: [] };
@@ -405,6 +475,7 @@ export async function enrichLeadContact(domain: string | null): Promise<Enrichme
     const postcodes = new Set<string>();
     let aboutPaths: string[] = [];
     const handles: SocialHandles = {};
+    let phone: { number: string; foundOn: string } | null = null;
     const deadline = Date.now() + LEAD_BUDGET_MS;
 
     // The queue grows after the homepage is read: its own links go to the FRONT (they exist), and
@@ -463,6 +534,10 @@ export async function enrichLeadContact(domain: string | null): Promise<Enrichme
             aboutPaths = discoverSitePaths(body, host, 'about');
         }
 
+        if (!phone) {
+            const [first] = extractPhones(body);
+            if (first) phone = { number: first, foundOn: url };
+        }
         for (const pc of extractPostcodes(body)) postcodes.add(pc);
         const hits = extractEmails(body, host);
         for (const h of hits) if (!emails.has(h.email)) emails.set(h.email, { email: h.email, kind: h.kind, foundOn: url });
@@ -485,6 +560,6 @@ export async function enrichLeadContact(domain: string | null): Promise<Enrichme
 
     const all = [...emails.values()];
     const pcs = [...postcodes];
-    if (role) return { contact: { email: role.email, kind: 'role', source: 'scrape', foundOn: role.foundOn }, handles, emails: all, postcodes: pcs };
-    return { contact: best ? { ...best, source: 'scrape' } : null, handles, emails: all, postcodes: pcs };
+    if (role) return { contact: { email: role.email, kind: 'role', source: 'scrape', foundOn: role.foundOn }, handles, emails: all, postcodes: pcs, phone };
+    return { contact: best ? { ...best, source: 'scrape' } : null, handles, emails: all, postcodes: pcs, phone };
 }

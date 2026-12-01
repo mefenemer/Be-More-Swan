@@ -45,6 +45,38 @@ export interface EnrichmentLedgerContext {
 export interface EnrichmentFound {
     contact: { email: string; kind: string; source: string; foundOn: string } | null;
     handles: Record<string, string>;
+    /** The company's main number as its own site prints it. Optional so older literals still type. */
+    phone?: { number: string; foundOn: string } | null;
+    /** The company's website, `https://<domain>`, from the domain the search found it on. */
+    website?: string | null;
+}
+
+/** `https://<domain>` for a bare domain or URL; null when it is not one. */
+export function websiteFromDomain(domain: string | null | undefined): string | null {
+    if (!domain) return null;
+    try {
+        const host = new URL(domain.includes('://') ? domain : `https://${domain}`).hostname.toLowerCase();
+        return host && host.includes('.') ? `https://${host}` : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The jsonb fragments for phone and website, ONE PER KEY so each is merged only while the record
+ * has none. ⚠️ Both are typed by hand too (Edit lead → "Phone" / "Website"), and a search that
+ * overwrote them would silently replace the number the user chose — the contactName rule.
+ */
+function phoneWebsiteJson(found: EnrichmentFound): { phone: Record<string, unknown>; website: Record<string, unknown> } {
+    const phone: Record<string, unknown> = {};
+    const website: Record<string, unknown> = {};
+    if (found.phone && found.phone.number) {
+        phone.phone = found.phone.number;
+        phone.phoneSource = 'website';
+        phone.phoneFoundOn = found.phone.foundOn;
+    }
+    if (found.website) website.website = found.website;
+    return { phone, website };
 }
 
 /**
@@ -66,6 +98,13 @@ export const NAMED_CONTACT_RECORD_KEYS = [
     'contactName', 'contactTitle', 'contactNameSource', 'contactNameSourceUrl',
     'contactPersonEmail', 'contactPersonEmailSource', 'foundEmails', 'companiesHouse',
 ] as const;
+
+/**
+ * The record keys for the company's phone number. Listed once so erasure (prospect-erasure.ts)
+ * clears them: on a sole trader the "company" number is a person's own mobile. `website` is not
+ * here — it is the company's address on the web, the same fact as the `domain` erasure keeps.
+ */
+export const PHONE_RECORD_KEYS = ['phone', 'phoneSource', 'phoneFoundOn'] as const;
 
 /**
  * The jsonb fragments for a named contact, split by whether a human's edit must win.
@@ -130,6 +169,7 @@ export async function recordEnrichment(
     const hit = found.contact;
     const { evidence, name } = namedContactJson(named);
     const handles = found.handles ?? {};
+    const pw = phoneWebsiteJson(found);
     const stamp: Record<string, unknown> = { enrichAttemptedAt: new Date().toISOString() };
     // ⚠️ Written on a MISS as well as a hit, and that is the point: this stamp is what the
     // per-run cap counts, so it has to record money SPENT rather than addresses found. It also
@@ -163,6 +203,7 @@ export async function recordEnrichment(
         if (evidence.foundEmails) signalsNamed.emails = evidence.foundEmails;
         if (evidence.companiesHouse) signalsNamed.companiesHouse = evidence.companiesHouse;
         if (named?.person) signalsNamed.person = { ...named.person, email: named.personEmail?.email ?? null };
+        if (pw.phone.phone) signalsNamed.phone = { number: pw.phone.phone, foundOn: pw.phone.phoneFoundOn };
         await db.update(discoveredLeads)
             .set({
                 ...(hit ? { contactEmail: hit.email } : {}),
@@ -219,7 +260,11 @@ export async function recordEnrichment(
                 ...(hit ? { contactEmail: hit.email } : {}),
                 ...evidence,
             })}::jsonb) || CASE WHEN COALESCE(${assistantRecords.data} ->> 'contactName', '') = ''
-                               THEN ${JSON.stringify(name)}::jsonb ELSE '{}'::jsonb END`,
+                               THEN ${JSON.stringify(name)}::jsonb ELSE '{}'::jsonb END
+                         || CASE WHEN COALESCE(${assistantRecords.data} ->> 'phone', '') = ''
+                               THEN ${JSON.stringify(pw.phone)}::jsonb ELSE '{}'::jsonb END
+                         || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
+                               THEN ${JSON.stringify(pw.website)}::jsonb ELSE '{}'::jsonb END`,
             updatedAt: new Date(),
         })
         .where(eq(assistantRecords.id, assistantRecordId));
@@ -262,17 +307,23 @@ export async function runContactWaterfall(opts: {
     deadline?: number;
     usage?: { workspaceId?: number | null; assistantId?: number | null };
 }): Promise<ContactWaterfallResult> {
+    // A hand-added or imported lead's `website` reaches here as typed — often `https://acme.com/`.
+    // The steps below want a bare host, and the scraper would otherwise fetch `https://https://…`.
+    opts = { ...opts, domain: websiteFromDomain(opts.domain)?.slice('https://'.length) || opts.domain };
     const left = () => (opts.deadline === undefined ? Infinity : opts.deadline - Date.now());
     const named: NamedContact = { emails: [], person: null, personEmail: null, companiesHouse: null };
 
     // ── 1. Website ──
-    let scraped: Awaited<ReturnType<typeof enrichLeadContact>> = { contact: null, handles: {}, emails: [], postcodes: [] };
+    let scraped: Awaited<ReturnType<typeof enrichLeadContact>> = { contact: null, handles: {}, emails: [], postcodes: [], phone: null };
     try {
         scraped = await enrichLeadContact(opts.domain);
     } catch {
         // Best-effort: a scrape failure must never fail the run.
     }
-    let found: EnrichmentFound = { contact: scraped.contact, handles: scraped.handles ?? {} };
+    let found: EnrichmentFound = {
+        contact: scraped.contact, handles: scraped.handles ?? {},
+        phone: scraped.phone ?? null, website: websiteFromDomain(opts.domain),
+    };
     named.emails = scraped.emails ?? [];
 
     // ── 2. Companies House ──

@@ -96,6 +96,11 @@ const PERSONAL_RECORD_KEYS = [
     'contactPersonEmailSource',
     'foundEmails',      // every address their site printed
     'companiesHouse',   // the register entry, which names the officers
+    // The company's phone number (lead-enrichment.ts PHONE_RECORD_KEYS): on a sole trader it is
+    // the person's own mobile.
+    'phone',
+    'phoneSource',
+    'phoneFoundOn',
 ] as const;
 
 /** Additionally removed when the company identity is itself personal data (a sole trader). */
@@ -397,7 +402,7 @@ export async function eraseProspect(db: Db, input: EraseProspectInput): Promise<
             // stamp is what makes an erased lead permanently ineligible for that pass.
             // `researchedAt` is stamped for the same reason: the search's research pass selects leads
             // without it, and would re-read the team pages and the register for the erased person.
-            signals: sql`COALESCE(${discoveredLeads.signals}, '{}'::jsonb) - 'socialHandles' - 'contactEmail' - 'people' - 'emails' - 'person' - 'companiesHouse'
+            signals: sql`COALESCE(${discoveredLeads.signals}, '{}'::jsonb) - 'socialHandles' - 'contactEmail' - 'people' - 'emails' - 'person' - 'companiesHouse' - 'phone'
                          || jsonb_build_object('enrichAttemptedAt', ${new Date().toISOString()}::text, 'researchedAt', ${new Date().toISOString()}::text)`,
             updatedAt: new Date(),
         };

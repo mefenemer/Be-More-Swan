@@ -123,6 +123,27 @@
     return typeof v === 'string' && v.trim() ? v.trim() : null;
   }
 
+  /**
+   * The company's website as a safe https link, or null. `data.website` is the field (filled from
+   * the domain the search found the company on, or typed in Edit lead); a lead filed before that
+   * field existed falls back to its `domain`, which is the same fact.
+   */
+  function websiteOf(record) {
+    const d = record.data || {};
+    const raw = (typeof d.website === 'string' && d.website.trim()) || (typeof d.domain === 'string' && d.domain.trim()) || '';
+    if (!raw) return null;
+    try {
+      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+      return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href.replace(/\/$/, '') : null;
+    } catch { return null; }
+  }
+
+  /** The company's main phone number, as printed or typed, or null. */
+  function phoneOf(record) {
+    const v = record.data && record.data.phone;
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  }
+
   // Where a named contact came from (src/config/lead-person.ts LeadPersonSource), said plainly.
   const PERSON_SOURCE = {
     website: 'named on their website',
@@ -2439,19 +2460,31 @@
       p.innerHTML = personHtml;
       contact.appendChild(p);
     }
-    contact.insertAdjacentHTML('beforeend', email
-      ? `<p class="text-sm font-semibold text-gray-900 break-all">${esc(email)}</p>
-         ${d.emailKind === 'personal'
-           ? '<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">This looks like a named person’s own inbox rather than a general one like info@. You’ll be asked to confirm before anything is sent to it.</p>'
-           : '<p class="text-xs text-gray-500 mt-1">A general company inbox — the usual place to send a first email.</p>'}`
-      : `<p class="text-sm text-gray-700">${d.enrichAttemptedAt
-           ? `No email address — we checked their website${d.paidLookupAt ? ' and our email-lookup service' : ''} on ${esc(fmtDate(d.enrichAttemptedAt))} and found none published.`
-           : 'No email address yet — this lead hasn’t been checked.'} Add one with Edit lead if you have it.</p>`);
+    // The company's phone number and website. The website is where a user goes to find the best
+    // person to contact when the search named nobody, so it is a link that opens in a new tab.
+    const site = websiteOf(record);
+    const phone = phoneOf(record);
+    const phoneNote = d.phoneSource === 'website'
+      ? (typeof d.phoneFoundOn === 'string' && /^https:\/\//.test(d.phoneFoundOn)
+        ? ` <a href="${esc(d.phoneFoundOn)}" target="_blank" rel="noopener noreferrer nofollow" class="underline">on their website</a>`
+        : ' on their website')
+      : '';
+    const label = (t) => `<span class="inline-block w-20 shrink-0 text-xs font-bold text-gray-500 uppercase tracking-wide">${t}</span>`;
+    const lines = document.createElement('div');
+    lines.className = 'mt-3 space-y-1';
+    lines.innerHTML = `
+      <p class="flex items-baseline text-sm text-gray-900">${label('Phone')}<span class="min-w-0">${phone
+        ? `<a href="tel:${esc(phone.replace(/[^\d+]/g, ''))}" class="font-semibold underline">${esc(phone)}</a>${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
+        : `<span class="text-gray-500">${d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
+      <p class="flex items-baseline text-sm text-gray-900">${label('Website')}<span class="min-w-0">${site
+        ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer nofollow" class="font-semibold underline break-all">${esc(site.replace(/^https?:\/\//i, ''))} &#8599;</a>`
+        : '<span class="text-gray-500">Not known — add one with Edit lead</span>'}</span></p>`;
+    contact.appendChild(lines);
     const social = socialBanner(record);
     if (social) { social.classList.remove('mb-4'); social.classList.add('mt-3'); contact.appendChild(social); }
     const NO_EMAIL = { none: 'No email address published', unchecked: 'Not checked — not a company you can sell to',
       missed: 'Not checked yet', checking: 'Checking…' };
-    wrap.appendChild(leadSection('contact', 'Contact', [who, email || NO_EMAIL[cs] || 'No email address'].filter(Boolean).join(' · '), contact, !email));
+    wrap.appendChild(leadSection('contact', 'Contact', [who, email || NO_EMAIL[cs] || 'No email address', phone].filter(Boolean).join(' · '), contact, !email));
 
     // 4d. Activity.
     const events = leadActivity(record);
@@ -3868,6 +3901,7 @@
     { key: 'company', label: 'Company', ph: 'Acme Ltd' },
     { key: 'email', label: 'Email', ph: 'jane@acme.com', type: 'email' },
     { key: 'website', label: 'Website', ph: 'acme.com' },
+    { key: 'phone', label: 'Phone', ph: '01603 123456', type: 'tel' },
     { key: 'industry', label: 'Industry', ph: 'SaaS' },
     { key: 'headcount', label: 'Headcount', ph: '50' },
     { key: 'notes', label: 'Notes', ph: 'Where they came from, what they want…', textarea: true },
@@ -3961,6 +3995,8 @@
     { key: 'title', label: 'Company', envelope: true, ph: 'Acme Ltd' },
     { key: 'contactName', label: 'Contact name', ph: 'Jane Doe' },
     { key: 'contactEmail', label: 'Email', ph: 'jane@acme.com', type: 'email' },
+    { key: 'phone', label: 'Phone', ph: '01603 123456', type: 'tel' },
+    { key: 'website', label: 'Website', ph: 'acme.com' },
     { key: 'status', label: 'Status', envelope: true, ph: 'hot / warm / cold' },
     { key: 'notes', label: 'Notes', ph: 'Context, next step…', textarea: true },
   ];
@@ -4018,9 +4054,28 @@
     nextData.emailEnteredAt = new Date().toISOString();
   }
 
+  /**
+   * Phone and website, as typed in Edit lead. A website typed as `acme.com` is stored as
+   * `https://acme.com` so it opens as a link. A phone number the user CHANGED is theirs from now
+   * on (`phoneSource: 'manual'`) and the page it was found on no longer describes it; a search never
+   * overwrites a number already on the lead (lead-enrichment.ts phoneWebsiteJson).
+   */
+  function stampPhoneWebsite(prevData, nextData) {
+    if (typeof nextData.website === 'string' && nextData.website && !/^https?:\/\//i.test(nextData.website)) {
+      nextData.website = `https://${nextData.website.replace(/^\/+/, '')}`;
+    }
+    const before = String(prevData.phone || '').trim();
+    const after = String(nextData.phone || '').trim();
+    if (before === after) return;
+    delete nextData.phoneFoundOn;
+    if (after) nextData.phoneSource = 'manual'; else delete nextData.phoneSource;
+  }
+
   function openEditLeadModal(record, opts) {
     const data = record.data && typeof record.data === 'object' ? record.data : {};
-    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '') : (data[f.key] ?? '');
+    // Website shows what the lead panel shows — a lead filed before the field existed has only its domain.
+    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '')
+      : f.key === 'website' ? (websiteOf(record) ?? '') : (data[f.key] ?? '');
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
     overlay.innerHTML = `
@@ -4070,6 +4125,7 @@
         if (v) nextData[f.key] = v; else delete nextData[f.key];
       }
       stampContactProvenance(data, nextData);
+      stampPhoneWebsite(data, nextData);
       const nextStatus = form.elements.status?.value?.trim() || null;
       submit.disabled = true;
       status.textContent = 'Saving…';

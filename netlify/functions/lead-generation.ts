@@ -5,7 +5,7 @@
 // and every produced lead lands in assistant_records as a `lead_scoring_card` so it renders
 // identically to a chat-produced lead (disruptive-ui-registry.js → renderLeadScoringCard).
 //
-//   POST { action: 'score_lead',    assistantId, lead: { name, company?, email?, website?, industry?, headcount?, notes? } }
+//   POST { action: 'score_lead',    assistantId, lead: { name, company?, email?, website?, phone?, industry?, headcount?, notes? } }
 //        → LLM scores the lead against the ICP; upserts a recordType:'lead' record; returns it.
 //   POST { action: 'generate_ideas', assistantId }
 //        → LLM proposes ~3 lead-generation ideas from the ICP; stores each as recordType:'lead_idea'; returns them.
@@ -48,7 +48,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import { logAiUsage } from '../../src/utils/ai-usage';
 import { activeCampaignCapacity, campaignCapacityMessage, createDiscoveryRun } from '../../src/utils/discovery';
 import { triggerDiscoveryDrain } from '../../src/utils/trigger-drain';
-import { isSearchConfigured } from '../../src/lib/discovery-search';
+import { isSearchConfigured, normaliseDomain } from '../../src/lib/discovery-search';
 import { sendGmailMessage } from '../../src/utils/gmail';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from '../../src/utils/work-metering';
 import { isUnifiedTaskMetering } from '../../src/utils/task-metering-flag';
@@ -57,7 +57,7 @@ import { IntegrationError } from '../../src/utils/workspace-integrations';
 import { recordEvent, cycleDaysBetween } from '../../src/utils/revenue-ledger';
 import { getBlueprintVersion } from '../../src/utils/blueprint-version';
 import { makeIcpSnapshotCache } from '../../src/utils/icp-snapshot';
-import { enrichOneLead, deepEnrichLead, researchAndName } from '../../src/utils/lead-enrichment';
+import { enrichOneLead, deepEnrichLead, researchAndName, websiteFromDomain } from '../../src/utils/lead-enrichment';
 import {
     OUTCOMES, LOSS_REASONS, EVENT_FOR_OUTCOME, OUTCOMES_REQUIRING_LOSS_REASON,
     isOutcome, isLossReason, type LossReason,
@@ -404,6 +404,17 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 card.emailKind = classifyEmailKind(submittedEmail) ?? 'personal';
             }
 
+            // The Website and Phone the user typed are kept on the lead, not only shown to the model.
+            // The website was sent for scoring and then dropped, so "Research this lead" on a
+            // hand-added lead said there was no website on file when one had been typed.
+            const submittedSite = websiteFromDomain(str(lead.website, 300));
+            if (submittedSite) card.website = submittedSite;
+            const submittedPhone = str(lead.phone, 40);
+            if (submittedPhone) {
+                card.phone = submittedPhone;
+                card.phoneSource = 'manual';
+            }
+
             const id = await upsertRecord('lead', title, String(card.rating), card, 'manual');
 
             // Revenue ledger (Phase 0). A manually-added lead has no discovered_leads row, so
@@ -653,7 +664,8 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // www, and it is the dedupe key), then whatever the record carries. A CSV import writes
             // `website`; the Add-a-lead form writes the same key.
             const recordSite = str(data.website as string, 300) || str((data.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = lead?.domain || recordSite || null;
+            // A typed website (`https://acme.com/`) is reduced to its host, as the scraper expects.
+            const domain = lead?.domain || normaliseDomain(recordSite) || null;
 
             // Clear the stamps FIRST, so the pass below is not skipped by its own history and so a
             // failure between here and the enrichment leaves the lead genuinely eligible rather
@@ -809,7 +821,7 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
             // which have no discovery row at all — are reachable here too.
             const site = str(recData.website as string, 300)
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = link?.domain || site || null;
+            const domain = link?.domain || normaliseDomain(site) || null;
             if (!domain) {
                 return json(400, { error: 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }

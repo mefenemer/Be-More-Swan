@@ -28,7 +28,7 @@ import { resolveSearchArea } from '../../src/lib/discovery-search-area';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { search, isSearchConfigured, normaliseDomain, fetchSiteIdentity, SearchNotConfiguredError } from '../../src/lib/discovery-search';
 import { ENRICH_ELIGIBLE_SQL, PAID_ENRICH_ELIGIBLE_SQL, isPaidEnrichEligible } from '../../src/config/lead-contact-state';
-import { recordEnrichment, runContactWaterfall, researchAndName } from '../../src/utils/lead-enrichment';
+import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain } from '../../src/utils/lead-enrichment';
 import type { SenderIdentity } from '../../src/config/sender-identity';
 import {
     isEnrichProviderConfigured,
@@ -688,6 +688,7 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
                 // 'promoted' + links the assistant_record, so the promoting stage skips it later.
                 const recordId = await promoteOne(db, job.organisation_id, campaign.aiAssistantId, {
                     id: inserted[i].id, companyName: inserted[i].companyName, rating: card.rating, scoringCard: card,
+                    domain: inserted[i].domain,
                 }, approvalStatus);
 
                 // Revenue ledger (Phase 0). Emitted AFTER promoteOne so both events carry the
@@ -791,7 +792,7 @@ async function enterPromoting(db: Db, jobId: number, counters: Counters): Promis
 
 async function promoteBatch(db: Db, job: JobRow, assistantId: number, guardrails: Guardrails, counters: Counters): Promise<void> {
     const batch = await db
-        .select({ id: discoveredLeads.id, companyName: discoveredLeads.companyName, rating: discoveredLeads.rating, scoringCard: discoveredLeads.scoringCard })
+        .select({ id: discoveredLeads.id, companyName: discoveredLeads.companyName, rating: discoveredLeads.rating, scoringCard: discoveredLeads.scoringCard, domain: discoveredLeads.domain })
         .from(discoveredLeads)
         .where(and(
             eq(discoveredLeads.campaignId, job.campaign_id),
@@ -1159,9 +1160,16 @@ async function publishSignals(db: Db, job: JobRow): Promise<void> {
 /** Returns the assistant_records id the lead was mirrored onto — the ledger links its events to it. */
 async function promoteOne(
     db: Db, organisationId: number, assistantId: number,
-    lead: { id: number; companyName: string; rating: string | null; scoringCard: unknown },
+    lead: { id: number; companyName: string; rating: string | null; scoringCard: unknown; domain?: string | null },
     approvalStatus: string,
 ): Promise<number> {
+    // The Website field is filled the moment the lead is filed, from the domain the search found
+    // it on — before the contact search has run, and whether or not that search finds anything.
+    // A website already on the card (it never is today) is left alone.
+    const cardObj = (lead.scoringCard && typeof lead.scoringCard === 'object') ? lead.scoringCard as Record<string, unknown> : {};
+    const site = websiteFromDomain(lead.domain);
+    const data = (site && !cardObj.website) ? { ...cardObj, website: site } : cardObj;
+
     const [existing] = await db
         .select({ id: assistantRecords.id })
         .from(assistantRecords)
@@ -1176,7 +1184,7 @@ async function promoteOne(
     let recordId: number;
     if (existing) {
         await db.update(assistantRecords)
-            .set({ status: lead.rating, data: lead.scoringCard as object, source: 'integration', updatedAt: new Date() })
+            .set({ status: lead.rating, data, source: 'integration', updatedAt: new Date() })
             .where(eq(assistantRecords.id, existing.id));
         recordId = existing.id;
     } else {
@@ -1184,7 +1192,7 @@ async function promoteOne(
             .values({
                 organisationId, aiAssistantId: assistantId,
                 recordType: 'lead', title: lead.companyName, status: lead.rating,
-                source: 'integration', approvalStatus, data: lead.scoringCard as object,
+                source: 'integration', approvalStatus, data,
             })
             .returning({ id: assistantRecords.id });
         recordId = created.id;
