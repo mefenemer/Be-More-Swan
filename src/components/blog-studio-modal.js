@@ -532,11 +532,24 @@
     + '<summary class="bs-sec-head"><span class="bs-sec-num">2</span><span class="bs-sec-titles"><span class="bs-sec-title">Feature image</span><span class="bs-sec-sub">The banner at the top of the post</span></span><svg class="bs-sec-chev" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg></summary>'
     + '        <div class="bs-sec-body">'
     + '        <p class="bs-help">The banner shown at the top of the published post and on your blog'
-    + ' index. Drag an image onto the box below, or press <strong>Feature</strong> on any tile above.</p>'
+    + ' index. Upload one or choose one from your library here, press <strong>Feature</strong> on a stock or AI picture'
+    + ' in Images &amp; media, or drag an image onto the box below.</p>'
+    // Issue #117: the "Add a feature image" answer before Approve / Publish / Schedule lands HERE,
+    // and this card used to offer only a drop box — the author had to go back up to Images & media
+    // to find anything to drop (and the sections are an accordion, so going there closes this one).
+    // These reuse that panel's code — uploadContentAsset + routeFeature, and openLibrary/renderTiles
+    // drawn into this card's own grid — rather than a second picker implementation.
+    + '        <div class="bs-row" style="margin-bottom:10px;">'
+    + '          <button type="button" id="bs-hero-upload" class="bs-btn bs-btn-ghost bs-btn-sm"><span class="bs-btn-ico">\u2B06\uFE0F</span>Upload an image</button>'
+    + '          <button type="button" id="bs-hero-choose" class="bs-btn bs-btn-ghost bs-btn-sm"><span class="bs-btn-ico">\uD83D\uDDC2</span>Choose from your library</button>'
+    + '          <input type="file" id="bs-hero-upload-input" class="bs-hidden" accept="image/png,image/jpeg,image/gif,image/webp">'
+    + '        </div>'
+    + '        <div id="bs-hero-picker" class="bs-media-picker bs-hidden" style="margin-bottom:10px;"></div>'
     + '        <div id="bs-feature-drop" class="bs-feature-drop">'
     + '          <div id="bs-feature-preview" class="bs-feature-empty">Drop an image here to make it the feature image.</div>'
     + '          <button type="button" id="bs-feature-remove" class="bs-feature-remove bs-hidden">\u2715 Remove feature image</button>'
     + '        </div>'
+    + '        <span id="bs-feature-status" class="bs-status"></span>'
     // Column layouts. Media and text blocks are then dragged in by their handles; the row stacks
     // on a phone.
     + '        </div>'
@@ -2009,22 +2022,25 @@
   }
   // The picker deliberately STAYS open after a placement. A post takes several images, and closing
   // the grid on each one turned the second image into a fresh search.
+  // Feature outcomes are said in BOTH sections: the author may be in the Feature image card
+  // (issue #117 — its own Upload button) or up in Images & media pressing Feature on a tile.
+  function setFeatureStatus(msg) { setStatus('bs-media-status', msg); setStatus('bs-feature-status', msg); }
   function featureAttached(res) {
     if (res.ok) {
       renderFeature(res.body.feature);
-      setStatus('bs-media-status', res.body.live ? 'Set as the feature image. ' + LIVE_DELAY
+      setFeatureStatus(res.body.live ? 'Set as the feature image. ' + LIVE_DELAY
         : state.postStatus === 'published' ? 'Set as the feature image, but your live blog could not be updated just now. Click Publish now to update it.'
         : 'Set as the feature image.');
     }
-    else setStatus('bs-media-status', (res.body && res.body.error) || 'Failed');
+    else setFeatureStatus((res.body && res.body.error) || 'Failed');
   }
   function attachFeature(assetId) {
-    setStatus('bs-media-status', 'Attaching…');
+    setFeatureStatus('Attaching…');
     api('blog-media', { method: 'POST', body: JSON.stringify({ blogPostId: state.postId, action: 'attach', role: 'feature', assetId: assetId }) })
       .then(featureAttached);
   }
   function attachFeatureCandidate(candidate) {
-    setStatus('bs-media-status', 'Attaching…');
+    setFeatureStatus('Attaching…');
     api('blog-media', { method: 'POST', body: JSON.stringify({ blogPostId: state.postId, action: 'attach', role: 'feature', pexelsCandidate: candidate }) })
       .then(featureAttached);
   }
@@ -2217,17 +2233,29 @@
     return node;
   }
 
-  function renderTiles(items, emptyMessage) {
-    mediaEls.picker.classList.remove('bs-hidden');
-    mediaEls.picker.innerHTML = '';
+  // `featureOnly` (issue #117) draws into the Feature image card's own grid: images only, and a
+  // click sets the feature image — the author already said where it goes by choosing from there.
+  function renderTiles(items, emptyMessage, featureOnly) {
+    var picker = featureOnly ? el('bs-hero-picker') : mediaEls.picker;
+    picker.classList.remove('bs-hidden');
+    picker.innerHTML = '';
+    if (featureOnly) items = items.filter(function (it) { return (it.type || 'image') === 'image'; });
     if (!items.length) {
-      mediaEls.picker.innerHTML = '<div class="bs-media-empty">' + (emptyMessage || 'Nothing to show.') + '</div>';
+      picker.innerHTML = '<div class="bs-media-empty">' + (emptyMessage || 'Nothing to show.') + '</div>';
       return;
     }
     items.forEach(function (item) {
       var tile = document.createElement('div');
       tile.className = 'bs-tile';
       var node = mediaNodeFor(item);
+      if (featureOnly) {
+        node.title = (item.name ? item.name + ' \u2014 ' : '') + 'Click to make this the feature image';
+        // A post has ONE feature image, so the grid closes on the pick (the body picker stays open).
+        node.addEventListener('click', function () { picker.classList.add('bs-hidden'); routeFeature(item.body); });
+        tile.appendChild(node);
+        picker.appendChild(tile);
+        return;
+      }
       node.title = (item.title || item.name || '') + (item.title || item.name ? ' \u2014 ' : '') + 'Click to add to your post';
       node.addEventListener('click', function () { attachInline(item.body); });
       makeTileDraggable(node, Object.assign({ source: item.source || 'library', type: item.type || 'image' }, item.body));
@@ -2256,12 +2284,16 @@
   function openLibrary(opts) {
     if (!state.postId) return;
     var only = (opts && opts.only) || null;
-    mediaEls.aiForm.classList.add('bs-hidden');
-    mediaEls.pexelsForm.classList.add('bs-hidden');
-    mediaEls.picker.classList.remove('bs-hidden');
-    mediaEls.picker.innerHTML = '<div class="bs-media-empty">Loading\u2026</div>';
+    var featureOnly = !!(opts && opts.featureOnly);
+    var picker = featureOnly ? el('bs-hero-picker') : mediaEls.picker;
+    if (!featureOnly) {
+      mediaEls.aiForm.classList.add('bs-hidden');
+      mediaEls.pexelsForm.classList.add('bs-hidden');
+    }
+    picker.classList.remove('bs-hidden');
+    picker.innerHTML = '<div class="bs-media-empty">Loading\u2026</div>';
     api('content-assets', { method: 'GET' }).then(function (res) {
-      if (!res.ok) { mediaEls.picker.innerHTML = '<div class="bs-media-empty">Could not load library.</div>'; return; }
+      if (!res.ok) { picker.innerHTML = '<div class="bs-media-empty">Could not load library.</div>'; return; }
       var groups = res.body.assets || {};
       var all = [].concat(groups.pending || [], groups.scheduled || [], groups.posted || []);
       var items = all.filter(function (a) {
@@ -2276,7 +2308,8 @@
       });
       renderTiles(items, only
         ? 'That upload is still processing \u2014 open Library in a moment to place it.'
-        : 'No images, videos or audio in your library yet.');
+        : featureOnly ? 'No images in your library yet \u2014 upload one, or find one in Images &amp; media.'
+        : 'No images, videos or audio in your library yet.', featureOnly);
     });
   }
 
@@ -2365,7 +2398,7 @@
       'Posts with a feature image look far better on your blog and in The Swan Index, and when they are shared. '
         + 'Without one, readers see a plain placeholder instead.',
       [
-        { value: 'add', label: 'Add a feature image', description: 'Pick or drop one in the Feature image section.' },
+        { value: 'add', label: 'Add a feature image', description: 'Upload or choose one in the Feature image section.' },
         { value: 'skip', label: 'Continue without one', description: 'A placeholder is shown in its place.' },
       ],
       { title: 'This post has no feature image', cancelLabel: 'Cancel' },
@@ -3170,11 +3203,11 @@
 
     mediaEls.remove.addEventListener('click', function () {
       if (!state.postId) return;
-      setStatus('bs-media-status', 'Removing…');
+      setFeatureStatus('Removing…');
       api('blog-media', { method: 'POST', body: JSON.stringify({ blogPostId: state.postId, action: 'detach', role: 'feature' }) })
         .then(function (res) {
-          if (res.ok) { renderFeature(res.body.feature); setStatus('bs-media-status', 'Feature image removed.'); }
-          else setStatus('bs-media-status', (res.body && res.body.error) || 'Could not remove it.');
+          if (res.ok) { renderFeature(res.body.feature); setFeatureStatus('Feature image removed.'); }
+          else setFeatureStatus((res.body && res.body.error) || 'Could not remove it.');
         });
     });
 
@@ -3210,7 +3243,7 @@
         catch (_) { return; }                   // malformed — never guess at what was dropped
         // The hero is images-only. Say so rather than letting blog-media reject it downstream.
         if (payload && payload.type && payload.type !== 'image') {
-          setStatus('bs-media-status', 'The feature image has to be an image — video and audio go in the post body.');
+          setFeatureStatus('The feature image has to be an image — video and audio go in the post body.');
           return;
         }
         routeFeature(attachBodyFor(payload));
@@ -3219,13 +3252,34 @@
       var file = (e.dataTransfer.files || [])[0];
       if (!file) return;
       if (!/^image\//.test(file.type || '')) {
-        setStatus('bs-media-status', 'The feature image has to be an image.');
+        setFeatureStatus('The feature image has to be an image.');
         return;
       }
-      setStatus('bs-media-status', 'Uploading…');
+      setFeatureStatus('Uploading…');
       uploadContentAsset(file)
         .then(function (asset) { routeFeature({ assetId: asset.id }); })
-        .catch(function (err) { setStatus('bs-media-status', err.message || 'Upload failed. Please try again.'); });
+        .catch(function (err) { setFeatureStatus(err.message || 'Upload failed. Please try again.'); });
+    });
+
+    // ── Feature image card's own controls (issue #117) ──────────────────────────────────────────
+    // Upload goes straight to the hero — the author already said where it belongs by pressing it
+    // here — through the same path as a file dropped on the box. "Choose" draws the library grid
+    // (openLibrary) inside this card, images only, where a click sets the feature image. It stays
+    // here: the sections are an accordion, so opening Images & media would close this card.
+    el('bs-hero-upload').addEventListener('click', function () { el('bs-hero-upload-input').click(); });
+    el('bs-hero-upload-input').addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || !state.postId) return;
+      if (!/^image\//.test(file.type || '')) { setFeatureStatus('The feature image has to be an image.'); return; }
+      setFeatureStatus('Uploading…');
+      uploadContentAsset(file)
+        .then(function (asset) { routeFeature({ assetId: asset.id }); })
+        .catch(function (err) { setFeatureStatus(err.message || 'Upload failed. Please try again.'); });
+    });
+    el('bs-hero-choose').addEventListener('click', function () {
+      openLibrary({ featureOnly: true });
+      setStatus('bs-feature-status', 'Click the picture you want as the feature image.');
     });
 
     // A column layout is body structure, not media, so it doesn't go through the picker — it goes
@@ -3414,11 +3468,14 @@
     // values back over whatever this one just fetched.
     state.widgetReady = false;
     state.widgetTheme = null;
-    ['bs-save-status', 'bs-media-status', 'bs-ai-draft-status', 'bs-dist-status', 'bs-widget-status'].forEach(function (id) { setStatus(id, ''); });
+    ['bs-save-status', 'bs-media-status', 'bs-feature-status', 'bs-ai-draft-status', 'bs-dist-status', 'bs-widget-status'].forEach(function (id) { setStatus(id, ''); });
     var dist = el('bs-dist-list'); if (dist) dist.innerHTML = '';
     var when = el('bs-dist-when'); if (when) when.textContent = '';
     var picker = el('bs-media-picker');
     if (picker) { picker.innerHTML = ''; picker.classList.add('bs-hidden'); }
+    // The Feature image card's own grid (issue #117) — post B must not open on post A's picks.
+    var heroPicker = el('bs-hero-picker');
+    if (heroPicker) { heroPicker.innerHTML = ''; heroPicker.classList.add('bs-hidden'); }
     ['bs-ai-form', 'bs-pexels-form'].forEach(function (id) { var e = el(id); if (e) e.classList.add('bs-hidden'); });
     ['bs-action-status'].forEach(function (id) { setBanner(id, ''); });
     var f = el('bs-ai-draft-form'); if (f) f.classList.add('bs-hidden');
