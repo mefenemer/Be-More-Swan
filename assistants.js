@@ -1123,7 +1123,9 @@ function _setupTabChat(cfg, data) {
             }),
         }),
     };
-    _syncTabChat(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
+    // The tab the page is about to land on (the HTML default is still active here): a role landing on a tab with
+    // its own chat must not open a hidden second one. _activateMainTab syncs again on every switch.
+    _syncTabChat(window._detailDefaultMainTab || document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab);
 }
 function _syncTabChat(name) {
     if (!_tabChat) return;
@@ -7759,6 +7761,8 @@ function _applyDashboardRegistry(data) {
                     // this tab, ask it there: a pop-up over the same conversation would be a second door.
                     const dock = pa.send && _tabChat?.dock?.connected?.() && _tabChat.docksOn(document.querySelector('.main-tab-btn.active-tab')?.dataset.maintab) ? _tabChat.dock : null;
                     if (dock) { dock.ask(pa.send); return; }
+                    // No question to ask: bring up the docked chat on screen, as the menu's Chat does (#114).
+                    if (!pa.send && window.ChatPane?.focusOnScreen?.()) return;
                     if (typeof window.openAssistantChat === 'function') window.openAssistantChat({ assistantId: data.id, ...(pa.send ? { send: pa.send } : {}) });
                     else window.location.href = `assistant-chat.html?assistantId=${data.id}`;
                 };
