@@ -20,6 +20,7 @@ import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { blogPostAssets, blogPosts } from '../../db/schema';
 import { logAiUsage } from './ai-usage';
+import { adaptForModel, replyText } from '../config/model-options';
 import { stripCodeFences, parseModelJson } from './model-json';
 import { BLOG_MODEL } from './blog-generate';
 import { sourceBlogImages } from './blog-media-source';
@@ -149,7 +150,10 @@ export async function addImagesToBlog(
         .join('\n\n');
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await anthropic.messages.create({
+    // adaptForModel + replyText (issue #103): BLOG_MODEL is a 5.5 model, which thinks first. Its reply
+    // starts with a thinking block, so reading only the first block found no text and every "Add
+    // pictures" failed as "could not be read"; the thinking also counts against max_tokens.
+    const response = await anthropic.messages.create(adaptForModel({
         model: BLOG_MODEL,
         max_tokens: 1500,
         system:
@@ -168,12 +172,12 @@ export async function addImagesToBlog(
             + '"scene":"<one or two sentences describing a photograph to make: subject, setting, light; no words, signs or text in it>",'
             + '"alt":"<short alt text for a screen reader>"}]}',
         }],
-    });
+    }, BLOG_MODEL, 'low') as Anthropic.MessageCreateParamsNonStreaming);
     await logAiUsage({
         userId: opts.userId, workspaceId: opts.organisationId, model: BLOG_MODEL,
         inputTokens: response.usage?.input_tokens ?? 0, outputTokens: response.usage?.output_tokens ?? 0,
     });
-    const raw = stripCodeFences(((response.content[0] as { text?: string })?.text ?? '').trim());
+    const raw = stripCodeFences(replyText(response.content).trim());
     const parsed = parseModelJson<{ placements?: unknown }>(raw);
     if (!parsed) throw new Error('The assistant’s answer could not be read. Try again.');
     const placements = cleanPlacements(parsed.placements, blocks);
@@ -261,7 +265,7 @@ async function replacePicture(
     const around = blocks.slice(Math.max(0, at - 2), at + 2).filter((b) => b.placeable).map((b) => b.text.slice(0, 500)).join('\n\n');
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await anthropic.messages.create({
+    const response = await anthropic.messages.create(adaptForModel({
         model: BLOG_MODEL,
         max_tokens: 600,
         system: 'You choose a replacement picture for one spot in a blog article. Respond with valid JSON only.',
@@ -275,13 +279,13 @@ async function replacePicture(
             + '"scene":"<one or two sentences describing a photograph to make: subject, setting, light; no words, signs or text in it>",'
             + '"alt":"<short alt text for a screen reader>"}',
         }],
-    });
+    }, BLOG_MODEL, 'low') as Anthropic.MessageCreateParamsNonStreaming);
     await logAiUsage({
         userId: opts.userId, workspaceId: opts.organisationId, model: BLOG_MODEL,
         inputTokens: response.usage?.input_tokens ?? 0, outputTokens: response.usage?.output_tokens ?? 0,
     });
     const parsed = parseModelJson<{ query?: unknown; scene?: unknown; alt?: unknown }>(
-        stripCodeFences(((response.content[0] as { text?: string })?.text ?? '').trim()));
+        stripCodeFences(replyText(response.content).trim()));
     if (!parsed) throw new Error('The assistant’s answer could not be read. Try again.');
     const query = String(parsed.query ?? '').trim().slice(0, 100) || instruction.slice(0, 100);
     const scene = String(parsed.scene ?? '').trim().slice(0, 600) || instruction || query;

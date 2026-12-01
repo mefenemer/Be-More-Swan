@@ -15,6 +15,7 @@ import { logAiUsage } from './ai-usage';
 import { parseModelJson } from './model-json';
 import { loadAssistantVoice, MAX_PREHEADER_CHARS, MAX_SUBJECT_CHARS, NEWSLETTER_MODEL, scrubMergeTags } from './newsletter-generate';
 import { purposePromptBlock } from '../config/newsletter-purposes';
+import { adaptForModel, replyText } from '../config/model-options';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -46,7 +47,8 @@ export async function suggestEmailLine(
         : `Suggest 3 PREVIEW LINES (the grey text inboxes show beside the subject) for this email. Each one sentence, under ${Math.min(110, MAX_PREHEADER_CHARS)} characters, in a ${tone} tone, that ADDS to the subject rather than repeating it — a detail, a reason to open, or what is inside.${subject ? ` The subject is: "${subject}".` : ''}`;
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const res = await anthropic.messages.create({
+    // adaptForModel + replyText: NEWSLETTER_MODEL thinks first (5.5), so the first block held no text (#103).
+    const res = await anthropic.messages.create(adaptForModel({
         model: NEWSLETTER_MODEL,
         max_tokens: 400,
         system: [
@@ -57,12 +59,12 @@ export async function suggestEmailLine(
             'Return ONLY JSON: {"suggestions": ["…", "…", "…"]}',
         ].filter(Boolean).join('\n\n'),
         messages: [{ role: 'user', content: `${ask}\n\nTHE EMAIL:\n${body}` }],
-    });
+    }, NEWSLETTER_MODEL, 'low') as Anthropic.MessageCreateParamsNonStreaming);
     await logAiUsage({
         userId: opts.userId, workspaceId: opts.organisationId, model: NEWSLETTER_MODEL,
         inputTokens: res.usage?.input_tokens ?? 0, outputTokens: res.usage?.output_tokens ?? 0,
     });
-    const raw = (res.content[0] as { text?: string })?.text ?? '';
+    const raw = replyText(res.content);
     const parsed = parseModelJson<{ suggestions?: unknown }>(raw);
     const max = opts.field === 'subject' ? MAX_SUBJECT_CHARS : MAX_PREHEADER_CHARS;
     const list = (Array.isArray(parsed?.suggestions) ? parsed!.suggestions : [])
