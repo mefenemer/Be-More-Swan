@@ -1067,7 +1067,14 @@
   var rewritesRunning = {};
   document.addEventListener('blog:rewriteStarting', function (e) {
     var d = e.detail || {};
-    if (!isOpenHere(d.postId)) { rewritesRunning[Number(d.postId)] = true; return; }
+    // ONE rewrite per article at a time, open or not (#104). A second card pressed while the first job still
+    // ran with the article closed was let through: its quick failure released the lock on the reopened
+    // editor, the first job's "done" then skipped the reload, and the autosave put the old picture back.
+    if (!isOpenHere(d.postId)) {
+      if (rewritesRunning[Number(d.postId)]) { d.busy = true; return; }
+      rewritesRunning[Number(d.postId)] = true;
+      return;
+    }
     if (state.aiDraftJobId || state.chatRewriting) { d.busy = true; return; }
     d.open = true;
     setSelecting(false);
