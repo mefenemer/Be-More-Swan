@@ -74,7 +74,7 @@ export function businessBlock(sender: DiscussionSender): string {
     if (sender.productsBlock?.trim()) lines.push(sender.productsBlock.trim());
     if (sender.audienceBlock?.trim()) lines.push(sender.audienceBlock.trim());
     // A forum reply carries no link (replyRules) — here the pages only say what the business offers.
-    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${SITE_PAGES_IN_DISCUSSIONS}`);
+    if (sender.siteDirectoryBlock?.trim()) lines.push(`${sender.siteDirectoryBlock.trim()}\n${senderIsPlatform(sender) ? PLATFORM_SITE_PAGES_IN_DISCUSSIONS : SITE_PAGES_IN_DISCUSSIONS}`);
     if (sender.knowledgeBlock?.trim()) lines.push(sender.knowledgeBlock.trim());
     lines.push(`Everything above together is what the business offers — a service named anywhere in it (its website's pages included) is one it really provides, even when the description or Products & Services leave it out.`);
     if (sender.rulesBlock?.trim()) lines.push(sender.rulesBlock.trim());
@@ -92,6 +92,9 @@ export function discussionAudienceBlock(icp: Record<string, unknown> | null | un
 }
 
 export const SITE_PAGES_IN_DISCUSSIONS = 'In Discussions these pages only tell you what the business offers: never put a link or web address in a forum reply.';
+/** Be More Swan's own drafts: the same, but leaves room for PLATFORM_LINK_RULE (review of PR #999 — the flat
+ *  "never put a … web address" came first and would have silenced the link-when-asked exception). */
+export const PLATFORM_SITE_PAGES_IN_DISCUSSIONS = 'In Discussions these pages only tell you what the business offers: never link to them or put their addresses in a forum reply. The reply rules below allow one exception, for the home page address only.';
 
 /**
  * True when the workspace IS Be More Swan. 2026-12-01: every Be More Swan draft named five rivals

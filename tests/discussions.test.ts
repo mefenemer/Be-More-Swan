@@ -23,7 +23,7 @@ import {
 import { buildDiscussionsChatBlock, dispatchDueScans, startScan } from '../src/utils/discussions';
 import { TEAM_FEATURES } from '../src/config/team-features';
 import { discussionActionFromUiElement } from '../src/utils/chat-discussion-action';
-import { SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT, PLATFORM_SITE_IMPORT_FACT, PLATFORM_LINK_RULE } from '../src/lib/discussion-triage';
+import { SITE_PAGES_IN_DISCUSSIONS, PLATFORM_SITE_PAGES_IN_DISCUSSIONS, businessBlock, discussionAudienceBlock, replyRules, senderIsPlatform, topicSuggestionsFromModel, PLATFORM_WEBSITE_PUBLISH_FACT, PLATFORM_SITE_IMPORT_FACT, PLATFORM_LINK_RULE } from '../src/lib/discussion-triage';
 import { renderMentorSnapshot, renderTeamFeatures } from '../src/utils/mentor-snapshot';
 
 let passed = 0;
@@ -330,7 +330,7 @@ check('every Discussions prompt sees the site pages, Brand Knowledge, Rules and 
         knowledgeBlock: 'BUSINESS KNOWLEDGE — …', rulesBlock: 'RULES FROM YOUR USER — …\n- never mention price',
         audienceBlock: 'Who it sells to: start-ups.',
     });
-    for (const part of ['Website Assistant: builds and hosts your website', SITE_PAGES_IN_DISCUSSIONS, 'BUSINESS KNOWLEDGE', 'RULES FROM YOUR USER', 'Who it sells to: start-ups.']) {
+    for (const part of ['Website Assistant: builds and hosts your website', PLATFORM_SITE_PAGES_IN_DISCUSSIONS, 'BUSINESS KNOWLEDGE', 'RULES FROM YOUR USER', 'Who it sells to: start-ups.']) {
         assert.ok(block.includes(part), `missing: ${part}`);
     }
     assert.match(block, /a service named anywhere in it \(its website's pages included\) is one it really provides/);
@@ -409,6 +409,18 @@ check('Be More Swan drafts link the site only when asked; customers never get th
     assert.match(other, /a sign-off or a link\. If the reply/, 'customers keep the plain no-link rule');
     assert.match(PLATFORM_LINK_RULE, /ONLY when the original poster directly asks for a recommendation, a tool, or what people use/);
     assert.match(PLATFORM_LINK_RULE, /www\.bemoreswan\.com — once, no other link, never on a line of its own\. When they did not ask, no link at all\./);
+});
+// Review of PR #999: "never put a link or web address" in the site-pages note came before the
+// link-when-asked exception and would have silenced it in Be More Swan's prompt.
+check('site-pages note leaves room for the link rule in Be More Swan’s prompt only', () => {
+    const dir = "YOUR WEBSITE'S PAGES — …\n- /pricing — Prices";
+    const own = businessBlock({ businessName: 'Be More Swan', siteDirectoryBlock: dir });
+    const other = businessBlock({ businessName: 'Love Cat Cafe', siteDirectoryBlock: dir });
+    assert.ok(own.includes(PLATFORM_SITE_PAGES_IN_DISCUSSIONS));
+    assert.doesNotMatch(own, /never put a link or web address/, 'no flat ban before the exception');
+    assert.ok(other.includes(SITE_PAGES_IN_DISCUSSIONS), 'customers keep the flat no-link note');
+    assert.ok(!other.includes(PLATFORM_SITE_PAGES_IN_DISCUSSIONS));
+    assert.match(PLATFORM_SITE_PAGES_IN_DISCUSSIONS, /The reply rules below allow one exception, for the home page address only\./);
 });
 check('audience block: target industries and exclusions, null when unanswered', () => {
     assert.strictEqual(discussionAudienceBlock({ targetIndustries: ['salons', ' ', 'cafés'], excludeProfile: 'agencies' }), 'Who it sells to: salons, cafés.\nNot its customers: agencies.');
