@@ -832,7 +832,7 @@ async function buildLeadsSnapshot(
         // (lead-recipient.ts, lead-outreach-state.ts). Separate from the sample above, which is
         // ordered by rating and can leave out exactly the lead the user is asking to send.
         const outreachRows = await db
-            .select({ id: assistantRecords.id, title: assistantRecords.title, approvalStatus: assistantRecords.approvalStatus, data: assistantRecords.data })
+            .select({ id: assistantRecords.id, title: assistantRecords.title, approvalStatus: assistantRecords.approvalStatus, data: assistantRecords.data, boardGroup: assistantRecords.boardGroup })
             .from(assistantRecords)
             .where(and(
                 eq(assistantRecords.organisationId, organisationId),
@@ -843,6 +843,8 @@ async function buildLeadsSnapshot(
             .orderBy(desc(assistantRecords.updatedAt))
             .limit(LEAD_SNAPSHOT_OUTREACH_SCAN);
         const waiting = outreachRows
+            // Not a lead that has since replied or opted out (a second approach whose first email was answered).
+            .filter((r) => r.boardGroup !== 'replied' && r.boardGroup !== 'opted_out')
             .filter((r) => leadOutreachState(r.data) !== 'sent'
                 && (r.approvalStatus === 'approved' || isInOutreachReview(r.data)))
             .slice(0, LEAD_SNAPSHOT_OUTREACH);

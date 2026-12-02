@@ -135,6 +135,17 @@ check('the queue code only counts this round’s threads as "emailed"', () => {
     assert.ok(read('src/utils/lead-send-queue.ts').includes("pg_input_is_valid(${col}, 'timestamptz')"));
 });
 
+check('review fixes: never to someone who answered since; two clicks can’t undo a send', () => {
+    const send = LG.slice(LG.indexOf("if (action === 'send_outreach') {"));
+    assert.ok(send.includes("if (Number(data.outreachRound) >= 2) {") && send.includes("t.state IN ('replied', 'closed')") && send.includes("reason: 'answered_since'"));
+    assert.ok(send.indexOf("reason: 'answered_since'") < send.indexOf('const thread = await openLeadThread('), 'before anything is sent');
+    assert.ok(act.includes(".returning({ id: assistantRecords.id });") && act.includes("if (!written.length) return json(409,"), 'conditional write');
+    const C = read('src/utils/chat-lead-action.ts');
+    assert.ok(C.includes("if (rec.boardGroup === 'replied') return 'They’ve replied, so this email won’t be sent.") && C.includes("rec.boardGroup === 'replied' ? 'They’ve replied, so it won’t be sent.'"));
+    assert.ok(read('netlify/functions/chat-orchestrator.ts').includes(".filter((r) => r.boardGroup !== 'replied' && r.boardGroup !== 'opted_out')"));
+    assert.ok(read('netlify/functions/lead-threads.ts').includes("roundStartedAt: typeof d.roundStartedAt === 'string' ? d.roundStartedAt : null,"));
+});
+
 console.log('Board, chat and Results');
 const ACT = read('src/components/assistant-lead-board-actions.js');
 check('the board copies the rules exactly', () => {

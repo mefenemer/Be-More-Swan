@@ -1074,9 +1074,18 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                 outreachStage: 'review',
                 outreachDraft: { to: recipient, subject: newSubject, body: newBody },
             };
-            await db.update(assistantRecords)
+            // Conditional: only while it is still a first approach that has not been sent again. Two
+            // clicks at once (panel + chat, a double-click) must not let the slower one strip a send
+            // the faster one's round already made.
+            const written = await db.update(assistantRecords)
                 .set({ approvalStatus: 'pending_approval', scheduledFor: null, data: nextData, updatedAt: new Date() })
-                .where(eq(assistantRecords.id, recordId));
+                .where(and(
+                    eq(assistantRecords.id, recordId),
+                    eq(assistantRecords.organisationId, orgId),
+                    sql`coalesce(CASE WHEN jsonb_typeof(${assistantRecords.data}->'outreachRound') = 'number' THEN (${assistantRecords.data}->>'outreachRound')::int END, 1) < 2`,
+                ))
+                .returning({ id: assistantRecords.id });
+            if (!written.length) return json(409, { error: 'This lead has just been tried again already.', code: 'already_tried' });
             return json(200, { ok: true, outreachDraft: nextData.outreachDraft, message: `${rec.title} is back in To approve with a new email. Nothing was sent.` });
         }
 
@@ -1587,6 +1596,24 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             const dnc = evaluateDoNotContact(data);
             if (dnc.blocked) {
                 return json(200, { sent: false, reason: 'do_not_contact', detail: dnc.reason, source: dnc.source, to: recipient });
+            }
+
+            // A second approach (Try again later) is never sent to someone who has since answered:
+            // a reply or opt-out on ANY thread of this lead (the first round's included — that is
+            // where a late answer lands), or any inbound message since this round began. An opt-out
+            // from another address is not in lead_opt_outs for THIS recipient, so suppression alone
+            // would miss it. Hard block, on every path (panel, bulk, chat, the background sender).
+            if (Number(data.outreachRound) >= 2) {
+                const roundStartIso = typeof data.roundStartedAt === 'string' ? data.roundStartedAt : '1970-01-01T00:00:00Z';
+                const [answered] = await db.execute<{ n: number }>(sql`
+                    SELECT count(*)::int AS n FROM lead_threads t
+                     WHERE t.assistant_record_id = ${recordId} AND t.organisation_id = ${orgId}
+                       AND (t.state IN ('replied', 'closed')
+                            OR EXISTS (SELECT 1 FROM lead_messages m WHERE m.lead_thread_id = t.id AND m.direction = 'inbound'
+                                        AND m.occurred_at >= (${roundStartIso}::timestamptz AT TIME ZONE 'UTC')))`);
+                if (Number(answered?.n ?? 0) > 0) {
+                    return json(200, { sent: false, reason: 'answered_since', detail: 'They answered your earlier email, so this second one won’t be sent. Their reply is under Replied on the Leads board.', to: recipient });
+                }
             }
             if (dnc.overridden) {
                 // Proceeding past a raised gate is not the same as a gate that never fired. Logged
