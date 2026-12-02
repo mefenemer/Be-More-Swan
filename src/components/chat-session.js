@@ -1365,7 +1365,7 @@
       no_provider: 'No inbox is set up to send from. Open the lead on the Leads tab: Approve & send offers to connect Gmail or Outlook.',
       not_connected: 'Your sending inbox isn’t connected any more. Open the lead on the Leads tab: Approve & send offers to reconnect it.',
       draft_changed: 'The email was edited after this card was made, so it wasn’t sent. Ask me again to see the new version.',
-      personal_inbox_unconfirmed: 'This address looks like a named person’s own inbox. Ask me again and the card will show that before you decide.',
+      personal_inbox_unconfirmed: 'This address looks like one person’s work address. Ask me again and the card will show that before you decide.',
       no_recipient: 'There’s no email address on this lead.',
       suppressed: 'This company is on your suppression list.',
       unsubscribed: 'This person has unsubscribed from your emails.',

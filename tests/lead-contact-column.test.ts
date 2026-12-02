@@ -55,8 +55,11 @@ function loadContactState(): (r: Record<string, unknown>) => string {
     const start = HUB.indexOf('function contactState');
     assert.ok(start !== -1, 'contactState() is gone — the column no longer derives its state');
     const stateFn = HUB.slice(start, landmark(HUB, '\n  }', start) + 4);
+    // contactState asks isMarkedShared whether the user said this address is a shared inbox.
+    const sharedStart = landmark(HUB, 'function isMarkedShared');
+    const sharedFn = HUB.slice(sharedStart, landmark(HUB, '\n  }', sharedStart) + 4);
     // eslint-disable-next-line no-new-func
-    return new Function(`${emailFn}\n${stateFn}\nreturn contactState;`)() as (r: Record<string, unknown>) => string;
+    return new Function(`${emailFn}\n${sharedFn}\n${stateFn}\nreturn contactState;`)() as (r: Record<string, unknown>) => string;
 }
 
 const contactState = loadContactState();
@@ -72,6 +75,12 @@ check('a named individual is flagged apart from a role inbox', () => {
     // Not cosmetic: send_outreach puts a personal address behind an extra confirm, so the list has
     // to warn before the reviewer commits, not after.
     assert.strictEqual(contactState(lead('hot', { contactEmail: 'jo@acme.co.uk', emailKind: 'personal' })), 'personal');
+});
+
+check('an address the user marked as a shared inbox reads as a role inbox', () => {
+    assert.strictEqual(contactState(lead('cold', { contactEmail: 'jo@acme.co.uk', emailKind: 'personal', emailMarkedShared: 'jo@acme.co.uk' })), 'role');
+    // …but only for the address they marked.
+    assert.strictEqual(contactState(lead('cold', { contactEmail: 'sam@acme.co.uk', emailKind: 'personal', emailMarkedShared: 'jo@acme.co.uk' })), 'personal');
 });
 
 check('an unknown emailKind degrades to role, never to personal', () => {

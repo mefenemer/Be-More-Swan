@@ -177,7 +177,7 @@ export const NAMED_CONTACT_RECORD_KEYS = [
  */
 export const SCORING_CARD_KEYS = [
     'type', 'leadName', 'score', 'rating', 'reasons', 'suggestedNextStep', 'outreachDraft',
-    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed',
+    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed', 'tooBig',
 ] as const;
 
 /**

@@ -170,6 +170,17 @@ export const DISQUALIFIED_MAX_SCORE = 10;
  */
 export const EXCLUDED_MAX_SCORE = 10;
 
+/**
+ * Highest score a lead may hold when the evidence shows it is far bigger than the businesses the
+ * sender sells to (`tooBig` on the card).
+ *
+ * Enforced in CODE for the same reason as the caps above. smythson.com (171 staff, owned by an
+ * investment firm) was re-scored 37/100 — three points from warm — by a pass whose own reasons
+ * called it "a weak fit for self-serve plans". The model judged the size and did not act on it.
+ * 20 rather than 10: too big is a poor fit, not a business we can never sell to.
+ */
+export const TOO_BIG_MAX_SCORE = 20;
+
 /** True for every prospect type that cannot be a customer, whatever the profile fit. */
 export function isDisqualifyingProspectType(value: unknown): value is ProspectType {
     return typeof value === 'string'

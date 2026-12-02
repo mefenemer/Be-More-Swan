@@ -549,7 +549,7 @@
   // send to a named individual whose details were bought.
   var EMAIL_SOURCE_LABELS = {"scrape":"found on their website","provider":"from a paid data provider","manual":""};
   var emailSourceLabel = function emailSourceLabel(source){return EMAIL_SOURCE_LABELS[String(source??"")]??""};
-  var needsPersonalInboxConfirmation = function needsPersonalInboxConfirmation(kind,source,email){if(typeof email==="string"&&classifyEmailKind(email)==="role")return false;return kind==="personal"&&source!=="manual"&&!!source};
+  var needsPersonalInboxConfirmation = function needsPersonalInboxConfirmation(kind,source,email,markedShared){if(typeof email==="string"&&typeof markedShared==="string"&&markedShared.trim().toLowerCase()===email.trim().toLowerCase())return false;if(typeof email==="string"&&classifyEmailKind(email)==="role")return false;return kind==="personal"&&source!=="manual"&&!!source};
 
   window.LeadEmailKind = {
     /** 'role' | 'personal' for a whole address, or null if it is not an address at all. */

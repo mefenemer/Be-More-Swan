@@ -13,6 +13,7 @@ import { withRoleModel, type RoleModelChoice } from '../utils/assistant-model';
 import {
     DISQUALIFIED_MAX_SCORE,
     EXCLUDED_MAX_SCORE,
+    TOO_BIG_MAX_SCORE,
     EXCLUDE_PROFILE_DNC_RULE,
     EXCLUDE_PROFILE_RULE,
     PROSPECT_TYPES,
@@ -92,6 +93,11 @@ export interface LeadScoringCard {
      * ⚠️ Data, not a verdict the model enforces. See EXCLUDED_MAX_SCORE.
      */
     excludedBy: string | null;
+    /**
+     * The evidence that this company is far bigger than the businesses the sender sells to, in a
+     * few words — or absent. ⚠️ Data, not a verdict the model enforces. See TOO_BIG_MAX_SCORE.
+     */
+    tooBig?: string | null;
     /** Hard block on emailing this lead at all — enforced by evaluateDoNotContact(). */
     doNotContact: boolean;
     doNotContactReason: string | null;
@@ -240,6 +246,20 @@ export function normaliseLeadCard(raw: unknown, fallbackName: string): LeadScori
         rating = 'cold';
     }
 
+    // ── The size gate ────────────────────────────────────────────────────────
+    // Same shape again: the model reads the evidence and says the company is far too big for what
+    // the sender sells; code decides what that means. Only the re-scorer asks for it (it is the
+    // only pass with evidence beyond a snippet).
+    const tooBig = str(ui.tooBig, 200);
+    if (tooBig) {
+        if (score > TOO_BIG_MAX_SCORE) {
+            reasons.unshift(`Scored ${score} on profile fit, but looks far bigger than the businesses you sell to (${tooBig}), so capped at ${TOO_BIG_MAX_SCORE}.`);
+            reasons.length = Math.min(reasons.length, 6);
+            score = TOO_BIG_MAX_SCORE;
+        }
+        rating = 'cold';
+    }
+
     let outreachDraft: LeadScoringCard['outreachDraft'] = null;
     if (ui.outreachDraft && typeof ui.outreachDraft === 'object') {
         const d = ui.outreachDraft as Record<string, unknown>;
@@ -262,12 +282,13 @@ export function normaliseLeadCard(raw: unknown, fallbackName: string): LeadScori
         // emailing" with "must never be emailed" would quietly poison the do-not-contact gate.
         // An excluded candidate loses its draft too: a polished email to a market the business
         // cannot serve is worse than no email, because it reads as ready to send.
-        outreachDraft: (doNotContact || disqualifiedAs || excludedBy || outsideArea) ? null : outreachDraft,
+        outreachDraft: (doNotContact || disqualifiedAs || excludedBy || outsideArea || tooBig) ? null : outreachDraft,
         doNotContact,
         doNotContactReason: doNotContact ? str(ui.doNotContactReason, 300) : null,
         prospectType,
         excludedBy,
         ...(outsideArea ? { outsideArea } : {}),
+        ...(tooBig ? { tooBig } : {}),
     };
 }
 
@@ -758,6 +779,39 @@ const EMPTY_RESCORE: RescoreResult = {
  * have flagged as a competitor or an opt-out must not be able to talk itself into clearing that
  * flag; the only path out is the audited `override_do_not_contact` action.
  */
+/**
+ * A re-score may only RAISE a lead's score on dated evidence.
+ *
+ * The prompt has always said undated pages must not move a score, and that was not enough:
+ * smythson.com went 35 → 37 on "a mild product-launch signal" from collaboration pages, in a card
+ * whose very next reason said those pages were undated. So the rule is enforced here, on data the
+ * model cannot talk its way around: a rise needs at least one POSITIVE signal pointing at an
+ * evidence item that carries a date. Otherwise the score and rating stay where they were. Falls
+ * are never held — evidence that a lead is a worse fit counts with or without a date.
+ */
+export function holdRiseWithoutDatedEvidence(
+    card: LeadScoringCard,
+    current: Pick<LeadScoringCard, 'score' | 'rating'>,
+    signals: InterpretedSignal[],
+    evidence: Array<{ url: string; date: string | null }>,
+): LeadScoringCard {
+    if (card.score <= current.score) return card;
+    const dated = new Set(evidence.filter((e) => typeof e.date === 'string' && e.date.trim()).map((e) => e.url));
+    if (signals.some((s) => s.direction === 'positive' && dated.has(s.url))) return card;
+    const reasons = [
+        `Would have risen to ${card.score}, but nothing found carries a date, so it stays at ${current.score}.`,
+        ...card.reasons,
+    ].slice(0, 6);
+    return {
+        ...card,
+        score: current.score,
+        rating: current.rating,
+        reasons,
+        // A held lead keeps its old rating; a cold one gets no drafted email.
+        outreachDraft: current.rating === 'cold' ? null : card.outreachDraft,
+    };
+}
+
 export async function rescoreWithIntel(
     current: LeadScoringCard,
     intel: IntelForScoring,
@@ -782,7 +836,9 @@ export async function rescoreWithIntel(
 WHAT MOVES A SCORE:
 - UP: recent evidence they are growing or spending — funding, acquisitions, hiring, new sites or locations, product launches, awards, expansion. Recency matters: a funding round dated this year is a buying signal, one from years ago is history.
 - DOWN: evidence they are a poor fit after all, are contracting, have closed, or were misidentified — including evidence they are the wrong KIND of organisation (a supplier, an aggregator, a directory, a news site) rather than a business we can sell to.
-- NOT AT ALL: marketing copy, boilerplate, undated pages, or anything that is merely evidence the company exists. A website is not a buying signal.
+- NOT AT ALL: marketing copy, boilerplate, undated pages, or anything that is merely evidence the company exists. A website is not a buying signal. A score only goes UP on evidence that carries a date ("published"); without one, the score cannot rise.
+
+SIZE ("tooBig"): set it only when BOTH are true — (1) the profile above or WHO THE EMAIL IS FROM makes clear the sender sells to small or owner-run businesses, or names a size this company is far beyond; and (2) the EVIDENCE shows this company is far larger: a stated headcount, many shops or offices, an investor or group owner, a large corporate team. Give that evidence in a few words, e.g. "owned by an investment firm; 40 shops". Otherwise null. Size you remember rather than read is inadmissible.
 
 FIT AND TIMING ARE TWO DIFFERENT QUESTIONS. "score" is how well they FIT the profile. "timing" is how strong the reason is to contact them NOW, separately:
 - timing 70-100: a dated, recent event that makes buying likely now — they raised money, opened a site, started hiring for the kind of role that needs what we sell, launched something, appointed a new decision-maker.
@@ -810,6 +866,7 @@ Return STRICT JSON only (no markdown):
   "hooks": ["<a concrete opening line the outreach could use, tied to something in the evidence>", ...],
   "suggestedNextStep": "<one concrete next action>",
   "excludedBy": "<the exclusion-list entry this matches, quoted from the profile>" | null,
+  "tooBig": "<the size evidence, in a few words — see SIZE>" | null,
   "outreachDraft": { "to": null, "subject": "<subject>", "body": "<UNDER 75 WORDS, following the FIRST-EMAIL RULES: personalised outreach in the sales tone, opening with the whyNow reason when there is one, otherwise the strongest hook>" } | null
 }
 
@@ -872,7 +929,7 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
     // gate here would let a lead quietly escape a disqualification it already earned).
     //
     // doNotContact is taken from the CURRENT card, never from the model's answer. See the header.
-    const card = normaliseLeadCard({
+    const normalised = normaliseLeadCard({
         ...parsed,
         leadName: current.leadName,
         prospectType: current.prospectType ?? null,
@@ -900,6 +957,8 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
         }))
         .filter((s) => s.summary && allowedUrls.has(s.url))
         .slice(0, 8);
+
+    const card = holdRiseWithoutDatedEvidence(normalised, current, signals, intel.evidence);
 
     // People are returned unverified here — `nameAppearsInSources` is applied by the caller, which
     // is the only place that holds the source text. Shape-cleaning only at this layer.
