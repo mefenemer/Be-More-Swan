@@ -98,6 +98,32 @@ check('moves use the server-side merge, never a whole-data PATCH', () => {
     assert.ok(!/send\(RECORDS, 'PATCH', \{[^}]*\bdata:/.test(actions), 'no wholesale data writes');
 });
 
+console.log('Leads board UI — finder tabs behind "Find more leads" (step 4)');
+check('the four finder tab buttons are tucked by CSS while the board is on', () => {
+    assert.ok(board.includes("const FINDER_TABS = ['signals', 'discussions', 'watchlist', 'strategy'];"));
+    assert.ok(board.includes(".lb-finders-tucked #maintab-btn-${t}") && board.includes("{ display: none !important; }"));
+    assert.ok(/init\([^]*?setTucked\(true\)/.test(board), 'init tucks');
+    assert.ok(/reset\(\) \{\s*setTucked\(false\);/.test(board), 'reset untucks (another role reuses the view)');
+});
+check('All leads and Outreach are NOT tucked in preview', () => {
+    assert.ok(!/FINDER_TABS = \[[^\]]*'(datahub|review-queue)'/.test(board));
+});
+check('every tab switch tells the board, and a finder gets one Back to leads bar', () => {
+    assert.ok(assistants.includes('window.AssistantLeadBoard?.onTab?.(name);'));
+    assert.ok(board.includes("panel.querySelector(':scope > [data-lb-backbar]')"), 'never twice');
+    assert.ok(board.includes("window._activateMainTab?.('leadboard')"), 'back goes to the board');
+});
+check('the menu lists only finders the role really shows, with their own badges', () => {
+    assert.ok(board.includes("return !!b && !b.classList.contains('hidden') && b.style.display !== 'none';"));
+    assert.ok(board.includes("signals: 'signals-attention-badge', discussions: 'discussions-badge', watchlist: 'watchlist-badge'"));
+});
+
+check('keyboard: arrows skip tucked tabs; Leads is the strip’s selected Tab stop on a finder', () => {
+    assert.ok(assistants.includes("t.style.display !== 'none' && getComputedStyle(t).display !== 'none'"));
+    assert.ok(board.includes("lb.setAttribute('aria-selected', 'true'); lb.tabIndex = 0;"));
+    assert.ok(board.includes("own.setAttribute('aria-selected', 'false'); own.tabIndex = -1;"));
+});
+
 console.log('Leads board UI — paging');
 check('each group asks for one stage page (cursor), never the whole list', () => {
     assert.ok(board.includes('if (more) extra.cursor = g.nextCursor;'));

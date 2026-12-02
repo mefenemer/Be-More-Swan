@@ -234,10 +234,17 @@ Each phase is its own PR to staging, behind a flag until phase 5.
   Esc, search, Closed filters, Columns, rating and delete choices, phone width with no sideways
   scroll. Repo tests: `tests/lead-board-ui.test.ts`.
 
-**Phase 4 — Find more leads menu**
-- Searches, Lead ideas, Discussions, Watch list, Strategy open from the menu as full-width panels
-  with a Back to leads link. Old deep links (`#tab=signals` etc.) still land on them.
-- Tab chat (`tabChat`) moves to the Leads tab.
+**Phase 4 — Find more leads menu** — BUILT 2026-12-02 on `feat/lead-board-finders`
+- With the board on, the Searches, Discussions, Watch list and Strategy tab BUTTONS are tucked away
+  (a CSS class on the tab strip, so a later toggle — Strategy's plan gate, Discussions' switch —
+  cannot bring them back). They open from "Find more leads", each as the tab it always was, with a
+  "Back to leads" bar on top; Leads stays highlighted. Old links / bookmarks / notifications that
+  open those tabs still land on them, with the bar.
+- Each finder's own badge (new searches needing you, new discussions, watch-list news) shows beside
+  its menu item. The menu lists only finders the role really shows.
+- All leads and Outreach stay visible until step 5. Tab chat already docks on every tab.
+- "Full-width panels" turned out to be the tabs themselves: they already fill the page, so the
+  only change needed was hiding their buttons and adding the way back.
 
 **Phase 5 — switch over and tidy**
 - Flag on for everyone at release (owner decision 5); it stays as an off switch for a few weeks,
