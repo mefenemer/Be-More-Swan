@@ -48,14 +48,16 @@ function harness() {
         });
     });
     const src = `
-        let _rqOverlaySaveSeq = 0;
+        let _rqOverlaySeqCounter = 0;
+        const _rqOverlaySaveSeqs = {};
+        ${lift('function _rqBumpOverlaySeq(postId, extraIds) {')}
         ${lift('async function _rqPersistOverlays(postId) {')}
         ${lift('function _rqMirrorOverlaysToSiblings(postId, postIds, body) {')}
-        return { persist: _rqPersistOverlays };
+        return { persist: _rqPersistOverlays, bump: _rqBumpOverlaySeq };
     `;
-    const api = new Function('_rqPostCache', '_gpOverlayCountByPost', 'fetch', '_pceOverlayApplyToGroup', src)(
-        cache, counts, fetchFake, () => tickBox,
-    ) as { persist: (id: number) => Promise<boolean> };
+    const api = new Function('_rqPostCache', '_gpOverlayCountByPost', 'fetch', '_pceOverlayApplyToGroup', '_rqReviewGroupIds', src)(
+        cache, counts, fetchFake, () => tickBox, [1, 2, 3],
+    ) as { persist: (id: number) => Promise<boolean>; bump: (id: number, extra?: number[]) => number };
     return { cache, counts, pending, api, untick: () => { tickBox = false; } };
 }
 
@@ -116,6 +118,30 @@ await check('an older reply landing late never overwrites the newer design in ot
     h.pending[0].resolve({ ok: true, postIds: [1, 2, 3] });
     await first;
     assert.strictEqual(h.cache[2].overlays![0].text, 'second', 'a stale reply put the old design back');
+});
+
+await check('a save on an unrelated post does not stop this group\'s tabs being updated', async () => {
+    const h = harness();
+    h.cache[9] = { overlays: [] };   // another post, not in the group
+    h.cache[1].overlays = [{ id: 'a', text: 'group text', x: 0.5, y: 0.5 }];
+    const mine = h.api.persist(1);
+    const other = h.api.persist(9);
+    h.pending[1].resolve({ ok: true, postIds: [9] });
+    await other;
+    h.pending[0].resolve({ ok: true, postIds: [1, 2, 3] });
+    await mine;
+    assert.strictEqual(h.cache[2].overlays![0]?.text, 'group text', 'the unrelated save blocked the mirror');
+});
+
+await check('"Remove all text" outranks a save still in flight', async () => {
+    const h = harness();
+    h.cache[1].overlays = [{ id: 'a', text: 'old', x: 0.5, y: 0.5 }];
+    const pendingSave = h.api.persist(1);
+    h.api.bump(1);   // what _pceClearOverlays does before its own request
+    h.cache[2].overlays = [];
+    h.pending[0].resolve({ ok: true, postIds: [1, 2, 3] });
+    await pendingSave;
+    assert.deepStrictEqual(h.cache[2].overlays, [], 'the late reply put the removed text back');
 });
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
