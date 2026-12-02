@@ -81,7 +81,7 @@ export default withLambda(async (event) => {
             }
             if (params.action === 'eligible') {
                 // Which of these leads the assistant may research / move now (the All leads rule).
-                const step = params.step === 'move_to_outreach' ? 'move_to_outreach' : params.step === 'research' ? 'research' : null;
+                const step = params.step === 'move_to_outreach' ? 'move_to_outreach' : params.step === 'research' ? 'research' : params.step === 'restore' ? 'restore' : null;
                 const ids = Array.isArray(params.ids) ? params.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : [];
                 if (!step || !ids.length) return json(400, { error: 'Say which leads and which step.' });
                 if (ids.length > LEAD_BOARD_SELECT_CAP) return json(400, { error: 'Too many leads at once.' });

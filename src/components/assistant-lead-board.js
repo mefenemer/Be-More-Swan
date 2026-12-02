@@ -85,6 +85,12 @@
     q: '',
     rating: '',
     closedGroup: '',
+    // Extra filters (the old All leads column filters) and "Also search emails".
+    filters: { contact: '', source: '', whyNow: false, attention: false },
+    inEmails: false,
+    showFilters: false,
+    // Can emails go out at all? (lead-generation outreach_readiness) — drives the can't-send banners.
+    readiness: null,
     // Selected leads: id → stage. A Map so "Select all 1,240" can hold ids not loaded on screen.
     selected: new Map(),
     // Stages whose "Select all N" has been resolved (so the line can say "All N selected").
@@ -97,7 +103,13 @@
   function filterParams(extra) {
     const p = new URLSearchParams({ assistantId: String(state.assistantId) });
     if (state.q) p.set('q', state.q);
+    if (state.q && state.inEmails) p.set('inEmails', '1');
     if (state.rating) p.set('rating', state.rating);
+    const f = state.filters;
+    if (f.contact) p.set('contact', f.contact);
+    if (f.source) p.set('source', f.source);
+    if (f.whyNow) p.set('whyNow', '1');
+    if (f.attention) p.set('attention', '1');
     for (const [k, v] of Object.entries(extra || {})) if (v !== '' && v != null) p.set(k, String(v));
     return p;
   }
@@ -191,6 +203,13 @@
     // The page's Needs-you card (assistants.js _renderNeedsYou, source 'module'): the board's own
     // count and words, so it says "waiting in To approve and Replies" and opens Leads.
     if (state.assistantId && typeof window._setNeedsYouCount === 'function') {
+      // The card's sentence, in plain words ("2 emails to approve and 1 lead that needs fixing") —
+      // the generic "N waiting in <labels>" read as "1 waiting in Needs fixing".
+      const bits = [];
+      if (ny.toApprove) bits.push(`${fmt(ny.toApprove)} ${ny.toApprove === 1 ? 'email' : 'emails'} to approve`);
+      if (ny.replied) bits.push(`${fmt(ny.replied)} ${ny.replied === 1 ? 'reply' : 'replies'} to answer`);
+      if (ny.attention) bits.push(`${fmt(ny.attention)} ${ny.attention === 1 ? 'lead that needs' : 'leads that need'} fixing`);
+      window._detailNeedsYouSummary = bits.length ? bits.reduce((a, b, i, all) => (i === 0 ? b : i === all.length - 1 ? `${a} and ${b}` : `${a}, ${b}`), '') : null;
       window._detailNeedsYouItems = [
         { label: 'To approve', count: ny.toApprove || 0, tab: 'leadboard' },
         { label: 'Replies', count: ny.replied || 0, tab: 'leadboard' },
@@ -255,6 +274,7 @@
       case 'deleted':
         return { label: 'Send back for enrichment', act: 'restore' };
       default:
+        if (r.group === 'archived') return { label: 'Restore', act: 'unarchive' };
         return { text: GROUP_LABEL[r.group] || 'Closed' };
     }
   }
@@ -279,7 +299,8 @@
         ${state.busy === 'tools' ? `<div role="menu" class="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-xl shadow-lg p-1.5 z-30">
           ${[['import', 'Import a list (CSV)', 'Bring leads you already have.'],
              ['export', 'Export all leads', 'A CSV, or shaped for HubSpot or Salesforce.'],
-             ['followup', 'Follow-up plan', 'The emails that chase a lead until they reply.']]
+             ['followup', 'Follow-up plan', 'The emails that chase a lead until they reply.'],
+             ['offer', 'First email offer', 'What your first follow-up offers: a free download, an introductory offer, or just a reply.']]
             .map(([k, l, d]) => `<button type="button" role="menuitem" data-lb-tool="${k}" class="block w-full text-left px-3 py-2.5 rounded-lg hover:bg-gray-50 cursor-pointer">
               <span class="block text-sm font-bold text-gray-900">${l}</span><span class="block text-xs text-gray-600 mt-0.5">${d}</span></button>`).join('')}
         </div>` : ''}
@@ -423,10 +444,69 @@
         <label class="sr-only" for="lb-search">Search leads</label>
         <input id="lb-search" data-lb-search type="search" value="${esc(state.q)}" placeholder="Search all leads" autocomplete="off"
           class="min-h-[40px] w-60 max-w-[70vw] px-3 rounded-lg border border-gray-300 text-sm">
+        <label class="inline-flex items-center gap-1.5 text-sm text-gray-700 cursor-pointer"><input type="checkbox" data-lb-inemails ${state.inEmails ? 'checked' : ''} class="h-4 w-4"> Also search emails</label>
         <div role="group" aria-label="Rating" class="flex flex-wrap gap-1.5">${RATING_FILTERS.map(([k, l]) => chip(k, l, state.rating === k)).join('')}</div>
+        <button type="button" data-lb-filters aria-expanded="${state.showFilters}" class="min-h-[40px] px-3 rounded-lg border text-sm font-semibold cursor-pointer ${activeFilterCount() ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-800 border-gray-300 hover:bg-gray-50'}">Filters${activeFilterCount() ? ` (${activeFilterCount()})` : ''}</button>
       </div>
       <div role="group" aria-label="View" class="flex p-1 bg-gray-100 rounded-lg">${viewBtn('list', 'List')}${viewBtn('columns', 'Columns')}</div>
+    </div>${state.showFilters ? filtersHtml() : ''}`;
+  }
+
+  function activeFilterCount() {
+    const f = state.filters;
+    return (f.contact ? 1 : 0) + (f.source ? 1 : 0) + (f.whyNow ? 1 : 0) + (f.attention ? 1 : 0);
+  }
+
+  // The old All leads column filters, as one row of plain choices.
+  function filtersHtml() {
+    const f = state.filters;
+    const sel = (key, label, opts) => `<label class="flex flex-col gap-1 text-xs font-semibold text-gray-700">${label}
+        <select data-lb-filter="${key}" class="min-h-[40px] px-2 rounded-lg border border-gray-300 text-sm font-normal bg-white">
+          ${opts.map(([v, l]) => `<option value="${v}" ${f[key] === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label>`;
+    const tick = (key, label) => `<label class="inline-flex items-center gap-1.5 text-sm text-gray-800 cursor-pointer min-h-[40px]"><input type="checkbox" data-lb-filter="${key}" ${f[key] ? 'checked' : ''} class="h-4 w-4"> ${label}</label>`;
+    return `<div class="flex flex-wrap items-end gap-3 bg-white border border-gray-200 rounded-xl px-4 py-3">
+      ${sel('contact', 'Contact', [['', 'Any'], ['yes', 'Has an email address'], ['no', 'No email address yet']])}
+      ${sel('source', 'Came from', [['', 'Anywhere'], ['agent', 'Found by a search'], ['manual', 'Added by you'], ['csv_import', 'Imported list'], ['chat', 'Added in chat'], ['integration', 'A connected app']])}
+      ${tick('whyNow', 'Fresh “Why now” reason')}
+      ${tick('attention', 'Needs fixing')}
+      ${activeFilterCount() ? '<button type="button" data-lb-clearfilters class="min-h-[40px] px-3 text-sm font-semibold text-gray-600 underline cursor-pointer">Clear filters</button>' : ''}
     </div>`;
+  }
+
+  // "Can't send yet": the two things that stop every email (assistants.js _rqOutreachReadinessHtml).
+  function bannersHtml() {
+    const r = state.readiness;
+    if (!r) return '';
+    const waiting = (state.counts?.stages?.to_approve || 0) + (state.counts?.needsYou?.attention || 0);
+    const out = [];
+    if (r.postalAddress === false) {
+      out.push(`<div role="status" class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <span class="font-semibold">No outreach can be sent yet.</span>
+        <span>Add your business postal address in Business Information. Anti-spam law requires one in every outreach email.</span></div>`);
+    }
+    if (r.provider === 'none' && waiting) {
+      out.push(`<div role="status" class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <span class="font-semibold">No inbox connected.</span>
+        <span>Emails you approve can’t go out until you connect Gmail or Outlook. You can still copy each email and send it yourself.</span>
+        <button type="button" data-lb-connect class="btn-primary min-h-[36px] px-3 rounded-lg text-sm font-bold cursor-pointer">Connect your inbox</button></div>`);
+    }
+    return out.join('');
+  }
+
+  async function loadReadiness() {
+    const forAssistant = state.assistantId;
+    let readiness = null;
+    try {
+      const res = await fetch('/.netlify/functions/lead-generation', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'outreach_readiness', assistantId: forAssistant }),
+      });
+      readiness = res.ok ? await res.json() : null;
+    } catch { readiness = null; }
+    if (state.assistantId !== forAssistant) return;   // switched assistants while it loaded
+    state.readiness = readiness;
+    render();
   }
 
   function stageTotal(stage) {
@@ -481,7 +561,7 @@
     if (g.error) return `<p class="px-4 py-3 text-sm text-red-700 border-t border-gray-100">${esc(g.error)} <button type="button" data-lb-retry="${stage}" class="underline font-bold cursor-pointer">Try again</button></p>`;
     if (!g.loaded && g.loading) return `<p class="px-4 py-3 text-sm text-gray-500 border-t border-gray-100">Loading…</p>`;
     if (g.loaded && !g.rows.length) {
-      const msg = state.q || state.rating || (stage === 'closed' && state.closedGroup) ? 'No matches.' : 'Nothing here right now.';
+      const msg = state.q || state.rating || activeFilterCount() || (stage === 'closed' && state.closedGroup) ? 'No matches.' : 'Nothing here right now.';
       return `<p class="px-4 py-3 text-sm text-gray-500 border-t border-gray-100">${msg}</p>`;
     }
     const total = stageTotal(stage);
@@ -605,6 +685,7 @@
       ${headHtml()}
       ${state.countsError ? `<p class="text-sm text-red-700">${esc(state.countsError)}</p>` : ''}
       ${needsYouHtml()}
+      ${bannersHtml()}
       ${toolbarHtml()}
       ${groups}
       <div data-lb-panel-host></div>
@@ -735,6 +816,18 @@
     });
 
     el.addEventListener('change', async (e) => {
+      if (e.target.matches('[data-lb-inemails]')) {
+        state.inEmails = e.target.checked;
+        if (state.q) { state.allIn.clear(); reload(); }
+        return;
+      }
+      const fk = e.target.getAttribute && e.target.getAttribute('data-lb-filter');
+      if (fk) {
+        state.filters[fk] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+        state.allIn.clear();
+        reload(); render();
+        return;
+      }
       const one = e.target.closest('[data-lb-select]');
       if (one) {
         const id = Number(one.getAttribute('data-lb-select'));
@@ -768,6 +861,7 @@
         if (tool === 'import') window.AssistantDataHub?.importLeads?.();
         if (tool === 'export') window.AssistantDataHub?.exportLeads?.();
         if (tool === 'followup') openFollowUpPlan();
+        if (tool === 'offer') { await window.LeadBoardActions?.chooseOffer?.(state.assistantId); loadReadiness(); }
         return;
       }
 
@@ -777,6 +871,13 @@
         if (goto === 'ideas') window.LeadBoardActions?.openLeadIdeas?.(state.assistantId);
         else window._activateMainTab?.(goto);
         render();
+        return;
+      }
+      if (t.matches('[data-lb-filters]')) { state.showFilters = !state.showFilters; render(); return; }
+      if (t.matches('[data-lb-clearfilters]')) { state.filters = { contact: '', source: '', whyNow: false, attention: false }; state.allIn.clear(); reload(); render(); return; }
+      if (t.matches('[data-lb-connect]')) {
+        if (typeof window._rqOfferOutreachConnect === 'function') await window._rqOfferOutreachConnect();
+        loadReadiness();
         return;
       }
       if (t.matches('[data-lb-add]')) { window.LeadBoardActions?.addLead?.(state.assistantId, refreshAfter); return; }
@@ -826,7 +927,9 @@
         state.busy = `select:${selAll}`; renderGroup(selAll);
         try {
           const extra = selAll === 'closed' && state.closedGroup ? { group: state.closedGroup } : {};
-          const res = await postJson({ action: 'select', stages: [selAll], q: state.q || undefined, rating: state.rating || undefined, ...extra });
+          const f = state.filters;
+          const res = await postJson({ action: 'select', stages: [selAll], q: state.q || undefined, inEmails: state.q && state.inEmails ? true : undefined, rating: state.rating || undefined,
+            contact: f.contact || undefined, source: f.source || undefined, whyNow: f.whyNow || undefined, attention: f.attention || undefined, ...extra });
           for (const id of res.ids || []) state.selected.set(Number(id), selAll);
           state.allIn.add(selAll);
           if (res.capped) window.showToast?.(`Selected the first ${fmt(res.ids.length)} of ${fmt(res.total)}. Narrow the search to act on the rest.`, { icon: '⚠️' });
@@ -912,8 +1015,10 @@
       state.assistantName = assistantName || '';
       if (!same) {
         state.selected.clear(); state.allIn.clear(); state.openId = null; state.q = ''; state.rating = ''; state.closedGroup = '';
-        state.counts = null;
+        state.filters = { contact: '', source: '', whyNow: false, attention: false }; state.inEmails = false; state.showFilters = false;
+        state.counts = null; state.readiness = null;
       }
+      loadReadiness();
       bind();
       setTucked(true);
       // A reply notification names its thread; LeadThreads.init (called later) would take it.
