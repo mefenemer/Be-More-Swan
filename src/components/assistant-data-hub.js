@@ -2393,7 +2393,12 @@
     const outcome = outcomeBanner(record);
     if (outcome) { outcome.className = 'flex flex-wrap items-center gap-2'; top.appendChild(outcome); }
     const scoreNum = Number(d.score);
-    const rating = typeof d.rating === 'string' && d.rating ? d.rating.charAt(0).toUpperCase() + d.rating.slice(1) : '';
+    // The lead's own rating (record.status — what the Rating column shows, and what Edit lead and the chat
+    // card change) first; the scoring card's `rating` only when the record has none, so a changed rating
+    // is not contradicted by the line under it.
+    const envRating = String(record.status || '').toLowerCase();
+    const rawRating = ['hot', 'warm', 'cold'].includes(envRating) ? envRating : (typeof d.rating === 'string' ? d.rating : '');
+    const rating = rawRating ? rawRating.charAt(0).toUpperCase() + rawRating.slice(1) : '';
     const scoreText = [rating, Number.isFinite(scoreNum) && d.score != null ? `${Math.round(scoreNum)}/100` : ''].filter(Boolean).join(' · ');
     if (scoreText) {
       const sc = document.createElement('span');
