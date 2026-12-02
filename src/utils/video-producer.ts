@@ -536,7 +536,8 @@ export function buildCredits(storyboard: Storyboard, brief: VideoBrief, made?: M
 
 /**
  * The on-screen text size, as a fraction of the frame HEIGHT, so its longest line fits a 9:16 frame.
- * The box keeps line breaks and never wraps by itself (overlay-geometry.ts whiteSpace: 'pre'), and at
+ * The box wraps only at 90% of the frame width (overlay-geometry.ts, issue #123), so this keeps a line
+ * from wrapping at all. At
  * a fixed 5% "Yellow flame? Get it checked" ran off both edges in the first sample render
  * (2026-11-01). Anton (the Impact stand-in) is about 0.5 of its height wide per character, plus the
  * box padding either side; the line may use ~90% of a width that is 9/16 of the height. Never larger

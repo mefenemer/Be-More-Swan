@@ -26,6 +26,8 @@
  *   { id, text, x, y, fontFamily, fontSizePct, color, boxStroke|null, boxFill|null, boxOpacity }
  *   x, y         — centre of the text box, 0..1 of image width/height
  *   fontSizePct  — font size as a fraction of image height (0..1)
+ *   boxWidthPct  — the widest the box may be, as a fraction of image WIDTH (0.2..1, default 0.9).
+ *                  Words wrap to fit inside it (issue #123); typed line breaks are kept.
  *   boxStroke    — outline colour hex, or null for no outline
  *   boxFill      — background colour hex, or null for no background
  *   boxOpacity   — background alpha 0..1 (1 = solid). Slider shows transparency = 1 - opacity.
@@ -38,6 +40,8 @@
   const LINE_HEIGHT  = 1.25;  // line height    = fontSize * LINE_HEIGHT
   const BORDER_RATIO = 0.07;  // border width   = fontSize * BORDER_RATIO (min 1px)
   const RADIUS_RATIO = 0.15;  // corner radius  = fontSize * RADIUS_RATIO
+  const BOX_W_MIN    = 0.2;   // narrowest box  = 20% of the picture's width
+  const BOX_W_MAX    = 1;     // widest box     = the whole width
 
   // The picker, and — more importantly — what each choice actually RESOLVES to.
   //
@@ -81,6 +85,7 @@
   const DEFAULTS = {
     fontFamily: 'Arial',
     fontSizePct: 0.07,
+    boxWidthPct: 0.9,
     color: '#ffffff',
     boxStroke: null,
     boxFill: '#000000',
@@ -97,8 +102,75 @@
     return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${alpha})`;
   }
 
-  // Split on explicit newlines only (no auto-wrap) so DOM and canvas agree line-for-line.
+  // Typed line breaks. Each typed line is then wrapped to the box width (wrapLines).
   const lines = (text) => String(text == null ? '' : text).split('\n');
+
+  /** The widest the box may be, as a share of the picture's width. Old boxes have none: 90%. */
+  function boxWidthOf(ov) {
+    const n = Number(ov && ov.boxWidthPct);
+    return Number.isFinite(n) && n > 0 ? clamp(n, BOX_W_MIN, BOX_W_MAX) : DEFAULTS.boxWidthPct;
+  }
+
+  /**
+   * Word-wrap `text` to `maxW` pixels, the way the browser's `white-space: pre-wrap` does it: typed
+   * breaks kept, greedy at spaces, the space at a break dropped, and a single word wider than the
+   * box broken between letters (`overflow-wrap: break-word`). Before issue #123 nothing wrapped,
+   * and an ordinary sentence ran off both sides of the photo.
+   */
+  function wrapLines(text, maxW, measure) {
+    const out = [];
+    for (const typed of lines(text)) {
+      if (measure(typed) <= maxW) { out.push(typed); continue; }
+      let cur = '';
+      for (const word of typed.split(' ')) {
+        const next = cur ? cur + ' ' + word : word;
+        if (measure(next) <= maxW) { cur = next; continue; }
+        if (cur) out.push(cur);
+        cur = word;
+        // One word that is wider than the box on its own. Split by whole characters (Array.from),
+        // never UTF-16 units, or a run of emojis is cut through a surrogate pair.
+        let chars = Array.from(cur);
+        while (chars.length > 1 && measure(cur) > maxW) {
+          let n = chars.length - 1;
+          while (n > 1 && measure(chars.slice(0, n).join('')) > maxW) n--;
+          out.push(chars.slice(0, n).join(''));
+          chars = chars.slice(n);
+          cur = chars.join('');
+        }
+      }
+      out.push(cur);
+    }
+    return out;
+  }
+
+  /**
+   * Where everything in one box goes, at a picture of W×H pixels. `measure(text, fontPx, family)`
+   * returns a width in pixels (the canvas's measureText in the bake). Shared by the bake and the
+   * repro test for issue #123, so the test checks the geometry the published picture is drawn with.
+   *
+   * Mirrors the preview's CSS: `width: max-content` capped by `max-width` = boxWidthPct of the
+   * picture, so a short box hugs its words and a long one stops at the cap and wraps.
+   */
+  function layout(ov, W, H, measure) {
+    const fontSize = clamp(ov.fontSizePct || DEFAULTS.fontSizePct, 0.005, 0.5) * H;
+    const pad    = fontSize * PAD_RATIO;
+    const lh     = fontSize * LINE_HEIGHT;
+    const border = Math.max(1, fontSize * BORDER_RATIO);
+    const family = fontStack(ov.fontFamily || DEFAULTS.fontFamily);
+    const m = (t) => measure(t || ' ', fontSize, family);
+    // The content box inside the cap. The preview is border-box, so its border comes out of the cap.
+    const maxContent = Math.max(fontSize, boxWidthOf(ov) * W - pad * 2 - (ov.boxStroke ? border * 2 : 0));
+    let natural = 0;
+    for (const l of lines(ov.text)) natural = Math.max(natural, m(l));
+    const ls = wrapLines(ov.text, maxContent, m);
+    const contentW = Math.min(natural, maxContent);
+    return {
+      fontSize, pad, lh, border, family, lines: ls, contentW,
+      boxW: contentW + pad * 2,
+      boxH: ls.length * lh + pad * 2,
+      radius: fontSize * RADIUS_RATIO,
+    };
+  }
 
   // ── Load an image, resolving with its natural dimensions ─────────────────────
   function loadImage(src) {
@@ -127,25 +199,17 @@
   // ── Draw one overlay onto a canvas context at a given render scale ────────────
   // `H` is the reference height (natural for bake) used to turn fontSizePct into pixels.
   function drawOverlay(ctx, ov, W, H) {
-    const fontSize = clamp(ov.fontSizePct || DEFAULTS.fontSizePct, 0.005, 0.5) * H;
-    const pad    = fontSize * PAD_RATIO;
-    const lh     = fontSize * LINE_HEIGHT;
-    const border = Math.max(1, fontSize * BORDER_RATIO);
-    const radius = fontSize * RADIUS_RATIO;
     // The STACK, not the bare name: canvas honours a font list exactly as CSS does, and measureText
     // is what sizes the box — so measuring with a different face is how the preview and the
     // published file end up disagreeing about where the box edges are.
-    const family = fontStack(ov.fontFamily || DEFAULTS.fontFamily);
-
-    ctx.font = `${fontSize}px ${family}`;
+    const L = layout(ov, W, H, (t, px, family) => {
+      ctx.font = `${px}px ${family}`;
+      return ctx.measureText(t).width;
+    });
+    const { pad, lh, border, radius, boxW, boxH } = L;
+    const ls = L.lines;
+    ctx.font = `${L.fontSize}px ${L.family}`;
     ctx.textBaseline = 'top';
-
-    const ls = lines(ov.text);
-    let maxW = 0;
-    for (const l of ls) maxW = Math.max(maxW, ctx.measureText(l || ' ').width);
-
-    const boxW = maxW + pad * 2;
-    const boxH = ls.length * lh + pad * 2;
     const cx = clamp(ov.x, 0, 1) * W;
     const cy = clamp(ov.y, 0, 1) * H;
     const x = cx - boxW / 2;
@@ -164,11 +228,13 @@
       roundRectPath(ctx, x, y, boxW, boxH, radius);
       ctx.stroke();
     }
-    // Text.
+    // Text, each line centred in the box — as the preview and the video render centre it.
     ctx.fillStyle = ov.color || DEFAULTS.color;
+    ctx.textAlign = 'center';
     for (let i = 0; i < ls.length; i++) {
-      ctx.fillText(ls[i], x + pad, y + pad + i * lh);
+      ctx.fillText(ls[i], cx, y + pad + i * lh);
     }
+    ctx.textAlign = 'left';
   }
 
   // ── Style a DOM node as an overlay, sized against a reference height (px) ─────
@@ -176,12 +242,15 @@
   // looks the same wherever it is drawn — and the same as the bake, which uses the ratios above.
   // Defaults are applied defensively here because the read-only renderer receives raw stored
   // overlays that were never merged with DEFAULTS (the editor's state always is).
-  function styleOverlayNode(node, ov, refHeightPx) {
+  // `refWidthPx` (the picture's rendered width) sets the cap the words wrap at; without it the cap
+  // is a share of the container, which is the picture wherever the container covers it exactly.
+  function styleOverlayNode(node, ov, refHeightPx, refWidthPx) {
     const fontSize = clamp(ov.fontSizePct == null ? DEFAULTS.fontSizePct : ov.fontSizePct, 0.005, 0.5) * refHeightPx;
     node.style.left = (clamp(ov.x, 0, 1) * 100) + '%';
     node.style.top = (clamp(ov.y, 0, 1) * 100) + '%';
     node.style.fontFamily = fontStack(ov.fontFamily || DEFAULTS.fontFamily);
     node.style.fontSize = fontSize + 'px';
+    node.style.maxWidth = refWidthPx ? (boxWidthOf(ov) * refWidthPx) + 'px' : (boxWidthOf(ov) * 100) + '%';
     node.style.color = ov.color || DEFAULTS.color;
     node.style.padding = (fontSize * PAD_RATIO) + 'px';
     node.style.borderRadius = (fontSize * RADIUS_RATIO) + 'px';
@@ -209,7 +278,8 @@
     ensureStyles();
     container.querySelectorAll('.ioe-ov').forEach((n) => n.remove());
     const refEl = opts.refEl || container.querySelector('img') || container;
-    const h = refEl.getBoundingClientRect().height;
+    const refRect = refEl.getBoundingClientRect();
+    const h = refRect.height;
     if (!h) return [];
     const nodes = [];
     for (const ov of (overlays || [])) {
@@ -221,7 +291,7 @@
       // The layer that hosts these is click-through so the bare image stays selectable; each text
       // box opts itself back in so it can be clicked to select the overlays layer.
       node.style.pointerEvents = 'auto';
-      styleOverlayNode(node, ov, h);
+      styleOverlayNode(node, ov, h, refRect.width);
       container.appendChild(node);
       if (opts.onMove || opts.onDrop || opts.onGrab) {
         node.style.cursor = opts.cursor || 'move';
@@ -272,7 +342,7 @@
       .ioe-stagewrap{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:center;background:#0f172a;border-radius:12px;overflow:hidden}
       .ioe-stage{position:relative;display:inline-block;max-width:100%;max-height:64vh;line-height:0;user-select:none;touch-action:none}
       .ioe-stage img,.ioe-stage video{display:block;max-width:100%;max-height:64vh;pointer-events:none}
-      .ioe-ov{position:absolute;line-height:${LINE_HEIGHT};white-space:pre;cursor:move;box-sizing:border-box;transform:translate(-50%,-50%);overflow:visible}
+      .ioe-ov{position:absolute;line-height:${LINE_HEIGHT};white-space:pre-wrap;overflow-wrap:break-word;width:max-content;text-align:center;cursor:move;box-sizing:border-box;transform:translate(-50%,-50%);overflow:visible}
       .ioe-ov.sel{outline:2px dashed #ec4899;outline-offset:3px}
       /* Scrolls on its own, so browsing the controls does not drag the picture off-screen —
          and so the rows below the fold are reachable without scrolling the whole modal. */
@@ -597,12 +667,12 @@
     function renderOverlays() {
       // Clear existing nodes (keep the backdrops).
       stage.querySelectorAll('.ioe-ov').forEach((n) => n.remove());
-      const { h } = stageMetrics();
+      const { w, h } = stageMetrics();
       for (const ov of stageOverlays()) {
         const node = document.createElement('div');
         node.className = 'ioe-ov' + (ov.id === selectedId ? ' sel' : '');
         node.dataset.id = ov.id;
-        styleOverlayNode(node, ov, h);
+        styleOverlayNode(node, ov, h, w);
         stage.appendChild(node);
         attachDrag(node, ov);
       }
@@ -791,6 +861,7 @@
         .map((o) => ({
           id: o.id, text: o.text, x: o.x, y: o.y,
           fontFamily: o.fontFamily, fontSizePct: o.fontSizePct, color: o.color,
+          ...(o.boxWidthPct != null ? { boxWidthPct: o.boxWidthPct } : {}),
           boxStroke: o.boxStroke, boxFill: o.boxFill, boxOpacity: o.boxOpacity,
           // Pass through video timing (startS/endS) untouched — the editor doesn't manage it, but it
           // must not drop it, or editing a box's text/style would wipe when it appears on the video.
@@ -959,6 +1030,10 @@
         <input type="range" data-f="fontSizePct" min="2" max="25" step="1" value="${Math.round(ov.fontSizePct * 100)}">
       </div>
       <div class="ioe-row">
+        <label>Box width \u2014 ${Math.round(boxWidthOf(ov) * 100)}% of the picture</label>
+        <input type="range" data-f="boxWidthPct" min="${BOX_W_MIN * 100}" max="${BOX_W_MAX * 100}" step="1" value="${Math.round(boxWidthOf(ov) * 100)}" title="Words wrap onto the next line to stay inside this width">
+      </div>
+      <div class="ioe-row">
         <label>Font colour</label>
         <div class="ioe-inline"><input type="color" data-f="color" value="${ov.color || '#ffffff'}"><span class="ioe-count">${ov.color}</span></div>
       </div>
@@ -1067,6 +1142,17 @@
         changed();
       });
       size.addEventListener('change', committed);
+    }
+
+    const bw = q('[data-f="boxWidthPct"]');
+    if (bw) {
+      bw.addEventListener('input', (e) => {
+        ov.boxWidthPct = clamp(Number(e.target.value) / 100, BOX_W_MIN, BOX_W_MAX);
+        const lbl = e.target.previousElementSibling;
+        if (lbl) lbl.textContent = `Box width \u2014 ${Math.round(ov.boxWidthPct * 100)}% of the picture`;
+        changed();
+      });
+      bw.addEventListener('change', committed);
     }
 
     // Every picker applies its value on 'change' as well as 'input'. Safari on iPad can close its
@@ -1192,5 +1278,5 @@
     draw();
   }
 
-  window.ImageOverlayEditor = { open, bake, render, styleControls, newOverlay };
+  window.ImageOverlayEditor = { open, bake, render, styleControls, layout, newOverlay };
 })();
