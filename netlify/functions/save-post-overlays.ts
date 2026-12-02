@@ -25,6 +25,8 @@ interface Overlay {
     x?: number; y?: number;
     fontFamily?: string;
     fontSizePct?: number;
+    /** The widest the box may be, a share of the picture's width (0.2..1). Absent = 0.9. */
+    boxWidthPct?: number;
     color?: string;
     boxStroke?: string | null;
     boxFill?: string | null;
@@ -66,6 +68,8 @@ function sanitise(raw: unknown): Overlay[] | null {
             y: clamp01(ov.y),
             fontFamily: typeof ov.fontFamily === 'string' ? ov.fontFamily.slice(0, 120) : undefined,
             fontSizePct: Math.min(0.5, Math.max(0.005, Number(ov.fontSizePct) || 0.05)),
+            ...(typeof ov.boxWidthPct === 'number' && Number.isFinite(ov.boxWidthPct)
+                ? { boxWidthPct: Math.min(1, Math.max(0.2, ov.boxWidthPct)) } : {}),
             color: typeof ov.color === 'string' ? ov.color.slice(0, 32) : undefined,
             boxStroke: typeof ov.boxStroke === 'string' ? ov.boxStroke.slice(0, 32) : null,
             boxFill: typeof ov.boxFill === 'string' ? ov.boxFill.slice(0, 32) : null,

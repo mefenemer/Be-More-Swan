@@ -84,6 +84,9 @@ export function overlaysFingerprint(raw: unknown): string {
         // How it arrives. Omitted, two siblings differing only in their animation would fingerprint
         // as identical and share one render — so one of them would publish the other's motion.
         o.anim ?? '',
+        // The box width the words wrap at (issue #123). Only when set, so a box saved before the
+        // field existed hashes exactly as it did and no already-baked post is re-baked for it.
+        ...(o.boxWidthPct != null ? [`w${o.boxWidthPct}`] : []),
     ].join('\u001f'));
     // Order matters — overlays paint in array order, so a reorder can change what covers what.
     const src = parts.join('\u001e');
