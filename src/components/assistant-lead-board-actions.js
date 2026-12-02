@@ -404,6 +404,13 @@
     return { label: 'Open', act: 'open' };
   }
 
+  /** Restore only a lead turned down before anything was sent (server-checked, as the bulk does). */
+  async function restoreToApprove(assistantId, id) {
+    const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids: [id], step: 'restore' });
+    if (!due || !due.length) throw new Error('This lead was emailed or has an outcome, so it can’t go back to To approve. Change it on the lead instead.');
+    await send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } });
+  }
+
   async function runRow(act, row, ctx) {
     const { assistantId } = ctx;
     if (act === 'approve') return approveAndSend(assistantId, [row.id], null, row.title);
@@ -416,7 +423,7 @@
       return { message: data.message || 'Back in your leads.' };
     }
     if (act === 'unarchive') {
-      await send(RECORDS, 'PATCH', { id: row.id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } });
+      await restoreToApprove(assistantId, row.id);
       return { message: `${row.title} is back in To approve.` };
     }
     if (act === 'move') {
@@ -788,7 +795,11 @@
         const d = await leadGen(ctx.assistantId, 'send_back_for_enrichment', { recordId: id });
         out = { message: d.message || 'Back in your leads.' };
       }
-      else if (key === 'unarchive' || key === 'backtoapprove') {
+      else if (key === 'unarchive') {
+        await restoreToApprove(ctx.assistantId, id);
+        out = { message: 'Back in To approve. Nothing was sent.' };
+      }
+      else if (key === 'backtoapprove') {
         await send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } });
         out = { message: 'Back in To approve. Nothing was sent.' };
       }
@@ -810,7 +821,7 @@
         if (!ok) out = { cancelled: true };
         else {
           const r = await send(THREADS, 'POST', { action: 'nudge', assistantId: ctx.assistantId, threadId: row.threadId }).catch((err) => {
-            if (err.status === 409) throw new Error('No follow-ups are running for this lead.');
+            if (err.status === 409 && (err.data?.code === 'NOT_ACTIVE' || !(err.data?.error || err.data?.message))) throw new Error('No follow-ups are running for this lead.');
             throw err;
           });
           panel.thread = null;
@@ -880,7 +891,8 @@
   async function chooseOffer(assistantId) {
     let r = null;
     try { r = await leadGen(assistantId, 'outreach_readiness', {}); } catch (err) { window.showToast?.(err.message, { icon: '⚠️' }); return; }
-    const current = r?.offer?.choice;
+    const c = r?.offer?.choice;
+    const current = c && typeof c === 'object' ? c.kind : c;
     const forms = Array.isArray(r?.offer?.giftForms) ? r.offer.giftForms : [];
     const kind = await window.choiceModal?.('First emails never carry a link. This is what the first follow-up offers once they show interest.',
       Object.entries(OFFER_LABELS).map(([value, label]) => ({ value, label: esc(label) + (value === current ? ' <span style="color:#6b7280">(current)</span>' : ''),

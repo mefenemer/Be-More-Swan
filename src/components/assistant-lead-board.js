@@ -495,13 +495,17 @@
   }
 
   async function loadReadiness() {
+    const forAssistant = state.assistantId;
+    let readiness = null;
     try {
       const res = await fetch('/.netlify/functions/lead-generation', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'outreach_readiness', assistantId: state.assistantId }),
+        body: JSON.stringify({ action: 'outreach_readiness', assistantId: forAssistant }),
       });
-      state.readiness = res.ok ? await res.json() : null;
-    } catch { state.readiness = null; }
+      readiness = res.ok ? await res.json() : null;
+    } catch { readiness = null; }
+    if (state.assistantId !== forAssistant) return;   // switched assistants while it loaded
+    state.readiness = readiness;
     render();
   }
 

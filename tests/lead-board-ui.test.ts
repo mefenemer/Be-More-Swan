@@ -283,6 +283,17 @@ check('Closed: turn down (bulk reject, kept) and restore (only turned-down leads
     assert.ok(read('src/lib/lead-board-read.ts').includes("AND r.board_group = 'archived' AND r.board_stage = 'closed'"));
     assert.ok(board.includes("if (r.group === 'archived') return { label: 'Restore', act: 'unarchive' };"));
 });
+check('review fixes: restore checked per lead, never after a send; offer + readiness + nudge', () => {
+    const lib = read('src/lib/lead-board-read.ts');
+    assert.ok(lib.includes("AND NULLIF(r.data->>'outreachSentAt', '') IS NULL") && lib.includes("AND r.data->'dealOutcome'->>'outcome' IS NULL")
+        && lib.includes('AND NOT EXISTS (SELECT 1 FROM lead_threads t'), 'restore never brings back an emailed lead');
+    assert.ok(actions.includes("await restoreToApprove(assistantId, row.id);") && actions.includes("await restoreToApprove(ctx.assistantId, id);"), 'row + panel go through eligible');
+    assert.ok(actions.includes("ids: [id], step: 'restore' }"));
+    assert.ok(lib.includes("pg_input_is_valid(r.data #>> '{intel,whyNow,date}', 'date')"), 'an impossible date never 500s');
+    assert.ok(actions.includes("const current = c && typeof c === 'object' ? c.kind : c;"), 'offer choice is {kind, formId}');
+    assert.ok(board.includes('if (state.assistantId !== forAssistant) return;'), 'a late readiness reply for another assistant is dropped');
+    assert.ok(actions.includes("err.data?.code === 'NOT_ACTIVE'"), 'other 409 reasons are shown as the server wrote them');
+});
 check('send-yourself extras and Clear chase reminder use the Outreach card’s writes', () => {
     assert.ok(actions.includes("extras.push(btn('sendnow', 'Send email now'), btn('backtoapprove', 'Back to To approve'));"));
     assert.ok(actions.includes("else if (key === 'sendnow') {\n        out = await sendOne(ctx.assistantId, id, row.title);"));

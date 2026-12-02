@@ -119,8 +119,12 @@ function baseWhere(orgId: number, assistantId: number, f: LeadBoardFilter): SQL 
     if (f.source) parts.push(sql`r.source = ${f.source}`);
     if (f.whyNow) {
         // data.intel.whyNow.date is YYYY-MM-DD (src/config/lead-why-now.ts); anything else never matches.
-        parts.push(sql`(r.data #>> '{intel,whyNow,date}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-            AND (r.data #>> '{intel,whyNow,date}')::date >= current_date - ${WHY_NOW_FRESH_DAYS}::int`);
+        // CASE makes the checks run before the cast; pg_input_is_valid (Postgres 16+, both DBs on 17)
+        // drops an impossible date like 2026-02-30, so a bad value never matches and never 500s.
+        parts.push(sql`(CASE WHEN (r.data #>> '{intel,whyNow,date}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                AND pg_input_is_valid(r.data #>> '{intel,whyNow,date}', 'date')
+            THEN (r.data #>> '{intel,whyNow,date}')::date >= current_date - ${WHY_NOW_FRESH_DAYS}::int
+            ELSE false END)`);
     }
     if (f.rating === 'unrated') parts.push(sql`${ratingSql} NOT IN ('hot','warm','cold')`);
     else if (f.rating) parts.push(sql`${ratingSql} = ${f.rating}`);
@@ -325,6 +329,10 @@ export async function eligibleLeadBoardIds(
                 SELECT r.id FROM assistant_records r
                  WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'
                    AND r.board_group = 'archived' AND r.board_stage = 'closed'
+                   AND NULLIF(r.data->>'outreachSentAt', '') IS NULL
+                   AND r.data->'dealOutcome'->>'outcome' IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM lead_threads t
+                                    WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id)
                    AND r.id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})`);
             for (const r of rows) out.push(Number(r.id));
             continue;
