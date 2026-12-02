@@ -6,7 +6,7 @@
 
 import { sql, type SQL } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { refreshLeadBoardStages } from './lead-board-stage';
+import { drainLeadBoardStages } from './lead-board-stage';
 import { LEAD_RECIPIENT_SQL_PATHS } from '../config/lead-recipient';
 import type { LeadBoardStage } from '../config/lead-board-stage';
 import {
@@ -21,6 +21,13 @@ type Db = ReturnType<typeof getDb>;
 const iso = (col: SQL) => sql`to_char(${col}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const epoch = (col: SQL) => sql`extract(epoch from ${col})::float8`;
 
+/**
+ * The rating, lower-cased and trimmed. The chat path stores the model's rating as written ("Hot"),
+ * and the other readers (chat-orchestrator.ts) lower-case it; a case-sensitive match would sort a
+ * "Hot" lead with the unrated ones and hide it from the Hot filter.
+ */
+const ratingSql = sql`lower(btrim(coalesce(r.status, '')))`;
+
 const recipientSql = sql.raw(
     `COALESCE(${LEAD_RECIPIENT_SQL_PATHS.map((p) => `NULLIF(BTRIM(r.data #>> '${p}'), '')`).join(', ')})`,
 );
@@ -33,7 +40,7 @@ export function stageSortKeys(stage: LeadBoardStage): SQL[] {
     switch (stage) {
         case 'new': // Hot → Warm → Cold → unrated, newest first inside each (owner decision 3)
             return [
-                sql`(CASE r.status WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 WHEN 'cold' THEN 2 ELSE 3 END)::float8`,
+                sql`(CASE ${ratingSql} WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 WHEN 'cold' THEN 2 ELSE 3 END)::float8`,
                 sql`-${epoch(sql`r.created_at`)}`,
                 sql`(-r.id)::float8`,
             ];
@@ -63,8 +70,8 @@ function baseWhere(orgId: number, assistantId: number, f: LeadBoardFilter): SQL 
             OR (r.data->>'industry') ILIKE ${like}
             OR (r.data->>'domain') ILIKE ${like})`);
     }
-    if (f.rating === 'unrated') parts.push(sql`(r.status IS NULL OR r.status NOT IN ('hot','warm','cold'))`);
-    else if (f.rating) parts.push(sql`r.status = ${f.rating}`);
+    if (f.rating === 'unrated') parts.push(sql`${ratingSql} NOT IN ('hot','warm','cold')`);
+    else if (f.rating) parts.push(sql`${ratingSql} = ${f.rating}`);
     if (f.group) parts.push(sql`r.board_group = ${f.group}`);
     if (f.attention) parts.push(sql`r.board_needs_attention`);
     return sql.join(parts, sql` AND `);
@@ -78,7 +85,11 @@ export async function freshenLeadBoard(db: Db, orgId: number, assistantId: numbe
          WHERE organisation_id = ${orgId} AND ai_assistant_id = ${assistantId}
            AND record_type = 'lead' AND board_stage IS NULL
         ON CONFLICT (record_id) DO NOTHING`);
-    return refreshLeadBoardStages(db, { orgId, assistantId, limit: 1000 });
+    // Drain, not one pass: an assistant with more than one pass of stale leads (an environment where
+    // the step 1 backfill has not run yet) would otherwise show counts and a first page that quietly
+    // leave the rest out. The budget keeps the request well inside the function timeout; anything
+    // still left is caught by the next read or the nightly sweep.
+    return drainLeadBoardStages(db, { orgId, assistantId, limit: 1000, budgetMs: 4000 });
 }
 
 type RowRecord = Record<string, unknown>;
@@ -92,7 +103,7 @@ function shapeRow(r: RowRecord, searchName: string | null) {
         stage: r.board_stage as LeadBoardStage,
         group: str(r.board_group),
         needsAttention: !!r.board_needs_attention,
-        rating: ['hot', 'warm', 'cold'].includes(String(r.status)) ? String(r.status) : null,
+        rating: ['hot', 'warm', 'cold'].includes(String(r.status ?? '').trim().toLowerCase()) ? String(r.status).trim().toLowerCase() : null,
         score: num(r.score),
         contactName: str(r.contact_name),
         contactEmail: str(r.contact_email),

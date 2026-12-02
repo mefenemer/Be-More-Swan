@@ -87,6 +87,18 @@ check('only one POST action, and it resolves ids — it performs no bulk action'
     assert.ok(fn.includes("params.action !== 'select'"));
     assert.ok(!/\b(UPDATE|DELETE)\s+(FROM\s+)?assistant_records\b/i.test(fn + lib), 'no writes to leads here');
 });
+check('rating is matched case-insensitively in sort, filter and row', () => {
+    const k = lib.slice(lib.indexOf("case 'new'"), lib.indexOf("case 'to_approve'"));
+    assert.ok(k.includes('CASE ${ratingSql}'), 'sort');
+    assert.ok(lib.includes("const ratingSql = sql`lower(btrim(coalesce(r.status, '')))`"), 'definition');
+    const base = lib.slice(lib.indexOf('function baseWhere'), lib.indexOf('export async function freshenLeadBoard'));
+    assert.ok(!base.includes('r.status'), 'filter uses ratingSql only');
+    assert.ok(lib.includes(".trim().toLowerCase())"), 'row');
+});
+check('freshen drains with a time budget, not a single capped pass', () => {
+    const f = lib.slice(lib.indexOf('export async function freshenLeadBoard'), lib.indexOf('type RowRecord'));
+    assert.ok(/drainLeadBoardStages\(db, \{ orgId, assistantId, limit: 1000, budgetMs: \d+ \}\)/.test(f), f);
+});
 check('To approve never orders by updated_at (Fix #38)', () => {
     const k = lib.slice(lib.indexOf("case 'to_approve'"), lib.indexOf("case 'emailed'"));
     const code = k.split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');   // ignore the comment
