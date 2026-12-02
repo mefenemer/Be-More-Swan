@@ -357,13 +357,13 @@
       case 'unarchive': {   // NOT 'restore' (Send back for enrichment, a paid lookup — never bulk)
         const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'restore' });
         if (!due.length) {
-          await window.alertModal?.('Only leads that were turned down come back this way. A lost or not-a-fit lead keeps its outcome: open it and use Change outcome.', { title: 'Nothing to restore' });
+          await window.alertModal?.('Only leads turned down before anything was sent come back this way. A lead that was emailed or has an outcome stays where it is: open it and use Change outcome.', { title: 'Nothing to restore' });
           return { cancelled: true };
         }
         const out = await eachLead(due, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } }), progress);
         const res = summary('Restored to To approve:', out);
         const left = ids.length - due.length;
-        if (left) res.message += ` ${plural(left, 'wasn’t', 'weren’t')} turned down, so ${left === 1 ? 'it keeps its' : 'they keep their'} outcome.`;
+        if (left) res.message += ` ${plural(left, 'was', 'were')} emailed or ${left === 1 ? 'has an outcome, so it stays' : 'have an outcome, so they stay'} where ${left === 1 ? 'it is' : 'they are'}.`;
         return res;
       }
 
