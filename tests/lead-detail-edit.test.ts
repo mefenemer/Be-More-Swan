@@ -86,6 +86,11 @@ const SAMPLES: Array<[string, Record<string, unknown>, Record<string, string>]> 
     ['remove an unreadable stored website', { ...BASE, website: 'acme' }, { website: '' }],
     ['add a contact name and notes', BASE, { contactName: 'Jane Doe', notes: 'Met at the fair' }],
     ['the same email in other case changes nothing', BASE, { contactEmail: 'INFO@acme.com' }],
+    // Older leads whose site lives only in `domain` or `lead.website`: an edit to another field must
+    // leave the website alone (review on #1004 — it was being marked removed).
+    ['change the phone on a lead with only a found domain', { score: 50, domain: 'acme.com', phone: '01603 123456' }, { phone: '0800 123 4567' }],
+    ['add notes on a lead with only an older lead.website', { score: 50, lead: { website: 'acme.co.uk' } }, { notes: 'Called them' }],
+    ['change the email on a lead with only a found domain', { score: 50, domain: 'acme.com' }, { contactEmail: 'jane@acme.com' }],
 ];
 
 console.log('Same rules as Edit lead (browser) — run side by side');
@@ -99,6 +104,13 @@ for (const [name, data, changes] of SAMPLES) {
         if (typeof b !== 'string' && s.ok) assert.deepStrictEqual(comparable(s.data), comparable(b));
     });
 }
+check('an edit to another field never marks the website removed', () => {
+    for (const data of [{ domain: 'acme.com' }, { lead: { website: 'acme.co.uk' } }, { website: 'https://acme.com' }]) {
+        const r = applyLeadDetailEdit({ title: 'Acme', status: null, data }, { phone: '0800 123 4567', notes: 'x' });
+        assert.ok(r.ok && r.data.websiteCleared === undefined, `websiteCleared set on ${JSON.stringify(data)}`);
+        assert.ok(r.ok && shownWebsite(r.data) === shownWebsite(data), 'the shown website changed');
+    }
+});
 check('typedWebsite agrees with the browser on every sample', () => {
     for (const raw of ['facebook.com/acmebakery', 'acme.com', 'https://acme.com/', 'http://acme.com/shop', 'acme', 'acme .com', 'javascript:alert(1)', '']) {
         assert.strictEqual(typedWebsite(raw), browser.typedWebsite(raw), `disagree on "${raw}"`);

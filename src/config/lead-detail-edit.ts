@@ -103,13 +103,23 @@ function stampContactProvenance(prev: Record<string, unknown>, next: Record<stri
     next.emailEnteredAt = now;
 }
 
-/** The browser's stampPhoneWebsite. */
-function stampPhoneWebsite(prev: Record<string, unknown>, next: Record<string, unknown>): void {
-    if (next.website) next.website = typedWebsite(next.website) || next.website;
-    const prevStored = typeof prev.website === 'string' ? prev.website.trim() : '';
-    if (next.website) delete next.websiteCleared;
-    else if (prevStored && !typedWebsite(prevStored)) delete next.websiteCleared;
-    else if (shownWebsite(prev)) next.websiteCleared = true;
+/**
+ * The browser's stampPhoneWebsite.
+ *
+ * ⚠️ The website half runs ONLY when the website is being changed (`websiteChanged`). The browser's
+ * Edit lead always submits its Website box, prefilled with what the panel shows, so "no website in
+ * the data" there really means the user emptied it. Here an untouched website is simply absent from
+ * the changes — and on a lead whose site lives only in `domain` or `lead.website`, running the rule
+ * anyway would mark a website the user never touched as removed.
+ */
+function stampPhoneWebsite(prev: Record<string, unknown>, next: Record<string, unknown>, websiteChanged: boolean): void {
+    if (websiteChanged) {
+        if (next.website) next.website = typedWebsite(next.website) || next.website;
+        const prevStored = typeof prev.website === 'string' ? prev.website.trim() : '';
+        if (next.website) delete next.websiteCleared;
+        else if (prevStored && !typedWebsite(prevStored)) delete next.websiteCleared;
+        else if (shownWebsite(prev)) next.websiteCleared = true;
+    }
     const before = String(prev.phone || '').trim();
     const after = String(next.phone || '').trim();
     if (before === after) return;
@@ -168,7 +178,7 @@ export function applyLeadDetailEdit(
         return { ok: false, error: `“${changes.website}” doesn’t look like a web address — something like acme.com.` };
     }
     stampContactProvenance(prev, next, now);
-    stampPhoneWebsite(prev, next);
+    stampPhoneWebsite(prev, next, changes.website !== undefined);
 
     const list: LeadDetailChange[] = [];
     for (const field of LEAD_DETAIL_FIELDS) {
