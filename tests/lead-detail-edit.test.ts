@@ -184,6 +184,13 @@ check('the server action is org- and assistant-scoped, refuses erased leads, and
     assert.ok(body.includes("if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back."));
     assert.ok(body.includes('applyLeadDetailEdit('));
     assert.ok(body.includes('${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb'));
+    assert.ok(body.includes('${assistantRecords.title} IS NOT DISTINCT FROM ${rec.title}') && body.includes('${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}'), 'title and rating must be part of the unchanged check');
+});
+check('the set_outcome comment sits directly above set_outcome', () => {
+    const lg = read('netlify/functions/lead-generation.ts');
+    const c = lg.indexOf('// ── Record the deal outcome for a lead (Phase 4.5)');
+    const between = lg.slice(c, lg.indexOf("if (action === 'set_outcome') {", c));
+    assert.ok(c >= 0 && !between.includes('if (action ==='), 'another action sits between the comment and set_outcome');
 });
 check('the card is built from the row by the same rules, and settles once applied', () => {
     const cla = read('src/utils/chat-lead-action.ts');

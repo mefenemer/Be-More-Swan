@@ -1004,20 +1004,12 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             return json(200, { improved: true, outreachDraft });
         }
 
-        // ── Record the deal outcome for a lead (Phase 4.5) ────────────────────────
-        // The keystone the Strategy Agent is built on: until this action existed, NOTHING in the
-        // codebase could emit a terminal event, so `revenue_events.outcome` was NULL on every row
-        // that would ever be written and win rate had no numerator. See docs/strategy-agent-plan.md
-        // §0.1.
-        //
-        // Outcome is a SEPARATE axis from approval_status (plan §3.2) — five other assistant roles
-        // read that column, and 'won' is not an approval state. It lives on the record's `data` and
-        // is denormalised into the ledger, which is the only thing Phase 5 aggregates.
         // ── Edit a lead's details from chat (the lead_action_proposal "edit_details" card) ──
         // Company, contact name, email, phone, website, notes, rating — Edit lead's fields, by Edit
         // lead's rules (src/config/lead-detail-edit.ts, held equal to the browser's copy by
-        // tests/lead-detail-edit.test.ts). Written only if the lead is unchanged since it was read; a
-        // changed lead is re-read and the edit applied again, so nothing written meanwhile is lost.
+        // tests/lead-detail-edit.test.ts). Written only if the lead — its details, company name and
+        // rating — is unchanged since it was read; a changed lead is re-read and the edit applied
+        // again, so nothing written meanwhile is lost.
         if (action === 'update_lead_details') {
             const recordId = Number(body.recordId);
             if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });
@@ -1045,7 +1037,11 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                     .where(and(
                         eq(assistantRecords.id, rec.id),
                         eq(assistantRecords.organisationId, orgId),
+                        // Title and rating too: a company name or rating saved meanwhile would otherwise be
+                        // overwritten by this edit's copy of the old one.
                         sql`${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb`,
+                        sql`${assistantRecords.title} IS NOT DISTINCT FROM ${rec.title}`,
+                        sql`${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}`,
                     ))
                     .returning({ id: assistantRecords.id });
                 if (written.length) return json(200, { updated: true, changes: r.changes, record: { id: rec.id, title: r.title, status: r.status, data: r.data } });
@@ -1053,6 +1049,15 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             return json(409, { error: 'The lead kept changing while this was being saved. Try again in a moment.' });
         }
 
+        // ── Record the deal outcome for a lead (Phase 4.5) ────────────────────────
+        // The keystone the Strategy Agent is built on: until this action existed, NOTHING in the
+        // codebase could emit a terminal event, so `revenue_events.outcome` was NULL on every row
+        // that would ever be written and win rate had no numerator. See docs/strategy-agent-plan.md
+        // §0.1.
+        //
+        // Outcome is a SEPARATE axis from approval_status (plan §3.2) — five other assistant roles
+        // read that column, and 'won' is not an approval state. It lives on the record's `data` and
+        // is denormalised into the ledger, which is the only thing Phase 5 aggregates.
         if (action === 'set_outcome') {
             const recordId = Number(body.recordId);
             if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });
