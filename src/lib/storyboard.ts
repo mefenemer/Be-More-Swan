@@ -133,6 +133,11 @@ export interface VideoBrief {
     ownVoice?: boolean | null;
     /** How loud the music sits: 'quiet' | 'normal' | 'loud' (src/lib/video-music.ts). Absent = normal. */
     musicLevel?: 'quiet' | 'normal' | 'loud' | null;
+    /**
+     * The published article this video is made from (FR#80, src/utils/video-from-blog.ts): a reference only — the
+     * planner reads the article's current words each time it plans. Absent = an ordinary brief.
+     */
+    sourceArticle?: { blogPostId: number } | null;
     /** How name captions look (src/lib/lower-third.ts). Absent = 'bar'. */
     lowerThird?: LowerThirdStyle | null;
     /** This video is another shape of video N (one click "Make it in the other shapes"). */
@@ -820,6 +825,8 @@ export function storyboardUserPrompt(args: {
     scriptOf?: Storyboard | null;
     /** Change only these scenes, as the owner's notes on the finished video say. */
     sceneNotes?: { storyboard: Storyboard; notes: Record<string, string[]> } | null;
+    /** The SOURCE ARTICLE block when the video is made from one of their articles (video-from-blog.ts articleVideoBlock). */
+    articleBlock?: string | null;
 }): string {
     const { brief } = args;
     const allow = brief.allowAi === 'stock_only' ? 'Do NOT use ai_image or ai_video.'
@@ -841,6 +848,7 @@ export function storyboardUserPrompt(args: {
         // pictures or over the owner's own footage alike; a video in the footage's own sound has no voiceover to budget.
         !keepsOwnSound(brief) ? slowVoiceBudgetLine(brief) ?? '' : '',
         `WHAT IT MUST SAY: ${clip(brief.message, 600)}`,
+        args.articleBlock ?? '',
         brief.countdown && !brief.footageAssetIds?.length ? COUNTDOWN_VIDEO_BRIEF : '',
         brief.audience ? `WHO IT'S FOR: ${clip(brief.audience, 200)} — pick words, examples and pace for them.` : '',
         brief.goal ? `WHAT THEY SHOULD DO AFTER WATCHING: ${clip(brief.goal, 200)} — build towards it, and end on it.` : '',
