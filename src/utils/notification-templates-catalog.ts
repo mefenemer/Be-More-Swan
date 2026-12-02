@@ -191,7 +191,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
             // discovery_jobs.cursor and never surfaced.
             v('search.ending', 'How the run ended', 'finished running'),
             v('search.coverage', 'What the run covered', 'It ran all 14 searches it planned and read 120 results — most were companies it had not seen before, so there is likely more of this market left to find.'),
-            v('search.outcome', 'What happened and what to do next', 'Approve the ones worth pursuing on the Searches tab and they become leads.'),
+            v('search.outcome', 'What happened and what to do next', 'They are already on your Leads tab, under New — open the ones worth pursuing to find their contact and get an email ready.'),
         ],
     },
     {
@@ -366,7 +366,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         category: 'Assistants',
         type: 'lead_reply_received',
         title: '{{lead.company}} replied to your outreach',
-        message: 'A prospect has written back to {{assistant.name}}. Follow-up emails to them have stopped automatically — read the reply and answer it under Outreach › Replied.',
+        message: 'A prospect has written back to {{assistant.name}}. Follow-up emails to them have stopped automatically — read the reply and answer it from the lead on the Leads tab (under Replied).',
         variables: [
             ASSISTANT_NAME,
             // Falls back to the contact's domain, then to a plain "A prospect", at the call site —
@@ -547,7 +547,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         category: 'Assistants',
         type: 'leads_expiring_soon',
         title: '{{lead.count}} waiting on your decision',
-        message: '{{assistant.name}} has {{lead.count}} that will be moved to the Deleted section in {{lead.days}} unless you approve, archive or act on them. Nothing is destroyed — but they leave your Outreach queue.',
+        message: '{{assistant.name}} has {{lead.count}} that will be moved to the Deleted section in {{lead.days}} unless you approve, archive or act on them. Nothing is destroyed — but they leave your To approve list.',
         variables: [
             ASSISTANT_NAME,
             v('lead.count', 'Leads expiring (noun phrase)', '7 leads'),

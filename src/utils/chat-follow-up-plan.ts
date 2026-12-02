@@ -23,7 +23,7 @@ export const FOLLOW_UP_PLAN_CARD_TYPE = 'follow_up_plan';
 export function renderFollowUpPlanChatBlock(plan: FollowUpPlan): string {
     const L = FOLLOW_UP_LIMITS;
     const lines = plan.steps.map((s, i) => `  ${i + 1}. wait ${s.delayDays} day${s.delayDays === 1 ? '' : 's'} after ${i === 0 ? 'the first email' : 'follow-up ' + i} — says: ${s.brief}`);
-    return `YOUR FOLLOW-UP PLAN — what you send after a first email when the prospect doesn't reply (Outreach tab ▸ "Follow-up plan"). Right now: ${describeFollowUpPlan(plan.enabled, plan.steps)}.${plan.lockedOff ? ' (Switched off by support — nothing can send.)' : ''}
+    return `YOUR FOLLOW-UP PLAN — what you send after a first email when the prospect doesn't reply (Leads tab ▸ More ▸ "Follow-up plan"). Right now: ${describeFollowUpPlan(plan.enabled, plan.steps)}.${plan.lockedOff ? ' (Switched off by support — nothing can send.)' : ''}
 ${plan.enabled ? lines.join('\n') : `  (Chasing is off. Its steps are kept for switching back on:)\n${lines.join('\n')}`}
 ${plan.running ? `${plan.running} lead${plan.running === 1 ? ' is' : 's are'} being followed up right now.` : 'No lead is being followed up right now.'}
 Each follow-up is written by you, in the context of that conversation, from what its step says; every one stops the moment they reply, and the last one always says it is the last (that part is added for you).

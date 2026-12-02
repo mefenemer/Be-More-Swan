@@ -52,7 +52,8 @@ export interface RunCoverage {
  * Exported so the test can assert every branch lands on one of them rather than on a plausible
  * name nobody has ever seen on screen.
  */
-export const NAMED_TABS = ['Searches', 'All leads', 'Outreach'] as const;
+// 'Searches' is reached through "Find more leads" on the Leads tab since the Leads board (step 5b).
+export const NAMED_TABS = ['Searches', 'Leads'] as const;
 
 /** `14 companies` / `1 company` / `no companies` — the merge engine has no plural rules. */
 export function companiesPhrase(n: number): string {
@@ -95,20 +96,20 @@ export function outcomeSentence(
         return isComplete(stopReason)
             // ⚠️ Does NOT repeat "it worked through every search it planned" — coverageSentence()
             // has just said that, and the two run together in one paragraph.
-            ? 'Nothing matched, which usually means the description is too narrow. Edit the search on the Searches tab to widen it, or ask your assistant in chat to rewrite it.'
-            : 'It stopped before working through its whole plan, so this is not a verdict on your market. Start it again from the Searches tab to carry on.';
+            ? 'Nothing matched, which usually means the description is too narrow. Edit the search on the Searches tab (under Find more leads) to widen it, or ask your assistant in chat to rewrite it.'
+            : 'It stopped before working through its whole plan, so this is not a verdict on your market. Start it again from the Searches tab (under Find more leads) to carry on.';
     }
 
     switch (stopReason) {
         case 'lead_cap':
-            return `It stopped at your limit of ${caps.maxLeadsPerRun} leads for one run, so there is almost certainly more to find — start it again on the Searches tab to carry on from where it left off.`;
+            return `It stopped at your limit of ${caps.maxLeadsPerRun} leads for one run, so there is almost certainly more to find — start it again on the Searches tab (under Find more leads) to carry on from where it left off.`;
         case 'search_cap':
-            return `It stopped at your limit of ${caps.maxSearchCallsPerRun} searches for one run, so part of its plan is still unworked — start it again on the Searches tab to carry on.`;
+            return `It stopped at your limit of ${caps.maxSearchCallsPerRun} searches for one run, so part of its plan is still unworked — start it again on the Searches tab (under Find more leads) to carry on.`;
         case 'cost_cap':
         case 'token_cap':
-            return 'It reached this run\'s budget before finishing its plan, so there is more to find — start it again on the Searches tab to carry on.';
+            return 'It reached this run\'s budget before finishing its plan, so there is more to find — start it again on the Searches tab (under Find more leads) to carry on.';
         case 'month_cap':
-            return `It reached this month's limit of ${caps.maxLeadsPerMonth} leads, so it will pick up again next month — what it already found is waiting on the Searches tab.`;
+            return `It reached this month's limit of ${caps.maxLeadsPerMonth} leads, so it will pick up again next month — what it already found is on your Leads tab.`;
         case 'plan_complete':
         default:
             // ⚠️ THREE THINGS THIS SENTENCE USED TO GET WRONG, all in nine words: "Approve the ones
@@ -128,7 +129,7 @@ export function outcomeSentence(
             // assistant-dashboard-registry.js. Renaming a tab without changing this sends users to
             // a tab that is not there — the coupling tests/lead-prompt-surfaces.test.ts already
             // defends for the assistant's own prompt.
-            return 'They are already in your All leads tab — open it and move the ones worth pursuing to Outreach.';
+            return 'They are already on your Leads tab, under New — open the ones worth pursuing to find their contact and get an email ready.';
     }
 }
 

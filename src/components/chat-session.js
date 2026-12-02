@@ -1362,8 +1362,8 @@
     // the CRM hand-off fire exactly as from the page) and lead-generation (send_outreach,
     // set_outcome). See src/utils/chat-lead-action.ts.
     const LEAD_NOT_SENT = {
-      no_provider: 'No inbox is set up to send from. Connect Gmail or Outlook on the Outreach tab.',
-      not_connected: 'Your sending inbox isn’t connected any more. Reconnect it on the Outreach tab.',
+      no_provider: 'No inbox is set up to send from. Open the lead on the Leads tab: Approve & send offers to connect Gmail or Outlook.',
+      not_connected: 'Your sending inbox isn’t connected any more. Open the lead on the Leads tab: Approve & send offers to reconnect it.',
       draft_changed: 'The email was edited after this card was made, so it wasn’t sent. Ask me again to see the new version.',
       personal_inbox_unconfirmed: 'This address looks like a named person’s own inbox. Ask me again and the card will show that before you decide.',
       no_recipient: 'There’s no email address on this lead.',
@@ -1656,8 +1656,8 @@
             }
           }
           const done = [
-            researched ? `Researched ${researched} ${researched === 1 ? 'lead' : 'leads'} — the new ratings and contacts are on the All leads tab` : '',
-            moved ? `moved ${moved} to the Outreach tab’s To approve stage` : '',
+            researched ? `Researched ${researched} ${researched === 1 ? 'lead' : 'leads'} — the new ratings and contacts are on the Leads tab` : '',
+            moved ? `moved ${moved} to To approve on the Leads tab` : '',
           ].filter(Boolean).join(', and ');
           const head = done ? `${done.charAt(0).toUpperCase()}${done.slice(1)}. Nothing was emailed.` : '';
           if (failed.length && !done) respond({ ok: false, error: `Nothing could be done.\n${failed.join('\n')}` });
@@ -1667,7 +1667,7 @@
           // "Approve all" — the Outreach tab's bulk run, one lead at a time through the single-lead
           // path. Never confirms a personal inbox or overrules a do-not-contact flag: those leads are
           // skipped and listed back (src/components/lead-bulk-send.js).
-          if (!window.LeadBulkSend) throw new Error('Bulk sending isn’t available on this page — use the Outreach tab.');
+          if (!window.LeadBulkSend) throw new Error('Bulk sending isn’t available on this page — use Approve & send on the Leads tab.');
           const result = await window.LeadBulkSend.run({
             assistantId: aid, items: Array.isArray(d.items) ? d.items : [],
             onProgress: (done) => { if (typeof d.progress === 'function') d.progress(done); },
@@ -1700,12 +1700,12 @@
             action: 'improve_draft', assistantId: aid, recordId: d.recordId,
             ...(d.instruction ? { instruction: d.instruction } : {}),
           });
-          respond({ ok: true, message: 'Rewritten and saved. Read the new version on the Outreach tab — nothing has been sent. Ask me to send it when you’re happy.' });
+          respond({ ok: true, message: 'Rewritten and saved. Read the new version in the lead’s panel on the Leads tab — nothing has been sent. Ask me to send it when you’re happy.' });
         } else if (d.action === 'move_to_outreach') {
           // The same write as Enrichment's "Move to Outreach": status and stage in one PATCH. The
           // stage is merged server-side so the lead keeps its score, intel and draft.
           await patchRecord({ id: d.recordId, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } });
-          respond({ ok: true, message: 'Moved to the Outreach tab’s Review column. Nothing was sent.' });
+          respond({ ok: true, message: 'Moved to To approve on the Leads tab. Nothing was sent.' });
         } else if (d.action === 'reject') {
           await patchRecord({ id: d.recordId, approvalStatus: 'rejected' });
           respond({ ok: true, message: 'Turned down. Nothing was sent.' });

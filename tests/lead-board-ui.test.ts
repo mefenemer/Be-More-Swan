@@ -28,10 +28,11 @@ const detail = read('assistant-detail.html');
 const workspace = read('workspace.html');
 
 console.log('Leads board UI — ships off');
-check('registry entry is enabled: false', () => {
+check('registry entry is enabled: true (on for everyone since step 5b) and stays the off-switch', () => {
     const at = registry.indexOf('leadBoard: {');
     assert.ok(at !== -1, 'no leadBoard entry');
-    assert.ok(/leadBoard: \{\s*label: 'Leads',\s*enabled: false,\s*\}/.test(registry.slice(at, at + 120)));
+    assert.ok(/leadBoard: \{\s*label: 'Leads',\s*enabled: true,\s*\}/.test(registry.slice(at, at + 120)));
+    assert.ok(registry.includes('This `enabled` is the OFF-SWITCH'), 'the comment says how to turn it off');
 });
 check('assistants.js shows the tab only through LeadBoardFlag', () => {
     assert.ok(assistants.includes("const leadBoardOn = !!cfg.leadBoard && !!window.LeadBoardFlag?.isOn(cfg.leadBoard);"));
@@ -219,6 +220,43 @@ check('a reply notification opens that lead on the board', () => {
 check('dashboard shortcut and page nudge point at Leads when the board is on', () => {
     assert.ok(assistants.includes("[['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']]"));
     assert.ok(assistants.includes("tab: onBoard ? 'leadboard' : 'review-queue'"));
+});
+
+console.log('Leads board UI — no visible copy sends people to a hidden tab (step 5b)');
+check('screens a user can still reach never name the All leads or Outreach tab', () => {
+    // Files whose words a user sees with the board on: the board, its bulk send, the chat (replies,
+    // cards, prompt blocks), and the finder tabs and modals reachable from it. The old tabs' own
+    // components (data hub, outreach, threads) are hidden, so their copy is not checked here.
+    const files = ['src/components/lead-bulk-send.js', 'netlify/functions/chat-orchestrator.ts', 'src/utils/chat-lead-action.ts',
+        'src/components/disruptive-ui-registry.js', 'src/utils/chat-outreach-offer.ts', 'src/utils/chat-follow-up-plan.ts',
+        'src/components/chat-session.js', 'src/components/assistant-discovery-campaigns.js', 'src/components/assistant-dashboard-registry.js',
+        'src/components/lead-calendar-modal.js', 'src/components/assistant-strategy.js', 'src/config/discovery-run-summary.ts',
+        'src/config/lead-retention.ts', 'src/utils/notification-templates-catalog.ts'];
+    const bad: string[] = [];
+    for (const f of files) {
+        read(f).split('\n').forEach((line: string, i: number) => {
+            const code = line.replace(/^\s*(\/\/|\*).*$/, '');      // comments may say where things came from
+            if (/Outreach tab|All leads tab|Outreach ›|move it to Outreach|already in Outreach/.test(code)) bad.push(`${f}:${i + 1}`);
+        });
+    }
+    // The chat prompt's OLD NAMES line is allowed to quote them, to map them to the board.
+    const allowed = (x: string) => x.startsWith('netlify/functions/chat-orchestrator.ts') && /OLD NAMES|they mean the Leads tab/.test(read('netlify/functions/chat-orchestrator.ts').split('\n')[Number(x.split(':')[1]) - 1]);
+    assert.deepStrictEqual(bad.filter((x) => !allowed(x)), []);
+});
+
+console.log('Leads board UI — Help Centre file (step 5b)');
+check('the help SQL is safe to paste, idempotent, and runs after the article it rewrites', () => {
+    const { readdirSync } = require('node:fs') as typeof import('node:fs');
+    const files = readdirSync('db').filter((f: string) => f.startsWith('help-articles-2026-12z'));
+    const mine = files.find((f: string) => /-lead-board\.sql$/.test(f));
+    const stages = files.find((f: string) => /-outreach-stages\.sql$/.test(f));
+    assert.ok(mine && stages && mine > stages, 'sorts after the outreach-stages file whose article it rewrites');
+    const sql = read(`db/${mine}`);
+    const bodies = sql.split('$$').filter((_: string, i: number) => i % 2 === 1);
+    assert.strictEqual(bodies.length, 2, 'two article bodies (new article + rewritten one)');
+    for (const b of bodies) assert.ok(!b.includes(';'), 'no semicolon inside a body (the Neon editor splits on them)');
+    assert.ok(sql.includes("'The Leads Board: Every Lead in One Place'") && sql.includes('ON CONFLICT (title) DO UPDATE SET'));
+    assert.ok(sql.includes("AND content_md NOT LIKE '%are now one **Leads** tab%'"), 'the note is added once only');
 });
 
 console.log('Leads board UI — paging');

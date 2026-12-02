@@ -281,7 +281,9 @@
               <span class="block text-sm font-bold text-gray-900">${l}</span><span class="block text-xs text-gray-600 mt-0.5">${d}</span></button>`).join('')}
         </div>` : ''}
       </div>`;
-    const right = `${tools}${window._tabSecBtn ? window._tabSecBtn('Add a lead', 'data-lb-add') : '<button type="button" data-lb-add>Add a lead</button>'}
+    // Order as every tab: other buttons, then Full screen, then the one pink button (tab-head.js).
+    const full = typeof window._tabFullBtn === 'function' ? window._tabFullBtn('leadboard') : '';
+    const right = `${tools}${window._tabSecBtn ? window._tabSecBtn('Add a lead', 'data-lb-add') : '<button type="button" data-lb-add>Add a lead</button>'}${full}
       <div class="relative">
         <button type="button" data-lb-more aria-haspopup="menu" aria-expanded="${state.busy === 'menu' ? 'true' : 'false'}"
           class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap">

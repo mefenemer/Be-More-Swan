@@ -205,7 +205,7 @@ check('the chat lists fresh reasons with the same rule the table runs', () => {
     assert.match(src, /import \{ whyNowState, whyNowAgeLabel, WHY_NOW_FRESH_DAYS, WHY_NOW_GONE_DAYS \} from '\.\.\/\.\.\/src\/config\/lead-why-now'/);
     assert.match(src, /WHY NOW — leads with a dated reason/);
     assert.match(src, /\$\{whyNowList\}/, 'the Why now list must be in the snapshot the chat reads');
-    assert.match(src, /"Why now" column/, 'the prompt must tell the chat the column exists');
+    assert.match(src, /"Why now" shown in each lead's Full details/, 'the prompt must tell the chat where Why now is shown');
 });
 
 console.log(`\n${passed} checks passed.\n`);

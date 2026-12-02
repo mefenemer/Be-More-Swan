@@ -134,7 +134,7 @@
         ? `This is the message that went to the contact${data.outreachSentAt ? ` on ${fmtDateTime(data.outreachSentAt)}` : ''}.`
         : state === 'drafted'
           ? 'Nothing has been emailed. This is yours to send from your own inbox.'
-          : 'Not sent yet — approving this lead in the Outreach tab is what releases it.';
+          : 'Not sent yet — approving this lead on the Leads tab is what releases it.';
 
     return `<div class="${SECTION}">
       <p class="${LABEL} mb-1">${esc(heading)}</p>

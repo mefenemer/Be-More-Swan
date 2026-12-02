@@ -273,7 +273,7 @@ check('the chat card is rebuilt server-side and the prompt names the tab', () =>
     const o = read('netlify/functions/chat-orchestrator.ts');
     assert.match(o, /resolveDiscussionActionProposal\(db, orgId, session\.aiAssistantId, discussionReq\)/);
     // Paused 2026-11-10, back 2026-11-11 for Reddit and LinkedIn only (see DISCUSSIONS_ENABLED).
-    if (DISCUSSIONS_ENABLED) assert.match(o, /"Discussions" tab — public Reddit threads and LinkedIn posts/);
+    if (DISCUSSIONS_ENABLED) assert.match(o, /"Discussions" \(in Find more leads\) — public Reddit threads and LinkedIn posts/);
     else assert.doesNotMatch(o, /"Discussions" tab — /);
     assert.match(o, /buildDiscussionsChatBlock\(db, orgId, session\.aiAssistantId\)/);
 });

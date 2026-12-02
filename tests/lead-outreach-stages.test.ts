@@ -170,7 +170,9 @@ console.log('\n──── 5. the words match the tab ────');
 
 check('the chat describes the stages and knows the old names', () => {
     const surfaces = CHAT.slice(landmark(CHAT, 'function leadGeneratorSurfaces'), landmark(CHAT, 'function leadActionsPrompt'));
-    for (const stage of ['"1 To approve"', '"2 Following up"', '"3 Replied"', '"4 Finished"', '"Archived"']) {
+    // Since the Leads board (docs/lead-board-plan.md step 5b) the Outreach stages are OLD names the
+    // chat maps to the board's groups; the groups themselves are named too.
+    for (const stage of ['"To approve"', '"Following up"', '"Replied"', '"Finished"', '"Archived"', '"New"', '"Emailed"', '"Won"', '"Closed"']) {
         assert.ok(surfaces.includes(stage), `the chat does not name ${stage}`);
     }
     assert.ok(!/- "Conversations" tab/.test(surfaces), 'the chat still lists a Conversations tab');
@@ -180,7 +182,7 @@ check('the chat describes the stages and knows the old names', () => {
 check('the reply notification no longer sends people to a tab that does not exist', () => {
     const tpl = TEMPLATES.slice(landmark(TEMPLATES, "templateKey: 'lead_reply_received'"), landmark(TEMPLATES, "templateKey: 'lead_reply_received'") + 600);
     assert.ok(!tpl.includes('Conversations tab'), 'the notification copy still names the Conversations tab');
-    assert.match(tpl, /Outreach › Replied/);
+    assert.match(tpl, /on the Leads tab \(under Replied\)/);
 });
 
 check('the Help Centre file is safe to paste and finds what it left behind', () => {

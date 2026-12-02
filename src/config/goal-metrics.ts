@@ -381,7 +381,7 @@ export const GOAL_METRICS: readonly GoalMetric[] = [
         // apply (db/revenue-events.sql) and predates most orgs' leads, so an all-time ledger count
         // would silently under-report every approval made before it existed.
         description: 'Leads you have cleared for outreach right now — what the Approved and Awaiting reply '
-            + 'columns of the Outreach tab hold, counted over all time. Rejecting or deleting a lead takes it '
+            + 'groups of the Leads tab hold, counted over all time. Rejecting or deleting a lead takes it '
             + 'back out. (The Performance Metrics card of the same name asks a different question: how many you '
             + 'approved in the last 90 days, which nothing later removes.)',
         available: true,
@@ -401,7 +401,7 @@ export const GOAL_METRICS: readonly GoalMetric[] = [
         objective: 'outcome',
         roles: ['lead_qualifier'],
         description: 'Emails this assistant has sent to prospects from your connected inbox — first emails, '
-            + 'automatic follow-ups and replies from the Conversations tab, counted over all time. Emails you '
+            + 'automatic follow-ups and replies from a lead’s panel, counted over all time. Emails you '
             + 'sent yourself and marked as sent aren’t counted.',
         available: true,
         realism: { maxDailyDelta: 1000, maxDailyGrowthPct: 1 },
