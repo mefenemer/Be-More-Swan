@@ -39,6 +39,7 @@ import * as cheerio from 'cheerio';
 import { safeFetchText } from '../utils/safe-fetch';
 import { isSearchConfigured, search, type SearchResult } from './discovery-search';
 import { discoverSitePaths } from './discovery-enrich';
+import { cleanCompanyName, domainLabel, splitTitle, squash } from './company-name';
 
 const TIMEOUT_MS = Number(process.env.LEAD_INTEL_TIMEOUT_MS ?? '8000');
 const ENABLED = (process.env.LEAD_INTEL_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -204,18 +205,19 @@ export async function gatherLeadIntel(
     if (budget > 0 && isSearchConfigured()) {
         for (const q of SIGNAL_QUERIES) {
             if (searchCallsMade >= budget || outOfTime()) break;
-            // The company name is quoted and the domain is included so a common name ("Bramble &
-            // Co") does not return four pages about a different business entirely. Unquoted, this
-            // is the single biggest source of junk evidence.
             const query = q.kind === 'publication'
                 ? `site:${domain} ${q.terms}`
-                : `"${companyName}" ${domain} ${q.terms}`;
+                : signalQuery(companyName, domain, q.terms);
             try {
                 const res = await search(query, { limit: 4, recency: q.recency, usage: opts.usage });
                 searchCallsMade++;
                 costGbp += res.costGbp;
                 // Only real page links: a site rebuilt from a Google redirect would label a home page with an article's headline.
-                for (const r of res.results) if (r.exactUrl !== false) evidence.push(toEvidence(q.kind, r));
+                // Only results that are about THIS company: see isAboutCompany.
+                for (const r of res.results) {
+                    if (r.exactUrl === false || !isAboutCompany(r, companyName, domain)) continue;
+                    evidence.push(toEvidence(q.kind, r));
+                }
             } catch {
                 // A failed query costs nothing and blocks nothing. Keep going: the other three
                 // still have something to say about this company.
@@ -265,6 +267,60 @@ export async function gatherLeadIntel(
         searchCallsMade,
         costGbp,
     };
+}
+
+/**
+ * The news search for one signal.
+ *
+ * The company name is quoted and the domain is included so a common name ("Bramble & Co") does
+ * not return four pages about a different business entirely. Unquoted, this is the single biggest
+ * source of junk evidence.
+ *
+ * ⚠️ The name is CLEANED first, and quoted only when we are sure of it. A lead's stored name can
+ * be the title of the page that found it — smythson.com was saved as "All Stationery | Smythson
+ * United Kingdom" — and no page on the web contains that phrase, so Google loosened the query and
+ * returned a PR Newswire index, a Disney World calendar, Britannica and NerdWallet as "evidence".
+ * When the name cannot be trusted, the quoted domain is the company's identity instead.
+ */
+export function signalQuery(companyName: string, domain: string, terms: string): string {
+    const cleaned = cleanCompanyName(companyName, domain);
+    return cleaned.confident && cleaned.name
+        ? `"${cleaned.name}" ${domain} ${terms}`
+        : `"${domain}" ${terms}`;
+}
+
+/**
+ * Is this search result about the lead at all?
+ *
+ * Google treats every word of a query as a suggestion, so a search can come back with pages that
+ * mention neither the company nor its website. Those were stored as evidence and handed to the
+ * re-scorer, which then had to explain them away on the lead's card. Keep a result only if it is
+ * on the company's own site, or its title, snippet or address names the company or its domain.
+ * Biased to keeping: a real article that names the company in any of those places passes.
+ */
+export function isAboutCompany(
+    r: Pick<SearchResult, 'title' | 'snippet' | 'url' | 'domain'>,
+    companyName: string,
+    domain: string,
+): boolean {
+    const host = String(domain).toLowerCase().replace(/^www\./, '');
+    const resultHost = String(r.domain ?? '').toLowerCase().replace(/^www\./, '');
+    if (resultHost && (resultHost === host || resultHost.endsWith(`.${host}`))) return true;
+
+    const text = `${r.title ?? ''} ${r.snippet ?? ''} ${r.url ?? ''}`;
+    if (text.toLowerCase().includes(host)) return true;
+
+    const label = domainLabel(domain);
+    if (label.length >= 4 && squash(text).includes(label)) return true;
+
+    // The name counts when we trust it, or when it is a single piece (a real business whose name
+    // is not its domain). A many-piece title we could not resolve is a page title: never match on it.
+    const cleaned = cleanCompanyName(companyName, domain);
+    if (cleaned.confident || splitTitle(cleaned.name).length === 1) {
+        const name = squash(cleaned.name);
+        if (name.length >= 4 && squash(text).includes(name)) return true;
+    }
+    return false;
 }
 
 function toEvidence(kind: SignalKind, r: SearchResult): SignalEvidence {
