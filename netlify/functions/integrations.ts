@@ -20,6 +20,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { linkedInClientFor } from '../../src/utils/linkedin-page';
 import { linkedinPageAccessEnabled } from '../../src/config/linkedin-capabilities';
 import { releaseDisconnectedConnectionDependents } from '../../src/utils/connection-recovery';
+import { setDeliberateDisconnect, loadDeliberateDisconnects } from '../../src/utils/deliberate-disconnects';
 
 const jwtSecret = process.env.JWT_SECRET;
 
@@ -225,6 +226,14 @@ export default withLambda(async (event) => {
             // Server-side connection sandboxing: when scoped to an assistant, return
             // only the connectors relevant to its role (defence in depth — the UI also
             // filters, but the server is authoritative). Invalid assistant → 400.
+            // Workspace-backed platforms (Threads, YouTube) leave no row when disconnected, so the
+            // "Connect <platform>?" pop-up can't see the choice in `connections`. This lists the
+            // ones this person disconnected on purpose and that have no row again since.
+            const disconnectedServices = currentOrgId
+                ? await loadDeliberateDisconnects(db, currentUserId, currentOrgId,
+                    new Set(merged.filter(m => m.connected).map(m => String(m.serviceName).toLowerCase())))
+                : [];
+
             const assistantIdParam = event.queryStringParameters?.assistantId;
             if (assistantIdParam) {
                 const assistant = await resolveAssistantRole(db, currentOrgId, parseInt(assistantIdParam, 10));
@@ -278,10 +287,10 @@ export default withLambda(async (event) => {
                 // The Note Taker's meeting apps (Google Meet), with when meetings were last checked — only while the
                 // meeting_pickup flag is on for this workspace; otherwise the category stays "Coming soon".
                 const meetingApps = usesMeetingApps(assistant) && currentOrgId ? await loadMeetingApps(db, currentOrgId) : null;
-                return { statusCode: 200, body: JSON.stringify({ connections: visible, allowedServices, supportedTools, mailboxProviders, searchConsole, meetingApps, xCredits, linkedinPages: linkedinPageAccessEnabled() }) };
+                return { statusCode: 200, body: JSON.stringify({ connections: visible, allowedServices, supportedTools, mailboxProviders, searchConsole, meetingApps, xCredits, linkedinPages: linkedinPageAccessEnabled(), disconnectedServices }) };
             }
 
-            return { statusCode: 200, body: JSON.stringify({ connections: merged, xCredits, linkedinPages: linkedinPageAccessEnabled() }) };
+            return { statusCode: 200, body: JSON.stringify({ connections: merged, xCredits, linkedinPages: linkedinPageAccessEnabled(), disconnectedServices }) };
         }
 
         // --- POST: SECURE CONNECTION CREATION ---
@@ -437,6 +446,8 @@ export default withLambda(async (event) => {
                     .limit(1);
                 if (!row || !isIntegrationProvider(row.provider)) return { statusCode: 404, body: JSON.stringify({ error: 'Connection not found.' }) };
                 await deleteIntegration(db, currentOrgId, row.provider);
+                // The row is gone, so remember the choice elsewhere (see deliberate-disconnects.ts).
+                await setDeliberateDisconnect(db, currentUserId, currentOrgId, row.provider, true);
                 return { statusCode: 200, body: JSON.stringify({ success: true }) };
             }
 
