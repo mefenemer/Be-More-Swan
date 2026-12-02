@@ -320,7 +320,10 @@
   }
 
   // ── The side panel ───────────────────────────────────────────────────────────
-  const panel = { id: null, record: null, row: null, loading: false, error: null, busy: null, gen: 0, editing: false, thread: null, threadLoading: false, threadError: null };
+  // draftReply / draftEdit hold what the user typed, in STATE, so a redraw (the "Working…" one, a
+  // board refresh, a reloaded conversation) or a cancelled confirm never wipes it. Cleared only once
+  // the save or send really happened.
+  const panel = { id: null, record: null, row: null, loading: false, error: null, busy: null, gen: 0, editing: false, thread: null, threadLoading: false, threadError: null, draftReply: '', draftEdit: null };
 
   const STAGE_LABEL = { new: 'New', to_approve: 'To approve', emailed: 'Emailed', replied: 'Replied', won: 'Won', closed: 'Closed' };
 
@@ -407,9 +410,9 @@
       return `<section class="mt-5">
         <h3 class="text-sm font-bold text-gray-900 mb-2">Edit the email</h3>
         <label class="block text-xs font-semibold text-gray-700 mb-1" for="lbp-subject">Subject</label>
-        <input id="lbp-subject" data-lbp-subject type="text" value="${esc(draft.subject || '')}" class="w-full min-h-[40px] px-3 rounded-lg border border-gray-300 text-sm">
+        <input id="lbp-subject" data-lbp-subject type="text" value="${esc(panel.draftEdit ? panel.draftEdit.subject : (draft.subject || ''))}" class="w-full min-h-[40px] px-3 rounded-lg border border-gray-300 text-sm">
         <label class="block text-xs font-semibold text-gray-700 mt-3 mb-1" for="lbp-body">Email</label>
-        <textarea id="lbp-body" data-lbp-body rows="10" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm leading-relaxed">${esc(draft.body)}</textarea>
+        <textarea id="lbp-body" data-lbp-body rows="10" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm leading-relaxed">${esc(panel.draftEdit ? panel.draftEdit.body : draft.body)}</textarea>
         <div class="flex flex-wrap gap-2 mt-2">
           <button type="button" data-lbp="saveemail" ${busy ? 'disabled' : ''} class="btn-primary min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${busy === 'saveemail' ? 'Saving…' : 'Save'}</button>
           ${small('canceledit', 'Cancel')}
@@ -450,9 +453,33 @@
           <p class="text-sm whitespace-pre-line text-gray-900">${esc(String(m.body || '').slice(0, 1500))}${String(m.body || '').length > 1500 ? '…' : ''}</p>
         </li>`).join('') || '<li class="text-sm text-gray-500">No emails yet.</li>'}</ol>
       ${canReply ? `<label class="block text-xs font-semibold text-gray-700 mt-3 mb-1" for="lbp-reply">Your reply</label>
-        <textarea id="lbp-reply" data-lbp-reply rows="4" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm" placeholder="Write a reply. It goes from your connected inbox."></textarea>
+        <textarea id="lbp-reply" data-lbp-reply rows="4" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm" placeholder="Write a reply. It goes from your connected inbox.">${esc(panel.draftReply)}</textarea>
         <div class="mt-2"><button type="button" data-lbp="reply" ${busy ? 'disabled' : ''} class="btn-primary min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${busy === 'reply' ? 'Sending…' : 'Send reply'}</button></div>` : ''}
     </section>`;
+  }
+
+  /**
+   * "Why did you change it?" after an email edit — the Outreach tab's optional question, so edits
+   * made here feed the template-feedback loop too (lead-generation `record_edit_feedback`).
+   */
+  async function askEditReason(assistantId, recordId) {
+    const RC = window.RevenueConstants;
+    if (!RC || !Array.isArray(RC.editReasons)) return;
+    const reason = await window.choiceModal?.('Optional. Your edit is already saved; this teaches the drafter for next time.',
+      RC.editReasons.map((r) => ({ value: r, label: esc(RC.editReasonLabel(r)) })), { title: 'Why did you change it?', cancelLabel: 'Skip' });
+    if (!reason) return;
+    let note;
+    if (reason === 'other') {
+      note = await window.promptModal?.('What was the reason?', { title: 'Why did you change it?', confirmLabel: 'Save', multiline: true });
+      if (note === null || note === undefined) return;
+      note = String(note).trim().slice(0, Number(RC.editNoteMax) || 500);
+    }
+    try {
+      const r = await leadGen(assistantId, 'record_edit_feedback', { recordId, editReason: reason, ...(note ? { editNote: note } : {}) });
+      window.showToast?.(r && r.recorded === false ? 'Your edit is saved, but the reason didn’t save.' : 'Thanks — noted for next time.', { icon: '✅' });
+    } catch (err) {
+      window.showToast?.(err.message || 'Couldn’t save the reason.', { icon: '⚠️' });
+    }
   }
 
   async function loadThread(id, ctx) {
@@ -475,7 +502,7 @@
   async function renderPanel(id, ctx) {
     const hostEl = document.querySelector('#leadboard-host [data-lb-panel-host]');
     if (!hostEl) return;
-    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; panel.focused = false; panel.editing = false; panel.thread = null; panel.threadError = null; }
+    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; panel.focused = false; panel.editing = false; panel.thread = null; panel.threadError = null; panel.draftReply = ''; panel.draftEdit = null; }
     // The row can be missing for a moment while its group reloads after an action: keep the last one.
     if (ctx.row) panel.row = ctx.row;
     ctx = { ...ctx, row: panel.row };
@@ -523,6 +550,12 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     });
     h.querySelectorAll('[data-lbp]').forEach((b) => b.addEventListener('click', () => onPanel(b.getAttribute('data-lbp'), id, ctx)));
+    h.querySelector('[data-lbp-reply]')?.addEventListener('input', (e) => { panel.draftReply = e.target.value; });
+    const syncEdit = () => {
+      panel.draftEdit = { subject: h.querySelector('[data-lbp-subject]')?.value ?? '', body: h.querySelector('[data-lbp-body]')?.value ?? '' };
+    };
+    h.querySelector('[data-lbp-subject]')?.addEventListener('input', syncEdit);
+    h.querySelector('[data-lbp-body]')?.addEventListener('input', syncEdit);
   }
 
   function closePanel(ctx) {
@@ -536,8 +569,11 @@
     const reloadPanel = () => { panel.record = null; ctx.changed(); };
     if (key === 'close') { closePanel(ctx); return; }
     if (key === 'full') { window.AssistantDataHub?.openRecordModal?.(id); return; }
-    if (key === 'editemail') { panel.editing = true; renderPanel(id, ctx); setTimeout(() => document.getElementById('lbp-body')?.focus(), 0); return; }
-    if (key === 'canceledit') { panel.editing = false; renderPanel(id, ctx); return; }
+    if (key === 'editemail') {
+      const dr = rec?.data?.outreachDraft || {};
+      panel.draftEdit = { subject: dr.subject || '', body: dr.body || '' };
+      panel.editing = true; renderPanel(id, ctx); setTimeout(() => document.getElementById('lbp-body')?.focus(), 0); return; }
+    if (key === 'canceledit') { panel.editing = false; panel.draftEdit = null; renderPanel(id, ctx); return; }
     if (key === 'copyemail') {
       const dr = rec?.data?.outreachDraft || {};
       const text = `${dr.subject ? `Subject: ${dr.subject}\n\n` : ''}${dr.body || ''}`;
@@ -577,11 +613,10 @@
       return;
     }
     // Read what the user typed BEFORE the "Working…" redraw below rebuilds the boxes from the record.
-    const hostNow = document.querySelector('#leadboard-host [data-lb-panel-host]');
     const typed = {
-      subject: String(hostNow?.querySelector('[data-lbp-subject]')?.value || '').trim(),
-      body: String(hostNow?.querySelector('[data-lbp-body]')?.value || '').trim(),
-      reply: String(hostNow?.querySelector('[data-lbp-reply]')?.value || '').trim(),
+      subject: String(panel.draftEdit?.subject ?? '').trim(),
+      body: String(panel.draftEdit?.body ?? ''),
+      reply: String(panel.draftReply || '').trim(),
     };
     // Actions that run and then re-read the lead.
     panel.busy = key; panel.error = null; renderPanel(id, ctx);
@@ -590,14 +625,16 @@
       if (key === 'approve') out = await approveAndSend(ctx.assistantId, [id], null, row.title);
       else if (key === 'saveemail') {
         const { subject, body } = typed;
-        if (!body) throw new Error('The email can’t be empty.');
+        if (!body.trim()) throw new Error('The email can’t be empty.');
         const old = rec?.data?.outreachDraft || {};
-        // The first edit keeps what the assistant wrote (draftOriginal), as the Outreach tab does.
+        // Same as the Outreach tab's save: subject trimmed, body as typed; the first edit keeps what
+        // the assistant wrote (draftOriginal, subject null when it had none).
         const merge = { outreachDraft: { ...old, subject, body } };
-        if (!rec?.data?.draftOriginal) merge.draftOriginal = { subject: old.subject || '', body: old.body || '', at: new Date().toISOString() };
+        if (!rec?.data?.draftOriginal) merge.draftOriginal = { subject: old.subject ?? null, body: old.body || '', at: new Date().toISOString() };
         await send(RECORDS, 'PATCH', { id, dataMerge: merge });
-        panel.editing = false;
+        panel.editing = false; panel.draftEdit = null;
         out = { message: 'Email saved.' };
+        askEditReason(ctx.assistantId, id);
       }
       else if (key === 'rewrite') {
         const instruction = await window.promptModal?.('What should change? Leave it blank for a general improvement.', { title: 'Ask for a rewrite', confirmLabel: 'Rewrite', multiline: true });
@@ -625,7 +662,10 @@
         else {
           const r = await send(THREADS, 'POST', { action: 'reply', assistantId: ctx.assistantId, threadId: row.threadId, replyBody });
           panel.thread = null;
-          out = r.sent === false ? { ok: false, message: r.message || 'Nothing was sent.' } : { message: 'Reply sent.' };
+          // Only a real send clears the box: on "not sent" (no inbox, suppressed…) the words stay, so
+          // the user can copy them as the message suggests.
+          if (r.sent === false) out = { ok: false, message: r.message || 'Nothing was sent.' };
+          else { panel.draftReply = ''; out = { message: 'Reply sent.' }; }
         }
       }
       else if (key === 'research') { const d = await leadGen(ctx.assistantId, 'enrich_lead', { recordId: id }); out = { message: d.message || 'Research done.' }; }
@@ -637,12 +677,6 @@
       if (!out || out.changed !== false) reloadPanel(); else renderPanel(id, ctx);
     } catch (err) {
       panel.busy = null; panel.error = err.message; renderPanel(id, ctx);
-      // Put back what they typed: a failed save or send must not lose their words.
-      const h = document.querySelector('#leadboard-host [data-lb-panel-host]');
-      if (h) {
-        if (typed.reply && h.querySelector('[data-lbp-reply]')) h.querySelector('[data-lbp-reply]').value = typed.reply;
-        if (typed.body && h.querySelector('[data-lbp-body]')) { h.querySelector('[data-lbp-body]').value = typed.body; h.querySelector('[data-lbp-subject]').value = typed.subject; }
-      }
     }
   }
 

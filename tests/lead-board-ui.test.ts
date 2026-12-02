@@ -146,10 +146,17 @@ check('conversation, reply and stop follow-ups go through lead-threads on the ro
     assert.ok(actions.includes("send(THREADS, 'POST', { action: 'stop_follow_ups', assistantId, threadId })"), 'bulk');
     assert.ok(actions.includes("send(BOARD, 'POST', { action: 'threads', assistantId, ids })"), 'bulk resolves threads on the server');
 });
-check('typed text is read before the busy redraw, and put back if the action fails', () => {
-    const at = actions.indexOf('const typed = {');
-    assert.ok(at !== -1 && at < actions.indexOf("panel.busy = key; panel.error = null; renderPanel(id, ctx);"));
-    assert.ok(actions.includes('const { subject, body } = typed;') && actions.includes('const replyBody = typed.reply;'));
+check('typed text lives in panel state: redraws, cancels and "not sent" never wipe it', () => {
+    assert.ok(actions.includes("panel.draftReply = e.target.value;"), 'reply kept while typing');
+    assert.ok(actions.includes("${esc(panel.draftReply)}</textarea>"), 'reply box refilled on every redraw');
+    assert.ok(actions.includes("panel.draftEdit ? panel.draftEdit.body : draft.body"), 'edit box refilled on every redraw');
+    assert.ok(/if \(r\.sent === false\) out = \{ ok: false[^}]*\};\s*else \{ panel\.draftReply = '';/.test(actions), 'cleared only after a real send');
+    assert.ok(actions.includes('reply: String(panel.draftReply || \'\').trim(),'));
+});
+check('email save matches the Outreach tab and asks why it was changed', () => {
+    assert.ok(actions.includes('merge.draftOriginal = { subject: old.subject ?? null,'));
+    assert.ok(actions.includes("if (!body.trim()) throw new Error('The email can’t be empty.');") && !actions.includes("body: String(panel.draftEdit?.body ?? '').trim()"), 'body saved as typed');
+    assert.ok(actions.includes("askEditReason(ctx.assistantId, id);") && actions.includes("leadGen(assistantId, 'record_edit_feedback', { recordId, editReason: reason"));
 });
 check('reply and mark as sent ask first', () => {
     assert.ok(/key === 'reply'[^]*?confirmModal/.test(actions) && /key === 'marksent'[^]*?confirmModal/.test(actions));
