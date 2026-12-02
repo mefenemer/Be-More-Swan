@@ -220,6 +220,7 @@ check('a reply notification opens that lead on the board', () => {
 check('dashboard shortcut and page nudge point at Leads when the board is on', () => {
     assert.ok(assistants.includes("[['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']]"));
     assert.ok(assistants.includes("tab: onBoard ? 'leadboard' : 'review-queue'"));
+    assert.ok(assistants.includes('window.AssistantLeadBoard.waitingCount()'), 'the approve-worded nudge counts only approvals + replies');
 });
 
 console.log('Leads board UI — no visible copy sends people to a hidden tab (step 5b)');

@@ -948,6 +948,8 @@
     isOn() { return !!state.assistantId; },
     /** "Needs you" as the board counts it (to approve + replies), or null before the first count. */
     needsYouCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) + (ny.attention || 0) : null; },
+    /** Emails to approve + replies to answer (not "needs fixing"): for messages about approving. */
+    waitingCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) : null; },
     /** Re-read everything (another tab or the chat changed leads). */
     refresh() { if (state.assistantId) reload(); },
     _state: state,
