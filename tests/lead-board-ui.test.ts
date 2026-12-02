@@ -72,6 +72,20 @@ check('Approve & send goes through LeadBulkSend, capped at 50', () => {
     assert.ok(actions.includes('const SEND_MAX = 50;') && actions.includes('if (ids.length > SEND_MAX)'));
     assert.ok(!/action: 'send_outreach'|'send_outreach'/.test(actions), 'never calls send_outreach directly');
 });
+check('research and move only touch leads the All leads rule allows (no paid re-research)', () => {
+    assert.ok(actions.includes("{ action: 'eligible', assistantId, ids, step: 'research' }"));
+    assert.ok(actions.includes("{ action: 'eligible', assistantId, ids, step: 'move_to_outreach' }"));
+    assert.ok(actions.includes("if (row.assistantStep === 'research')"), 'row button follows the server step');
+    assert.ok(!actions.includes('if (!row.contactEmail)'), 'never offers research just because there is no email');
+});
+check('send back clears the "yours to send" stamp, like the Outreach tab', () => {
+    assert.ok(actions.includes("dataMerge: { outreachStage: 'triage', outreachDraftedAt: null }"));
+});
+check('the panel traps Tab on its own element and never uses a document-wide trap', () => {
+    assert.ok(!actions.includes('holdDialogFocus('), 'no document-level trap left behind on redraws');
+    assert.ok(actions.includes("if (e.key !== 'Tab' || !aside) return;"));
+    assert.ok(actions.includes('if (!panel.focused && closeBtn) { panel.focused = true; closeBtn.focus(); }'), 'focus moves in only on open');
+});
 check('delete uses the existing DELETE with ids + reason, 25 at a time', () => {
     assert.ok(actions.includes("send(RECORDS, 'DELETE', reason ? { ids: slice, reason } : { ids: slice })"));
     assert.ok(actions.includes('const DELETE_CHUNK = 25;'));
@@ -80,7 +94,7 @@ check('outcomes, notes and full details use the existing modals/panel', () => {
     for (const m of ['window.LeadOutcomeModal?.open(', 'window.LeadNotesModal?.open(', 'window.AssistantDataHub?.openRecordModal?.(']) assert.ok(actions.includes(m), m);
 });
 check('moves use the server-side merge, never a whole-data PATCH', () => {
-    assert.ok(actions.includes("dataMerge: { outreachStage: 'review' }") && actions.includes("dataMerge: { outreachStage: 'triage' }"));
+    assert.ok(actions.includes("dataMerge: { outreachStage: 'review' }") && actions.includes("dataMerge: { outreachStage: 'triage', outreachDraftedAt: null }"));
     assert.ok(!/send\(RECORDS, 'PATCH', \{[^}]*\bdata:/.test(actions), 'no wholesale data writes');
 });
 

@@ -474,6 +474,9 @@
     const el = host();
     if (!el || !state.active) return;
     const keepFocus = document.activeElement && document.activeElement.id === 'lb-search' ? document.activeElement.selectionStart : null;
+    // A redraw replaces the side panel too: remember which of its buttons had focus, to restore it.
+    const panelFocusKey = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-lb-panel-host]')
+      ? document.activeElement.getAttribute('data-lbp') : null;
     const groups = state.view === 'columns'
       ? `<div class="overflow-x-auto pb-2"><div class="flex gap-3 min-w-min">${STAGES.map(columnHtml).join('')}</div></div>`
       : `<div class="flex flex-col gap-3">${STAGES.map(groupHtml).join('')}</div>`;
@@ -490,7 +493,7 @@
       const input = document.getElementById('lb-search');
       if (input) { input.focus(); try { input.setSelectionRange(keepFocus, keepFocus); } catch { /* type=search */ } }
     }
-    if (state.openId) window.LeadBoardActions?.renderPanel?.(state.openId, panelContext());
+    if (state.openId) window.LeadBoardActions?.renderPanel?.(state.openId, { ...panelContext(), focusKey: panelFocusKey });
   }
 
   /** Repaint one group in place (loading a page must not reset the search box or other groups). */

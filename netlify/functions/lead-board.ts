@@ -7,6 +7,9 @@
 //                                                     `total` only on the first page (no cursor).
 //   GET  ?assistantId&counts=1[&q][&rating][&group][&attention=1]
 //        → { stages: {new,…,closed}, closedGroups: {no_reply,…}, needsYou: {toApprove, replied, attention}, deleted }
+//   POST { assistantId, action: 'eligible', ids: [...], step: 'research'|'move_to_outreach' }
+//        → { ids, checked }                              the leads the assistant may take that step on
+//                                                     now (leadAssistantStep, the All leads rule).
 //   POST { assistantId, action: 'select', stages: [...], q?, rating?, group?, attention? }
 //        → { ids, total, capped }                     "Select all N in this group": the exact leads,
 //                                                     so the board can run each bulk action through
@@ -35,8 +38,8 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
-import { loadLeadBoardCounts, loadLeadBoardPage, selectLeadBoardIds } from '../../src/lib/lead-board-read';
-import { decodeLeadBoardCursor, isLeadBoardStage, parseLeadBoardFilter } from '../../src/config/lead-board-query';
+import { eligibleLeadBoardIds, loadLeadBoardCounts, loadLeadBoardPage, selectLeadBoardIds } from '../../src/lib/lead-board-read';
+import { LEAD_BOARD_SELECT_CAP, decodeLeadBoardCursor, isLeadBoardStage, parseLeadBoardFilter } from '../../src/config/lead-board-query';
 
 function json(statusCode: number, body: unknown) {
     return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -66,6 +69,14 @@ export default withLambda(async (event) => {
 
     try {
         if (event.httpMethod === 'POST') {
+            if (params.action === 'eligible') {
+                // Which of these leads the assistant may research / move now (the All leads rule).
+                const step = params.step === 'move_to_outreach' ? 'move_to_outreach' : params.step === 'research' ? 'research' : null;
+                const ids = Array.isArray(params.ids) ? params.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : [];
+                if (!step || !ids.length) return json(400, { error: 'Say which leads and which step.' });
+                if (ids.length > LEAD_BOARD_SELECT_CAP) return json(400, { error: 'Too many leads at once.' });
+                return json(200, await eligibleLeadBoardIds(db, orgId, assistantId, ids, step));
+            }
             if (params.action !== 'select') return json(400, { error: 'Unknown action.' });
             const stages = Array.isArray(params.stages) ? params.stages.filter(isLeadBoardStage) : [];
             if (!stages.length) return json(400, { error: 'Choose at least one stage.' });

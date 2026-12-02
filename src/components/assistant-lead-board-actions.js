@@ -24,6 +24,7 @@
   'use strict';
 
   const RECORDS = '/.netlify/functions/assistant-records';
+  const BOARD = '/.netlify/functions/lead-board';
   const LEADGEN = '/.netlify/functions/lead-generation';
   /** Approve & send over this many waits for the background sending job (plan Phase 1b, owner decision 6). */
   const SEND_MAX = 50;
@@ -98,7 +99,7 @@
   async function approveAndSend(assistantId, ids, progress, oneTitle) {
     if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
     if (ids.length > SEND_MAX) {
-      await window.alertModal?.(`Approve & send works on up to ${SEND_MAX} leads at a time for now. You picked ${fmt(ids.length)}.\n\nPick ${SEND_MAX} or fewer. Sending larger batches in the background is on its way.`, { title: 'Too many at once' });
+      await window.alertModal?.(`Approve & send works on up to ${SEND_MAX} leads at a time for now. You picked ${fmt(ids.length)}.<br><br>Pick ${SEND_MAX} or fewer. Sending larger batches in the background is on its way.`, { title: 'Too many at once' });
       return { cancelled: true };
     }
     const ok = await window.confirmModal?.(
@@ -162,26 +163,47 @@
         return approveAndSend(assistantId, ids, progress);
 
       case 'research': {
+        // Only leads not researched yet — the All leads rule (leadAssistantStep). Research spends a
+        // paid lookup and a task on every lead, so a lead already researched is never sent again.
         const max = window.LeadAssistantStep?.BULK_MAX || 10;
-        const take = ids.slice(0, max);
+        const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'research' });
+        if (!due.length) {
+          await window.alertModal?.(`All ${plural(ids.length, 'lead you picked has', 'leads you picked have')} been researched already, so there is nothing to find. Add an email by hand, or move ${ids.length === 1 ? 'it' : 'them'} on.`, { title: 'Nothing to research' });
+          return { cancelled: true };
+        }
+        const take = due.slice(0, max);
+        const left = ids.length - due.length;
         const ok = await window.confirmModal?.(
-          `The assistant reads each company’s website and recent news to find the right person and their email${ids.length > max ? `. It does ${max} at a time, so it will start with the first ${max} of your ${fmt(ids.length)}` : ''}. Each one uses a task from your allowance.`,
+          `The assistant reads each company’s website and recent news to find the right person and their email. Each one uses a task from your allowance.`
+          + (left ? `<br><br>${plural(left, 'lead was', 'leads were')} researched already and will be left alone.` : '')
+          + (due.length > max ? `<br><br>It does ${max} at a time, so it will start with the first ${max} of ${fmt(due.length)}.` : ''),
           { title: `Find contact details for ${plural(take.length, 'lead', 'leads')}?`, confirmLabel: 'Start', tone: 'primary' },
         );
         if (!ok) return { cancelled: true };
         const out = await eachLead(take, (id) => leadGen(assistantId, 'enrich_lead', { recordId: id }), progress);
         const res = summary('Researched', out);
-        res.skippedIds = res.skippedIds.concat(ids.slice(max));
+        const doneSet = new Set(out.done);
+        res.skippedIds = ids.filter((id) => !doneSet.has(id) && !(left && !due.includes(id)));
+        if (left) res.message += ` ${plural(left, 'was', 'were')} researched already.`;
         return res;
       }
 
       case 'move': {
-        const out = await eachLead(ids, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } }), progress);
-        return summary('Moved to To approve:', out);
+        // Only leads with an address and nothing left to research — the All leads bulk rule.
+        const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'move_to_outreach' });
+        if (!due.length) {
+          await window.alertModal?.('None of these are ready: a lead needs an email address and its research done first. Use “Find contact details” on them.', { title: 'Nothing to move' });
+          return { cancelled: true };
+        }
+        const out = await eachLead(due, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } }), progress);
+        const res = summary('Moved to To approve:', out);
+        const left = ids.length - due.length;
+        if (left) res.message += ` ${plural(left, 'wasn’t', 'weren’t')} ready yet.`;
+        return res;
       }
 
       case 'sendback': {
-        const out = await eachLead(ids, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'triage' } }), progress);
+        const out = await eachLead(ids, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'triage', outreachDraftedAt: null } }), progress);
         return summary('Sent back to New:', out);
       }
 
@@ -224,8 +246,11 @@
   }
 
   // ── One row's button ─────────────────────────────────────────────────────────
+  // The row's button follows leadAssistantStep, computed on the server for each row (assistantStep):
+  // research only while nothing has been researched, move only when the lead is ready.
   function assistantStepFor(row) {
-    if (!row.contactEmail) return { label: 'Find contact details', act: 'research' };
+    if (row.assistantStep === 'research') return { label: 'Find contact details', act: 'research' };
+    if (row.assistantStep === 'move_to_outreach') return { label: 'Move to To approve', act: 'move' };
     return { label: 'Open', act: 'open' };
   }
 
@@ -235,6 +260,10 @@
     if (act === 'research') {
       const data = await leadGen(assistantId, 'enrich_lead', { recordId: row.id });
       return { message: data.message || 'Research done.' };
+    }
+    if (act === 'move') {
+      await send(RECORDS, 'PATCH', { id: row.id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } });
+      return { message: `${row.title} moved to To approve.` };
     }
     if (act === 'reconnect') {
       if (typeof window._rqOfferOutreachConnect === 'function') await window._rqOfferOutreachConnect();
@@ -339,19 +368,27 @@
   async function renderPanel(id, ctx) {
     const hostEl = document.querySelector('#leadboard-host [data-lb-panel-host]');
     if (!hostEl) return;
-    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; }
+    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; panel.focused = false; }
     // The row can be missing for a moment while its group reloads after an action: keep the last one.
     if (ctx.row) panel.row = ctx.row;
     ctx = { ...ctx, row: panel.row };
     const paint = () => {
       const h = document.querySelector('#leadboard-host [data-lb-panel-host]');
       if (!h || panel.id !== id) return;
-      const wasFocused = h.contains(document.activeElement);
       h.innerHTML = panelShell(panel.record ? panelBodyHtml(ctx.row, panel.record, ctx)
         : panel.error ? `<p class="text-sm text-red-700">${esc(panel.error)}</p><button type="button" data-lbp="close" class="mt-3 underline font-bold">Close</button>`
         : '<p class="text-sm text-gray-500">Loading…</p>');
       wire(h, id, ctx);
-      if (!wasFocused) h.querySelector('[data-lbp="close"][aria-label="Close"], [data-lbp="close"]')?.focus();
+      // Focus moves into the panel ONCE, when it opens — never on a later redraw, and never while
+      // another dialog (a choice, a confirm, Notes…) is on top of it. A redraw that replaced the
+      // element the user was on puts focus back on the same button.
+      const otherDialog = document.getElementById('aura-confirm-modal') || [...document.querySelectorAll('[role="dialog"]')].some((d) => !h.contains(d) && d.offsetParent !== null);
+      if (!otherDialog) {
+        // Counted as done only once there is a Close button to land on (not the "Loading…" frame).
+        const closeBtn = h.querySelector('[data-lbp="close"][aria-label="Close"]');
+        if (!panel.focused && closeBtn) { panel.focused = true; closeBtn.focus(); }
+        else if (ctx.focusKey) h.querySelector(`[data-lbp="${ctx.focusKey}"]`)?.focus();
+      }
     };
     paint();
     if (!panel.record && !panel.loading) {
@@ -365,16 +402,23 @@
   }
 
   function wire(h, id, ctx) {
+    // Keyboard handled on the panel's OWN element: it only hears keys while focus is inside the
+    // panel, so a dialog opened on top keeps its Tab and Esc, and nothing piles up on document
+    // across redraws (each redraw replaces this element and its listener).
     const aside = h.querySelector('[role="dialog"]');
-    if (aside && typeof window.holdDialogFocus === 'function') window.holdDialogFocus(aside);
     h.querySelector('[data-lbp-overlay]')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !document.getElementById('aura-confirm-modal')) { e.stopPropagation(); closePanel(ctx); }
+      if (e.key === 'Escape') { e.stopPropagation(); closePanel(ctx); return; }
+      if (e.key !== 'Tab' || !aside) return;
+      const f = [...aside.querySelectorAll('button:not([disabled]), [href], summary, input, textarea, select')].filter((x) => x.offsetParent !== null);
+      if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     });
     h.querySelectorAll('[data-lbp]').forEach((b) => b.addEventListener('click', () => onPanel(b.getAttribute('data-lbp'), id, ctx)));
   }
 
   function closePanel(ctx) {
-    panel.id = null; panel.record = null; panel.row = null; panel.busy = null; panel.error = null;
+    panel.id = null; panel.record = null; panel.row = null; panel.busy = null; panel.error = null; panel.focused = false;
     ctx.close();
   }
 
