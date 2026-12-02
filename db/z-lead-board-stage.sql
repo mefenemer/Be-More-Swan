@@ -74,6 +74,18 @@ EXCEPTION WHEN OTHERS THEN
     RAISE WARNING 'lead_board_mark(%) failed: %', rec_id, SQLERRM;
 END $$;
 
+-- Mark the lead a thread belongs to. Same guard and owner rights as lead_board_mark: the lookup
+-- runs inside the guard, so a failure here can never abort the enrolment write (a send, halt or
+-- cancel) that fired it.
+CREATE OR REPLACE FUNCTION lead_board_mark_by_thread(thread_id integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF thread_id IS NULL THEN RETURN; END IF;
+    PERFORM lead_board_mark((SELECT t.assistant_record_id FROM lead_threads t WHERE t.id = thread_id));
+EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'lead_board_mark_by_thread(%) failed: %', thread_id, SQLERRM;
+END $$;
+
 -- assistant_records: a new lead, or a change to what the stage reads. The refresher's own write
 -- (board_* columns only) changes neither, so it never re-marks the lead it just cleared.
 CREATE OR REPLACE FUNCTION lead_board_mark_record() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -136,7 +148,7 @@ BEGIN
         END IF;
     END IF;
     PERFORM lead_board_mark(r.assistant_record_id);
-    PERFORM lead_board_mark((SELECT t.assistant_record_id FROM lead_threads t WHERE t.id = r.lead_thread_id));
+    PERFORM lead_board_mark_by_thread(r.lead_thread_id);
     RETURN NULL;
 END $$;
 

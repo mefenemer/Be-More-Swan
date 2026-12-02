@@ -65,7 +65,10 @@ export default withLambda(async (event) => {
         try {
             out[name] = await run();
         } catch (err) {
-            failed = true;
+            // boardStage only fills a cache nothing reads yet: its failure is reported in its slot
+            // but must not 500 the endpoint, or staging-crons.yml re-runs retention, enrichment
+            // (paid) and suppression on every tick for it.
+            if (name !== 'boardStage') failed = true;
             console.error(`[run-lead-sweeps] ${name} failed`, err);
             out[name] = { error: err instanceof Error ? err.message : 'error' };
         }

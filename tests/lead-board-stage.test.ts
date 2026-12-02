@@ -135,6 +135,17 @@ check('marking never aborts a lead write and runs as the owner', () => {
     assert.ok(fn.includes('SET search_path = public'), 'search_path pinned');
     assert.ok(/EXCEPTION WHEN OTHERS THEN\s+RAISE WARNING/.test(fn), 'swallows with a warning');
 });
+check('the enrolment trigger looks up the thread only inside a guarded helper', () => {
+    const fn = sqlText.slice(sqlText.indexOf('FUNCTION lead_board_mark_enrolment'), sqlText.indexOf('lead_board_mark_enrolment_trg'));
+    assert.ok(!fn.includes('FROM lead_threads'), 'no unguarded lookup in the trigger');
+    assert.ok(fn.includes('lead_board_mark_by_thread(r.lead_thread_id)'));
+    const helper = sqlText.slice(sqlText.indexOf('FUNCTION lead_board_mark_by_thread'), sqlText.indexOf('FUNCTION lead_board_mark_record'));
+    assert.ok(helper.includes('SECURITY DEFINER') && /EXCEPTION WHEN OTHERS THEN\s+RAISE WARNING/.test(helper));
+});
+check('a boardStage failure never 500s the shared lead runner', () => {
+    const runner = readFileSync('netlify/functions/run-lead-sweeps.ts', 'utf8');
+    assert.ok(runner.includes("if (name !== 'boardStage') failed = true;"));
+});
 check('the SQL backfills existing leads and is wrapped in a transaction', () => {
     assert.ok(/INSERT INTO lead_board_dirty \(record_id\)\s+SELECT id FROM assistant_records WHERE record_type = 'lead'/.test(sqlText));
     assert.ok(sqlText.includes('BEGIN;') && sqlText.trim().endsWith('COMMIT;'));
