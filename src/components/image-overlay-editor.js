@@ -940,7 +940,11 @@
    * out differently, and this way neither can clip or offset the line. pointer-events:none so they
    * never take the pointer from the box being dragged.
    */
+  // The pair on screen right now. A new drag clears any left over, whatever stopped the last one.
+  let liveGuides = null;
+
   function centreGuides(m) {
+    if (liveGuides) liveGuides.remove();
     const line = (vertical) => {
       const el = document.createElement('div');
       el.className = 'ioe-guide';
@@ -958,10 +962,12 @@
     };
     const v = line(true);
     const h = line(false);
-    return {
+    const g = {
       show(x, y) { v.style.display = x ? 'block' : 'none'; h.style.display = y ? 'block' : 'none'; },
-      remove() { v.remove(); h.remove(); },
+      remove() { v.remove(); h.remove(); if (liveGuides === g) liveGuides = null; },
     };
+    liveGuides = g;
+    return g;
   }
 
   /**
@@ -1007,10 +1013,15 @@
         if (hooks.onMove) hooks.onMove(ov);
       };
       let done = false;
+      // Page-level too, for THIS pointer only: a box removed mid-drag (the modal redraws every box on a
+      // resize or a phone rotating) gets no events itself — the Pointer Events spec sends its
+      // lostpointercapture, and the pointerup that follows, to the document instead.
+      const onDoc = (ev) => { if (ev && ev.pointerId === e.pointerId) up(); };
       const up = () => {
         if (done) return;
         done = true;
         guides.remove();
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => document.removeEventListener(t, onDoc));
         node.removeEventListener('pointermove', move);
         node.removeEventListener('pointerup', up);
         node.removeEventListener('lostpointercapture', up);
@@ -1027,6 +1038,7 @@
       // pointerup or pointercancel — but it does lose pointer capture. Without this the guide lines,
       // which live on <body>, would stay on screen until the page reloads.
       node.addEventListener('lostpointercapture', up);
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => document.addEventListener(t, onDoc));
     });
   }
 

@@ -33,8 +33,12 @@ class FakeEl {
 }
 
 const body = { kids: [] as FakeEl[], appendChild(el: FakeEl) { this.kids.push(el); return el; } };
+const docListeners: Record<string, Listener[]> = {};
 const fakeDocument = {
     body,
+    addEventListener(t: string, f: Listener) { (docListeners[t] ||= []).push(f); },
+    removeEventListener(t: string, f: Listener) { docListeners[t] = (docListeners[t] || []).filter(x => x !== f); },
+    fire(t: string, e: Record<string, unknown>) { (docListeners[t] || []).slice().forEach(f => f(e)); },
     createElement: () => new FakeEl(),
     head: { appendChild() { /* styles */ } },
     getElementById: () => null,
@@ -107,8 +111,22 @@ check('a box removed mid-drag (lost pointer capture) still takes its guide lines
     body.kids.length = 0;
     node.fire('pointerdown', { preventDefault() {}, stopPropagation() {}, pointerId: 1 });
     node.fire('pointermove', { clientX: 600, clientY: 300, altKey: false });
-    node.fire('lostpointercapture', {});
+    // The removed box hears nothing; the spec sends lostpointercapture to the DOCUMENT.
+    fakeDocument.fire('lostpointercapture', { pointerId: 2 });   // someone else's pointer: ignored
+    assert.ok(body.kids.filter(k => k.className === 'ioe-guide').some(g => !g.removed), 'another pointer ended this drag');
+    fakeDocument.fire('lostpointercapture', { pointerId: 1 });
     assert.ok(body.kids.filter(k => k.className === 'ioe-guide').every(g => g.removed), 'guide lines left on screen');
+    assert.ok(Object.values(docListeners).every(l => l.length === 0), 'page-level listeners left attached');
+});
+
+check('a new drag clears any guide lines a previous drag left behind', () => {
+    const a = paintOneBox({ id: 'd', text: 'Hi', x: 0.2, y: 0.2, fontSizePct: 0.05 });
+    body.kids.length = 0;
+    a.fire('pointerdown', { preventDefault() {}, stopPropagation() {}, pointerId: 5 });   // never ends
+    const b = paintOneBox({ id: 'e', text: 'Yo', x: 0.7, y: 0.7, fontSizePct: 0.05 });
+    b.fire('pointerdown', { preventDefault() {}, stopPropagation() {}, pointerId: 6 });
+    assert.strictEqual(body.kids.filter(k => k.className === 'ioe-guide' && !k.removed).length, 2, 'stale guides stayed');
+    b.fire('pointerup', {});
 });
 
 check('Option/Alt while dragging places the box exactly where the pointer is', () => {
