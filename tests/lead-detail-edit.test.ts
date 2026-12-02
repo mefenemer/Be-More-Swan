@@ -143,8 +143,10 @@ check('company name and rating change the lead itself', () => {
     const r = applyLeadDetailEdit({ title: 'Acme', status: 'warm', data: BASE }, { title: 'Acme Ltd', rating: 'HOT' });
     assert.ok(r.ok && r.title === 'Acme Ltd' && r.status === 'hot');
 });
-check('the model\'s fields are shape-checked: unknown keys dropped, null means remove', () => {
-    assert.deepStrictEqual(leadDetailChangesFrom({ phone: ' 0800 1 ', website: null, evil: 'x', score: 100 }), { phone: '0800 1', website: '' });
+check('the model\'s fields are shape-checked: unknown keys dropped, only "" removes', () => {
+    assert.deepStrictEqual(leadDetailChangesFrom({ phone: ' 0800 1 ', website: '', evil: 'x', score: 100 }), { phone: '0800 1', website: '' });
+    // null is skipped, never a removal: "" is the only way to remove a field.
+    assert.deepStrictEqual(leadDetailChangesFrom({ phone: '0800 1', website: null, notes: null, contactEmail: null }), { phone: '0800 1' });
     assert.strictEqual(leadDetailChangesFrom({ evil: 'x' }), null);
     assert.strictEqual(leadDetailChangesFrom('phone'), null);
 });
@@ -163,6 +165,13 @@ check('a reply beside the card may not say the details are already changed', () 
     }
     const honest = 'Here are the new details for Acme — press Save changes on the card to apply them.';
     assert.strictEqual(pendingCardReply(honest, card), honest);
+    assert.strictEqual(pendingCardReply('The new address is now shown on the card for you to check.', card), 'The new address is now shown on the card for you to check.');
+});
+check('other assistants\' cards: describing the proposal with "is now" is not a claim', () => {
+    const card = { type: 'site_changes' };
+    for (const line of ['This is now much shorter and punchier.', 'The headline is now clearer and leads with the offer.']) {
+        assert.strictEqual(pendingCardReply(line, card), line, `rewritten: ${line}`);
+    }
 });
 
 console.log('Wiring');

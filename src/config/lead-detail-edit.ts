@@ -41,14 +41,17 @@ const MAX: Record<LeadDetailField, number> = {
 const RATINGS = ['hot', 'warm', 'cold'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Shape check on the fields a model proposed. `""` means "remove it". Unknown keys are dropped. */
+/**
+ * Shape check on the fields a model proposed. `""` means "remove it" — the ONLY way to: a `null` is
+ * skipped, because a model filling in every key and setting the ones it wasn't told about to null
+ * would otherwise offer removals nobody asked for. Unknown keys are dropped.
+ */
 export function leadDetailChangesFrom(raw: unknown): Partial<Record<LeadDetailField, string>> | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const out: Partial<Record<LeadDetailField, string>> = {};
     for (const k of LEAD_DETAIL_FIELDS) {
         const v = (raw as Record<string, unknown>)[k];
-        if (v === null) out[k] = '';
-        else if (typeof v === 'string') out[k] = v.trim().slice(0, MAX[k]);
+        if (typeof v === 'string') out[k] = v.trim().slice(0, MAX[k]);
     }
     return Object.keys(out).length ? out : null;
 }
