@@ -69,6 +69,12 @@ export interface LeadPerformanceCounts {
     replied: number;
     /** Distinct leads that asked us to stop (`opt_out_received`). */
     optedOut: number;
+    /**
+     * Of `replied`, the leads whose reply came on their second approach (Try again later). Still one
+     * lead in `replied` (owner decision 4: the reply rate counts the LEAD once); this only adds the
+     * "Replied after trying again: N" line. Optional so older callers and fixtures keep working.
+     */
+    repliedAfterTryAgain?: number;
     /** Terminal outcomes in the window. */
     won: number;
     lost: number;
@@ -119,7 +125,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** The payload for an assistant with no lead activity at all in the window. */
 export function emptyLeadPerformance(): LeadPerformancePayload {
     return buildLeadPerformance({
-        discovered: 0, approved: 0, rejected: 0, contacted: 0, replied: 0, optedOut: 0,
+        discovered: 0, approved: 0, rejected: 0, contacted: 0, replied: 0, optedOut: 0, repliedAfterTryAgain: 0,
         won: 0, lost: 0, disqualified: 0, wonValueGbp: null,
     });
 }
@@ -165,6 +171,7 @@ export function buildLeadPerformance(c: LeadPerformanceCounts): LeadPerformanceP
             replyRate: c.contacted
                 ? `${plural(c.replied, 'reply', 'replies')} from ${plural(c.contacted, 'lead', 'leads')} emailed`
                     + (c.optedOut ? ` · ${c.optedOut} asked to stop` : '')
+                    + (c.repliedAfterTryAgain ? ` · Replied after trying again: ${c.repliedAfterTryAgain}` : '')
                 : 'nothing emailed yet',
             conversion: closed
                 ? `${c.won} won · ${c.lost + c.disqualified} lost`

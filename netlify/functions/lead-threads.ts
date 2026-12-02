@@ -483,6 +483,9 @@ export default withLambda(async (event) => {
                 return {
                     outreachSentAt: typeof d.outreachSentAt === 'string' ? d.outreachSentAt : null,
                     outreachSentVia: typeof d.outreachSentVia === 'string' ? d.outreachSentVia : null,
+                    // A second approach (Try again later): the browser's rephase reads these.
+                    outreachRound: typeof d.outreachRound === 'number' ? d.outreachRound : null,
+                    roundStartedAt: typeof d.roundStartedAt === 'string' ? d.roundStartedAt : null,
                 };
             };
 
@@ -495,6 +498,7 @@ export default withLambda(async (event) => {
                         data: t.recordData,
                         threadState: t.state,
                         enrolment: e ?? null,
+                        threadCreatedAt: t.createdAt ?? null,
                     });
                     return {
                         key: `t:${t.id}`,

@@ -1713,6 +1713,10 @@
         } else if (d.action === 'reject') {
           await patchRecord({ id: d.recordId, approvalStatus: 'rejected' });
           respond({ ok: true, message: 'Turned down. Nothing was sent.' });
+        } else if (d.action === 'try_again') {
+          // lead-generation.ts try_again: a fresh first email mentioning the earlier one; nothing sent.
+          const r = await postActionCall('lead-generation', { action: 'try_again', assistantId: aid, recordId: d.recordId });
+          respond({ ok: true, message: `${r.message || 'Back in To approve with a new email. Nothing was sent.'} Read it on the Leads board under To approve, or ask me to send it.` });
         } else if (d.action === 'edit_details') {
           // Edit lead's fields, by Edit lead's rules, on the server (lead-generation.ts
           // update_lead_details → src/config/lead-detail-edit.ts). Nothing is sent to anyone.

@@ -20,7 +20,7 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
-import { cancelQueuedLead, firstEmailCap, releaseQueuedLeads } from '../../src/utils/lead-send-queue';
+import { cancelQueuedLead, firstEmailCap, releaseQueuedLeads, roundStartSql } from '../../src/utils/lead-send-queue';
 import { MAX_FIRST_EMAILS_PER_ORG_PER_DAY } from '../../src/config/outreach-sequences';
 import { workingDaysFor } from '../../src/config/lead-send-schedule';
 import { LEAD_BOARD_SELECT_CAP } from '../../src/config/lead-board-query';
@@ -95,7 +95,8 @@ export default withLambda(async (event) => {
                        AND r.approval_status = 'pending_approval'
                        AND r.board_stage = 'to_approve'
                        AND NULLIF(r.data->>'outreachSentAt', '') IS NULL
-                       AND NOT EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id)
+                       AND NOT EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id
+                                         AND t.created_at >= ${roundStartSql('r')})
                        AND NOT EXISTS (SELECT 1 FROM lead_send_queue q WHERE q.assistant_record_id = r.id AND q.status IN ('queued','sending'))
                        AND r.id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})`);
                 for (const r of rows) eligible.push(Number(r.id));
