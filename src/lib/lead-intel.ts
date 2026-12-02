@@ -280,13 +280,23 @@ export async function gatherLeadIntel(
  * be the title of the page that found it — smythson.com was saved as "All Stationery | Smythson
  * United Kingdom" — and no page on the web contains that phrase, so Google loosened the query and
  * returned a PR Newswire index, a Disney World calendar, Britannica and NerdWallet as "evidence".
- * When the name cannot be trusted, the quoted domain is the company's identity instead.
+ * When the name cannot be trusted (see searchableName), the quoted domain is the identity instead.
  */
 export function signalQuery(companyName: string, domain: string, terms: string): string {
+    const name = searchableName(companyName, domain);
+    return name ? `"${name}" ${domain} ${terms}` : `"${domain}" ${terms}`;
+}
+
+/**
+ * The lead's name if it is safe to search for and match on, else null. Trusted when it names the
+ * domain, or when it is a single piece — a real business whose name is not its domain ("Bramble &
+ * Co" on bramble-candles.co.uk). A many-piece title we could not resolve is a page title: never.
+ * signalQuery and isAboutCompany share this so the search and the filter agree.
+ */
+export function searchableName(companyName: string, domain: string): string | null {
     const cleaned = cleanCompanyName(companyName, domain);
-    return cleaned.confident && cleaned.name
-        ? `"${cleaned.name}" ${domain} ${terms}`
-        : `"${domain}" ${terms}`;
+    if (!cleaned.name) return null;
+    return cleaned.confident || splitTitle(cleaned.name).length === 1 ? cleaned.name : null;
 }
 
 /**
@@ -313,11 +323,9 @@ export function isAboutCompany(
     const label = domainLabel(domain);
     if (label.length >= 4 && squash(text).includes(label)) return true;
 
-    // The name counts when we trust it, or when it is a single piece (a real business whose name
-    // is not its domain). A many-piece title we could not resolve is a page title: never match on it.
-    const cleaned = cleanCompanyName(companyName, domain);
-    if (cleaned.confident || splitTitle(cleaned.name).length === 1) {
-        const name = squash(cleaned.name);
+    const trusted = searchableName(companyName, domain);
+    if (trusted) {
+        const name = squash(trusted);
         if (name.length >= 4 && squash(text).includes(name)) return true;
     }
     return false;

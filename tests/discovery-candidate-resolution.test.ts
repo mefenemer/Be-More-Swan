@@ -211,7 +211,7 @@ check('only rewritten or unsure hits are fetched, and the budget is bounded', ()
     const fn = WORKER.slice(landmark(WORKER, 'async function resolveIdentities'), landmark(WORKER, 'async function loadGuardrails'));
     // An ordinary hit whose cleaned title names its domain is NOT fetched (tests/lead-company-name.test.ts
     // covers the cleaning); only rewritten hits and titles that still name nothing are.
-    assert.ok(/hits\.filter\(\(h\) => h\.rewrittenFrom \|\| unsure\.has\(h\)\)/.test(fn),
+    assert.ok(/hits\.filter\(\(h\) => !known\.has\(h\.domain\) && \(h\.rewrittenFrom \|\| unsure\.has\(h\)\)\)/.test(fn),
         'every candidate is being fetched — a cleaned title that names the domain needs no lookup');
     assert.ok(/IDENTITY_BUDGET_MS/.test(WORKER), 'the slice budget is gone — slow sites would blow the function tick');
     assert.ok(/Promise\.all\(/.test(fn), 'the fetches are sequential; four slow pages already compounded past a tick once');

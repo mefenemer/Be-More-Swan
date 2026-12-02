@@ -58,6 +58,12 @@ check('a short fragment does not count as naming the domain', () => {
     assert.equal(matchesDomain('Mountain Warehouse', 'mountainwarehouseuk.com'), true);
 });
 
+check('a product page title resolves to the brand, not the product', () => {
+    assert.deepEqual(cleanCompanyName('Smythson Panama Diary 2027 | Smythson', 'smythson.com'), { name: 'Smythson', confident: true });
+    // With no brand-only piece, the product name is kept but NOT trusted — it gets looked up.
+    assert.equal(cleanCompanyName('Smythson Panama Diary 2027', 'smythson.com').confident, false);
+});
+
 console.log('\n──── research searches ────');
 
 check('the Smythson search quotes "Smythson", not the page title', () => {
@@ -65,8 +71,12 @@ check('the Smythson search quotes "Smythson", not the page title', () => {
     assert.equal(q, '"Smythson" smythson.com (expansion)');
 });
 
-check('an untrusted name searches by the quoted domain instead', () => {
-    assert.equal(signalQuery('All Stationery', 'smythson.com', '(hiring)'), '"smythson.com" (hiring)');
+check('an untrusted page title searches by the quoted domain instead', () => {
+    assert.equal(signalQuery('Best Diaries 2027 | Top Picks', 'smythson.com', '(hiring)'), '"smythson.com" (hiring)');
+});
+
+check('a real one-piece name that is not its domain is still searched for', () => {
+    assert.equal(signalQuery('Bramble & Co', 'bramble-candles.co.uk', '(hiring)'), '"Bramble & Co" bramble-candles.co.uk (hiring)');
 });
 
 check('results about other companies are dropped', () => {
@@ -97,6 +107,8 @@ check('discovery cleans every hit title, not just rewritten ones', () => {
     const fn = src.slice(src.indexOf('async function resolveIdentities('), src.indexOf('async function loadGuardrails('));
     assert.ok(fn.includes('cleanCompanyName(hit.title, hit.domain)'), 'ordinary hits must be cleaned');
     assert.ok(fn.includes('unsure.has(h)'), 'unsure ordinary hits must be looked up');
+    assert.ok(fn.includes('fromHome?.confident'), 'an ordinary hit must only take a home-page title that names the domain');
+    assert.ok(fn.includes('!known.has(h.domain)'), 'domains the campaign already has must not be looked up');
 });
 
 check('lead research filters every search result through isAboutCompany', () => {

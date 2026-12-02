@@ -77,19 +77,29 @@ export function cleanCompanyName(title: string | null | undefined, domain: strin
     const segments = splitTitle(raw);
 
     // Prefer a segment that names the domain, stripped of "United Kingdom" / "Official Site" tails
-    // as long as what remains still names the domain.
+    // as long as what remains still names the domain. When several pieces name it — a product page
+    // titled "Smythson Panama Diary 2027 | Smythson" — the one closest in length to the domain is
+    // the company; the longer one is the product.
+    const label = domainLabel(domain);
+    let best: string | null = null;
     for (const seg of segments) {
         if (!matchesDomain(seg, domain)) continue;
         // Strip only while the WHOLE domain label survives: "The Paper Shop" on thepapershop.com
         // must not lose "Shop" just because "thepaper" is still inside "thepapershop".
-        const label = domainLabel(domain);
         let name = seg;
         for (let i = 0; i < 3; i++) {
             const shorter = name.replace(TRAILING_NOISE, '').trim();
             if (shorter === name || !squash(shorter).includes(label)) break;
             name = shorter;
         }
-        return { name, confident: true };
+        const distance = (n: string) => Math.abs(squash(n).length - label.length);
+        if (best === null || distance(name) < distance(best)) best = name;
+    }
+    if (best !== null) {
+        // Trusted only when it is about as long as the domain word. "Smythson Panama Diary 2027"
+        // names smythson.com but is a product; marked unsure, it is looked up rather than quoted.
+        const confident = squash(best).length <= Math.max(Math.ceil(label.length * 1.6), label.length + 6);
+        return { name: best, confident };
     }
 
     // Nothing names the domain. Keep the title as the name — never worse than before — but say we

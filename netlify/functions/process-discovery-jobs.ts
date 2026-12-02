@@ -15,7 +15,7 @@
 // cap ends the run cleanly and promotes whatever qualified so far.
 
 import { Handler } from '@netlify/functions';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { loadAssistantRulesBlock } from '../../src/utils/assistant-rules-prompt';
 import {
@@ -78,9 +78,10 @@ const PROMOTE_BATCH = 20;
 // sequential HTTPS fetches (2.5s timeout each), so the batch runs CONCURRENTLY and stays
 // small — the tick budget is ~10s and 3 searches/tick already caused 504s.
 const ENRICH_BATCH = 5;
-// Whole-slice budget for reading rewritten candidates' home pages for their real name. Only
-// rewritten hits need one, they run concurrently, and the slice already spends ~10s on a search
-// plus a scoring call — so this is deliberately smaller than the per-lead enrichment budget.
+// Whole-slice budget for reading candidates' home pages for their real name. Rewritten hits and
+// new hits whose title names nothing need one (domains the campaign already has are skipped);
+// they run concurrently, and the slice already spends ~10s on a search plus a scoring call — so
+// this is deliberately smaller than the per-lead enrichment budget.
 const IDENTITY_BUDGET_MS = 4000;
 // Whole-slice budget for ONE batch of the contact waterfall (docs/lead-search-one-pass-plan.md §2).
 // The leads run concurrently and each one's steps run in order inside this deadline — website (its
@@ -590,7 +591,10 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
             // run concurrently: enrichment learned the hard way that four slow-but-not-timing-out
             // fetches compound past the function tick (LEAD_BUDGET_MS in discovery-enrich.ts).
             // On timeout or failure the lead is kept with its domain as the name — never dropped.
-            const candidates = await resolveIdentities(resolved, job.job_id);
+            // Domains this campaign already has are thrown away by the insert below, so do not
+            // spend the identity budget reading their home pages.
+            const known = await knownCampaignDomains(db, job.campaign_id, resolved.map((r) => r.domain!));
+            const candidates = await resolveIdentities(resolved, job.job_id, known);
             coverage.resolved += candidates.length;
 
             if (candidates.length === 0) continue;
@@ -1354,7 +1358,20 @@ interface ResolvedHit {
  * a cold-rated lead is recoverable, whereas one carrying a misleading name and snippet corrupts
  * both the Leads tab and the scoring decision. Never fall back to the article's own words.
  */
-async function resolveIdentities(hits: ResolvedHit[], jobId: string): Promise<ResolvedHit[]> {
+async function knownCampaignDomains(db: Db, campaignId: number, domains: string[]): Promise<Set<string>> {
+    const list = [...new Set(domains.filter(Boolean))];
+    if (list.length === 0) return new Set();
+    try {
+        const rows = await db.select({ domain: discoveredLeads.domain }).from(discoveredLeads)
+            .where(and(eq(discoveredLeads.campaignId, campaignId), inArray(discoveredLeads.domain, list)));
+        return new Set(rows.map((r) => r.domain).filter((d): d is string => !!d));
+    } catch {
+        // Only an optimisation: on failure, look everything up as before.
+        return new Set();
+    }
+}
+
+async function resolveIdentities(hits: ResolvedHit[], jobId: string, known: Set<string> = new Set()): Promise<ResolvedHit[]> {
     // Ordinary hits: take the company out of the page title. Rewritten hits are always looked up,
     // because their title is an article's.
     const unsure = new Set<ResolvedHit>();
@@ -1364,7 +1381,7 @@ async function resolveIdentities(hits: ResolvedHit[], jobId: string): Promise<Re
         if (cleaned.name) hit.title = cleaned.name;
         if (!cleaned.confident) unsure.add(hit);
     }
-    const needing = hits.filter((h) => h.rewrittenFrom || unsure.has(h));
+    const needing = hits.filter((h) => !known.has(h.domain) && (h.rewrittenFrom || unsure.has(h)));
     if (needing.length === 0) return hits;
 
     const deadline = Date.now() + IDENTITY_BUDGET_MS;
@@ -1372,9 +1389,14 @@ async function resolveIdentities(hits: ResolvedHit[], jobId: string): Promise<Re
         const rewritten = !!hit.rewrittenFrom;
         const remaining = deadline - Date.now();
         const identity = remaining > 0 ? await fetchSiteIdentity(hit.domain, { timeoutMs: remaining }) : null;
-        if (identity?.title) {
-            hit.title = cleanCompanyName(identity.title, hit.domain).name || identity.title;
-            if (rewritten) hit.snippet = identity.description || '';
+        const fromHome = identity?.title ? cleanCompanyName(identity.title, hit.domain) : null;
+        if (rewritten && identity?.title) {
+            hit.title = fromHome?.name || identity.title;
+            hit.snippet = identity.description || '';
+        } else if (!rewritten && fromHome?.confident && fromHome.name) {
+            // An ordinary hit only swaps its title for one that names the domain: a home page
+            // titled "Home" must never replace "Joe's Plumbing Ltd - Emergency Plumber Leeds".
+            hit.title = fromHome.name;
         } else if (rewritten) {
             console.log(`[discovery] job ${jobId} could not read ${hit.domain}; naming it by domain`);
             hit.title = hit.domain;
