@@ -6750,7 +6750,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <p class="text-sm font-bold text-gray-900">Left for you (${skipped.length})</p>
           <ul class="mt-1 space-y-1">${skipped.map((x) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(x.title || `#${x.recordId}`)}</span> — ${esc(x.why || '')}</li>`).join('')}</ul>
         </div>` : ''}
-      ${blocked || !n ? '' : `<p class="text-xs text-gray-600 mt-3">${research ? 'Researching reads each company’s site and recent news, re-scores it, names the person to write to and looks for their address. ' : ''}${steps.some((x) => x.step === 'move_to_outreach') ? 'Moved leads wait in the Outreach tab’s To approve stage for you to read their email. ' : ''}Nothing is emailed.</p>`}
+      ${blocked || !n ? '' : `<p class="text-xs text-gray-600 mt-3">${research ? 'Researching reads each company’s site and recent news, re-scores it, names the person to write to and looks for their address. ' : ''}${steps.some((x) => x.step === 'move_to_outreach') ? 'Moved leads wait under To approve on the Leads tab for you to read their email. ' : ''}Nothing is emailed.</p>`}
       <div class="flex flex-wrap items-center gap-2 mt-3">
         ${blocked ? '' : `<button type="button" data-lap-go class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${n === 1 ? esc(STEP_WORDS[steps[0].step] || 'Do it') : `Do all ${n}`}</button>
         <button type="button" data-lap-cancel class="btn-secondary min-h-[44px] sm:min-h-0 px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>`}

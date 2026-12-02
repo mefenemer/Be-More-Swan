@@ -169,7 +169,7 @@ async function main() {
         assert.strictEqual(ok?.blocked, null);
         assert.strictEqual(ok?.hasEmail, true);
         const already = await resolveLeadActionProposal(fakeDb([lead('pending_approval')]), 1, 2, move);
-        assert.match(String(already?.blocked), /already in Outreach/);
+        assert.match(String(already?.blocked), /already waiting under To approve on the Leads tab/);
     });
     await check('turn down: not once its email has gone', async () => {
         const card = await resolveLeadActionProposal(fakeDb([lead('scheduled', { outreachSentAt: '2026-10-20T09:00:00Z' })]), 1, 2, { ...send, action: 'reject' });

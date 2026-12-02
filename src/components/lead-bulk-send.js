@@ -23,8 +23,8 @@
     const STOP_REASONS = new Set(['no_provider', 'not_connected', 'no_postal_address', 'task_limit', 'suppression_check_failed']);
 
     const WHY = {
-        no_provider: 'No inbox is set up to send from. Connect Gmail or Outlook on the Outreach tab.',
-        not_connected: 'Your sending inbox isn’t connected any more. Reconnect it on the Outreach tab.',
+        no_provider: 'No inbox is set up to send from. Open one lead on the Leads tab and press Approve & send: it offers to connect Gmail or Outlook.',
+        not_connected: 'Your sending inbox isn’t connected any more. Open one lead on the Leads tab and press Approve & send: it offers to reconnect it.',
         no_postal_address: 'Add your business postal address in Business Information — anti-spam law requires one in every outreach email.',
         task_limit: 'Your monthly task allowance is used up. It resets on the 1st of the month.',
         suppression_check_failed: 'Your suppression list couldn’t be checked just now, and nothing is emailed without checking. Try again shortly.',

@@ -226,7 +226,7 @@ function rowBlock(req: LeadActionRequest, rec: LeadRow): string | null {
     const status = rec.approvalStatus ?? '';
     const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
     if (req.action === 'send') {
-        if (status === 'rejected') return 'This lead was turned down. Move it back to Outreach first if you want to email it.';
+        if (status === 'rejected') return 'This lead was turned down. Send it back to New from the Leads tab first if you want to email it.';
         if (sent) return 'Its outreach email has already gone. When you know how it ended, I can record that.';
         if (status === 'pending_approval' && !isInOutreachReview(data)) return 'This lead is still under New on the Leads tab. Move it to To approve first — I can do that — and its email will be waiting there.';
         if (status !== 'pending_approval' && status !== 'approved') return 'This lead isn’t waiting to be emailed.';
@@ -238,15 +238,15 @@ function rowBlock(req: LeadActionRequest, rec: LeadRow): string | null {
     }
     if (req.action === 'improve') {
         if (sent) return 'Its outreach email has already gone, so there is nothing left to improve.';
-        if (status === 'rejected') return 'This lead was turned down. Move it back to Outreach first if you want to work on its email.';
+        if (status === 'rejected') return 'This lead was turned down. Send it back to New from the Leads tab first if you want to work on its email.';
         if (!hasOutreachDraft(data)) return 'No email has been written for this lead yet, so there is nothing to improve.';
         return null;
     }
     // Details can be corrected in any state — the checks are on the values (resolveLeadActionProposal).
     if (req.action === 'edit_details') return null;
     if (req.action === 'move_to_outreach') {
-        if (status === 'approved' || status === 'scheduled') return sent ? 'Its outreach email has already gone.' : 'It’s already approved — waiting under Outreach › To approve › "Approved — send it yourself".';
-        if (status === 'pending_approval' && isInOutreachReview(data)) return 'It’s already in Outreach, waiting under To approve.';
+        if (status === 'approved' || status === 'scheduled') return sent ? 'Its outreach email has already gone.' : 'It’s already approved — waiting under To approve on the Leads tab, for you to send it yourself.';
+        if (status === 'pending_approval' && isInOutreachReview(data)) return 'It’s already waiting under To approve on the Leads tab.';
         return null;
     }
     if (req.action === 'reject') {
