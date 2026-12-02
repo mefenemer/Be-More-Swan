@@ -246,7 +246,24 @@ Each phase is its own PR to staging, behind a flag until phase 5.
 - "Full-width panels" turned out to be the tabs themselves: they already fill the page, so the
   only change needed was hiding their buttons and adding the way back.
 
-**Phase 5 — switch over and tidy**
+**Phase 5a — the rest of the panel** — BUILT 2026-12-02 on `feat/lead-board-panel` (still preview-only)
+- Email: edit in the panel (server-side merge of `outreachDraft`; the first edit keeps
+  `draftOriginal`, as the Outreach tab does), "Ask for a rewrite" (`improve_draft`), Copy.
+- Send it yourself: "I've sent it: mark as sent" — the Outreach tab's exact write (scheduled +
+  chase date off weekends + `outreachSentAt`/`outreachSentVia: manual`, drafted stamp cleared).
+- Conversation: the lead's newest thread in the panel (`lead-threads get`), Send reply
+  (`reply`, confirmed first), Stop follow-ups (`stop_follow_ups`); board rows carry `threadId`.
+- Bulk: Stop follow-ups (server resolves each lead's thread, `POST threads`), Export CSV for any
+  selection (`POST export`, formula-safe cells, selection kept).
+- Delete from the panel offers "stop this search finding <domain>" (`exclude_domain`), like All leads.
+- Research message wording ("not due for research").
+- **Not done — needs its own design: "Try again later" for No reply (owner decision 1).** Once an
+  email was sent, `leadOutreachPhase` never returns a lead to To approve (`outreachSentAt` is kept on
+  purpose), and re-using the old thread hits the known stale-`contact_email` issue (unsubscribe
+  would suppress the wrong person). It needs a "round 2" field the phase rule reads and a NEW thread
+  per round. Proposed as a separate small plan.
+
+**Phase 5b — switch over and tidy**
 - Flag on for everyone at release (owner decision 5); it stays as an off switch for a few weeks,
   then the old tabs' registry entries are removed.
 - Copy that names old tabs: `NAMED_TABS` in `discovery-run-summary.ts`, search-completion

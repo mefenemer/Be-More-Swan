@@ -124,6 +124,48 @@ check('keyboard: arrows skip tucked tabs; Leads is the strip’s selected Tab st
     assert.ok(board.includes("own.setAttribute('aria-selected', 'false'); own.tabIndex = -1;"));
 });
 
+console.log('Leads board UI — panel pieces (step 5a)');
+check('no more jumps to the Outreach tab from the panel', () => {
+    // The only one left is Reconnect's fallback when the connect helper is missing.
+    const jumps = actions.split("_activateMainTab?.('review-queue')").length - 1;
+    assert.strictEqual(jumps, 1);
+    assert.ok(actions.includes("if (typeof window._rqOfferOutreachConnect === 'function') await window._rqOfferOutreachConnect();\n      else window._activateMainTab?.('review-queue');"));
+});
+check('email edit merges the draft and keeps the original on the first edit', () => {
+    assert.ok(actions.includes('const merge = { outreachDraft: { ...old, subject, body } };'));
+    assert.ok(actions.includes('if (!rec?.data?.draftOriginal) merge.draftOriginal ='));
+    assert.ok(actions.includes("send(RECORDS, 'PATCH', { id, dataMerge: merge })"), 'server-side merge, never a wholesale data write');
+});
+check('rewrite uses improve_draft; mark as sent mirrors the Outreach tab write', () => {
+    assert.ok(actions.includes("leadGen(ctx.assistantId, 'improve_draft', { recordId: id"));
+    assert.ok(actions.includes("approvalStatus: 'scheduled', scheduledFor: chaseDate().toISOString(), dataMerge: { outreachSentAt: new Date().toISOString(), outreachSentVia: 'manual', outreachDraftedAt: null }"));
+});
+check('conversation, reply and stop follow-ups go through lead-threads on the row’s thread', () => {
+    assert.ok(actions.includes("send(THREADS, 'POST', { action: 'get', assistantId: ctx.assistantId, threadId: row.threadId })"));
+    assert.ok(actions.includes("send(THREADS, 'POST', { action: 'reply', assistantId: ctx.assistantId, threadId: row.threadId, replyBody })"));
+    assert.ok(actions.includes("send(THREADS, 'POST', { action: 'stop_follow_ups', assistantId, threadId })"), 'bulk');
+    assert.ok(actions.includes("send(BOARD, 'POST', { action: 'threads', assistantId, ids })"), 'bulk resolves threads on the server');
+});
+check('typed text is read before the busy redraw, and put back if the action fails', () => {
+    const at = actions.indexOf('const typed = {');
+    assert.ok(at !== -1 && at < actions.indexOf("panel.busy = key; panel.error = null; renderPanel(id, ctx);"));
+    assert.ok(actions.includes('const { subject, body } = typed;') && actions.includes('const replyBody = typed.reply;'));
+});
+check('reply and mark as sent ask first', () => {
+    assert.ok(/key === 'reply'[^]*?confirmModal/.test(actions) && /key === 'marksent'[^]*?confirmModal/.test(actions));
+});
+check('after a delete the panel offers the domain exclusion, like All leads', () => {
+    assert.ok(actions.includes("if (del && del.canExcludeDomain && del.domain && del.campaignId)"));
+    assert.ok(actions.includes("send(DISCOVERY, 'POST', { action: 'exclude_domain', campaignId: del.campaignId, domain: del.domain })"));
+});
+check('Export CSV comes from the server for the exact selection and keeps it selected', () => {
+    assert.ok(actions.includes("send(BOARD, 'POST', { action: 'export', assistantId, ids })"));
+    assert.ok(board.includes('if (out && out.changed === false) return;'));
+});
+check('research wording no longer claims every left-out lead was researched', () => {
+    assert.ok(!actions.includes('researched already and will be left alone') && actions.includes('due for research'));
+});
+
 console.log('Leads board UI — paging');
 check('each group asks for one stage page (cursor), never the whole list', () => {
     assert.ok(board.includes('if (more) extra.cursor = g.nextCursor;'));

@@ -10,6 +10,8 @@
 //   POST { assistantId, action: 'eligible', ids: [...], step: 'research'|'move_to_outreach' }
 //        → { ids, checked }                              the leads the assistant may take that step on
 //                                                     now (leadAssistantStep, the All leads rule).
+//   POST { assistantId, action: 'threads', ids: [...] } → { threads: { recordId: threadId } }   (bulk Stop follow-ups)
+//   POST { assistantId, action: 'export', ids: [...] }  → { csv }                                (Export CSV of a selection)
 //   POST { assistantId, action: 'select', stages: [...], q?, rating?, group?, attention? }
 //        → { ids, total, capped }                     "Select all N in this group": the exact leads,
 //                                                     so the board can run each bulk action through
@@ -38,7 +40,7 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
-import { eligibleLeadBoardIds, loadLeadBoardCounts, loadLeadBoardPage, selectLeadBoardIds } from '../../src/lib/lead-board-read';
+import { eligibleLeadBoardIds, exportLeadBoardCsv, loadLeadBoardCounts, loadLeadBoardPage, selectLeadBoardIds, threadIdsFor } from '../../src/lib/lead-board-read';
 import { LEAD_BOARD_SELECT_CAP, decodeLeadBoardCursor, isLeadBoardStage, parseLeadBoardFilter } from '../../src/config/lead-board-query';
 
 function json(statusCode: number, body: unknown) {
@@ -69,6 +71,13 @@ export default withLambda(async (event) => {
 
     try {
         if (event.httpMethod === 'POST') {
+            if (params.action === 'threads' || params.action === 'export') {
+                const ids = Array.isArray(params.ids) ? params.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : [];
+                if (!ids.length) return json(400, { error: 'Say which leads.' });
+                if (ids.length > LEAD_BOARD_SELECT_CAP) return json(400, { error: 'Too many leads at once.' });
+                if (params.action === 'threads') return json(200, { threads: await threadIdsFor(db, orgId, assistantId, ids) });
+                return json(200, { csv: await exportLeadBoardCsv(db, orgId, assistantId, ids) });
+            }
             if (params.action === 'eligible') {
                 // Which of these leads the assistant may research / move now (the All leads rule).
                 const step = params.step === 'move_to_outreach' ? 'move_to_outreach' : params.step === 'research' ? 'research' : null;
