@@ -13,7 +13,7 @@
 //   · It goes to the post's own platform when that takes a vertical video (Instagram, YouTube,
 //     Facebook); otherwise to Instagram, as the Videos tab defaults.
 
-import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, notInArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, masterAssistants, scheduledPosts, videoProjects } from '../../db/schema';
 import { VIDEO_PRODUCER_ROLE_KEY } from '../constants/roles';
@@ -149,11 +149,11 @@ export type BlogHandoffResult =
     | { ok: true; created: boolean; project: typeof videoProjects.$inferSelect; assistantId: number; assistantName: string }
     | { ok: false; status: number; error: string };
 
-/** The newest live video already made from this article, or null. */
+/** The newest live video already made from this article, or null. A failed plan doesn't count: a new press starts again (review of #1011). */
 async function liveVideoOf(db: Db, organisationId: number, assistantId: number, blogPostId: number) {
     const [row] = await db.select().from(videoProjects)
         .where(and(eq(videoProjects.organisationId, organisationId), eq(videoProjects.aiAssistantId, assistantId),
-            ne(videoProjects.status, 'cancelled'), sql`${videoProjects.archivedAt} IS NULL`,
+            notInArray(videoProjects.status, ['cancelled', 'failed']), sql`${videoProjects.archivedAt} IS NULL`,
             sql`(${videoProjects.brief}->'sourceArticle'->>'blogPostId') = ${String(blogPostId)}`))
         .orderBy(desc(videoProjects.id)).limit(1);
     return row ?? null;

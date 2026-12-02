@@ -120,3 +120,59 @@ test('Blog Studio: no button on a draft, or with no Video Producer', async ({ pa
     await expect(page.locator('#bs-make-video')).toBeHidden();
     expect(pageErrors).toEqual([]);
 });
+
+// The Blog Writer chat's article card, action "video" (review of #1011: nothing ran it through to from_blog).
+const CHAT_STUDIO_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/style.css"></head><body class="bg-gray-50">
+  <script src="/src/components/scroll-lock.js"></script><script src="/dialogs.js"></script>
+  <script src="/src/components/disruptive-ui-registry.js"></script><script src="/src/components/chat-session.js"></script><script src="/src/components/chat-pane.js"></script>
+  <script src="/src/public/marked-bms-directives.js"></script><script src="/src/components/markdown-editor.js"></script>
+  <script src="/src/generated/platform-constants.js"></script><script src="/src/components/blog-studio-modal.js"></script>
+</body></html>`;
+
+async function chatAskForVideo(page: Page) {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.route('**/e2e-blog-video-chat.html', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: CHAT_STUDIO_PAGE }));
+    await page.goto('/e2e-blog-video-chat.html');
+    await page.evaluate(() => (window as unknown as { openBlogStudio(o: object): void }).openBlogStudio({ postId: 31, assistantId: 7 }));
+    const input = page.locator('#bs-chat-host [data-chat-input]');
+    await expect(input).toBeVisible();
+    await input.fill('Make a video of this article');
+    await input.press('Enter');
+}
+
+function stubChatArticle(api: ApiStub) {
+    api.set('get-assistants', { assistants: [{ id: 7, name: 'Quill', role: 'Blog Writer', roleKey: 'blog_writer', isActive: true, status: 'active' }] });
+    api.set('blog-posts', { post: { id: 31, assistantId: 7, title: 'Plant garlic now', status: 'published', bodyMarkdown: 'Garlic goes in the ground in October.' } });
+    api.set('chat-orchestrator', () => ({ chatSessionId: 9, message: { id: 1, role: 'assistant', content: 'Here you go.', uiElement: {
+        type: 'blog_action_proposal', action: 'video', postId: 31, title: 'Plant garlic now', status: 'published', blocked: null,
+    } } }));
+}
+
+test('Blog Writer chat: the "video" card starts the video through from_blog', async ({ page, api, pageErrors }) => {
+    stubChatArticle(api);
+    api.set('video-projects', (route, body) => {
+        if (route.request().method() === 'GET') return { producer: { id: 6, name: 'Cleo' } };
+        expect(body).toEqual({ action: 'from_blog', blogPostId: 31 });
+        return { created: true, assistantId: 6, assistantName: 'Cleo', project: { id: 90 } };
+    });
+    await chatAskForVideo(page);
+    await page.getByRole('button', { name: 'Plan the video' }).click();
+    await expect(page.getByText('Cleo is planning a video of this article')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+});
+
+test('Blog Writer chat: a refusal shows the readable sentence, not a code', async ({ page, api, pageErrors }) => {
+    stubChatArticle(api);
+    api.set('video-projects', async (route) => {
+        if (route.request().method() === 'GET') return { producer: { id: 6, name: 'Cleo' } };
+        // The plan gate's answer (video-projects.ts): a code in `error`, the sentence in `message`.
+        await route.fulfill({ status: 403, json: { error: 'video_requires_upgrade', message: 'Videos are on the Busywork Buster and Digital Employee plans.' } });
+        return undefined;
+    });
+    await chatAskForVideo(page);
+    await page.getByRole('button', { name: 'Plan the video' }).click();
+    await expect(page.getByText('Videos are on the Busywork Buster and Digital Employee plans.')).toBeVisible();
+    await expect(page.getByText('video_requires_upgrade')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+});

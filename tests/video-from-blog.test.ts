@@ -147,7 +147,7 @@ function between(src: string, from: string, to: string): string {
         assert.ok(fn.indexOf('liveVideoOf(') < fn.indexOf('startProject('), 'an existing video is returned before a new one is started');
         const live = between(handoff, 'async function liveVideoOf(', '\n}\n');
         assert.match(live, /eq\(videoProjects\.organisationId, organisationId\)/);
-        assert.match(live, /ne\(videoProjects\.status, 'cancelled'\)/);
+        assert.match(live, /notInArray\(videoProjects\.status, \['cancelled', 'failed'\]\)/);
         assert.match(live, /'sourceArticle'->>'blogPostId'/);
     });
 
@@ -186,7 +186,10 @@ function between(src: string, from: string, to: string): string {
         assert.match(read('src/components/disruptive-ui-registry.js'), /sourceArticle: \{ blogPostId: Number\(ui\.sourceBlogPostId\) \}/);
         const cba: any = await import('../src/utils/chat-blog-action');
         assert.ok(cba.BLOG_ACTIONS.includes('video'));
-        assert.match(read('src/components/chat-session.js'), /action: 'from_blog', blogPostId: d\.postId/);
+        const session = read('src/components/chat-session.js');
+        assert.match(session, /action: 'from_blog', blogPostId: d\.postId/);
+        // The readable sentence first, never the code (review of #1011).
+        assert.match(between(session, "d.action === 'video'", "d.action === 'remove'"), /r\.message \|\| r\.error/);
         const orch = read('netlify/functions/chat-orchestrator.ts');
         assert.match(orch, /loadPublishedArticles\(db, orgId, ARTICLE_CHAT_LIMIT\)\.then\(articlesForVideoChat\)/);
         assert.match(orch, /"sourceBlogPostId": <id>/);

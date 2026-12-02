@@ -1182,7 +1182,14 @@
         } else if (d.action === 'video') {
           // FR#80: Blog Studio's "Make a video of this article" — video-projects.ts `from_blog`. Free: a storyboard on the
           // Video Producer's Videos tab; making the video is a click there.
-          const r = await postActionCall('video-projects', { action: 'from_blog', blogPostId: d.postId });
+          // Its own fetch, not postActionCall: that puts a code like "video_requires_upgrade" ahead of the sentence and adds
+          // "Open the post…" to a 409 (review of #1011). Here the server's readable message comes first.
+          const res = await fetch('/.netlify/functions/video-projects', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            body: JSON.stringify({ action: 'from_blog', blogPostId: d.postId }),
+          });
+          const r = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(r.message || r.error || `That didn’t work (HTTP ${res.status}).`);
           message = r.created
             ? `${r.assistantName || 'Your Video Producer'} is planning a video of this article — it appears on its Videos tab in about a minute.`
             : 'There is already a video of this article — it’s on your Video Producer’s Videos tab.';
