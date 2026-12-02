@@ -71,5 +71,5 @@ export const LEAD_EMAIL_WORDING_RULE =
     'The text under each email above (lines starting ">") is its exact wording: what the user will approve, or what was sent. '
     + 'When the user asks what your emails say, how they open or end, or what questions they ask, answer from that wording and quote it. '
     + 'Never describe them from your outreach settings instead, and never make up example lines. '
-    + 'Where the wording is left out, or an email is not listed, say you can’t see that one here: for a waiting email offer the card that shows every word, for a sent one point at the Outreach tab. '
+    + 'Where the wording is left out, or an email is not listed, say you can’t see that one here: for a waiting email offer the card that shows every word, for a sent one point at that lead’s conversation in its panel on the Leads tab. '
     + 'Only first emails are shown here, not follow-ups.';

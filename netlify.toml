@@ -1574,6 +1574,12 @@ node_bundler = "esbuild"
 [functions.lead-enrichment-sweep]
   schedule = "30 5 * * *"
 
+# Leads board (docs/lead-board-plan.md): recompute the board group of every lead a DB trigger marked
+# in lead_board_dirty. After the retention sweep (04:45) so tonight's retired leads land in Deleted.
+# Writes only the board_* cache columns. Staging runs it via run-lead-sweeps.
+[functions.lead-board-stage-sweep]
+  schedule = "0 6 * * *"
+
 # US4: content_assets retention — purge the R2 objects of posted/rejected media past their window.
 # 05:00 UTC daily, AFTER archive-cleanup (04:00), because that job is what hands media over: it
 # releases a departing post's assets, and this one reclaims the bytes.

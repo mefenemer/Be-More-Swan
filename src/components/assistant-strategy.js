@@ -486,7 +486,7 @@
           ${progressRow(
             'Emails you rewrote before sending',
             pr.editPattern.have, pr.editPattern.need,
-            'Edit a drafted email on the Outreach tab and say why. When you keep making the same kind of change, it learns to write it that way itself.',
+            'Edit a drafted email in a lead’s panel on the Leads tab and say why. When you keep making the same kind of change, it learns to write it that way itself.',
           )}
           ${progressRow(
             'Deals you marked won or lost',

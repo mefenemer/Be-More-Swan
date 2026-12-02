@@ -751,7 +751,7 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
             label: 'What should your first emails offer?',
             type: 'radio',
             required: false,
-            helpText: 'First emails stay under 75 words, open with their problem, carry no link and never ask for a call — they ask permission instead. The link goes in the first follow-up, or in your reply when they say yes. Change it any time on the Outreach tab.',
+            helpText: 'First emails stay under 75 words, open with their problem, carry no link and never ask for a call — they ask permission instead. The link goes in the first follow-up, or in your reply when they say yes. Change it any time in these settings.',
             options: [
               { value: 'gift', label: 'A free gift', description: 'Offers the free download from one of your sign-up forms ("Mind if I send it over?"). A sign-up through the link is credited to the lead.' },
               { value: 'intro_offer', label: 'Our free trial or introductory offer', description: 'Uses the offer saved in Business Information ▸ Products & Services, exactly as written.' },
@@ -781,8 +781,8 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
             blankMeans: 'automatic',
             helpText: 'Chasers are written in the context of each conversation and sent from the same mailbox. They stop the moment someone replies, and the last one always says it is the last.',
             options: [
-              { value: 'automatic', label: 'Yes — chase automatically', description: 'Your follow-up plan: three follow-ups to start with — 3 days after the first email, then a week later, then a polite sign-off. Change them any time with Follow-up plan on the Outreach tab.' },
-              { value: 'none', label: 'No — one email only', description: 'Approving a lead sends exactly one email. You can still send follow-ups yourself from the Conversations tab.' },
+              { value: 'automatic', label: 'Yes — chase automatically', description: 'Your follow-up plan: three follow-ups to start with — 3 days after the first email, then a week later, then a polite sign-off. Change them any time with More ▸ Follow-up plan on the Leads tab.' },
+              { value: 'none', label: 'No — one email only', description: 'Approving a lead sends exactly one email. You can still send follow-ups yourself from a lead’s panel on the Leads tab.' },
             ],
           },
           {

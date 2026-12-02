@@ -476,15 +476,18 @@ window.generateAssistantCardHTML = function(assistant) {
     // labels as its own Data Hub / Review Queue tabs (AssistantDashboardRegistry), so a
     // lead_qualifier card links to "Leads" while a tier1_support_agent links to "Tickets".
     const dReg = window.AssistantDashboardRegistry ? window.AssistantDashboardRegistry.get(assistant.roleKey) : null;
+    // The Lead Generator's Leads board (docs/lead-board-plan.md) replaces All leads + Outreach when on.
+    const leadBoardChip = !!(dReg && dReg.leadBoard && window.LeadBoardFlag?.isOn(dReg.leadBoard));
     const quickActions = dReg ? [
-        ...(dReg.hideDataHub ? [] : [['🗂️', dReg.hubTab?.label || 'Data Hub', 'datahub']]),
+        ...(leadBoardChip ? [['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']] : []),
+        ...(dReg.hideDataHub || leadBoardChip ? [] : [['🗂️', dReg.hubTab?.label || 'Data Hub', 'datahub']]),
         ...(dReg.mentorTab ? [['🧭', dReg.mentorTab.label || 'Suggestions', 'mentor']] : []),
         ...(dReg.mentorPlanTab ? [['🗺️', dReg.mentorPlanTab.label || 'Plan', 'mentorplan']] : []),
         ...(dReg.briefsTab ? [['🎨', dReg.briefsTab.label || 'Briefs', 'briefs']] : []),
         ...(dReg.videosTab ? [['🎬', dReg.videosTab.label || 'Videos', 'videos']] : []),
         ...(dReg.siteAuditTab ? [['🔍', dReg.siteAuditTab.label || 'Website', 'website']] : []),
         ...(dReg.siteEditorTab ? [['🌐', dReg.siteEditorTab.label || 'Website', 'sitebuilder']] : []),
-        ...(dReg.hideReviewQueue ? [] : [['✅', dReg.reviewQueue?.label || 'Review', 'review-queue']]),
+        ...(dReg.hideReviewQueue || leadBoardChip ? [] : [['✅', dReg.reviewQueue?.label || 'Review', 'review-queue']]),
         ...(dReg.hideCalendar ? [] : [['📅', 'Calendar', 'calendar']]),
     ] : [];
     const quickActionsHtml = quickActions.length ? `
@@ -1135,6 +1138,9 @@ function _syncTabChat(name) {
     if (here && !_tabChat.dock.isOn() && _tabChat.dock.wanted()) _tabChat.dock.setOn(true, false);
 }
 window._activateMainTab = function(name) {
+    // Leads board on: All leads / Outreach / Conversations are replaced, so any request for them
+    // (notification, dashboard, inbox reconnect, an old link, in-app jumps) lands on Leads.
+    name = window.AssistantLeadBoard?.redirectTab?.(name) ?? name;
     const siteSubtab = _SITE_SUBTAB_OF[name];
     if (siteSubtab) name = 'sitebuilder';
     // The retired Conversations tab is now stages 2–4 of a staged Outreach tab. Old links,
@@ -1158,6 +1164,9 @@ window._activateMainTab = function(name) {
         b.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll('.main-tab-content').forEach(c => c.classList.toggle('hidden', c.id !== 'maintab-' + name));
+    // Leads board (step 4): a finder tab opened from "Find more leads" gets its Back to leads bar, and
+    // Leads stays highlighted while its own button is tucked away. No-op unless the board is on.
+    window.AssistantLeadBoard?.onTab?.(name);
     // Which tabs a role shows is settled by now, so the strips' widths are final.
     _syncTabScrollerFade();
     // Recompute auto-grow heights now panels are visible (scrollHeight was 0 while hidden).
@@ -1172,6 +1181,7 @@ window._activateMainTab = function(name) {
     // Messages likewise — init() already fetched for the waiting-conversations badge.
     if (name === 'messages') window.AssistantMessages?.activate();
     if (name === 'watchlist') window.AssistantWatchList?.activate();
+    if (name === 'leadboard') window.AssistantLeadBoard?.activate();
     // Campaigns renders lazily for the same reason — init() already fetched, because the count
     // feeds both the tab badge and the control strip above the tab bar.
     if (name === 'campaigns') window.AssistantCampaigns?.activate();
@@ -3562,7 +3572,7 @@ const _RQ_BRIEF_LABELS = [
  * order carried neither, the card listed a bare "Narrow the targeting", and approving changed nothing.
  */
 const _RQ_NARROW_LABELS = [['previousIdea', 'Search now'], ['idea', 'Changes to']];
-const _RQ_NARROW_PAUSE = 'Pauses this search. No narrower description could be worked out from its cold leads, so it stops running until you edit who it looks for on the Searches tab and resume it.';
+const _RQ_NARROW_PAUSE = 'Pauses this search. No narrower description could be worked out from its cold leads, so it stops running until you edit who it looks for in Find more leads ▸ Searches and resume it.';
 const _RQ_EMAIL_TRIGGER_LABELS = {
     form: 'A follow-up for people who sign up through a form — saved switched off',
     custom: 'Emails you send to a group yourself — saved as drafts',
@@ -3590,7 +3600,7 @@ function _rqDecisionDetail(r, statusKey) {
             .map(([k, label]) => line(label, brief[k]));
         if (narrow && !fields.length) {
             fields.push(line('What happens', brief.pauseSearch === true ? _RQ_NARROW_PAUSE
-                : 'Nothing — this was raised before proposals carried a new description, so there is nothing to apply. Edit who the search looks for on the Searches tab instead.'));
+                : 'Nothing — this was raised before proposals carried a new description, so there is nothing to apply. Edit who the search looks for in Find more leads ▸ Searches instead.'));
         }
         return `<li class="rounded-lg border border-gray-200 bg-white px-3 py-2">
             <p class="text-sm font-bold text-gray-900">${_rqEsc(actionLabel(o && o.action))}</p>
@@ -5916,10 +5926,14 @@ function _scheduleAssistantNudges(data) {
             if (Number(window._currentAssistantId) !== id) return;
         }
         const items = [];
-        const n = window._detailOpSignals?.pendingReview || 0;
-        const where = (window._detailReviewQueue || {}).label || 'Review';
+        // Leads board on: its own "waiting on you" count, and it opens Leads.
+        // Only what waits for an APPROVAL or an answer: the message says "nothing goes out until you approve it".
+        const boardN = window.AssistantLeadBoard?.isOn?.() ? window.AssistantLeadBoard.waitingCount() : null;
+        const onBoard = boardN !== null && boardN !== undefined;
+        const n = onBoard ? boardN : (window._detailOpSignals?.pendingReview || 0);
+        const where = onBoard ? 'Leads' : ((window._detailReviewQueue || {}).label || 'Review');
         if (n > 0) {
-            items.push({ key: 'review-waiting', tab: 'review-queue', label: `Open ${where}`,
+            items.push({ key: 'review-waiting', tab: onBoard ? 'leadboard' : 'review-queue', label: `Open ${where}`,
                 text: `${n} ${n === 1 ? 'thing is' : 'things are'} waiting for you in ${where}. Nothing goes out until you approve it.` });
         }
         if (data.lifecycleStatus === 'paused') {
@@ -7039,7 +7053,9 @@ if (!window._detailTabsDelegated) {
         const tab = e.target.closest?.('.main-tab-btn, .detail-rq-col, .site-subtab');
         if (!tab) return;
         const sel = ['main-tab-btn', 'detail-rq-col', 'site-subtab'].map((c) => `.${c}`).find((c) => tab.matches(c));
-        const tabs = [...document.querySelectorAll(sel)].filter(t => !t.classList.contains('hidden') && t.style.display !== 'none');
+        // Computed display too: the Leads board tucks finder tabs away with a stylesheet rule
+        // (.lb-finders-tucked), which neither the class nor the inline style shows.
+        const tabs = [...document.querySelectorAll(sel)].filter(t => !t.classList.contains('hidden') && t.style.display !== 'none' && getComputedStyle(t).display !== 'none');
         const i = tabs.indexOf(tab);
         if (i < 0) return;
         const next = e.key === 'Home' ? tabs[0]
@@ -8025,6 +8041,27 @@ function _applyDashboardRegistry(data) {
     if (siteAuditTab) {
         setText('website-tab-label', siteAuditTab.label || 'Website');
         window.AssistantSiteAudit?.init({ assistantId: data.id, assistantName: data.name });
+    }
+
+    // Leads board — lead roles only (leadBoard: lead_qualifier), docs/lead-board-plan.md. PREVIEW until
+    // step 5: shown only when the registry enables it or this browser opted in (window.LeadBoardFlag,
+    // ?leadBoard=1). It is then the landing tab; the old All leads / Outreach tabs stay beside it.
+    // ⚠️ reset() on every other role: the view is reused across assistant switches.
+    const leadBoardOn = !!cfg.leadBoard && !!window.LeadBoardFlag?.isOn(cfg.leadBoard);
+    toggle('maintab-btn-leadboard', leadBoardOn);
+    if (leadBoardOn) {
+        setText('leadboard-tab-label', cfg.leadBoard.label || 'Leads');
+        window.AssistantLeadBoard?.init({ assistantId: data.id, assistantName: data.name });
+        const btn = document.getElementById('maintab-btn-leadboard');
+        const tabsRow = btn?.parentNode;
+        if (btn && tabsRow && tabsRow.firstElementChild !== btn) tabsRow.insertBefore(btn, tabsRow.firstElementChild);
+        window._detailDefaultMainTab = 'leadboard';
+        // The page's Needs-you card counts what the BOARD says is waiting (to approve + replies),
+        // fed by assistant-lead-board.js setBadge, and opens Leads — not Outreach's pending total.
+        window._detailNeedsYouSource = 'module';
+        window._detailNeedsYouModule = { tab: 'leadboard', where: 'Leads' };
+    } else {
+        window.AssistantLeadBoard?.reset?.();
     }
 
     // Signal Inbox tab — lead roles only (signalInbox: lead_qualifier): everything that came IN
@@ -11895,7 +11932,7 @@ function _setMetricsEmptyState(mode, info) {
         // true of it. What is actually missing is lead activity, and that is something the user can
         // go and start.
         if (title) title.textContent = 'No lead activity to measure yet';
-        if (body)  body.textContent  = 'These fill in as your assistant finds leads, you approve or turn them down, and outreach gets replies. Start or run a search on the Searches tab to get the first numbers in.';
+        if (body)  body.textContent  = 'These fill in as your assistant finds leads, you approve or turn them down, and outreach gets replies. Start or run a search from Find more leads ▸ Searches to get the first numbers in.';
         if (note) note.textContent = '';
     } else if (mode === 'blog-no-data') {
         // Distinct from 'no-data' for the same reason the lead and campaign variants are: this

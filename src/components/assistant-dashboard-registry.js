@@ -1040,7 +1040,7 @@
       ideasReview: {
         label: 'Review lead ideas',
         title: 'Lead Ideas',
-        description: 'Ideas for where to find your next customers. Approve one and the {role:lead_qualifier} finds matching companies, scores them into your All leads tab, and suggests the next best action for each.',
+        description: 'Ideas for where to find your next customers. Approve one and the {role:lead_qualifier} finds matching companies, scores them onto your Leads tab, and suggests the next best action for each.',
       },
       // "Find New Leads" (assistant-discovery-campaigns.js) — the outbound discovery engine:
       // author an Idea/Blueprint + cadence + guardrails; a background run searches the web,
@@ -1074,6 +1074,17 @@
       // tab to the assistant, and a stale name there sends users to a tab that does not exist.
       signalInbox: {
         label: 'Searches',
+      },
+      // "Leads" board (assistant-lead-board.js → lead-board.ts). ONE board grouped by stage — New,
+      // To approve, Emailed, Replied, Won, Closed — replacing All leads + Outreach. docs/lead-board-plan.md,
+      // feature request #82. ON for everyone since step 5b (2026-12-02): it is the landing tab, All leads
+      // and Outreach are tucked away and every link to them lands here (assistant-lead-board.js
+      // redirectTab). ⚠️ This `enabled` is the OFF-SWITCH: set it to false to bring the old tabs back for
+      // everyone — and put back the chat prompt's old description (chat-orchestrator.ts
+      // leadGeneratorSurfaces), which describes the board.
+      leadBoard: {
+        label: 'Leads',
+        enabled: true,
       },
       // "Discussions" tab (assistant-discussions.js → discussions.ts). Public forum threads where
       // someone asks for what the business sells, each with a drafted reply THE USER posts from their

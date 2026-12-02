@@ -23,8 +23,10 @@ const TABS: [string, string, string][] = [
     ['campaign_orchestrator', 'campaigns', 'New campaign'],
     ['brand_designer', 'briefs', 'New brief'],
     ['video_producer', 'videos', 'New video'],
+    // The Leads board (on for everyone since step 5b): Searches is reached through Find more leads,
+    // and All leads is replaced by the board itself.
+    ['lead_qualifier', 'leadboard', 'Find more leads'],
     ['lead_qualifier', 'signals', 'New search'],
-    ['lead_qualifier', 'datahub', 'Add Lead'],
     ['accounts_receivable_clerk', 'datahub', 'Chase an Invoice'],
     ['business_mentor', 'mentor', ''],
     ['business_mentor', 'mentorplan', ''],
@@ -37,8 +39,15 @@ for (const [role, tab, newWords] of TABS) {
         api.set('signal-inbox', { signals: [], items: [], savedSearches: [] });
         api.set('discovery-campaigns', { campaigns: [], savedSearches: [] });
         api.set('assistant-records', { records: [], total: 0 });
+        api.set('lead-board', { stages: { new: 0, to_approve: 0, emailed: 0, replied: 0, won: 0, closed: 0 }, closedGroups: {}, deleted: 0, needsYou: { toApprove: 0, replied: 0, attention: 0 }, rows: [], nextCursor: null, total: 0 });
         await open(page);
-        await page.locator(`#maintab-btn-${tab}`).click();
+        // A tab tucked behind the Leads board's "Find more leads" (Searches…) is opened from that menu.
+        if (role === 'lead_qualifier' && tab !== 'leadboard') {
+            await page.locator('[data-lb-more]').click();
+            await page.locator(`[data-lb-goto="${tab}"]`).click();
+        } else {
+            await page.locator(`#maintab-btn-${tab}`).click();
+        }
         const panel = page.locator(`#maintab-${tab}`);
         await expect(panel).toBeVisible();
         const full = panel.getByRole('button', { name: 'Full screen', exact: true }).first();

@@ -252,7 +252,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
               <p class="text-xs font-bold text-amber-900">Personal inbox — check before approving</p>
               <p class="text-xs text-amber-800 mt-0.5">This looks like a named individual rather than a general contact address. ${sendsOnApproval
                 ? 'Approving sends the outreach email automatically.'
-                : 'Moving it to Outreach records your decision only — the email goes out when you approve it there.'}</p>
+                : 'Moving it to To approve records your decision only — the email goes out when you approve it there.'}</p>
             </div>` : ''}
         </div>` : ''}
 
@@ -4052,7 +4052,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Outreach offer · Approval needed</p>
       ${ui.summary ? `<p class="text-sm font-bold text-gray-900 mt-2">${esc(String(ui.summary).slice(0, 300))}</p>` : ''}
       <p class="text-xs text-gray-700 mt-2 break-words">First emails will offer: <span class="font-semibold">${esc(what)}</span></p>
-      <p class="text-xs text-gray-600 mt-2">Emails already drafted keep their words. Change it any time on the Outreach tab.</p>
+      <p class="text-xs text-gray-600 mt-2">Emails already drafted keep their words. Change it any time in this assistant’s settings.</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <button type="button" data-oo-go class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">Save this</button>
         <button type="button" data-oo-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>
@@ -6648,7 +6648,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const LEAD_ACTION_COPY = {
     send: { head: 'Send this outreach email', busy: 'Sending…' },
     improve: { head: 'Improve this outreach email', button: 'Rewrite it', busy: 'Rewriting…' },
-    move_to_outreach: { head: 'Move this lead to Outreach', button: 'Move to Outreach', busy: 'Moving…' },
+    move_to_outreach: { head: 'Move this lead to To approve', button: 'Move to To approve', busy: 'Moving…' },
     reject: { head: 'Turn this lead down', button: 'Turn it down', busy: 'Turning it down…' },
     set_outcome: { head: 'Record how this deal ended', busy: 'Recording…' },
     edit_details: { head: 'Change this lead’s details', button: 'Save changes', busy: 'Saving…' },
@@ -6733,7 +6733,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const skipped = Array.isArray(ui.skipped) ? ui.skipped : [];
     const blocked = typeof ui.blocked === 'string' && ui.blocked ? ui.blocked : '';
     const n = steps.length;
-    const STEP_WORDS = { research: 'Research it', move_to_outreach: 'Move it to Outreach' };
+    const STEP_WORDS = { research: 'Research it', move_to_outreach: 'Move it to To approve' };
     const research = steps.filter((x) => x.step === 'research').length;
     const el = document.createElement('div');
     el.className = 'bg-white border-2 border-emerald-100 rounded-xl shadow-sm p-5 max-w-lg';
@@ -6750,7 +6750,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <p class="text-sm font-bold text-gray-900">Left for you (${skipped.length})</p>
           <ul class="mt-1 space-y-1">${skipped.map((x) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(x.title || `#${x.recordId}`)}</span> — ${esc(x.why || '')}</li>`).join('')}</ul>
         </div>` : ''}
-      ${blocked || !n ? '' : `<p class="text-xs text-gray-600 mt-3">${research ? 'Researching reads each company’s site and recent news, re-scores it, names the person to write to and looks for their address. ' : ''}${steps.some((x) => x.step === 'move_to_outreach') ? 'Moved leads wait in the Outreach tab’s To approve stage for you to read their email. ' : ''}Nothing is emailed.</p>`}
+      ${blocked || !n ? '' : `<p class="text-xs text-gray-600 mt-3">${research ? 'Researching reads each company’s site and recent news, re-scores it, names the person to write to and looks for their address. ' : ''}${steps.some((x) => x.step === 'move_to_outreach') ? 'Moved leads wait under To approve on the Leads tab for you to read their email. ' : ''}Nothing is emailed.</p>`}
       <div class="flex flex-wrap items-center gap-2 mt-3">
         ${blocked ? '' : `<button type="button" data-lap-go class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${n === 1 ? esc(STEP_WORDS[steps[0].step] || 'Do it') : `Do all ${n}`}</button>
         <button type="button" data-lap-cancel class="btn-secondary min-h-[44px] sm:min-h-0 px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>`}
@@ -6846,8 +6846,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     let actionHtml = '';
     if (!blocked) {
       if (isSend) actionHtml = `<p class="text-xs text-gray-600 mt-3">${ui.approveFirst ? 'Pressing the button approves the lead and sends this email now' : 'Pressing the button sends this email now'} from your connected inbox, then sets a reminder to chase.</p>`;
-      if (isImprove) actionHtml = '<p class="text-xs text-gray-600 mt-3">Pressing the button rewrites this email and saves it on the Outreach tab. Nothing is sent — read the new version there, or ask me to send it.</p>';
-      if (ui.action === 'move_to_outreach') actionHtml = `<p class="text-xs text-gray-600 mt-3">It moves to the Outreach tab’s Review column. ${ui.hasEmail ? 'Its drafted email waits there for you to read.' : 'It has no email written or no address yet, so there will be nothing to send until it does.'} Nothing is sent.</p>`;
+      if (isImprove) actionHtml = '<p class="text-xs text-gray-600 mt-3">Pressing the button rewrites this email and saves it on the lead. Nothing is sent — read the new version in its panel on the Leads tab, or ask me to send it.</p>';
+      if (ui.action === 'move_to_outreach') actionHtml = `<p class="text-xs text-gray-600 mt-3">It moves to To approve on the Leads tab. ${ui.hasEmail ? 'Its drafted email waits there for you to read.' : 'It has no email written or no address yet, so there will be nothing to send until it does.'} Nothing is sent.</p>`;
       if (ui.action === 'reject') actionHtml = '<p class="text-xs text-gray-600 mt-3">It’s turned down and nothing is sent. Turned-down leads teach your searches what to skip.</p>';
       if (ui.action === 'edit_details') actionHtml = `<p class="text-xs text-gray-600 mt-3">Saves these on the lead, as Edit lead would. Nothing is sent.${changes.some((c) => c.field === 'contactEmail') ? ' A drafted email not yet sent will go to the new address.' : ''}${changes.some((c) => (c.field === 'phone' || c.field === 'website') && !c.to) ? ' A removed phone or website won’t be filled in again by a search.' : ''}</p>`;
       if (ui.action === 'set_outcome') {
