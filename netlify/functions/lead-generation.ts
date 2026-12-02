@@ -5,7 +5,7 @@
 // and every produced lead lands in assistant_records as a `lead_scoring_card` so it renders
 // identically to a chat-produced lead (disruptive-ui-registry.js → renderLeadScoringCard).
 //
-//   POST { action: 'score_lead',    assistantId, lead: { name, company?, email?, website?, industry?, headcount?, notes? } }
+//   POST { action: 'score_lead',    assistantId, lead: { name, company?, email?, website?, phone?, industry?, headcount?, notes? } }
 //        → LLM scores the lead against the ICP; upserts a recordType:'lead' record; returns it.
 //   POST { action: 'generate_ideas', assistantId }
 //        → LLM proposes ~3 lead-generation ideas from the ICP; stores each as recordType:'lead_idea'; returns them.
@@ -57,7 +57,7 @@ import { IntegrationError } from '../../src/utils/workspace-integrations';
 import { recordEvent, cycleDaysBetween } from '../../src/utils/revenue-ledger';
 import { getBlueprintVersion } from '../../src/utils/blueprint-version';
 import { makeIcpSnapshotCache } from '../../src/utils/icp-snapshot';
-import { enrichOneLead, deepEnrichLead, researchAndName } from '../../src/utils/lead-enrichment';
+import { enrichOneLead, deepEnrichLead, researchAndName, websiteAsTyped, ownSiteDomain } from '../../src/utils/lead-enrichment';
 import {
     OUTCOMES, LOSS_REASONS, EVENT_FOR_OUTCOME, OUTCOMES_REQUIRING_LOSS_REASON,
     isOutcome, isLossReason, type LossReason,
@@ -404,6 +404,18 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 card.emailKind = classifyEmailKind(submittedEmail) ?? 'personal';
             }
 
+            // The Website and Phone the user typed are kept on the lead, not only shown to the model.
+            // The website was sent for scoring and then dropped, so "Research this lead" on a
+            // hand-added lead said there was no website on file when one had been typed.
+            // Kept WHOLE, as Edit lead keeps it: `facebook.com/acmebakery` stays that page.
+            const submittedSite = websiteAsTyped(str(lead.website, 300));
+            if (submittedSite) card.website = submittedSite;
+            const submittedPhone = str(lead.phone, 40);
+            if (submittedPhone) {
+                card.phone = submittedPhone;
+                card.phoneSource = 'manual';
+            }
+
             const id = await upsertRecord('lead', title, String(card.rating), card, 'manual');
 
             // Revenue ledger (Phase 0). A manually-added lead has no discovered_leads row, so
@@ -649,11 +661,19 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 ))
                 .limit(1);
 
-            // Domain precedence: the discovery row first (normalised at insert — lowercased, no
-            // www, and it is the dedupe key), then whatever the record carries. A CSV import writes
-            // `website`; the Add-a-lead form writes the same key.
+            // Domain precedence: the lead's own Website first, then the discovery row's domain. A
+            // search sets Website from that same domain, so the two only differ when someone
+            // CORRECTED the website in Edit lead (or a CSV import / Add lead supplied one) — and then
+            // the corrected one is the site to read, the one the panel links to. Reduced to its host
+            // (`https://acme.com/` → `acme.com`), as the scraper expects. A Website that is a social
+            // or directory page (`facebook.com/acme`) is not their site to read: ownSiteDomain
+            // returns null and the search's domain is used.
             const recordSite = str(data.website as string, 300) || str((data.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = lead?.domain || recordSite || null;
+            // ⚠️ A Website the user REMOVED (`websiteCleared`, set by Edit lead) means "not this
+            // site" — often because it belonged to another company — so the search's domain is not
+            // read either, or that site's phone and email would land on the lead.
+            const websiteRemoved = !!data.websiteCleared && !str(data.website as string, 300);
+            const domain = websiteRemoved ? null : (ownSiteDomain(recordSite) || lead?.domain || null);
 
             // Clear the stamps FIRST, so the pass below is not skipped by its own history and so a
             // failure between here and the enrichment leaves the lead genuinely eligible rather
@@ -804,14 +824,21 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
                 ))
                 .limit(1);
 
-            // Same precedence as send_back_for_enrichment: the discovery row's normalised domain
-            // first, then whatever the record itself carries, so imported and hand-added leads —
-            // which have no discovery row at all — are reachable here too.
+            // Same precedence as send_back_for_enrichment: the lead's own Website first (a corrected
+            // one is the site to research), then the discovery row's domain. Imported and hand-added
+            // leads — which have no discovery row at all — are reachable here too.
             const site = str(recData.website as string, 300)
                 || str((recData.lead as Record<string, unknown> | undefined)?.website as string, 300);
-            const domain = link?.domain || site || null;
+            // A Website the user removed is not read at all — see send_back_for_enrichment.
+            const websiteRemoved = !!recData.websiteCleared && !str(recData.website as string, 300);
+            const domain = websiteRemoved ? null : (ownSiteDomain(site) || link?.domain || null);
             if (!domain) {
-                return json(400, { error: 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
+                // A Website that is only a social or directory page is not a site we can read.
+                return json(400, { error: websiteRemoved
+                    ? 'You removed this lead’s website, so there is no site to research. Add the right one with Edit first.'
+                    : site
+                    ? 'The website on this lead is a social media or directory page, not the company’s own site, so there is nothing to research. Add their own website with Edit first.'
+                    : 'No website is recorded for this company, so there is nothing to research. Add one with Edit first.' });
             }
 
             // researchAndName runs the same deep pass, then names the person to write to — the

@@ -1733,6 +1733,13 @@ function _queueConnectPermissionPrompts(platforms) {
         if (!_handleFor(platform)) return false;
         const conn = _userConnections.find(c => _serviceMatchesPlatform(c.serviceName, platform.id));
         if (conn && conn.status === 'active') return false;
+        // 'disconnected' is written only when someone chose it: the Disconnect button
+        // (integrations.ts DELETE) or moving the account to another workspace (connection-move.ts).
+        // The handle stays in Business Information, so without this the pop-up came back on every
+        // new tab and on every assistant, asking them to undo what they had just done (prod, 2026-12-02).
+        // A dead token reads 'needs_reconnect' / 'token_refresh_failed', so it still asks. The card's
+        // own Connect button is untouched.
+        if (conn && conn.status === 'disconnected') return false;
         try { if (sessionStorage.getItem(_connectPromptKey(platform))) return false; } catch { /* ignore */ }
         return true;
     });

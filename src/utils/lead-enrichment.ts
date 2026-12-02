@@ -45,6 +45,108 @@ export interface EnrichmentLedgerContext {
 export interface EnrichmentFound {
     contact: { email: string; kind: string; source: string; foundOn: string } | null;
     handles: Record<string, string>;
+    /** The company's main number as its own site prints it. Optional so older literals still type. */
+    phone?: { number: string; foundOn: string } | null;
+    /** The company's website, `https://<domain>`, from the domain the search found it on. */
+    website?: string | null;
+}
+
+/** `https://<domain>` for a bare domain or URL; null when it is not one. */
+export function websiteFromDomain(domain: string | null | undefined): string | null {
+    if (!domain) return null;
+    try {
+        const host = new URL(domain.includes('://') ? domain : `https://${domain}`).hostname.toLowerCase();
+        return host && host.includes('.') ? `https://${host}` : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The lead's data after a later search files a company already on the list (promoteOne).
+ *
+ * - A DIFFERENT company with the same name (`sameCompany` false): the new card replaces the data,
+ *   as it always did — the old details belong to someone else.
+ * - The SAME company: everything a person entered or the product learned is kept (contact name and
+ *   email, Phone, notes, research, outreach state, erasure markers). The card's own fields are
+ *   cleared and refreshed from the new card. An email draft already on the lead is kept unless the
+ *   new verdict is do-not-contact. Website is filled only when the lead has none and the user did
+ *   not remove it — the same rule as a search (recordEnrichment).
+ */
+export function mergeRefoundLead(
+    old: Record<string, unknown>, fresh: Record<string, unknown>, sameCompany: boolean,
+): Record<string, unknown> {
+    if (!sameCompany) return { ...fresh };
+    const { website: site, ...card } = fresh;
+    const out: Record<string, unknown> = { ...old };
+    for (const k of SCORING_CARD_KEYS) delete out[k];
+    Object.assign(out, card);
+    if (card.doNotContact !== true && old.outreachDraft && typeof old.outreachDraft === 'object') {
+        out.outreachDraft = old.outreachDraft;
+    }
+    const hasSite = typeof old.website === 'string' && old.website.trim() !== '';
+    if (site && !hasSite && !old.websiteCleared) out.website = site;
+    return out;
+}
+
+/**
+ * A Website as the user typed it, kept WHOLE — `facebook.com/acmebakery` stays that page, it does
+ * not become Facebook's home page — with `https://` added when no scheme was given. Null unless it
+ * is an http(s) address on a dotted host. The same rule Edit lead applies in the browser
+ * (assistant-data-hub.js stampPhoneWebsite); the scraper's bare host comes from ownSiteDomain.
+ */
+export function websiteAsTyped(raw: string | null | undefined): string | null {
+    const typed = (raw ?? '').trim();
+    if (!typed) return null;
+    const withScheme = /^https?:\/\//i.test(typed) ? typed : `https://${typed.replace(/^\/+/, '')}`;
+    try {
+        const u = new URL(withScheme);
+        if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+        return u.pathname === '/' && !u.search && !u.hash ? `${u.protocol}//${u.host}` : withScheme;
+    } catch {
+        return null;
+    }
+}
+
+// Sites that host a company's PAGE rather than being the company's own site. A Website typed as
+// `facebook.com/acmebakery` is a fine link for a person to open, but reading "facebook.com" for an
+// address or a phone number would find Facebook's, not the bakery's.
+const NOT_OWN_SITE = [
+    'facebook.com', 'fb.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',
+    'youtube.com', 'youtu.be', 'pinterest.com', 'threads.net', 'linktr.ee', 'google.com', 'goo.gl',
+    'business.site', 'wa.me', 'whatsapp.com', 'yell.com', 'yelp.com', 'tripadvisor.com', 'tripadvisor.co.uk',
+    'etsy.com', 'amazon.com', 'amazon.co.uk', 'ebay.com', 'ebay.co.uk', 'nextdoor.com', 'checkatrade.com',
+];
+
+/**
+ * The host to READ for a lead's Website (Research, Look again), or null when the Website is not
+ * the company's own site — a social or directory page — so the caller falls back to the domain the
+ * search found. Bare host, as the scraper expects.
+ */
+export function ownSiteDomain(website: string | null | undefined): string | null {
+    const url = websiteFromDomain(website);
+    if (!url) return null;
+    const host = url.slice('https://'.length).replace(/^www\./, '');
+    if (NOT_OWN_SITE.some((d) => host === d || host.endsWith(`.${d}`))) return null;
+    return host;
+}
+
+/**
+ * The jsonb fragments for phone and website, ONE PER KEY so each is merged only while the record
+ * has none. ⚠️ Both are typed by hand too (Edit lead → "Phone" / "Website"), and a search that
+ * overwrote them would silently replace the number the user chose — the contactName rule. A box the
+ * user EMPTIED carries `phoneCleared` / `websiteCleared`, and a search never refills it.
+ */
+function phoneWebsiteJson(found: EnrichmentFound): { phone: Record<string, unknown>; website: Record<string, unknown> } {
+    const phone: Record<string, unknown> = {};
+    const website: Record<string, unknown> = {};
+    if (found.phone && found.phone.number) {
+        phone.phone = found.phone.number;
+        phone.phoneSource = 'website';
+        phone.phoneFoundOn = found.phone.foundOn;
+    }
+    if (found.website) website.website = found.website;
+    return { phone, website };
 }
 
 /**
@@ -66,6 +168,24 @@ export const NAMED_CONTACT_RECORD_KEYS = [
     'contactName', 'contactTitle', 'contactNameSource', 'contactNameSourceUrl',
     'contactPersonEmail', 'contactPersonEmailSource', 'foundEmails', 'companiesHouse',
 ] as const;
+
+/**
+ * Every key the scoring card owns (src/lib/discovery-scoring.ts LeadScoringCard), including the
+ * OPTIONAL ones a card leaves out when they do not apply — `scoringFailed` is written only when true,
+ * `outsideArea` / `prospectType` only when known. Cleared from the old data before a new card is
+ * merged in, or a lead filed unscored would keep `scoringFailed: true` after a later search scored it.
+ */
+export const SCORING_CARD_KEYS = [
+    'type', 'leadName', 'score', 'rating', 'reasons', 'suggestedNextStep', 'outreachDraft',
+    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed',
+] as const;
+
+/**
+ * The record keys for the company's phone number. Listed once so erasure (prospect-erasure.ts)
+ * clears them: on a sole trader the "company" number is a person's own mobile. `website` is not
+ * here — it is the company's address on the web, the same fact as the `domain` erasure keeps.
+ */
+export const PHONE_RECORD_KEYS = ['phone', 'phoneSource', 'phoneFoundOn'] as const;
 
 /**
  * The jsonb fragments for a named contact, split by whether a human's edit must win.
@@ -130,6 +250,7 @@ export async function recordEnrichment(
     const hit = found.contact;
     const { evidence, name } = namedContactJson(named);
     const handles = found.handles ?? {};
+    const pw = phoneWebsiteJson(found);
     const stamp: Record<string, unknown> = { enrichAttemptedAt: new Date().toISOString() };
     // ⚠️ Written on a MISS as well as a hit, and that is the point: this stamp is what the
     // per-run cap counts, so it has to record money SPENT rather than addresses found. It also
@@ -163,6 +284,7 @@ export async function recordEnrichment(
         if (evidence.foundEmails) signalsNamed.emails = evidence.foundEmails;
         if (evidence.companiesHouse) signalsNamed.companiesHouse = evidence.companiesHouse;
         if (named?.person) signalsNamed.person = { ...named.person, email: named.personEmail?.email ?? null };
+        if (pw.phone.phone) signalsNamed.phone = { number: pw.phone.phone, foundOn: pw.phone.phoneFoundOn };
         await db.update(discoveredLeads)
             .set({
                 ...(hit ? { contactEmail: hit.email } : {}),
@@ -219,7 +341,13 @@ export async function recordEnrichment(
                 ...(hit ? { contactEmail: hit.email } : {}),
                 ...evidence,
             })}::jsonb) || CASE WHEN COALESCE(${assistantRecords.data} ->> 'contactName', '') = ''
-                               THEN ${JSON.stringify(name)}::jsonb ELSE '{}'::jsonb END`,
+                               THEN ${JSON.stringify(name)}::jsonb ELSE '{}'::jsonb END
+                         || CASE WHEN COALESCE(${assistantRecords.data} ->> 'phone', '') = ''
+                                  AND ${assistantRecords.data} ->> 'phoneCleared' IS NULL
+                               THEN ${JSON.stringify(pw.phone)}::jsonb ELSE '{}'::jsonb END
+                         || CASE WHEN COALESCE(${assistantRecords.data} ->> 'website', '') = ''
+                                  AND ${assistantRecords.data} ->> 'websiteCleared' IS NULL
+                               THEN ${JSON.stringify(pw.website)}::jsonb ELSE '{}'::jsonb END`,
             updatedAt: new Date(),
         })
         .where(eq(assistantRecords.id, assistantRecordId));
@@ -262,17 +390,23 @@ export async function runContactWaterfall(opts: {
     deadline?: number;
     usage?: { workspaceId?: number | null; assistantId?: number | null };
 }): Promise<ContactWaterfallResult> {
+    // A hand-added or imported lead's `website` reaches here as typed — often `https://acme.com/`.
+    // The steps below want a bare host, and the scraper would otherwise fetch `https://https://…`.
+    opts = { ...opts, domain: websiteFromDomain(opts.domain)?.slice('https://'.length) || opts.domain };
     const left = () => (opts.deadline === undefined ? Infinity : opts.deadline - Date.now());
     const named: NamedContact = { emails: [], person: null, personEmail: null, companiesHouse: null };
 
     // ── 1. Website ──
-    let scraped: Awaited<ReturnType<typeof enrichLeadContact>> = { contact: null, handles: {}, emails: [], postcodes: [] };
+    let scraped: Awaited<ReturnType<typeof enrichLeadContact>> = { contact: null, handles: {}, emails: [], postcodes: [], phone: null };
     try {
         scraped = await enrichLeadContact(opts.domain);
     } catch {
         // Best-effort: a scrape failure must never fail the run.
     }
-    let found: EnrichmentFound = { contact: scraped.contact, handles: scraped.handles ?? {} };
+    let found: EnrichmentFound = {
+        contact: scraped.contact, handles: scraped.handles ?? {},
+        phone: scraped.phone ?? null, website: websiteFromDomain(opts.domain),
+    };
     named.emails = scraped.emails ?? [];
 
     // ── 2. Companies House ──

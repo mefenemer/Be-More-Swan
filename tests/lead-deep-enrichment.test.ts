@@ -352,7 +352,7 @@ check('the API refuses a lead with no website rather than pretending to research
     );
     assert.match(action, /No website is recorded for this company/,
         'a lead with no domain is accepted and silently researches nothing');
-    assert.match(action, /link\?\.domain \|\| site/,
+    assert.match(action, /websiteRemoved \? null : \(ownSiteDomain\(site\) \|\| link\?\.domain/,
         'the domain must fall back to the record itself, or imported and hand-added leads are unreachable');
 });
 

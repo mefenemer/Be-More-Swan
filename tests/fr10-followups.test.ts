@@ -135,4 +135,39 @@ test('"an Instagram", "a LinkedIn"', () => {
     assert.match(runQueue(['LinkedIn'], ['cancel']).shown[0], /You added a LinkedIn handle/);
 });
 
+console.log('\n4. Connect pop-up: a deliberate disconnect is not asked again (prod, 2026-12-02)');
+
+/** Shown pop-up count for one fresh browser session with these connection rows. */
+function shownWith(rows: Array<{ serviceName: string; status: string }>): string[] {
+    const src = read('integrations.js');
+    const code = `${fnSource(src, 'function _connectPromptKey')}\n${fnSource(src, 'function _queueConnectPermissionPrompts')}`;
+    const shown: string[] = [];
+    const ctx: Record<string, unknown> = {
+        _selectedAssistantId: 1, _userConnections: rows, _handleFor: () => '@BeMoreSwan',
+        _serviceMatchesPlatform: (svc: string, id: string) => svc.toLowerCase() === id.toLowerCase(),
+        sessionStorage: { getItem: () => null, setItem: () => {} }, // new tab: nothing remembered
+        window: { _intStartOAuth: () => {}, _intOpenModal: () => {}, showConfirmModal: (m: string) => { shown.push(m); } },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(`${code}\n_queueConnectPermissionPrompts([{ id: 'X', label: 'X (Twitter)', oauthPlatform: true }]);`, ctx);
+    return shown;
+}
+
+test('X disconnected on purpose + handle still in Business Information → no pop-up', () => {
+    assert.deepStrictEqual(shownWith([{ serviceName: 'x', status: 'disconnected' }]), []);
+});
+
+test('a dead X token still asks', () => {
+    assert.strictEqual(shownWith([{ serviceName: 'x', status: 'token_refresh_failed' }]).length, 1);
+    assert.strictEqual(shownWith([{ serviceName: 'x', status: 'needs_reconnect' }]).length, 1);
+});
+
+test('never connected still asks', () => {
+    assert.match(shownWith([])[0], /You added a X \(Twitter\) handle/);
+});
+
+test('connected asks nothing', () => {
+    assert.deepStrictEqual(shownWith([{ serviceName: 'x', status: 'active' }]), []);
+});
+
 console.log(`\n${passed}/${total} passed`);

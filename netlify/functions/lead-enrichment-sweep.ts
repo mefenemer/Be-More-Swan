@@ -47,7 +47,7 @@
 import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { aiAssistants, assistantRecords, adminAuditLog, discoveredLeads, masterAssistants, organisations } from '../../db/schema';
-import { deepEnrichLead, INTEL_FIELD } from '../../src/utils/lead-enrichment';
+import { deepEnrichLead, INTEL_FIELD, ownSiteDomain } from '../../src/utils/lead-enrichment';
 import { getBlueprintVersion } from '../../src/utils/blueprint-version';
 import { getIcpSnapshot } from '../../src/utils/icp-snapshot';
 import { isSearchConfigured } from '../../src/lib/discovery-search';
@@ -108,6 +108,10 @@ interface Candidate {
  *   • DO-NOT-CONTACT leads. We may not email them whatever the evidence says.
  *   • Leads with an outcome recorded. The deal is over; its score is history, not a forecast.
  *   • Leads with no domain. Nothing to research.
+ *   • Leads whose Website the user removed. That site was rejected.
+ *
+ * The site read is the lead's Website when the user corrected it to the company's own site, else
+ * the domain the search found — the rule the Research button and the search's own passes share.
  */
 async function collectCandidates(db: Db, staleBefore: Date): Promise<Candidate[]> {
     const rows = await db
@@ -159,6 +163,9 @@ async function collectCandidates(db: Db, staleBefore: Date): Promise<Candidate[]
             // Excluded, per the block comment above.
             sql`${assistantRecords.data} ->> 'doNotContact' IS DISTINCT FROM 'true'`,
             sql`${assistantRecords.data} -> 'dealOutcome' IS NULL`,
+            // A lead whose Website the user removed in Edit lead: that site was rejected, so there
+            // is nothing to research — the same rule as the Research button (lead-generation.ts).
+            sql`NOT (${assistantRecords.data} ->> 'websiteCleared' IS NOT NULL AND COALESCE(${assistantRecords.data} ->> 'website', '') = '')`,
         ))
         // NULLS FIRST: never-enriched leads before merely-stale ones.
         .orderBy(sql`(${assistantRecords.data} #>> '{${sql.raw(INTEL_FIELD)},gatheredAt}') ASC NULLS FIRST`)
@@ -179,6 +186,12 @@ async function collectCandidates(db: Db, staleBefore: Date): Promise<Candidate[]
                 websiteUrl: orgWebsite,
             },
         }));
+}
+
+/** The lead's Website field, or null. */
+function websiteOf(data: unknown): string | null {
+    const w = data && typeof data === 'object' ? (data as Record<string, unknown>).website : null;
+    return typeof w === 'string' && w.trim() ? w.trim() : null;
 }
 
 function onboardingOf(raw: unknown): Record<string, unknown> {
@@ -241,7 +254,7 @@ export async function sweepLeadEnrichment(): Promise<Record<string, unknown>> {
             const outcome = await deepEnrichLead(db, {
                 assistantRecordId: c.id,
                 discoveredLeadId: c.discoveredLeadId,
-                domain: c.domain,
+                domain: ownSiteDomain(websiteOf(c.data)) || c.domain,
                 sender: c.sender,
                 icp: onboardingOf(c.onboardingContext),
                 ledger: {

@@ -123,6 +123,36 @@
     return typeof v === 'string' && v.trim() ? v.trim() : null;
   }
 
+  /**
+   * The company's website as a safe https link, or null. `data.website` is the field (filled from
+   * the domain the search found the company on, or typed in Edit lead); a lead filed before that
+   * field existed falls back to its `domain`, which is the same fact.
+   */
+  function websiteOf(record) {
+    const d = record.data || {};
+    // `websiteCleared`: the user emptied the box in Edit lead — no fallback, and no search refills it.
+    if (d.websiteCleared && !(typeof d.website === 'string' && d.website.trim())) return null;
+    // In order: the Website field; an older CSV import's or hand-added lead's `lead.website` (Research
+    // and Look again read it too — lead-generation.ts); the domain the search found. The first one
+    // that is a real web address wins, so an unreadable stored value never hides a good one.
+    const candidates = [d.website, d.lead && typeof d.lead === 'object' ? d.lead.website : null, d.domain];
+    for (const c of candidates) {
+      const raw = typeof c === 'string' ? c.trim() : '';
+      if (!raw) continue;
+      try {
+        const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+        if (/^https?:$/.test(u.protocol) && u.hostname.includes('.')) return u.href.replace(/\/$/, '');
+      } catch { /* try the next one */ }
+    }
+    return null;
+  }
+
+  /** The company's main phone number, as printed or typed, or null. */
+  function phoneOf(record) {
+    const v = record.data && record.data.phone;
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  }
+
   // Where a named contact came from (src/config/lead-person.ts LeadPersonSource), said plainly.
   const PERSON_SOURCE = {
     website: 'named on their website',
@@ -2418,6 +2448,9 @@
 
     // 4c. Contact — who to write to, the address, what kind it is, and any profiles.
     const email = contactEmailOf(record);
+    // A lead whose Website the user removed is still stamped as looked-at, but nothing was read —
+    // so "we checked their website" would be untrue for it.
+    const siteRemoved = !!d.websiteCleared && !(typeof d.website === 'string' && d.website.trim());
     const contact = document.createElement('div');
     const cs = contactState(record);
     // The named person (docs/lead-search-one-pass-plan.md §3): name, title, and where each came
@@ -2444,14 +2477,41 @@
          ${d.emailKind === 'personal'
            ? '<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">This looks like a named person’s own inbox rather than a general one like info@. You’ll be asked to confirm before anything is sent to it.</p>'
            : '<p class="text-xs text-gray-500 mt-1">A general company inbox — the usual place to send a first email.</p>'}`
-      : `<p class="text-sm text-gray-700">${d.enrichAttemptedAt
+      : `<p class="text-sm text-gray-700">${siteRemoved
+           ? 'No email address — you removed this lead’s website, so there was no site to check.'
+           : d.enrichAttemptedAt
            ? `No email address — we checked their website${d.paidLookupAt ? ' and our email-lookup service' : ''} on ${esc(fmtDate(d.enrichAttemptedAt))} and found none published.`
            : 'No email address yet — this lead hasn’t been checked.'} Add one with Edit lead if you have it.</p>`);
+    // The company's phone number and website. The website is where a user goes to find the best
+    // person to contact when the search named nobody, so it is a link that opens in a new tab.
+    const site = websiteOf(record);
+    const phone = phoneOf(record);
+    // The call link drops a printed "(0)" — "+44 (0)1603 123456" dials +441603123456, not +4401603….
+    // A typed Phone with fewer than 7 digits ("ask for reception") is shown as text: a link would
+    // dial nothing.
+    const dialDigits = phone ? phone.replace(/\(0\)/g, '').replace(/[^\d+]/g, '') : '';
+    const dialable = dialDigits.replace(/\D/g, '').length >= 7 ? dialDigits : '';
+    const phoneNote = d.phoneSource === 'website'
+      ? (typeof d.phoneFoundOn === 'string' && /^https:\/\//.test(d.phoneFoundOn)
+        ? ` <a href="${esc(d.phoneFoundOn)}" target="_blank" rel="noopener noreferrer nofollow" class="underline">on their website</a>`
+        : ' on their website')
+      : '';
+    const label = (t) => `<span class="inline-block w-20 shrink-0 text-xs font-bold text-gray-500 uppercase tracking-wide">${t}</span>`;
+    const lines = document.createElement('div');
+    lines.className = 'mt-3 space-y-1';
+    lines.innerHTML = `
+      <p class="flex items-baseline text-sm text-gray-900">${label('Phone')}<span class="min-w-0">${phone
+        ? `${dialable ? `<a href="tel:${esc(dialable)}" class="font-semibold underline">${esc(phone)}</a>` : `<span class="font-semibold">${esc(phone)}</span>`}${phoneNote ? `<span class="text-xs text-gray-500">${phoneNote}</span>` : ''}`
+        : `<span class="text-gray-500">${d.phoneCleared ? 'None — removed by you' : siteRemoved ? 'Not known — no website to check' : d.enrichAttemptedAt ? 'None found on their website' : 'Not known yet'}</span>`}</span></p>
+      <p class="flex items-baseline text-sm text-gray-900">${label('Website')}<span class="min-w-0">${site
+        ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer nofollow" class="font-semibold underline break-all">${esc(site.replace(/^https?:\/\//i, ''))} &#8599;</a>`
+        : `<span class="text-gray-500">${d.websiteCleared ? 'None — removed by you' : 'Not known — add one with Edit lead'}</span>`}</span></p>`;
+    contact.appendChild(lines);
     const social = socialBanner(record);
     if (social) { social.classList.remove('mb-4'); social.classList.add('mt-3'); contact.appendChild(social); }
     const NO_EMAIL = { none: 'No email address published', unchecked: 'Not checked — not a company you can sell to',
       missed: 'Not checked yet', checking: 'Checking…' };
-    wrap.appendChild(leadSection('contact', 'Contact', [who, email || NO_EMAIL[cs] || 'No email address'].filter(Boolean).join(' · '), contact, !email));
+    wrap.appendChild(leadSection('contact', 'Contact', [who, email || NO_EMAIL[cs] || 'No email address', phone].filter(Boolean).join(' · '), contact, !email));
 
     // 4d. Activity.
     const events = leadActivity(record);
@@ -3868,6 +3928,7 @@
     { key: 'company', label: 'Company', ph: 'Acme Ltd' },
     { key: 'email', label: 'Email', ph: 'jane@acme.com', type: 'email' },
     { key: 'website', label: 'Website', ph: 'acme.com' },
+    { key: 'phone', label: 'Phone', ph: '01603 123456', type: 'tel' },
     { key: 'industry', label: 'Industry', ph: 'SaaS' },
     { key: 'headcount', label: 'Headcount', ph: '50' },
     { key: 'notes', label: 'Notes', ph: 'Where they came from, what they want…', textarea: true },
@@ -3924,6 +3985,14 @@
         status.className = 'block text-xs font-semibold text-red-600';
         return;
       }
+      // Same check and wording as Edit lead: the server would score the lead with this website
+      // and then save it without one (lead-generation.ts websiteAsTyped), and say nothing.
+      if (lead.website && !typedWebsite(lead.website)) {
+        status.textContent = 'That website doesn’t look like a web address — try something like acme.com.';
+        status.className = 'block text-xs font-semibold text-red-600';
+        form.elements.website?.focus();
+        return;
+      }
       submit.disabled = true;
       status.textContent = 'Scoring the lead…';
       status.className = 'block text-xs font-semibold text-gray-500';
@@ -3961,6 +4030,8 @@
     { key: 'title', label: 'Company', envelope: true, ph: 'Acme Ltd' },
     { key: 'contactName', label: 'Contact name', ph: 'Jane Doe' },
     { key: 'contactEmail', label: 'Email', ph: 'jane@acme.com', type: 'email' },
+    { key: 'phone', label: 'Phone', ph: '01603 123456', type: 'tel' },
+    { key: 'website', label: 'Website', ph: 'acme.com' },
     { key: 'status', label: 'Status', envelope: true, ph: 'hot / warm / cold' },
     { key: 'notes', label: 'Notes', ph: 'Context, next step…', textarea: true },
   ];
@@ -4018,9 +4089,61 @@
     nextData.emailEnteredAt = new Date().toISOString();
   }
 
+  /**
+   * Phone and website, as typed in Edit lead. A website typed as `acme.com` is stored as
+   * `https://acme.com` so it opens as a link. A phone number the user CHANGED is theirs from now
+   * on (`phoneSource: 'manual'`) and the page it was found on no longer describes it; a search never
+   * overwrites a number already on the lead (lead-enrichment.ts phoneWebsiteJson).
+   */
+  /**
+   * A typed Website, kept whole with `https://` added when no scheme was given; null unless it is
+   * an http(s) address on a dotted host. The browser twin of lead-enrichment.ts `websiteAsTyped`,
+   * which Add lead uses, so the two forms accept and store the same thing.
+   */
+  function typedWebsite(raw) {
+    const typed = String(raw || '').trim();
+    if (!typed) return null;
+    const withScheme = /^https?:\/\//i.test(typed) ? typed : `https://${typed.replace(/^\/+/, '')}`;
+    try {
+      const u = new URL(withScheme);
+      if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+      return u.pathname === '/' && !u.search && !u.hash ? `${u.protocol}//${u.host}` : withScheme;
+    } catch { return null; }
+  }
+
+  function stampPhoneWebsite(prevData, nextData) {
+    // The submit handler has already refused a Website typedWebsite cannot read.
+    if (nextData.website) nextData.website = typedWebsite(nextData.website) || nextData.website;
+    // Emptying a box the lead had a value in is a decision, and it has to stick: without a marker
+    // the next search's fill-only merge (lead-enrichment.ts) would write the value straight back.
+    // "Had one" is what the panel SHOWED, so an older lead whose website is only its domain can
+    // have it removed too.
+    // ⚠️ Emptying a box that held an UNREADABLE stored value ("acme") is removing that junk, not
+    // the site: marking it removed would also hide the good domain behind it (and stop Research).
+    const prevStored = typeof prevData.website === 'string' ? prevData.website.trim() : '';
+    if (nextData.website) delete nextData.websiteCleared;
+    else if (prevStored && !typedWebsite(prevStored)) delete nextData.websiteCleared;
+    else if (websiteOf({ data: prevData })) nextData.websiteCleared = true;
+    const before = String(prevData.phone || '').trim();
+    const after = String(nextData.phone || '').trim();
+    if (before === after) return;
+    delete nextData.phoneFoundOn;
+    if (after) { nextData.phoneSource = 'manual'; delete nextData.phoneCleared; }
+    else { delete nextData.phoneSource; nextData.phoneCleared = true; }
+  }
+
   function openEditLeadModal(record, opts) {
     const data = record.data && typeof record.data === 'object' ? record.data : {};
-    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '') : (data[f.key] ?? '');
+    // Website shows what the panel shows — on an older lead that is its domain — so emptying the
+    // box removes exactly what the user saw (stampPhoneWebsite marks it `websiteCleared`).
+    // ⚠️ A stored Website that is not a web address (an old "acme") is shown AS STORED, not hidden:
+    // an empty box would delete it on the next save, for any reason, without a word. Shown, the
+    // "doesn't look like a web address" check asks the user to correct it instead.
+    const storedSite = typeof data.website === 'string' ? data.website.trim() : '';
+    const siteBox = storedSite && !typedWebsite(storedSite) ? storedSite : (websiteOf(record) ?? '');
+    const cur = (f) => f.key === 'title' ? (record.title ?? '') : f.key === 'status' ? (record.status ?? '')
+      : f.key === 'website' ? siteBox : (data[f.key] ?? '');
+    const ph = (f) => f.ph;
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-gray-900/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
     overlay.innerHTML = `
@@ -4036,7 +4159,7 @@
                 <span class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">${esc(f.label)}</span>
                 ${f.textarea
                   ? `<textarea name="${f.key}" rows="2" placeholder="${esc(f.ph)}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">${esc(cur(f))}</textarea>`
-                  : `<input type="${f.type || 'text'}" name="${f.key}" value="${esc(cur(f))}" placeholder="${esc(f.ph)}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">`}
+                  : `<input type="${f.type || 'text'}" name="${f.key}" value="${esc(cur(f))}" placeholder="${esc(ph(f))}" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-emerald-400">`}
               </label>`).join('')}
           </div>
           <p class="hidden text-xs font-semibold" data-edit-status></p>
@@ -4069,7 +4192,16 @@
         const v = form.elements[f.key]?.value?.trim();
         if (v) nextData[f.key] = v; else delete nextData[f.key];
       }
+      // A Website that is not a web address ("acme", "acme .com") would be saved, then shown as
+      // "Not known" while Research quietly read another site. Say so here instead.
+      if (nextData.website && !typedWebsite(nextData.website)) {
+        status.textContent = 'That website doesn’t look like a web address — try something like acme.com.';
+        status.className = 'block text-xs font-semibold text-red-600';
+        form.elements.website?.focus();
+        return;
+      }
       stampContactProvenance(data, nextData);
+      stampPhoneWebsite(data, nextData);
       const nextStatus = form.elements.status?.value?.trim() || null;
       submit.disabled = true;
       status.textContent = 'Saving…';
