@@ -1695,6 +1695,26 @@
         } else if (d.action === 'reject') {
           await patchRecord({ id: d.recordId, approvalStatus: 'rejected' });
           respond({ ok: true, message: 'Turned down. Nothing was sent.' });
+        } else if (d.action === 'edit_details') {
+          // Edit lead's fields, by Edit lead's rules, on the server (lead-generation.ts
+          // update_lead_details → src/config/lead-detail-edit.ts). Nothing is sent to anyone.
+          // Its own request, not postActionCall: that one adds "Open the post to sort that out." to a
+          // 409, which means nothing for a lead. The server's reason is passed through as it is.
+          const res = await fetch('/.netlify/functions/lead-generation', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {}, ...(d.basis ? { expectBasis: d.basis } : {}) }),
+          });
+          const r = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            // Final: a value the rules refuse (400), a lead changed since the card or erased (409), or gone (404).
+            // Only the server's "kept changing — try again" (retry: true) and other failures give it back.
+            respond({ ok: false, final: !r.retry && [400, 404, 409].includes(res.status), error: r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.` });
+            return;
+          }
+          const changed = Array.isArray(r.changes) ? r.changes : [];
+          respond({ ok: true, message: changed.length
+            ? `Saved: ${changed.map((c) => (c.to ? `${c.label} is now ${c.to}` : `${c.label} removed`)).join('; ')}. Nothing was sent.`
+            : 'The lead already said that — nothing changed.' });
         } else if (d.action === 'set_outcome') {
           await postActionCall('lead-generation', {
             action: 'set_outcome', assistantId: aid, recordId: d.recordId, outcome: d.outcome,

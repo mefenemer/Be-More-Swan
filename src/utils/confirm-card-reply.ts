@@ -309,7 +309,11 @@ export function isPendingActionCard(ui: unknown): boolean {
  */
 const DONE_CLAIM = new RegExp([
     /\b(?:I(?:'|’)ve|I have)\s+(?:now\s+|just\s+|also\s+|already\s+)?(?:updated|changed|saved|switched|added|removed|deleted|set(?:\s+up)?|rewritten|rewrote|replaced|renamed|moved|applied|turned|published|scheduled|rescheduled|booked|approved|declined|marked|fixed|filled(?:\s+in)?|placed|swapped|centred|centered|reworded|sorted|done)\b/.source,
-    /\b(?:it|this|that|the\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
+    /\b(?:it|this|that|(?:the|their|its|your)\s+(?:[\w’'-]+\s+){0,3}?(?:page|post|section|headline|heading|banner|email|wording|text|setting|settings|schedule|search|article|picture|photo|image|goal|rule|number|website|address|details|name|notes|rating))\s+(?:now\s+(?:says|reads|shows|has|is|includes|uses|goes|sits)\b|(?:is|are|has been|have been)\s+(?:now\s+)?(?:updated|changed|saved|live|done|applied|published|set up|in place)\b)/.source,
+    // A lead's detail said to hold its new value already: "The phone number is now 0800…" beside a pending
+    // edit_details card. Scoped to those nouns on purpose — "This is now much shorter" or "The headline is now
+    // clearer" describe a proposal on other assistants' cards (review on #1004).
+    /\b(?:the|their|its|your)\s+(?:[\w’'-]+\s+){0,2}?(?:number|website|address|details|name|notes|rating)\s+(?:is|are)\s+now\s+(?!shown\b|ready\b|waiting\b|on the card\b|below\b|for you\b)\S/.source,
     /\b(?:all|it(?:'|’)s|that(?:'|’)s)\s+(?:done|sorted|all set)\b/.source,
     // A bare "Done." / "All set!" (review round 2 on #995: it stayed, followed by "Nothing has changed yet").
     /^\s*(?:done|all done|all set|sorted)\s*[.!]*\s*$/.source,
