@@ -127,12 +127,15 @@
         if (measure(next) <= maxW) { cur = next; continue; }
         if (cur) out.push(cur);
         cur = word;
-        // One word that is wider than the box on its own.
-        while (cur.length > 1 && measure(cur) > maxW) {
-          let n = cur.length - 1;
-          while (n > 1 && measure(cur.slice(0, n)) > maxW) n--;
-          out.push(cur.slice(0, n));
-          cur = cur.slice(n);
+        // One word that is wider than the box on its own. Split by whole characters (Array.from),
+        // never UTF-16 units, or a run of emojis is cut through a surrogate pair.
+        let chars = Array.from(cur);
+        while (chars.length > 1 && measure(cur) > maxW) {
+          let n = chars.length - 1;
+          while (n > 1 && measure(chars.slice(0, n).join('')) > maxW) n--;
+          out.push(chars.slice(0, n).join(''));
+          chars = chars.slice(n);
+          cur = chars.join('');
         }
       }
       out.push(cur);

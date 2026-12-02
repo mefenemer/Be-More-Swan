@@ -75,6 +75,13 @@ check('one word longer than the box is broken rather than left hanging off the p
     for (const line of l.lines) assert.ok(measure(line, l.fontSize) <= l.contentW + 0.5, `"${line}" overflows`);
 });
 
+check('a run of emojis is split between emojis, never through one', () => {
+    const l = IOE.layout(Object.assign(IOE.newOverlay({ text: '🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥' }), { boxWidthPct: 0.2 }), 1080, 1080, measure);
+    assert.ok(l.lines.length > 1);
+    for (const line of l.lines) assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line), `half an emoji in "${line}"`);
+    assert.equal(l.lines.join(''), '🔥'.repeat(20));
+});
+
 console.log('\nthe editor preview and the video render wrap too');
 
 check('the preview CSS wraps (pre-wrap), centres and is capped by max-width', () => {
