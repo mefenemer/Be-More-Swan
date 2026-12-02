@@ -5974,7 +5974,10 @@ window._renderNeedsYou = function() {
     strip.className = `mb-4 rounded-xl border px-4 py-3 ${n ? 'border-amber-200 bg-amber-50' : 'border-gray-200 bg-white'}`;
     if (text) {
         text.className = `text-sm font-bold mr-auto ${n ? 'text-amber-900' : 'text-gray-700'}`;
-        text.textContent = n ? `Needs you: ${n} waiting in ${where}` : 'Nothing needs you right now.';
+        // A module can say it in its own words (the Leads board: "2 emails to approve and 1 lead that
+        // needs fixing"); otherwise the generic count + where.
+        const summary = own && window._detailNeedsYouSummary;
+        text.textContent = n ? (summary ? `Needs you: ${summary}` : `Needs you: ${n} waiting in ${where}`) : 'Nothing needs you right now.';
     }
     // A button only when the waiting things are on ANOTHER tab — on the landing tab they are below.
     // In the compact header the button is always there while something waits (a primary one), since
@@ -6027,7 +6030,10 @@ window._renderNeedsYou = function() {
         const onePost = n === 1 && named.length === 1 && named[0].id != null && source === 'review'
             && targetTab === 'review-queue' && rq.kind === 'posts' && !rq.source ? named[0] : null;
         go.textContent = onePost ? `Open the post${inHeader ? ' →' : ''}`
-            : inHeader && source === 'briefs' ? `Review ${n} brief${n === 1 ? '' : 's'} →` : `Open ${where}${inHeader ? ' →' : ''}`;
+            : inHeader && source === 'briefs' ? `Review ${n} brief${n === 1 ? '' : 's'} →`
+            // A module that wrote its own sentence opens its own tab by name ("Open Leads →").
+            : own && window._detailNeedsYouSummary ? `Open ${own.where}${inHeader ? ' →' : ''}`
+            : `Open ${where}${inHeader ? ' →' : ''}`;
         go.onclick = () => openTarget(onePost ? onePost.id : null);
     }
     const list = document.getElementById('needs-you-list');
@@ -7560,6 +7566,7 @@ function _applyDashboardRegistry(data) {
     _setupTabChat(cfg, data);
     window._detailNeedsYouOverride = 0;
     window._detailNeedsYouItems = [];
+    window._detailNeedsYouSummary = null;   // the Leads board sets its own sentence (assistant-lead-board.js)
     window._detailNextUp = null;
     // Everything starts closed on each assistant's page (fold.js).
     window.Fold?.reset();

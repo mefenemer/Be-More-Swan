@@ -67,8 +67,9 @@ check('other roles reset the board (the view is reused across assistants)', () =
 console.log('Leads board UI — reuses existing actions');
 check('the board itself calls only the board endpoint', () => {
     const urls = [...board.matchAll(/'\/\.netlify\/functions\/([\w-]+)'/g)].map((m) => m[1]);
-    // lead-threads only to turn a notification's thread into its lead (openLead).
-    assert.deepStrictEqual([...new Set(urls)].sort(), ['lead-board', 'lead-threads']);
+    // lead-threads only to turn a notification's thread into its lead (openLead); lead-generation
+    // only for outreach_readiness (the can't-send banners).
+    assert.deepStrictEqual([...new Set(urls)].sort(), ['lead-board', 'lead-generation', 'lead-threads']);
     assert.ok(/fetch\('\/\.netlify\/functions\/lead-threads'[^]*?action: 'get'/.test(board));
 });
 check('Approve & send goes through LeadBulkSend, capped at 50', () => {
@@ -273,6 +274,48 @@ check('the page Needs-you card counts leads that need fixing, like the board', (
 check('the What happens next line points at Find more leads, not a Searches tab', () => {
     const inbox = read('src/components/assistant-signal-inbox.js');
     assert.ok(inbox.includes('start one from Find more leads ▸ Searches') && !inbox.includes('start one on the Searches tab'));
+});
+
+console.log('Leads board UI — post-launch follow-ups (2026-12-02)');
+check('Closed: turn down (bulk reject, kept) and restore (only turned-down leads)', () => {
+    assert.ok(actions.includes("send(RECORDS, 'PATCH', { ids: slice, approvalStatus: 'rejected' })"), 'the records endpoint’s bulk reject');
+    assert.ok(actions.includes("{ action: 'eligible', assistantId, ids, step: 'restore' }"), 'server filters to turned-down leads');
+    assert.ok(read('src/lib/lead-board-read.ts').includes("AND r.board_group = 'archived' AND r.board_stage = 'closed'"));
+    assert.ok(board.includes("if (r.group === 'archived') return { label: 'Restore', act: 'unarchive' };"));
+});
+check('review fixes: restore checked per lead, never after a send; offer + readiness + nudge', () => {
+    const lib = read('src/lib/lead-board-read.ts');
+    assert.ok(lib.includes("AND NULLIF(r.data->>'outreachSentAt', '') IS NULL") && lib.includes("AND r.data->'dealOutcome'->>'outcome' IS NULL")
+        && lib.includes('AND NOT EXISTS (SELECT 1 FROM lead_threads t'), 'restore never brings back an emailed lead');
+    assert.ok(actions.includes("await restoreToApprove(assistantId, row.id);") && actions.includes("await restoreToApprove(ctx.assistantId, id);"), 'row + panel go through eligible');
+    assert.ok(actions.includes("ids: [id], step: 'restore' }"));
+    assert.ok(lib.includes("pg_input_is_valid(r.data #>> '{intel,whyNow,date}', 'date')"), 'an impossible date never 500s');
+    assert.ok(actions.includes("const current = c && typeof c === 'object' ? c.kind : c;"), 'offer choice is {kind, formId}');
+    assert.ok(board.includes('if (state.assistantId !== forAssistant) return;'), 'a late readiness reply for another assistant is dropped');
+    assert.ok(actions.includes("err.data?.code === 'NOT_ACTIVE'"), 'other 409 reasons are shown as the server wrote them');
+});
+check('send-yourself extras and Clear chase reminder use the Outreach card’s writes', () => {
+    assert.ok(actions.includes("extras.push(btn('sendnow', 'Send email now'), btn('backtoapprove', 'Back to To approve'));"));
+    assert.ok(actions.includes("else if (key === 'sendnow') {\n        out = await sendOne(ctx.assistantId, id, row.title);"));
+    assert.ok(actions.includes("await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });"), 'scheduled → approved drops the reminder');
+});
+check('can’t-send banners read outreach_readiness; offer picker uses set_outreach_offer', () => {
+    assert.ok(board.includes("action: 'outreach_readiness'") && board.includes('No outreach can be sent yet.') && board.includes('No inbox connected.'));
+    assert.ok(actions.includes("leadGen(assistantId, 'set_outreach_offer', { offer: kind"));
+});
+check('follow-ups: send the next one now (nudge, confirmed) and preview it (nothing sent)', () => {
+    assert.ok(actions.includes("send(THREADS, 'POST', { action: 'nudge', assistantId: ctx.assistantId, threadId: row.threadId })"));
+    assert.ok(actions.includes("leadGen(ctx.assistantId, 'preview_follow_up', { threadId: row.threadId })"));
+});
+check('search can include the emails; extra filters reach the server', () => {
+    const lib = read('src/lib/lead-board-read.ts');
+    assert.ok(lib.includes('JOIN lead_messages m ON m.lead_thread_id = t.id') && lib.includes('t.organisation_id = r.organisation_id'));
+    for (const k of ["p.set('contact', f.contact)", "p.set('source', f.source)", "p.set('whyNow', '1')", "p.set('inEmails', '1')"]) assert.ok(board.includes(k), k);
+});
+check('Needs-you card speaks plainly and opens Leads', () => {
+    assert.ok(board.includes("lead that needs' : 'leads that need'} fixing"));
+    assert.ok(assistants.includes("summary ? `Needs you: ${summary}`") && assistants.includes("own && window._detailNeedsYouSummary ? `Open ${own.where}"));
+    assert.ok(assistants.includes('window._detailNeedsYouSummary = null;'), 'reset per assistant');
 });
 
 console.log('Leads board UI — paging');

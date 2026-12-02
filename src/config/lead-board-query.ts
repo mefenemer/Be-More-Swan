@@ -34,7 +34,18 @@ export interface LeadBoardFilter {
     group: LeadBoardGroupFilter | null;
     /** Only leads flagged as needing the user (e.g. reconnect the mailbox). */
     attention: boolean;
+    /** Has a contact address ('yes') or not ('no'). */
+    contact: 'yes' | 'no' | null;
+    /** Where the lead came from (assistant_records.source). */
+    source: LeadBoardSource | null;
+    /** Only leads with a fresh Why now reason (data.intel.whyNow.date within WHY_NOW_FRESH_DAYS). */
+    whyNow: boolean;
+    /** Search the conversation emails too, not just company / contact / email / industry / website. */
+    inEmails: boolean;
 }
+
+export const LEAD_BOARD_SOURCES = ['agent', 'manual', 'csv_import', 'chat', 'integration'] as const;
+export type LeadBoardSource = typeof LEAD_BOARD_SOURCES[number];
 
 export function isLeadBoardStage(v: unknown): v is LeadBoardStage {
     return typeof v === 'string' && (LEAD_BOARD_STAGES as readonly string[]).includes(v);
@@ -47,11 +58,18 @@ export function parseLeadBoardFilter(p: Record<string, unknown> | null | undefin
     const rating = get('rating');
     const group = get('group');
     const attention = get('attention');
+    const contact = get('contact');
+    const source = get('source');
+    const on = (k: string) => get(k) === '1' || get(k) === 'true';
     return {
         q: q || null,
         rating: (LEAD_BOARD_RATINGS as readonly string[]).includes(rating) ? rating as LeadBoardRating : null,
         group: (LEAD_BOARD_GROUPS as readonly string[]).includes(group) ? group as LeadBoardGroupFilter : null,
         attention: attention === '1' || attention === 'true',
+        contact: contact === 'yes' || contact === 'no' ? contact : null,
+        source: (LEAD_BOARD_SOURCES as readonly string[]).includes(source) ? source as LeadBoardSource : null,
+        whyNow: on('whyNow'),
+        inEmails: on('inEmails'),
     };
 }
 
