@@ -35,7 +35,8 @@
 // assistant-records.ts. Every value returned to the client is stored LLM output: the front-end
 // treats it as untrusted and escapes on render.
 
-import { Handler } from '@netlify/functions';
+import type { Handler, HandlerEvent } from '@netlify/functions';
+import { cancelQueuedForOutcome, firstEmailCap, markQueuedSent, queueFirstEmail } from '../../src/utils/lead-send-queue';
 import { createHash, randomUUID } from 'crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { adaptForModel, replyText } from '../../src/config/model-options';
@@ -86,7 +87,7 @@ import {
     enrolInSequence, haltEnrolmentsForRecord, loadFollowUpPlan, saveSequenceSteps, haltActiveEnrolmentsForAssistant,
 } from '../../src/utils/outreach-sequences';
 import { FOLLOW_UP_LIMITS, describeFollowUpPlan, validateFollowUpSteps } from '../../src/config/follow-up-plan';
-import { DEFAULT_SEQUENCE_STEPS } from '../../src/config/outreach-sequences';
+import { DEFAULT_SEQUENCE_STEPS, MAX_FIRST_EMAILS_PER_ORG_PER_DAY } from '../../src/config/outreach-sequences';
 import { OUTREACH_SUBJECT_RULES } from '../../src/constants/outreach-subject';
 import { cleanOutreachOfferKind, outreachFirstEmailBlock } from '../../src/config/outreach-offer';
 import { listGiftForms, offerChoiceFromContext, resolveOutreachOffer } from '../../src/utils/outreach-offer';
@@ -189,13 +190,28 @@ export default withLambda(async (event) => {
     const db = getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
-    const { organisationId: orgId, userId } = ctx;
+    return leadGenerationAction(db, { organisationId: ctx.organisationId, userId: ctx.userId }, event);
+});
+
+/** What leadGenerationAction reads from the request: its JSON body and, for one drain trigger, the headers. */
+export type LeadGenerationRequest = Pick<HandlerEvent, 'body' | 'headers'>;
+
+/**
+ * Everything after authentication. Exported so the background sender (process-lead-sends.ts) can run
+ * `send_outreach` IN-PROCESS as the person who approved the batch — through every gate below
+ * (do-not-contact, suppression, named inbox, postal address, task allowance, the daily first-email
+ * cap), never a second copy of them. Callers must have authenticated `tenant` themselves.
+ */
+export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant: { organisationId: number; userId: number }, event: LeadGenerationRequest) {
+    const { organisationId: orgId, userId } = tenant;
 
     // confirmPersonal: the caller has explicitly OK'd sending to a scraped personal inbox.
     // confirmChange: the caller has explicitly OK'd overwriting a deal outcome already recorded.
     let body: {
         action?: string; assistantId?: number; ideaId?: number; recordId?: number;
-        lead?: Record<string, unknown>; confirmPersonal?: boolean; reason?: string; expectDraftHash?: string; checkOnly?: boolean; instruction?: string;
+        lead?: Record<string, unknown>; confirmPersonal?: boolean;
+        /** send_outreach from the background sender: over the daily cap, answer 'daily_cap' instead of queueing. */
+        fromQueue?: boolean; reason?: string; expectDraftHash?: string; checkOnly?: boolean; instruction?: string;
         outcome?: string; lossReason?: string; valueGbp?: number | string | null; confirmChange?: boolean;
         editReason?: string; editNote?: string; provider?: string; note?: string;
         email?: string; confirmErase?: boolean; eraseScope?: string;
@@ -1174,6 +1190,9 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             // won deal changes neither. Best-effort — a cadence that cannot be halted is worth a
             // log line, not a failed outcome capture.
             const sequencesHalted = await haltEnrolmentsForRecord(db, recordId);
+            // A first email still WAITING to send (over the daily cap, or a background run) must not
+            // go to a decided lead either: take it out of the queue.
+            await cancelQueuedForOutcome(db, orgId, recordId);
 
             // actor 'user': a human decided this. Until the Closing Agent (Phase 4) exists, that is
             // the only actor that can — and the baseline any future autonomous close is measured
@@ -1526,6 +1545,24 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                 return json(200, { sent: false, reason: 'task_limit', detail: TASK_LIMIT_MESSAGE, to: recipient });
             }
 
+            // ── Daily first-email cap (Leads board Phase 1b) ─────────────────────────────────
+            // At most MAX_FIRST_EMAILS_PER_ORG_PER_DAY first emails per workspace per local day. Over
+            // it the lead is QUEUED for the next working day (lead_send_queue → process-lead-sends),
+            // never refused: the user approved it. The background sender asks with fromQueue and
+            // gets 'daily_cap' back instead, so it simply waits. A lead already sent is never queued.
+            const firstCap = await firstEmailCap(db, orgId);
+            if (firstCap.remaining <= 0) {
+                if (body.fromQueue === true) return json(200, { sent: false, reason: 'daily_cap', to: recipient });
+                if (body.checkOnly === true) return json(200, { sent: false, ready: true, wouldQueue: true, to: recipient });
+                // confirmPersonal is kept on the queue row: the user answered "Email a named
+                // individual?" for THIS email, and the background sender passes it on.
+                const { sendsFrom } = await queueFirstEmail(db, {
+                    organisationId: orgId, aiAssistantId: assistant.id, assistantRecordId: recordId, userId,
+                    timeZone: firstCap.timeZone, confirmPersonal: body.confirmPersonal === true,
+                });
+                return json(200, { sent: false, queued: true, reason: 'queued', to: recipient, sendsFrom: sendsFrom.toISOString(), detail: `You’ve sent ${MAX_FIRST_EMAILS_PER_ORG_PER_DAY} first emails today, the most for one day. This one is approved and goes out on the next working day.` });
+            }
+
             // Every gate above, and nothing after: no draft written, no thread minted, nothing sent.
             // The chat card runs this BEFORE approving the lead, so a send that would be refused
             // leaves the lead exactly where it was instead of approved-and-unsent.
@@ -1677,7 +1714,8 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
             // Tuesday. Left in place, the card would read "Email Drafted" beside an email that has
             // demonstrably gone out. `leadOutreachState` already prefers the send, so this is the
             // second of two guards, not the only one.
-            const { outreachDraftedAt: _wasDrafted, ...rest } = data;
+            // `outreachQueuedAt` (waiting under the daily cap) is dropped too: it has gone now.
+            const { outreachDraftedAt: _wasDrafted, outreachQueuedAt: _wasQueued, ...rest } = data;
             // `outreachSentVia` records WHO sent it, and exists because `outreachSentAt` alone
             // cannot answer that. Two paths stamp that timestamp — this one, on a send we performed
             // and the provider acknowledged, and "Mark outreach sent" in the Review Queue, which is
@@ -1693,6 +1731,8 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
             await db.update(assistantRecords)
                 .set({ approvalStatus: 'scheduled', scheduledFor: chase, data: nextData, updatedAt: new Date() })
                 .where(eq(assistantRecords.id, recordId));
+            // A waiting queue row for this lead (it went out directly, or this IS the queued send).
+            await markQueuedSent(db, orgId, recordId);
 
             // Revenue ledger (Phase 0). Emitted only on a CONFIRMED send — every non-send path above
             // returns early with a `reason`, so this line is never reached for them. That is what
@@ -2291,4 +2331,4 @@ Return STRICT JSON only (no markdown), an array of exactly 3 objects:
             error: `The Lead Generation Assistant is having trouble right now — please try again in a moment. (ref ${errorId})`,
         });
     }
-});
+}

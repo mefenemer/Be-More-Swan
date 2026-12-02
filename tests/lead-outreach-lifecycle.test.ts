@@ -143,7 +143,7 @@ check('a successful send is what books the reminder, server-side', () => {
     assert.match(body, /outreachSentAt: new Date\(\)\.toISOString\(\)/, 'and the send must stamp itself');
     // ⚠️ The drafted stamp is dropped rather than merged through, or a lead that was drafted first
     // and sent later would keep reading "Email Drafted" beside a delivered email.
-    assert.match(body, /const \{ outreachDraftedAt: _wasDrafted, \.\.\.rest \} = data;/,
+    assert.match(body, /const \{ outreachDraftedAt: _wasDrafted, outreachQueuedAt: _wasQueued, \.\.\.rest \} = data;/,
         'the send must clear the "yours to send" stamp');
 });
 
@@ -165,7 +165,7 @@ check('logging outreach sent by hand stamps it the same way', () => {
 });
 
 check('a real send records the provider, so the two are told apart', () => {
-    const stamp = LEADGEN.slice(landmark(LEADGEN, 'const { outreachDraftedAt: _wasDrafted, ...rest } = data;'));
+    const stamp = LEADGEN.slice(landmark(LEADGEN, 'const { outreachDraftedAt: _wasDrafted, outreachQueuedAt: _wasQueued, ...rest } = data;'));
     const branch = stamp.slice(0, landmark(stamp, "await recordEvent(db, 'outreach_sent'"));
     assert.match(branch, /outreachSentVia: provider/,
         'the send path must stamp the provider it actually sent through. `outreachSentAt` alone '

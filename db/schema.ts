@@ -5037,6 +5037,51 @@ export const audienceImportJobs = pgTable("audience_import_jobs", {
   check("audience_import_jobs_status_check", sql`${t.status} IN ('queued','running','completed','failed')`),
 ]);
 
+// Leads board Phase 1b (db/z-lead-send-queue.sql): background "Approve & send" runs and the queue of
+// first emails waiting for a working day under the 50-a-day cap. Sent by process-lead-sends.ts.
+export const leadSendJobs = pgTable("lead_send_jobs", {
+  id: serial("id").primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").notNull().references(() => aiAssistants.id, { onDelete: "cascade" }),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("running"),
+  pauseReason: text("pause_reason"),
+  pauseDetail: text("pause_detail"),
+  total: integer("total").notNull().default(0),
+  sent: integer("sent").notNull().default(0),
+  skipped: integer("skipped").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  finishedAt: timestamp("finished_at"),
+}, (t) => [
+  index("lead_send_jobs_assistant_idx").on(t.aiAssistantId, t.createdAt),
+  check("lead_send_jobs_status_check", sql`${t.status} IN ('running','paused','stopped','done')`),
+]);
+
+export const leadSendQueue = pgTable("lead_send_queue", {
+  id: serial("id").primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").notNull().references(() => aiAssistants.id, { onDelete: "cascade" }),
+  assistantRecordId: integer("assistant_record_id").notNull().references(() => assistantRecords.id, { onDelete: "cascade" }),
+  jobId: integer("job_id").references(() => leadSendJobs.id, { onDelete: "set null" }),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("queued"),
+  reason: text("reason"),
+  detail: text("detail"),
+  confirmPersonal: boolean("confirm_personal").notNull().default(false),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
+  leaseUntil: timestamp("lease_until"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  sentAt: timestamp("sent_at"),
+}, (t) => [
+  uniqueIndex("lead_send_queue_waiting_uidx").on(t.assistantRecordId).where(sql`${t.status} IN ('queued','sending')`),
+  index("lead_send_queue_due_idx").on(t.organisationId, t.nextAttemptAt).where(sql`${t.status} = 'queued'`),
+  index("lead_send_queue_job_idx").on(t.jobId, t.status),
+  check("lead_send_queue_status_check", sql`${t.status} IN ('queued','sending','sent','skipped','cancelled')`),
+]);
+
 // The embeddable capture form. ⚠️ Its own key namespace ('aud_'), NOT widgetConfigs.publicKey:
 // that one is a READ key for cacheable content, this one authorises anonymous WRITES.
 export const audienceForms = pgTable("audience_forms", {

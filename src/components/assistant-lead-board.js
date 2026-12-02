@@ -39,6 +39,7 @@
   // The row's grey reason line: the outreach phase's own group names (lead-outreach-phase.ts).
   const GROUP_LABEL = {
     new: '', review: 'Waiting for your OK', send_yourself: 'Approved: send it yourself',
+    queued: 'Approved: waiting to send (50 a day)',
     chasing: 'Follow-ups running', no_follow_ups: 'No follow-ups', outside_app: 'Contacted outside the app',
     replied: 'Replied', won: 'Won', lost: 'Lost', disqualified: 'Not a fit', no_reply: 'No reply',
     opted_out: 'Opted out', archived: 'Not a fit',
@@ -91,6 +92,8 @@
     showFilters: false,
     // Can emails go out at all? (lead-generation outreach_readiness) — drives the can't-send banners.
     readiness: null,
+    // The background "Approve & send" run, if any (lead-send-jobs.ts GET): drives the sending banner.
+    sendJob: null,
     // Selected leads: id → stage. A Map so "Select all 1,240" can hold ids not loaded on screen.
     selected: new Map(),
     // Stages whose "Select all N" has been resolved (so the line can say "All N selected").
@@ -186,6 +189,7 @@
   /** After an action changed some leads: re-read counts and the groups those leads were in. */
   function refreshAfter() {
     reload();
+    loadSendJob();
     window.dispatchEvent(new CustomEvent('leadboard:changed'));
   }
 
@@ -265,6 +269,7 @@
       case 'to_approve':
         return r.group === 'send_yourself' ? { label: 'Mark as sent', act: 'open' } : { label: 'Approve & send', act: 'approve' };
       case 'emailed':
+        if (r.group === 'queued') return { text: 'Goes out on a working day' };
         if (r.group === 'chasing' && r.nextChaseAt) return { text: `Next chase ${dayOf(r.nextChaseAt)}` };
         return { text: GROUP_LABEL[r.group] || 'Sent' };
       case 'replied':
@@ -477,7 +482,7 @@
   // "Can't send yet": the two things that stop every email (assistants.js _rqOutreachReadinessHtml).
   function bannersHtml() {
     const r = state.readiness;
-    if (!r) return '';
+    if (!r) return sendJobHtml();
     const waiting = (state.counts?.stages?.to_approve || 0) + (state.counts?.needsYou?.attention || 0);
     const out = [];
     if (r.postalAddress === false) {
@@ -491,7 +496,49 @@
         <span>Emails you approve can’t go out until you connect Gmail or Outlook. You can still copy each email and send it yourself.</span>
         <button type="button" data-lb-connect class="btn-primary min-h-[36px] px-3 rounded-lg text-sm font-bold cursor-pointer">Connect your inbox</button></div>`);
     }
-    return out.join('');
+    return out.join('') + sendJobHtml();
+  }
+
+  // The background run (Phase 1b): progress, why it paused, Stop / Resume. A finished run stays a few days.
+  function sendJobHtml() {
+    const g = state.sendJob;
+    const j = g && g.job;
+    const singles = (g && g.waitingSingles) || 0;
+    const box = (tone, inner) => `<div role="status" class="flex flex-wrap items-center gap-3 rounded-xl border ${tone} px-4 py-3 text-sm">${inner}</div>`;
+    const btn = (act, label) => `<button type="button" data-lb-sendjob="${act}" data-lb-jobid="${j ? j.id : ''}" ${state.busy === 'sendjob' ? 'disabled' : ''} class="btn-secondary border min-h-[36px] px-3 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${label}</button>`;
+    if (!j) {
+      if (!singles) return '';
+      return box('border-sky-200 bg-sky-50 text-sky-900', `<span><span class="font-semibold">${fmt(singles)} approved ${singles === 1 ? 'email is' : 'emails are'} waiting to send.</span> You reached today’s limit of ${fmt(g.cap?.perDay || 50)} first emails, so ${singles === 1 ? 'it goes' : 'they go'} out on the next working day.</span>`);
+    }
+    if (j.status === 'running') {
+      return box('border-sky-200 bg-sky-50 text-sky-900', `<span><span class="font-semibold">Sending in the background: ${fmt(j.sent)} of ${fmt(j.total)} sent</span>${j.skipped ? `, ${fmt(j.skipped)} skipped (back in To approve)` : ''}. ${j.waiting ? `${fmt(j.waiting)} to go, up to ${fmt(g.cap?.perDay || 50)} each working day between 9am and 5pm: about ${fmt(j.days)} working ${j.days === 1 ? 'day' : 'days'} left.` : 'Finishing the last ones.'}</span>${btn('stop', 'Stop sending')}`);
+    }
+    if (j.status === 'paused') {
+      const why = { no_provider: 'No sending inbox is connected.', not_connected: 'Your sending inbox is disconnected.', no_postal_address: 'Your business postal address is missing.', task_limit: 'This month’s task allowance is used up.', approver_left: 'The person who approved these emails can no longer use this assistant.' }[j.pauseReason] || j.pauseDetail || 'Something needs your attention.';
+      const connect = (j.pauseReason === 'not_connected' || j.pauseReason === 'no_provider') ? '<button type="button" data-lb-connect class="btn-primary min-h-[36px] px-3 rounded-lg text-sm font-bold cursor-pointer">Reconnect your inbox</button>' : '';
+      return box('border-amber-300 bg-amber-50 text-amber-900', `<span><span class="font-semibold">Sending has paused: ${esc(why)}</span> ${fmt(j.sent)} of ${fmt(j.total)} sent, ${fmt(j.waiting)} waiting. Fix it, then resume.</span>${connect}${btn('resume', 'Resume sending')}${btn('stop', 'Stop sending')}`);
+    }
+    if (j.status === 'done') {
+      return box('border-emerald-200 bg-emerald-50 text-emerald-900', `<span><span class="font-semibold">Background sending finished: ${fmt(j.sent)} sent.</span>${j.skipped ? ` ${fmt(j.skipped)} skipped and back in To approve.` : ''}</span>`);
+    }
+    return '';
+  }
+
+  let sendJobTimer = null;
+  async function loadSendJob() {
+    const forAssistant = state.assistantId;
+    if (!forAssistant) return;
+    let data = null;
+    try {
+      const res = await fetch(`/.netlify/functions/lead-send-jobs?assistantId=${encodeURIComponent(forAssistant)}`, { credentials: 'same-origin' });
+      data = res.ok ? await res.json() : null;
+    } catch { data = null; }
+    if (state.assistantId !== forAssistant) return;
+    state.sendJob = data;
+    render();
+    // While a run is going, look again every minute (only while the board is on the page).
+    clearTimeout(sendJobTimer);
+    if (data?.job?.status === 'running') sendJobTimer = setTimeout(() => { if (host()?.isConnected) loadSendJob(); }, 60_000);
   }
 
   async function loadReadiness() {
@@ -507,6 +554,7 @@
     if (state.assistantId !== forAssistant) return;   // switched assistants while it loaded
     state.readiness = readiness;
     render();
+    loadSendJob();
   }
 
   function stageTotal(stage) {
@@ -875,6 +923,20 @@
       }
       if (t.matches('[data-lb-filters]')) { state.showFilters = !state.showFilters; render(); return; }
       if (t.matches('[data-lb-clearfilters]')) { state.filters = { contact: '', source: '', whyNow: false, attention: false }; state.allIn.clear(); reload(); render(); return; }
+      const sj = t.getAttribute('data-lb-sendjob');
+      if (sj) {
+        state.busy = 'sendjob'; render();
+        try {
+          const out = await window.LeadBoardActions.sendJobAction(state.assistantId, sj, Number(t.getAttribute('data-lb-jobid')));
+          if (out && out.message) window.showToast?.(out.message, { icon: '✅' });
+          if (out && !out.cancelled) refreshAfter();
+        } catch (err) {
+          window.showToast?.(err.message || 'That didn’t work.', { icon: '⚠️' });
+        } finally {
+          state.busy = null; render();
+        }
+        return;
+      }
       if (t.matches('[data-lb-connect]')) {
         if (typeof window._rqOfferOutreachConnect === 'function') await window._rqOfferOutreachConnect();
         loadReadiness();
@@ -1016,7 +1078,7 @@
       if (!same) {
         state.selected.clear(); state.allIn.clear(); state.openId = null; state.q = ''; state.rating = ''; state.closedGroup = '';
         state.filters = { contact: '', source: '', whyNow: false, attention: false }; state.inEmails = false; state.showFilters = false;
-        state.counts = null; state.readiness = null;
+        state.counts = null; state.readiness = null; state.sendJob = null;
       }
       loadReadiness();
       bind();

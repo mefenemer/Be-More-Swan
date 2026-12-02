@@ -32,8 +32,15 @@
   const LEADGEN = '/.netlify/functions/lead-generation';
   const THREADS = '/.netlify/functions/lead-threads';
   const DISCOVERY = '/.netlify/functions/discovery-campaigns';
-  /** Approve & send over this many waits for the background sending job (plan Phase 1b, owner decision 6). */
+  const SEND_JOBS = '/.netlify/functions/lead-send-jobs';
+  /** Approve & send over this many runs in the background (lead-send-jobs.ts, plan Phase 1b, owner decision 6). */
   const SEND_MAX = 50;
+  /** First emails per workspace per working day (MAX_FIRST_EMAILS_PER_ORG_PER_DAY). */
+  const FIRST_EMAILS_PER_DAY = 50;
+  const dayLabel = (iso) => {
+    const d = iso ? new Date(iso) : null;
+    return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }) : 'the next working day';
+  };
   const DELETE_CHUNK = 25;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -174,6 +181,8 @@
       if (o && o.retry) r = await sendNow();
       else if (o && o.connecting) return { message: 'Approved. Nothing sent yet: finish connecting your inbox, then send it from the panel.' };
     }
+    // Past today's 50 first emails: approved and waiting — the app sends it, nothing for the user to do.
+    if (r.queued) return { message: `Approved. You’ve sent ${FIRST_EMAILS_PER_DAY} first emails today, the most for one day, so this one goes out on ${dayLabel(r.sendsFrom)}. It waits under Emailed › Waiting to send.` };
     if (!r.sent) return { ok: false, message: `Approved, but not sent: ${why(r)} It’s waiting in To approve for you to send.` };
     const d = r.chaseDate ? new Date(r.chaseDate) : null;
     return { message: `Emailed ${r.to}${d ? `. Chase reminder set for ${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}${r.followUps === 'started' ? '. Follow-ups will go unless they reply' : ''}.` };
@@ -182,22 +191,87 @@
   async function approveAndSend(assistantId, ids, progress, oneTitle) {
     if (ids.length === 1) return sendOne(assistantId, ids[0], oneTitle);
     if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
-    if (ids.length > SEND_MAX) {
-      await window.alertModal?.(`Approve & send works on up to ${SEND_MAX} leads at a time for now. You picked ${fmt(ids.length)}.<br><br>Pick ${SEND_MAX} or fewer. Sending larger batches in the background is on its way.`, { title: 'Too many at once' });
-      return { cancelled: true };
-    }
+    if (ids.length > SEND_MAX) return backgroundSend(assistantId, ids, progress);
     const ok = await window.confirmModal?.(
       `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped; open it to send it on its own.`,
       { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };
     const result = await window.LeadBulkSend.run({ assistantId, items: ids.map((recordId) => ({ recordId })), onProgress: progress });
-    const sentIds = new Set((result.sent || []).map((s) => s.recordId));
+    // Queued (past today's cap) counts as done: approved, and the app sends it on the next working day.
+    const doneIds = new Set([...(result.sent || []), ...(result.queued || [])].map((s) => s.recordId));
     return {
-      ok: sentIds.size > 0 || !result.stopped,
+      ok: doneIds.size > 0 || !result.stopped,
       message: window.LeadBulkSend.summarise(result),
-      skippedIds: ids.filter((id) => !sentIds.has(id)),
+      skippedIds: ids.filter((id) => !doneIds.has(id)),
     };
+  }
+
+  /**
+   * Over SEND_MAX: a background run (lead-send-jobs.ts → process-lead-sends.ts). The server queues
+   * the leads that can go (To approve, never emailed); this page then approves each through the
+   * records endpoint — the one approval path, with its ledger event and hand-offs — and the worker
+   * sends them on working days, 50 a day, each through send_outreach's own checks. Closing the page
+   * mid-approval is safe: a lead left unapproved goes back to To approve within two hours.
+   */
+  async function backgroundSend(assistantId, ids, progress) {
+    let ready = null;
+    try { ready = await leadGen(assistantId, 'outreach_readiness', {}); } catch { ready = null; }
+    if (ready && ready.provider === 'none') {
+      await window.alertModal?.('Connect Gmail or Outlook first: emails go from your own inbox. Open one lead and press Approve & send, and it offers to connect one.', { title: 'No inbox connected' });
+      return { cancelled: true };
+    }
+    if (ready && ready.postalAddress === false) {
+      await window.alertModal?.('Add your business postal address in Business Information first. Anti-spam law requires one in every outreach email.', { title: 'No postal address' });
+      return { cancelled: true };
+    }
+    const days = Math.ceil(ids.length / FIRST_EMAILS_PER_DAY);
+    const ok = await window.confirmModal?.(
+      `Approve and send ${plural(ids.length, 'drafted email', 'drafted emails')} in the background?<br><br>`
+      + `At most ${FIRST_EMAILS_PER_DAY} first emails go out each working day, spread between 9am and 5pm, so this takes about ${plural(days, 'working day', 'working days')}. `
+      + 'Keep this page open for a moment while they’re approved; after that you can close it. You can stop sending at any time.<br><br>'
+      + 'Each email is checked just before it goes. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped and comes back to To approve.',
+      { title: 'Send in the background', confirmLabel: 'Approve and send', tone: 'primary' },
+    );
+    if (!ok) return { cancelled: true };
+    let start;
+    try { start = await send(SEND_JOBS, 'POST', { action: 'start', assistantId, ids }); }
+    catch (err) { return { ok: false, message: err.message, changed: false }; }
+    const queued = Array.isArray(start.ids) ? start.ids : [];
+    if (!queued.length) return { ok: false, message: 'None of these can go this way: only leads waiting in To approve that haven’t been emailed can.', changed: false };
+    // Approve each, four at a time (the records endpoint approves one lead per call, on purpose).
+    const failed = [];
+    let done = 0;
+    for (let i = 0; i < queued.length; i += 4) {
+      await Promise.all(queued.slice(i, i + 4).map((id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' })
+        .catch(() => { failed.push(id); })
+        .finally(() => { done += 1; if (typeof progress === 'function') progress(done, queued.length); })));
+    }
+    const approved = queued.length - failed.length;
+    if (!approved) {
+      await send(SEND_JOBS, 'POST', { action: 'stop', assistantId, jobId: start.jobId }).catch(() => {});
+      return { ok: false, message: 'Nothing could be approved, so nothing will be sent. Try again in a moment.', changed: true };
+    }
+    const bits = [`${plural(approved, 'email is', 'emails are')} approved and sending in the background: up to ${FIRST_EMAILS_PER_DAY} each working day, so about ${plural(Math.ceil(approved / FIRST_EMAILS_PER_DAY), 'working day', 'working days')}. Progress shows at the top of Leads.`];
+    const notEligible = ids.length - queued.length;
+    if (notEligible) bits.push(`${plural(notEligible, 'lead wasn’t', 'leads weren’t')} waiting in To approve, so ${notEligible === 1 ? 'it was' : 'they were'} left out.`);
+    if (failed.length) bits.push(`${plural(failed.length, 'lead', 'leads')} couldn’t be approved and will be back in To approve within two hours.`);
+    return { ok: true, message: bits.join(' '), skippedIds: failed, changed: true };
+  }
+
+  /** The background run's banner buttons (assistant-lead-board.js). */
+  async function sendJobAction(assistantId, action, jobId) {
+    if (action === 'stop') {
+      const ok = await window.confirmModal?.('Stop sending? Nothing more goes out from this batch. Emails not sent yet go back to To approve, so you can send them later.', { title: 'Stop sending', confirmLabel: 'Stop sending', tone: 'primary' });
+      if (!ok) return { cancelled: true };
+      const r = await send(SEND_JOBS, 'POST', { action: 'stop', assistantId, jobId });
+      return { message: `Stopped. ${plural(r.released || 0, 'lead is', 'leads are')} back in To approve.` };
+    }
+    if (action === 'resume') {
+      await send(SEND_JOBS, 'POST', { action: 'resume', assistantId, jobId });
+      return { message: 'Sending again. The next emails go out within a few minutes, during working hours.' };
+    }
+    return { cancelled: true };
   }
 
   async function chooseRating() {
@@ -479,6 +553,8 @@
     }
     if ((stage === 'new' || stage === 'to_approve') && !outcome) extras.push(btn('archive', 'Turn down'));
     if (stage === 'emailed' && row?.group === 'outside_app' && record?.approvalStatus === 'scheduled') extras.push(btn('clearchase', 'Clear chase reminder'));
+    // Approved and waiting under the 50-a-day limit: it can still be held back before it goes.
+    if (stage === 'emailed' && row?.group === 'queued') extras.push(btn('unqueue', 'Don’t send it: back to To approve'));
 
     function btn(key, label, main) {
       return `<button type="button" data-lbp="${key}" ${busy ? 'disabled' : ''}
@@ -811,6 +887,10 @@
       else if (key === 'sendnow') {
         out = await sendOne(ctx.assistantId, id, row.title);
       }
+      else if (key === 'unqueue') {
+        await send(SEND_JOBS, 'POST', { action: 'unqueue', assistantId: ctx.assistantId, recordId: id });
+        out = { message: 'Held back. It’s in To approve, and nothing was sent.' };
+      }
       else if (key === 'clearchase') {
         // The Outreach card's "Clear chase reminder": scheduled → approved drops the reminder date.
         await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });
@@ -924,5 +1004,5 @@
     li.open();
   }
 
-  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, chooseOffer, SEND_MAX };
+  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, chooseOffer, sendJobAction, SEND_MAX };
 })();

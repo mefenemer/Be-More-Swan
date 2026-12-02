@@ -187,6 +187,20 @@ Each phase is its own PR to staging, behind a flag until phase 5.
 - Over the cap: lead marked queued with a send-after date; the background bulk run (Phase 2)
   drains the queue each working day, spread through working hours.
 - Can ship before the board — it protects today's Outreach "Approve & send" bar too.
+- **BUILT 2026-12-02 on `feat/lead-send-cap`** (owner: "Proceed with Build Phase 1b"):
+  - `db/z-lead-send-queue.sql`: `lead_send_jobs` (a background run) and `lead_send_queue` (a lead
+    waiting to send; one waiting row per lead). Apply to BOTH databases before the code deploys.
+  - The cap is counted from the leads: first emails WE sent today (`outreachSentVia` google or
+    microsoft) in the workspace's own day. Enforced in `send_outreach` after every other gate. Over
+    it the lead is approved and stamped `outreachQueuedAt` → board **Emailed › Waiting to send**.
+  - `process-lead-sends.ts` (every 10 min; staging: `run-lead-sends`) sends each through
+    `send_outreach` in-process as the approver (`leadGenerationAction`). Working days 09:00–17:00
+    workspace time, spread per tick (`src/config/lead-send-schedule.ts`). A workspace-wide refusal
+    pauses the run (bell: `lead_send_job_paused`); a lead-specific refusal returns that lead to To
+    approve; the end of a run is announced (`lead_send_job_finished`).
+  - Approve & send over 50 → `lead-send-jobs.ts` start, then the browser approves each through the
+    records endpoint (bulk approval stays forbidden there). The board banner shows progress, Stop
+    and Resume; a waiting lead's panel has "Don't send it".
 
 **Phase 2 — board API** — BUILT 2026-12-02 on `feat/lead-board-api`
 - `netlify/functions/lead-board.ts` (auth, member access, org check) over

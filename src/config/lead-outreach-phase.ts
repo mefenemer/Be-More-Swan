@@ -57,6 +57,7 @@ export const LEAD_OUTREACH_GROUPS = [
     // to_approve
     'review',          // a drafted first email waiting for sign-off
     'send_yourself',   // approved, but not sent: no inbox connected, or one-email-only mode
+    'queued',          // approved, waiting under the daily first-email cap (lead_send_queue) — the app sends it
     // following_up
     'chasing',         // the follow-up plan is running
     'no_follow_ups',   // sent from the app, no follow-ups (switched off, or the plan never started)
@@ -75,6 +76,7 @@ export type LeadOutreachGroup = typeof LEAD_OUTREACH_GROUPS[number];
 export const LEAD_OUTREACH_GROUP_LABELS: Record<LeadOutreachGroup, string> = {
     review: 'Waiting for your approval',
     send_yourself: 'Approved — send it yourself',
+    queued: 'Approved — waiting to send',
     chasing: 'Follow-ups running',
     no_follow_ups: 'No follow-ups',
     outside_app: 'Contacted outside the app',
@@ -171,6 +173,10 @@ export function leadOutreachPhase(input: LeadOutreachPhaseInput): LeadOutreachPh
     }
 
     // 7. Not sent. Approved-but-unsent is the user's to send (no inbox, or manual outreach).
+    // Approved and waiting in the send queue (over the day's first-email cap, or a background run):
+    // the app will send it on a working day, so it is NOT the user's to send.
+    var queuedAt = d.outreachQueuedAt;
+    if (i.approvalStatus === 'approved' && typeof queuedAt === 'string' && queuedAt.trim() !== '') return { phase: 'to_approve', group: 'queued', needsAttention: false };
     if (i.approvalStatus === 'approved' || i.approvalStatus === 'scheduled') return { phase: 'to_approve', group: 'send_yourself', needsAttention: false };
     return { phase: 'to_approve', group: 'review', needsAttention: false };
 }

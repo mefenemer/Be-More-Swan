@@ -1673,7 +1673,7 @@
             onProgress: (done) => { if (typeof d.progress === 'function') d.progress(done); },
           });
           const summary = window.LeadBulkSend.summarise(result);
-          if (result.sent.length) respond({ ok: true, message: `${summary} They’re in the “Awaiting reply” column.` });
+          if (result.sent.length || (result.queued || []).length) respond({ ok: true, message: `${summary}${result.sent.length ? ' They’re on the Leads board under Emailed.' : ''}` });
           else respond({ ok: false, final: true, error: summary });
         } else if (d.action === 'send') {
           const sendBody = {
@@ -1690,9 +1690,13 @@
           const r = await postActionCall('lead-generation', sendBody);
           if (r.sent) {
             const chase = r.chaseDate ? new Date(r.chaseDate).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
-            respond({ ok: true, message: `Sent to ${r.to}.${chase ? ` A reminder to chase is set for ${chase}.` : ''}${r.followUps === 'started' ? ' Follow-ups are on — they stop as soon as they reply.' : ' No automatic follow-ups.'} It’s in the “Awaiting reply” column.` });
+            respond({ ok: true, message: `Sent to ${r.to}.${chase ? ` A reminder to chase is set for ${chase}.` : ''}${r.followUps === 'started' ? ' Follow-ups are on — they stop as soon as they reply.' : ' No automatic follow-ups.'} It’s on the Leads board under Emailed.` });
+          } else if (r.queued) {
+            // Past today's 50 first emails: approved, and the app sends it on the next working day.
+            const day = r.sendsFrom ? new Date(r.sendsFrom).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }) : 'the next working day';
+            respond({ ok: true, message: `Approved. You’ve sent 50 first emails today, the most for one day, so this one goes out on ${day}. It waits on the Leads board under Emailed › Waiting to send.` });
           } else {
-            respond({ ok: false, final: true, error: `${d.approveFirst ? 'Approved, but nothing was sent. ' : 'Nothing was sent. '}${leadWhy(r)} It’s in the “Approved” column — “Send email now” there tries again.` });
+            respond({ ok: false, final: true, error: `${d.approveFirst ? 'Approved, but nothing was sent. ' : 'Nothing was sent. '}${leadWhy(r)} It’s in To approve on the Leads board — “Send email now” in its panel tries again.` });
           }
         } else if (d.action === 'improve') {
           // The Outreach tab's "Ask … to improve it" — lead-generation.ts improve_draft. Sends nothing.
