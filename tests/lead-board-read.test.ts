@@ -34,7 +34,7 @@ check('visible stages exclude deleted, in board order', () => {
 });
 check('unknown filter values are dropped, not errors', () => {
     assert.deepStrictEqual(parseLeadBoardFilter({ rating: 'scorching', group: 'nope', attention: 'yes', q: '   ' }),
-        { q: null, rating: null, group: null, attention: false });
+        { q: null, rating: null, group: null, attention: false, contact: null, source: null, whyNow: false, inEmails: false });
 });
 check('known values pass; text trimmed and capped at 100', () => {
     const f = parseLeadBoardFilter({ rating: 'unrated', group: 'no_reply', attention: '1', q: `  ${'x'.repeat(150)}  ` });
@@ -43,10 +43,17 @@ check('known values pass; text trimmed and capped at 100', () => {
 });
 check('non-string params are ignored', () => {
     assert.deepStrictEqual(parseLeadBoardFilter({ q: 5 as unknown as string, rating: ['hot'] as unknown as string }),
-        { q: null, rating: null, group: null, attention: false });
+        { q: null, rating: null, group: null, attention: false, contact: null, source: null, whyNow: false, inEmails: false });
 });
 check('ILIKE wildcards in the search are literal', () => {
     assert.strictEqual(ilikeContains('100%_off\\'), '%100\\%\\_off\\\\%');
+});
+
+check('new filters parse safely', () => {
+    const f = parseLeadBoardFilter({ contact: 'yes', source: 'manual', whyNow: '1', inEmails: 'true' });
+    assert.deepStrictEqual([f.contact, f.source, f.whyNow, f.inEmails], ['yes', 'manual', true, true]);
+    const g = parseLeadBoardFilter({ contact: 'maybe', source: 'dropbox', whyNow: 'x' });
+    assert.deepStrictEqual([g.contact, g.source, g.whyNow, g.inEmails], [null, null, false, false]);
 });
 
 console.log('Leads board reads — paging cursor');

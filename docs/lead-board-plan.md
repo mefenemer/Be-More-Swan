@@ -314,6 +314,22 @@ Each phase is its own PR to staging, behind a flag until phase 5.
 3. The help SQL on PROD.
 4. Release staging → main.
 
+**After the switch — the agreed follow-ups** — BUILT 2026-12-02 on `feat/lead-board-followups`
+- Closed: **Turn down** (New / To approve, row-panel-bulk; the records endpoint's bulk reject, kept
+  under Closed) and **Restore to To approve** (only turned-down leads — server `eligible` step
+  `restore`; a lost / no-reply lead keeps its outcome).
+- Send it yourself: **Send email now** (the single send with all its questions), **Back to To
+  approve**; Emailed › outside the app: **Clear chase reminder** (scheduled → approved).
+- **Can't send yet** banners (no postal address; no inbox while something waits) from
+  `outreach_readiness`, with Connect your inbox. **First email offer** under More (`set_outreach_offer`).
+- Follow-ups: **Send the next one now** (nudge, confirmed) and **Preview the next one**
+  (`preview_follow_up`, nothing sent).
+- **Also search emails** (searches conversation messages; opt-in) and **Filters**: contact, came
+  from, fresh Why now, needs fixing.
+- Needs-you card in plain words ("2 emails to approve and 1 lead that needs fixing"), "Open Leads →".
+- "Try again later" for No reply: planned separately in `docs/lead-try-again-later-plan.md` (owner
+  decisions there).
+
 **Later, separate plan — inbound leads into New**
 Form Builder entries, website chat and Facebook/Instagram messages arrive in New with a "Came to
 you" tag and a drafted reply. Its own plan, after the board is live (it was the top gap in the

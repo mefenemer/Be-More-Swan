@@ -98,6 +98,10 @@
       out.push({ key: 'approve', label: 'Approve & send', primary: true });
       out.push({ key: 'sendback', label: 'Send back to New' });
     }
+    // Turn down before anything is sent: kept under Closed, and it teaches the targeting.
+    if (only === 'new' || only === 'to_approve') out.push({ key: 'archive', label: 'Turn down' });
+    // Bring turned-down leads back (only those; a lost or no-reply lead keeps its outcome).
+    if (only === 'closed') out.push({ key: 'unarchive', label: 'Restore to To approve' });
     if (only === 'emailed') out.push({ key: 'stopfollowups', label: 'Stop follow-ups' });
     out.push({ key: 'rating', label: 'Set rating' });
     if (!(only === 'won')) out.push({ key: 'won', label: 'Mark as won' });
@@ -335,6 +339,34 @@
         return { message: `Exported ${plural(ids.length, 'lead', 'leads')}.`, skippedIds: ids, changed: false, keepSelection: true };
       }
 
+      case 'archive': {
+        const ok = await window.confirmModal?.(`Turn down ${plural(ids.length, 'lead', 'leads')}? Nothing is sent. They move to Closed, where you can restore them, and later searches learn to skip companies like them.`,
+          { title: 'Turn down', confirmLabel: 'Turn down', tone: 'primary' });
+        if (!ok) return { cancelled: true };
+        // The bulk REJECT the records endpoint already offers (up to 100 per request).
+        let done = 0;
+        for (let i = 0; i < ids.length; i += 100) {
+          const slice = ids.slice(i, i + 100);
+          try { await send(RECORDS, 'PATCH', { ids: slice, approvalStatus: 'rejected' }); done += slice.length; }
+          catch (err) { return { ok: done > 0, message: `${done ? `${plural(done, 'lead', 'leads')} turned down, then it stopped: ` : ''}${err.message}`, skippedIds: ids.slice(i) }; }
+          if (typeof progress === 'function') progress(Math.min(ids.length, i + 100), ids.length);
+        }
+        return { ok: true, message: `${plural(done, 'lead', 'leads')} turned down. They’re under Closed.`, skippedIds: [] };
+      }
+
+      case 'unarchive': {   // NOT 'restore' (Send back for enrichment, a paid lookup — never bulk)
+        const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'restore' });
+        if (!due.length) {
+          await window.alertModal?.('Only leads that were turned down come back this way. A lost or not-a-fit lead keeps its outcome: open it and use Change outcome.', { title: 'Nothing to restore' });
+          return { cancelled: true };
+        }
+        const out = await eachLead(due, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } }), progress);
+        const res = summary('Restored to To approve:', out);
+        const left = ids.length - due.length;
+        if (left) res.message += ` ${plural(left, 'wasn’t', 'weren’t')} turned down, so ${left === 1 ? 'it keeps its' : 'they keep their'} outcome.`;
+        return res;
+      }
+
       case 'delete': {
         const choice = await chooseDeleteReason();
         if (!choice) return { cancelled: true };
@@ -383,6 +415,10 @@
       const data = await leadGen(assistantId, 'send_back_for_enrichment', { recordId: row.id });
       return { message: data.message || 'Back in your leads.' };
     }
+    if (act === 'unarchive') {
+      await send(RECORDS, 'PATCH', { id: row.id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } });
+      return { message: `${row.title} is back in To approve.` };
+    }
     if (act === 'move') {
       await send(RECORDS, 'PATCH', { id: row.id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } });
       return { message: `${row.title} moved to To approve.` };
@@ -428,6 +464,14 @@
     else if (stage === 'new' && step.step === 'move_to_outreach') primary = btn('move', 'Move to To approve', true);
     else if (stage === 'to_approve' && row?.group === 'review') primary = btn('approve', 'Approve & send', true);
     else if (stage === 'to_approve' && row?.group === 'send_yourself') primary = btn('marksent', 'I’ve sent it: mark as sent', true);
+    else if (stage === 'closed' && row?.group === 'archived') primary = btn('unarchive', 'Restore to To approve', true);
+    // Second-line actions for this lead's situation (the Outreach card's extras).
+    const extras = [];
+    if (stage === 'to_approve' && row?.group === 'send_yourself') {
+      extras.push(btn('sendnow', 'Send email now'), btn('backtoapprove', 'Back to To approve'));
+    }
+    if ((stage === 'new' || stage === 'to_approve') && !outcome) extras.push(btn('archive', 'Turn down'));
+    if (stage === 'emailed' && row?.group === 'outside_app' && record?.approvalStatus === 'scheduled') extras.push(btn('clearchase', 'Clear chase reminder'));
 
     function btn(key, label, main) {
       return `<button type="button" data-lbp="${key}" ${busy ? 'disabled' : ''}
@@ -452,6 +496,7 @@
         ${outcome ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-green-100 text-green-800">${esc(outcome === 'won' ? 'Won' : outcome === 'lost' ? 'Lost' : 'Not a fit')}</span>` : ''}
       </div>
       ${primary ? `<div class="mt-4">${primary}</div>` : ''}
+      ${extras.length ? `<div class="flex flex-wrap gap-2 mt-2">${extras.join('')}</div>` : ''}
       ${panel.error ? `<p class="mt-3 text-sm text-red-700">${esc(panel.error)}</p>` : ''}
       ${stage === 'deleted' ? deletedNoteHtml(row) : ''}
       <dl class="mt-5 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
@@ -531,6 +576,8 @@
     return `<section class="mt-5">
       <h3 class="text-sm font-bold text-gray-900 mb-2">Conversation</h3>
       ${enrol && enrol.state === 'active' ? `<div class="flex flex-wrap items-center gap-2 mb-2 text-xs text-gray-700"><span>Follow-ups running${enrol.nextSendAt ? `: next on ${esc(new Date(enrol.nextSendAt).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}` : ''}.</span>
+        <button type="button" data-lbp="previewnext" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[32px] px-2.5 rounded-lg font-bold cursor-pointer disabled:opacity-60">${busy === 'previewnext' ? 'Writing…' : 'Preview the next one'}</button>
+        <button type="button" data-lbp="nudge" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[32px] px-2.5 rounded-lg font-bold cursor-pointer disabled:opacity-60">${busy === 'nudge' ? 'Sending…' : 'Send the next one now'}</button>
         <button type="button" data-lbp="stopfollowups" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[32px] px-2.5 rounded-lg font-bold cursor-pointer disabled:opacity-60">${busy === 'stopfollowups' ? 'Stopping…' : 'Stop follow-ups'}</button></div>`
         : enrol && enrol.haltReasonLabel ? `<p class="text-xs text-gray-600 mb-2">${esc(enrol.haltReasonLabel)}</p>` : ''}
       ${(t.messages || []).length > msgs.length ? `<p class="text-xs text-gray-500 mb-1.5">Showing the last ${msgs.length} of ${fmt(t.messages.length)} emails.</p>` : ''}
@@ -741,6 +788,47 @@
         const d = await leadGen(ctx.assistantId, 'send_back_for_enrichment', { recordId: id });
         out = { message: d.message || 'Back in your leads.' };
       }
+      else if (key === 'unarchive' || key === 'backtoapprove') {
+        await send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review', outreachDraftedAt: null } });
+        out = { message: 'Back in To approve. Nothing was sent.' };
+      }
+      else if (key === 'archive') {
+        const ok = await window.confirmModal?.('Turn this lead down? Nothing is sent. It moves to Closed, where you can restore it, and later searches learn to skip companies like it.', { title: 'Turn down', confirmLabel: 'Turn down', tone: 'primary' });
+        if (!ok) out = { cancelled: true };
+        else { await send(RECORDS, 'PATCH', { id, approvalStatus: 'rejected' }); out = { message: 'Turned down. It’s under Closed.' }; }
+      }
+      else if (key === 'sendnow') {
+        out = await sendOne(ctx.assistantId, id, row.title);
+      }
+      else if (key === 'clearchase') {
+        // The Outreach card's "Clear chase reminder": scheduled → approved drops the reminder date.
+        await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });
+        out = { message: 'Chase reminder cleared.' };
+      }
+      else if (key === 'nudge') {
+        const ok = await window.confirmModal?.('Send the next follow-up email now, instead of waiting for its day? It goes from your connected inbox.', { title: 'Send the next one now', confirmLabel: 'Send now', tone: 'primary' });
+        if (!ok) out = { cancelled: true };
+        else {
+          const r = await send(THREADS, 'POST', { action: 'nudge', assistantId: ctx.assistantId, threadId: row.threadId }).catch((err) => {
+            if (err.status === 409) throw new Error('No follow-ups are running for this lead.');
+            throw err;
+          });
+          panel.thread = null;
+          out = { message: r && r.sent === false ? (r.message || 'Nothing was sent.') : 'The next follow-up has gone.', ok: !(r && r.sent === false) };
+        }
+      }
+      else if (key === 'previewnext') {
+        // lead-generation preview_follow_up writes it the way it would be sent — nothing is sent.
+        const ok = await window.confirmModal?.('Write a preview of the next follow-up? Nothing is sent. It counts towards your monthly usage.', { title: 'Preview the next one', confirmLabel: 'Preview', tone: 'primary' });
+        if (!ok) out = { cancelled: true };
+        else {
+          const p = await leadGen(ctx.assistantId, 'preview_follow_up', { threadId: row.threadId });
+          await window.alertModal?.(
+            `${p.subject ? `<strong>${esc(p.subject)}</strong><br><br>` : ''}<span style="white-space:pre-line">${esc(p.body || p.text || '')}</span><br><br><em>${esc(p.note || 'A preview — nothing was sent.')}</em>`,
+            { title: `Follow-up ${esc(p.position || '')}${p.isLast ? ' (the last one)' : ''}` });
+          out = { changed: false };
+        }
+      }
       else if (key === 'directreply') {
         // null is Cancel; an empty string is "record it with no text" (assistant-lead-threads.js).
         const note = await window.promptModal?.('Paste what they said, if you have it. It goes into the conversation so the next person reading it knows what was said. You can leave it empty.',
@@ -783,6 +871,34 @@
     }
   }
 
+  // ── First email offer (the Outreach tab's offer strip) ───────────────────────
+  const OFFER_LABELS = {
+    gift: 'A free gift (a sign-up form with a free download)',
+    intro_offer: 'Your free trial or introductory offer',
+    reply: 'No offer — just ask a question',
+  };
+  async function chooseOffer(assistantId) {
+    let r = null;
+    try { r = await leadGen(assistantId, 'outreach_readiness', {}); } catch (err) { window.showToast?.(err.message, { icon: '⚠️' }); return; }
+    const current = r?.offer?.choice;
+    const forms = Array.isArray(r?.offer?.giftForms) ? r.offer.giftForms : [];
+    const kind = await window.choiceModal?.('First emails never carry a link. This is what the first follow-up offers once they show interest.',
+      Object.entries(OFFER_LABELS).map(([value, label]) => ({ value, label: esc(label) + (value === current ? ' <span style="color:#6b7280">(current)</span>' : ''),
+        description: value === 'gift' && !forms.length ? 'Add a sign-up form with a free download first (Audience ▸ Sign-up forms).' : '' })),
+      { title: 'First email offer' });
+    if (!kind) return;
+    let formId;
+    if (kind === 'gift') {
+      if (!forms.length) { await window.alertModal?.('None of your sign-up forms sends a free download yet. Add one in Audience ▸ Sign-up forms ▸ Free download first.', { title: 'No free download yet' }); return; }
+      formId = forms.length === 1 ? forms[0].id : await window.choiceModal?.('Which sign-up form?', forms.map((f) => ({ value: f.id, label: esc(f.name || f.title || `Form ${f.id}`) })), { title: 'The free gift' });
+      if (!formId) return;
+    }
+    try {
+      await leadGen(assistantId, 'set_outreach_offer', { offer: kind, ...(formId ? { formId } : {}) });
+      window.showToast?.('Saved. New first emails and follow-ups use it.', { icon: '✅' });
+    } catch (err) { window.showToast?.(err.message, { icon: '⚠️' }); }
+  }
+
   // ── Header buttons ───────────────────────────────────────────────────────────
   function addLead(assistantId) {
     if (window.AssistantDataHub?.addLead) { window.AssistantDataHub.addLead(); return; }
@@ -796,5 +912,5 @@
     li.open();
   }
 
-  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, SEND_MAX };
+  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, chooseOffer, SEND_MAX };
 })();

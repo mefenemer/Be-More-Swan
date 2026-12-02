@@ -9,6 +9,7 @@ import type { getDb } from '../../db/client';
 import { drainLeadBoardStages, refreshLeadBoardStages } from './lead-board-stage';
 import { LEAD_RECIPIENT_SQL_PATHS, leadAssistantStep } from '../config/lead-recipient';
 import { csvCell } from '../utils/shop-orders';
+import { WHY_NOW_FRESH_DAYS } from '../config/lead-why-now';
 import type { LeadBoardStage } from '../config/lead-board-stage';
 import {
     LEAD_BOARD_PAGE_SIZE, LEAD_BOARD_SELECT_CAP, LEAD_BOARD_VISIBLE_STAGES,
@@ -100,11 +101,26 @@ function baseWhere(orgId: number, assistantId: number, f: LeadBoardFilter): SQL 
     ];
     if (f.q) {
         const like = ilikeContains(f.q);
+        // "Also search emails": the conversation's messages too (the old Conversations tab searched
+        // excerpts). Opt-in, because it reads lead_messages for every lead in scope.
+        const inEmails = f.inEmails
+            ? sql` OR EXISTS (SELECT 1 FROM lead_threads t JOIN lead_messages m ON m.lead_thread_id = t.id
+                    WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id
+                      AND (m.body ILIKE ${like} OR m.subject ILIKE ${like}))`
+            : sql``;
         parts.push(sql`(r.title ILIKE ${like}
             OR (r.data->>'contactName') ILIKE ${like}
             OR ${recipientSql} ILIKE ${like}
             OR (r.data->>'industry') ILIKE ${like}
-            OR (r.data->>'domain') ILIKE ${like})`);
+            OR (r.data->>'domain') ILIKE ${like}${inEmails})`);
+    }
+    if (f.contact === 'yes') parts.push(sql`${recipientSql} IS NOT NULL`);
+    if (f.contact === 'no') parts.push(sql`${recipientSql} IS NULL`);
+    if (f.source) parts.push(sql`r.source = ${f.source}`);
+    if (f.whyNow) {
+        // data.intel.whyNow.date is YYYY-MM-DD (src/config/lead-why-now.ts); anything else never matches.
+        parts.push(sql`(r.data #>> '{intel,whyNow,date}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+            AND (r.data #>> '{intel,whyNow,date}')::date >= current_date - ${WHY_NOW_FRESH_DAYS}::int`);
     }
     if (f.rating === 'unrated') parts.push(sql`${ratingSql} NOT IN ('hot','warm','cold')`);
     else if (f.rating) parts.push(sql`${ratingSql} = ${f.rating}`);
@@ -297,11 +313,22 @@ export async function selectLeadBoardIds(
  * research a lead that was researched already. Scoped to the org + assistant; ids elsewhere drop.
  */
 export async function eligibleLeadBoardIds(
-    db: Db, orgId: number, assistantId: number, ids: number[], step: 'research' | 'move_to_outreach',
+    db: Db, orgId: number, assistantId: number, ids: number[], step: 'research' | 'move_to_outreach' | 'restore',
 ) {
     const out: number[] = [];
     for (let i = 0; i < ids.length; i += 500) {
         const slice = ids.slice(i, i + 500);
+        if (step === 'restore') {
+            // Only leads turned down BEFORE anything was sent (Closed › Not a fit via Archive) come back;
+            // a lost / disqualified / no-reply lead keeps its outcome (change it on the lead instead).
+            const rows = await db.execute<{ id: number }>(sql`
+                SELECT r.id FROM assistant_records r
+                 WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'
+                   AND r.board_group = 'archived' AND r.board_stage = 'closed'
+                   AND r.id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})`);
+            for (const r of rows) out.push(Number(r.id));
+            continue;
+        }
         const rows = await db.execute<RowRecord>(sql`
             SELECT r.id, ${stepColumns} FROM assistant_records r
              WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'
