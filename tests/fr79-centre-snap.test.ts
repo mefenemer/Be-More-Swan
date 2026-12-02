@@ -101,6 +101,16 @@ check('dragging near the middle locks the box to it and shows a guide; letting g
     assert.ok(guides.every(g => g.removed), 'the guide lines stay on screen after letting go');
 });
 
+check('a box removed mid-drag (lost pointer capture) still takes its guide lines away', () => {
+    const ov = { id: 'c', text: 'Hi', x: 0.2, y: 0.2, fontSizePct: 0.05 };
+    const node = paintOneBox(ov);
+    body.kids.length = 0;
+    node.fire('pointerdown', { preventDefault() {}, stopPropagation() {}, pointerId: 1 });
+    node.fire('pointermove', { clientX: 600, clientY: 300, altKey: false });
+    node.fire('lostpointercapture', {});
+    assert.ok(body.kids.filter(k => k.className === 'ioe-guide').every(g => g.removed), 'guide lines left on screen');
+});
+
 check('Option/Alt while dragging places the box exactly where the pointer is', () => {
     const ov = { id: 'b', text: 'Hi', x: 0.2, y: 0.2, fontSizePct: 0.05 };
     const node = paintOneBox(ov);

@@ -1006,10 +1006,14 @@
         node.style.top = (ov.y * 100) + '%';
         if (hooks.onMove) hooks.onMove(ov);
       };
+      let done = false;
       const up = () => {
+        if (done) return;
+        done = true;
         guides.remove();
         node.removeEventListener('pointermove', move);
         node.removeEventListener('pointerup', up);
+        node.removeEventListener('lostpointercapture', up);
         // ⚠️ pointercancel too. Without it a drag the browser cancels — a touch turning into a
         // scroll, the element being removed — leaves the move listener attached to the node for as
         // long as it lives, still writing positions.
@@ -1019,6 +1023,10 @@
       node.addEventListener('pointermove', move);
       node.addEventListener('pointerup', up);
       node.addEventListener('pointercancel', up);
+      // A box removed mid-drag (the modal redraws every box on a resize or a phone rotating) gets no
+      // pointerup or pointercancel — but it does lose pointer capture. Without this the guide lines,
+      // which live on <body>, would stay on screen until the page reloads.
+      node.addEventListener('lostpointercapture', up);
     });
   }
 
