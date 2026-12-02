@@ -79,17 +79,34 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
     // A crashed tick's claims, once their lease runs out. A row whose lead already has a thread was
     // killed MID-SEND (send_outreach mints the thread just before the provider call), so the email
     // may have gone: never send it again — send_uncertain, the approver checks Sent. The rest wait again.
-    const expired = await db.execute<ClaimedRow & { has_thread: boolean }>(sql`
-        UPDATE lead_send_queue q SET status = 'queued', lease_until = NULL, updated_at = now()
-         WHERE q.status = 'sending' AND q.lease_until < now()
+    // Decided in ONE statement, so an overlapping tick can never claim a row in between:
+    //   sent stamp present  → 'sent' (it went; only the queue bookkeeping was lost)
+    //   thread, no stamp    → 'skipped' / send_uncertain (it may have gone)
+    //   neither             → 'queued' again
+    const expired = await db.execute<ClaimedRow & { outcome_status: string }>(sql`
+        WITH x AS (
+            SELECT q.id,
+                   CASE WHEN NULLIF(r.data->>'outreachSentAt', '') IS NOT NULL THEN 'sent'
+                        WHEN EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = q.assistant_record_id
+                                      AND t.organisation_id = q.organisation_id) THEN 'skipped'
+                        ELSE 'queued' END AS next_status
+              FROM lead_send_queue q
+              LEFT JOIN assistant_records r ON r.id = q.assistant_record_id AND r.organisation_id = q.organisation_id
+             WHERE q.status = 'sending' AND q.lease_until < now()
+             FOR UPDATE OF q SKIP LOCKED)
+        UPDATE lead_send_queue q SET status = x.next_status, lease_until = NULL, updated_at = now(),
+               reason = CASE WHEN x.next_status = 'skipped' THEN 'send_uncertain' ELSE q.reason END,
+               sent_at = CASE WHEN x.next_status = 'sent' THEN now() ELSE q.sent_at END
+          FROM x WHERE q.id = x.id
         RETURNING q.id, q.organisation_id, q.ai_assistant_id, q.assistant_record_id, q.job_id, q.created_by,
-                  0 AS age_s, q.attempts, q.confirm_personal,
-                  EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = q.assistant_record_id
-                           AND t.organisation_id = q.organisation_id) AS has_thread`);
+                  0 AS age_s, q.attempts, q.confirm_personal, x.next_status AS outcome_status`);
     for (const row of expired) {
-        if (!row.has_thread) continue;
-        await skip(db, row, 'send_uncertain', null, false);
-        await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+        if (row.outcome_status === 'sent') {
+            if (row.job_id) await db.execute(sql`UPDATE lead_send_jobs SET sent = sent + 1, updated_at = now() WHERE id = ${row.job_id}`);
+        } else if (row.outcome_status === 'skipped') {
+            await afterSkip(db, row, 'send_uncertain', null, false);
+            await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+        }
     }
 
     // A stopped run's leads that were mid-send when Stop was pressed come back here as 'queued':
@@ -166,6 +183,11 @@ async function requeue(db: Db, id: number, at: Date, uncount = false) {
 
 async function skip(db: Db, row: ClaimedRow, reason: string, detail: string | null, release = true) {
     await db.execute(sql`UPDATE lead_send_queue SET status = 'skipped', reason = ${reason}, detail = ${detail}, lease_until = NULL, updated_at = now() WHERE id = ${row.id}`);
+    await afterSkip(db, row, reason, detail, release);
+}
+
+/** A skip's bookkeeping, once the row's status is already 'skipped': the run's count, the lead, the notice. */
+async function afterSkip(db: Db, row: ClaimedRow, reason: string, detail: string | null, release: boolean) {
     if (row.job_id) await db.execute(sql`UPDATE lead_send_jobs SET skipped = skipped + 1, updated_at = now() WHERE id = ${row.job_id}`);
     if (release) await releaseQueuedLeads(db, row.organisation_id, [row.assistant_record_id]);
     // A single waiting email (no run, so no banner) that won't go, or any send that may have gone
