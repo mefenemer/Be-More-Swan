@@ -183,7 +183,7 @@ check('the server action is org- and assistant-scoped, refuses erased leads, and
     assert.ok(body.includes('eq(assistantRecords.organisationId, orgId),') && body.includes('eq(assistantRecords.aiAssistantId, assistant.id),'));
     assert.ok(body.includes("if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back."));
     assert.ok(body.includes('applyLeadDetailEdit('));
-    assert.ok(body.includes('${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb'));
+    assert.ok(body.includes('? sql`${assistantRecords.data} IS NULL`') && body.includes(': sql`${assistantRecords.data} = ${JSON.stringify(rec.data)}::jsonb`'), 'the unchanged check must handle a lead with no stored details');
     assert.ok(body.includes('${assistantRecords.title} IS NOT DISTINCT FROM ${rec.title}') && body.includes('${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}'), 'title and rating must be part of the unchanged check');
 });
 check('the set_outcome comment sits directly above set_outcome', () => {
@@ -197,7 +197,11 @@ check('the card is built from the row by the same rules, and settles once applie
     assert.ok(cla.includes("if (req.action === 'edit_details') {") && cla.includes('const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data }, req.fields ?? {});'));
     assert.ok(cla.includes("'Already done — the lead says this now.'"));
     // A card not yet settled is rebuilt from the lead as it is now, so "Now:" is never stale.
-    assert.ok(cla.includes('return { ...m, uiElement: { ...ui, changes: r.ok ? r.changes : ui.changes, blocked: r.ok ? (ui.blocked ?? null) : r.error } };'));
+    assert.ok(cla.includes('return { ...m, uiElement: { ...ui, changes: r.changes, blocked: null } };'), 'a card with changes must be live with the current list');
+    assert.ok(cla.includes("{ ...m, uiElement: { ...ui, changes: [], blocked: 'The lead already says that — nothing to change.' } }"));
+    // Erased is checked before "Already done".
+    const br = cla.slice(cla.indexOf("if (req.action === 'edit_details') {\n                // Rebuilt"));
+    assert.ok(br.indexOf('d.erasedAt') < br.indexOf("'Already done — the lead says this now.'"), 'erased must be checked first');
 });
 check('the panel\'s score line shows the lead\'s own rating, so a changed rating is not contradicted', () => {
     assert.ok(hub.includes("const rawRating = ['hot', 'warm', 'cold'].includes(envRating) ? envRating : (typeof d.rating === 'string' ? d.rating : '');"));

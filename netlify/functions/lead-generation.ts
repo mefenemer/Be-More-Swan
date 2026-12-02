@@ -1039,7 +1039,10 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                         eq(assistantRecords.organisationId, orgId),
                         // Title and rating too: a company name or rating saved meanwhile would otherwise be
                         // overwritten by this edit's copy of the old one.
-                        sql`${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb`,
+                        // A lead with no stored details is matched by IS NULL: SQL NULL never equals jsonb 'null'.
+                        rec.data == null
+                            ? sql`${assistantRecords.data} IS NULL`
+                            : sql`${assistantRecords.data} = ${JSON.stringify(rec.data)}::jsonb`,
                         sql`${assistantRecords.title} IS NOT DISTINCT FROM ${rec.title}`,
                         sql`${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}`,
                     ))
