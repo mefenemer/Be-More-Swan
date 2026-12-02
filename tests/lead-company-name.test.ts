@@ -75,6 +75,10 @@ check('an untrusted page title searches by the quoted domain instead', () => {
     assert.equal(signalQuery('Best Diaries 2027 | Top Picks', 'smythson.com', '(hiring)'), '"smythson.com" (hiring)');
 });
 
+check('a product name that contains the brand is not quoted in searches', () => {
+    assert.equal(signalQuery('Smythson Panama Diary 2027', 'smythson.com', '(hiring)'), '"smythson.com" (hiring)');
+});
+
 check('a real one-piece name that is not its domain is still searched for', () => {
     assert.equal(signalQuery('Bramble & Co', 'bramble-candles.co.uk', '(hiring)'), '"Bramble & Co" bramble-candles.co.uk (hiring)');
 });

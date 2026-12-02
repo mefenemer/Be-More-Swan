@@ -39,7 +39,7 @@ import * as cheerio from 'cheerio';
 import { safeFetchText } from '../utils/safe-fetch';
 import { isSearchConfigured, search, type SearchResult } from './discovery-search';
 import { discoverSitePaths } from './discovery-enrich';
-import { cleanCompanyName, domainLabel, splitTitle, squash } from './company-name';
+import { cleanCompanyName, domainLabel, matchesDomain, splitTitle, squash } from './company-name';
 
 const TIMEOUT_MS = Number(process.env.LEAD_INTEL_TIMEOUT_MS ?? '8000');
 const ENABLED = (process.env.LEAD_INTEL_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -296,6 +296,8 @@ export function signalQuery(companyName: string, domain: string, terms: string):
 export function searchableName(companyName: string, domain: string): string | null {
     const cleaned = cleanCompanyName(companyName, domain);
     if (!cleaned.name) return null;
+    // Names the domain but too long to trust: a product ("Smythson Panama Diary 2027"), not the company.
+    if (!cleaned.confident && matchesDomain(cleaned.name, domain)) return null;
     return cleaned.confident || splitTitle(cleaned.name).length === 1 ? cleaned.name : null;
 }
 
