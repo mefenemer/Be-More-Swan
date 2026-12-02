@@ -3567,6 +3567,13 @@ export const assistantRecords = pgTable("assistant_records", {
   source: text("source").notNull().default("chat"),
   // The serialised uiElement payload (see disruptive-ui-registry.js wire shapes).
   data: jsonb("data").notNull(),
+  // Leads board (docs/lead-board-plan.md, db/z-lead-board-stage.sql): a CACHED copy of
+  // leadBoardStage() (src/config/lead-board-stage.ts) for lead rows, refreshed by
+  // src/lib/lead-board-stage.ts when a trigger marks the lead in lead_board_dirty. NULL on other
+  // record types and on a lead not yet refreshed. Never write these by hand — the rule decides.
+  boardStage: text("board_stage"),
+  boardGroup: text("board_group"),
+  boardNeedsAttention: boolean("board_needs_attention").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
@@ -3577,7 +3584,18 @@ export const assistantRecords = pgTable("assistant_records", {
   check("assistant_records_type_check", sql`${t.recordType} IN ('lead', 'enrichment', 'meeting', 'invoice', 'ticket', 'lead_idea', 'campaign_order', 'campaign_decision')`),
   check("assistant_records_source_check", sql`${t.source} IN ('chat', 'csv_import', 'integration', 'manual', 'agent')`),
   check("assistant_records_approval_check", sql`${t.approvalStatus} IN ('pending_approval', 'approved', 'scheduled', 'rejected')`),
+  check("assistant_records_board_stage_check", sql`${t.boardStage} IS NULL OR ${t.boardStage} IN ('new','to_approve','emailed','replied','won','closed','deleted')`),
+  // The Leads board: one assistant's leads in one group (partial: leads only).
+  index("assistant_records_board_stage_idx").on(t.organisationId, t.aiAssistantId, t.boardStage).where(sql`${t.recordType} = 'lead'`),
 ]);
+
+// Leads whose cached board stage may be stale. Written ONLY by the DB triggers in
+// db/z-lead-board-stage.sql (on assistant_records, lead_threads, sequence_enrolments); drained by
+// src/lib/lead-board-stage.ts, which deletes a mark only if marked_at is unchanged since it read it.
+export const leadBoardDirty = pgTable("lead_board_dirty", {
+  recordId: integer("record_id").primaryKey().references(() => assistantRecords.id, { onDelete: "cascade" }),
+  markedAt: timestamp("marked_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Meeting Note Taker Phase 3 — normalized action_items (per-task PM sync ledger).
 // SQL: db/action-items.sql (apply manually — no drizzle-kit push).

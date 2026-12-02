@@ -1,0 +1,270 @@
+# Lead Generator: one Leads board — build plan (2026-12-02)
+
+Mock-up: https://claude.ai/artifact/DohG8UHLGqwYsbb9LbetEJ (private to the owner).
+Why: the monday.com comparison (2026-12-02). Our Lead Generator spreads one lead over All leads
+and Outreach, opens on Searches, and shows five status-like columns. monday feels simple because
+it is one board, grouped by stage, one status per row, one obvious button.
+
+Nothing here changes how leads are found, scored, enriched, emailed or chased. It changes how
+they are listed, and adds the server paging that a list of thousands needs.
+
+---
+
+## 1. What the user sees
+
+- **Three tabs:** Leads (opens first) · Results · Settings.
+- **Find more leads** button → New search, Lead ideas, Discussions, Watch list, Strategy. Each
+  opens as it does today, but from the menu rather than as a tab.
+- **Needs you** strip: "N emails to approve · N replies to answer". Clicking one shows that group.
+- **Groups by stage**, top to bottom: New → To approve → Emailed → Replied → Won → Closed.
+  Won and Closed start folded.
+- **Row:** Lead (name, type · town, source tag if they came to you) · Stage · Rating · Next step
+  button · Updated. Score, approval, "deletes in" move to the side panel.
+- **Side panel** on click: contact, came from, why it fits, the email (edit / approve), what has
+  happened, Not a fit / Mark as won, More details (score, retention).
+- **List / Columns** switch.
+- **Deleted** section stays at the foot, unchanged.
+
+### Stage mapping (from `leadOutreachPhase`, src/config/lead-outreach-phase.ts)
+
+| Board stage | Comes from today |
+|---|---|
+| New | pending_approval and NOT in Review (no address or no draft yet — today's "enrichment" leads) |
+| To approve | phase `to_approve` (groups `review`, `send_yourself`) |
+| Emailed | phase `following_up` (`chasing`, `no_follow_ups`, `outside_app`) |
+| Replied | phase `replied` |
+| Won | phase `finished`, group `won` |
+| Closed | `lost`, `disqualified`, `no_reply`, `opted_out`, `archived` — the reason shows on the row |
+
+The phase's group (e.g. "Follow-ups running", "Send it yourself") becomes the row's small grey
+line under Next step, so nothing the Outreach tab tells the user today is lost. `needsAttention`
+(mailbox disconnected) shows as a red "Reconnect" next step on the row.
+
+---
+
+## 2. Hundreds or thousands of leads
+
+### Today
+`assistant-data-hub.js` fetches **every** live lead with its full `data` jsonb (drafts, scoring
+card) in one call (`assistant-records.ts` GET has no limit), then pages 25 rows in the browser
+(`ROWS_PER_PAGE`). Search, filters, group counts and bulk select all run over that array. At a few
+thousand leads that is megabytes per tab open, slow on phones, and close to the function's
+response limit.
+
+### Chosen approach: per-group "Show more", done on the server
+
+Each stage group loads its **first 25 rows**. At the foot of the group:
+"Showing 25 of 1,240 · **Show 25 more**". The header shows the true total from a counts query.
+Columns view does the same per column ("Load more" at the bottom of each column).
+
+Why this and not the alternatives:
+
+- **Numbered pages (1 2 3 … 50)** need one pager per group: six pagers on one screen, and page 2
+  of To approve means nothing beside page 7 of New. It is also what makes the current All leads
+  tab feel like a database.
+- **One flat paged list** loses the groups, which are the whole point of the design.
+- **Infinite scroll over the whole board** would push Won and Closed out of reach behind 2,000 New
+  leads, and breaks the footer and keyboard users.
+- **Virtual scrolling** is a lot of code in a vanilla-JS front end for little gain over "Show
+  more", and is hard to make accessible.
+- "Show more" per group is the pattern monday uses for large groups, and it keeps the screen
+  calm: most people only ever look at To approve and Replied, which are small.
+
+Supporting rules that make it work at scale:
+
+1. **Search and filters run on the server**, across all stages. Typing "bakery" returns matching
+   rows per group, with counts per group ("To approve 3 · Emailed 12 …"). Groups with no match
+   fold to a one-line "No matches".
+2. **Sort inside each group is fixed and useful**, not a column-click sort:
+   - New: Hot → Warm → Cold → unrated, newest first inside each — the best leads are always in
+     the first 25 (owner decision 3).
+   - To approve: oldest first (keeps the "no jumping" rule from Fix #38: order never depends on
+     `updated_at`, so editing an email does not move it).
+   - Emailed: next chase soonest first. Replied: newest reply first. Won / Closed: newest first.
+3. **List rows are light.** The board endpoint returns only what a row draws (id, title, meta,
+   stage, group, rating, source, next step, updated, needsAttention). The full record and draft
+   load when the side panel opens.
+4. **Keyset (cursor) paging, not OFFSET.** Cursor = the group's sort key + id, so "Show more"
+   stays correct while leads are moving between stages, and stays fast on page 40.
+5. **Selecting many leads and acting on them** — see §2a.
+6. **Needs you and the tab badge** come from the same counts query, so they always agree.
+7. **CSV export** keeps its own path (unchanged) — it already streams every lead.
+
+### 2a. Selecting several leads and bulk actions (kept, and made to work at scale)
+
+Today All leads has tick boxes, a bulk bar (count, delete with a reason, set rating, "next step"
+for the selection) and Outreach has "Approve & send" over several leads (`lead-bulk-send.js`,
+shared with the chat's "approve all" card). All of it stays; it moves onto the board.
+
+**How selecting works**
+- A tick box on every row (and every card in Columns view), and one on each group header that
+  ticks **the rows loaded in that group**.
+- Once a group's loaded rows are all ticked and the group has more, a line appears:
+  "25 selected · **Select all 1,240 in New**". Choosing it switches the selection from a list of
+  ids to a **filter** (stage + search + filters), so it covers leads not yet loaded.
+- Selection can span groups (e.g. 3 in To approve + 2 in Replied). The bulk bar only offers the
+  actions every selected lead allows, and says why one is missing ("2 selected leads have no
+  email yet").
+- Selection survives "Show more", search typing and leads changing stage under it; a lead that
+  left the board (deleted elsewhere) is dropped from the count quietly.
+- Shift-click ticks a range; Esc clears. Phone: long-press a card to start selecting.
+
+**The bulk bar** (sticky at the foot of the screen while anything is ticked)
+"N selected" · actions · Clear. Actions by where the leads are:
+
+| Action | Allowed for | How it runs |
+|---|---|---|
+| Find contact details | New | server, by filter, chunked; task cost shown before confirming |
+| Write emails | New with a contact | server, by filter, background |
+| Approve & send | To approve | `LeadBulkSend` (one at a time through the single-lead path — unchanged rules: never confirms a named inbox, never overrules do-not-contact, stops on a workspace problem) |
+| Set rating (Hot / Warm / Cold) | any | server, by filter |
+| Mark as won / Not a fit | any open stage | server, by filter; Not a fit asks for the reason once (today's reason chips) |
+| Send back to New | To approve | server, by filter |
+| Stop follow-ups | Emailed | server, by filter |
+| Delete | any | server, by filter; reason chips as today; goes to Deleted, never destroyed |
+| Export CSV | any | existing CSV path, limited to the selection |
+
+**Rules for large selections**
+- Any action that **sends email or spends tasks** shows the count and the task cost and asks to
+  confirm. **Approve & send over more than 50** becomes a background run (a job row, progress in
+  the bar and the bell, stoppable), not a browser loop — 1,240 real emails from the user's own
+  inbox must survive the tab being closed and must respect the inbox's daily sending limits.
+- Everything else by filter runs on the server in chunks (as the bulk delete already does to stay
+  under the function time limit) and reports "Done: 1,238 · Skipped 2 (why)" with the skipped
+  leads left ticked.
+- The chat keeps parity: "approve all in To approve", "mark these 20 as cold" go through the same
+  server actions.
+
+### What it needs underneath: a stored stage
+
+Today the phase is worked out in JavaScript from four things in three tables
+(`approval_status`, `data`, `lead_threads.state`, `sequence_enrolments`). The server cannot filter
+or count "To approve" across 5,000 leads without computing that per row.
+
+So: a new column **`assistant_records.board_stage`** (text, null for non-lead records), plus an
+index on `(organisation_id, ai_assistant_id, record_type, board_stage)`.
+
+- **Database triggers mark a lead "stale"** in a small `lead_board_dirty` table whenever
+  anything its stage reads changes: `assistant_records` (approval status, data), `lead_threads`
+  (state, which lead, which is newest) and `sequence_enrolments` (state, halt reason, send error).
+  Triggers cannot be forgotten by a new code path, which "call a function from every writer"
+  could (dozens of writers). The triggers only mark; the rule itself stays in TypeScript.
+- **`src/lib/lead-board-stage.ts` recomputes marked leads** with `leadBoardStage()`
+  (`src/config/lead-board-stage.ts`) and clears the marks — race-safe: a mark is cleared only if
+  it did not change while being worked on. It runs on the board's own reads (one assistant, step
+  2), in a nightly sweep (`lead-board-stage-sweep`, 06:00, after retention) and in the staging
+  lead runner.
+- Marking never fails a lead write (it logs a warning instead) and runs as the table owner, so RLS
+  or a missed grant can't break approvals or sends.
+- Backfill: the SQL marks every existing lead; the sweep (or
+  `scripts/refresh-lead-board-stages.ts`) drains them.
+- `leadOutreachPhase` stays the single source of truth; the column is a cached copy of its answer.
+
+Sort keys that are not columns today (next chase date, last reply date) are read in the board
+query from the joined thread/enrolment; if that proves slow at volume, they get the same
+"cached copy" treatment as a second step.
+
+---
+
+## 3. Build phases
+
+Each phase is its own PR to staging, behind a flag until phase 5.
+
+**Phase 1 — stored stage (no UI change)**
+- `db/z-lead-board-stage.sql`: column + index. ⚠️ Both DBs before the code that writes it.
+- `src/config/lead-board-stage.ts`: the mapping table above, pure, unit-tested against every
+  `LEAD_OUTREACH_GROUPS` value.
+- Triggers + `lead_board_dirty` (same SQL file); refresher `src/lib/lead-board-stage.ts`;
+  nightly sweep + staging runner; backfill script (`scripts/refresh-lead-board-stages.ts`,
+  `--url-var` for prod, never a fallback).
+- Tests: `tests/lead-board-stage.test.ts` — every phase/group → stage, one vocabulary in rule /
+  SQL / Drizzle, triggers on all three tables, refresher race safety.
+- BUILT 2026-12-02 on `feat/lead-board-stage`.
+
+**Phase 1b — daily first-email cap (owner decision 6)**
+- `MAX_FIRST_EMAILS_PER_ORG_PER_DAY = 50` beside the follow-up cap; counted from `lead_messages`
+  (opening emails = not the `seq:` template prefix). Enforced in `send_outreach`.
+- Over the cap: lead marked queued with a send-after date; the background bulk run (Phase 2)
+  drains the queue each working day, spread through working hours.
+- Can ship before the board — it protects today's Outreach "Approve & send" bar too.
+
+**Phase 2 — board API**
+- `netlify/functions/lead-board.ts`:
+  - `GET ?assistantId&stage&cursor&limit=25&q&rating&source` → `{ rows, nextCursor, total }`
+  - `GET ?assistantId&counts=1&q&rating&source` → `{ new, to_approve, emailed, replied, won, closed, needsYou }`
+  - `POST { action, filter | ids }` → bulk actions (§2a) by filter or ids, chunked, returning
+    done / skipped-with-reason. Approve & send over 50 creates a background job instead.
+- Same auth and org checks as assistant-records. Search over title + town + contact name
+  (trigram or ILIKE on an indexed text expression — decide on volume test).
+- Volume test on staging with a seeded 5,000-lead assistant (throwaway workspace, deleted after).
+
+**Phase 3 — the board**
+- `src/components/assistant-lead-board.js` (vanilla IIFE, `window.AssistantLeadBoard`): groups,
+  Show more, server search/filter, List/Columns, side panel, Needs you strip, bulk bar.
+- Side panel reuses the existing pieces: email edit/approve from `assistant-lead-outreach.js`,
+  `lead-notes-modal.js`, `lead-outcome-modal.js`, `lead-calendar-modal.js`, follow-up plan.
+- Phone: groups become stacked cards (`phoneCards`), side panel goes full screen.
+- Registry: `lead_qualifier` gets `leadBoard: { label: 'Leads' }`, `defaultMainTab: 'leads'`;
+  `hubTab` / `reviewQueue` hidden when the flag is on (kept in code until phase 5).
+
+**Phase 4 — Find more leads menu**
+- Searches, Lead ideas, Discussions, Watch list, Strategy open from the menu as full-width panels
+  with a Back to leads link. Old deep links (`#tab=signals` etc.) still land on them.
+- Tab chat (`tabChat`) moves to the Leads tab.
+
+**Phase 5 — switch over and tidy**
+- Flag on for everyone at release (owner decision 5); it stays as an off switch for a few weeks,
+  then the old tabs' registry entries are removed.
+- Copy that names old tabs: `NAMED_TABS` in `discovery-run-summary.ts`, search-completion
+  notification, chat prompts (lead prompt ↔ surface coupling test will fail until updated — that
+  is the point), help articles (SQL, both DBs), chat capabilities manifest regenerated, What's New
+  entry.
+- Playwright: board loads, Show more, search, approve from panel, phone width.
+
+**Later, separate plan — inbound leads into New**
+Form Builder entries, website chat and Facebook/Instagram messages arrive in New with a "Came to
+you" tag and a drafted reply. Its own plan, after the board is live (it was the top gap in the
+monday comparison).
+
+---
+
+## 4. Owner decisions (2026-12-02)
+
+1. **Last group = "Closed"**, with the reason on each row (Lost, No reply, Opted out, Not a fit).
+   Closed gets its own quick filters: All · No reply · Lost · Opted out. A "No reply" lead's next
+   step is **Try again later** (re-enters To approve with a fresh draft after a set gap; never for
+   Opted out). No separate group: no-reply leads are the biggest pile and the least actioned, and a
+   seventh group would make the board longer for little use.
+2. **25 rows per load.**
+3. **New sorted Hot → Warm → Cold, newest first inside each rating.** Not by score: score is
+   hidden on the row, so an order the user can't see would look random. Unrated leads go after
+   Cold.
+4. **Columns view ships in the first release.**
+5. **No trial on the owner's workspace first.** Rollout is staging → prod for everyone, behind a
+   flag that can be switched off if something goes wrong. Phase 5's flag step becomes "on for
+   everyone at release".
+6. **Approve & send over 50 → background run.** And a **daily sending cap**:
+   - Today only follow-ups are capped (`MAX_SENDS_PER_ORG_PER_DAY = 50` in
+     `src/config/outreach-sequences.ts`); first emails have no cap because each was a human click.
+     A bulk "Approve & send 1,240" removes that natural brake.
+   - New: **at most 50 first emails per workspace per day** (`MAX_FIRST_EMAILS_PER_ORG_PER_DAY`,
+     same file, enforced in `send_outreach` so every path — single, bulk, chat — obeys it). With
+     the 50 follow-ups that keeps one mailbox at or under ~100 outreach emails a day, far below
+     Gmail's and Outlook's own limits and in the range sending advice gives for cold email from a
+     normal business inbox.
+   - Over the cap, leads are **not refused**: they wait as "Queued — sends tomorrow" (a group
+     line in Emailed) and the background run carries on each day, spacing sends through working
+     hours rather than all at 9am. The bulk confirm says it up front: "1,240 emails will send over
+     about 25 days at 50 a day."
+   - Operator-only change (like the discovery spend cap), not a user setting, in the first
+     release.
+
+## 5. Risks
+
+- A lost mark (the trigger logs a warning rather than failing the write) leaves a lead in the
+  wrong group until its next change. Visible in the Netlify/Postgres logs as `lead_board_mark`
+  warnings.
+- `data.outreachStage` (human Triage ↔ Review override) must keep working — it feeds the
+  New ↔ To approve split, so the "Move to Outreach" / "Send back" buttons become "Move to To
+  approve" / "Send back to New".
+- Two definitions of "Qualified Leads" (goal vs card) are untouched by this; Results tab unchanged.

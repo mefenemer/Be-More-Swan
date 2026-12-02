@@ -22,12 +22,17 @@
 // AUTH: shared secret (CRON_TRIGGER_SECRET) as `Authorization: Bearer <secret>`. Fails closed when
 // unset — the enrichment sweep spends real money, so an open version is a cost hole.
 //
-// POST /.netlify/functions/run-lead-sweeps  → 200 { ok, retention, enrichment, suppression }
+// POST /.netlify/functions/run-lead-sweeps  → 200 { ok, retention, enrichment, suppression, boardStage }
+//
+// boardStage (added 2026-12-02, docs/lead-board-plan.md): drains lead_board_dirty — recomputes the
+// Leads board group of every lead a trigger marked. Cheap when nothing is marked; writes only the
+// board_* cache columns.
 
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { sweepLeadRetention } from './lead-retention-sweep';
 import { sweepLeadEnrichment } from './lead-enrichment-sweep';
 import { syncSuppressionLists } from './suppression-sync';
+import { sweepLeadBoardStages } from './lead-board-stage-sweep';
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -52,11 +57,18 @@ export default withLambda(async (event) => {
         ['retention', sweepLeadRetention],
         ['enrichment', sweepLeadEnrichment],
         ['suppression', syncSuppressionLists],
+        // After retention, so a lead retired tonight is filed under Deleted in the same run.
+        // Short budget: it shares this invocation's ~26s with the three above; what is left over
+        // is drained on the next tick (it reports `exhausted: false`).
+        ['boardStage', () => sweepLeadBoardStages(5_000)],
     ] as const) {
         try {
             out[name] = await run();
         } catch (err) {
-            failed = true;
+            // boardStage only fills a cache nothing reads yet: its failure is reported in its slot
+            // but must not 500 the endpoint, or staging-crons.yml re-runs retention, enrichment
+            // (paid) and suppression on every tick for it.
+            if (name !== 'boardStage') failed = true;
             console.error(`[run-lead-sweeps] ${name} failed`, err);
             out[name] = { error: err instanceof Error ? err.message : 'error' };
         }
