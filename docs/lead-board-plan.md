@@ -100,8 +100,8 @@ shared with the chat's "approve all" card). All of it stays; it moves onto the b
 - A tick box on every row (and every card in Columns view), and one on each group header that
   ticks **the rows loaded in that group**.
 - Once a group's loaded rows are all ticked and the group has more, a line appears:
-  "25 selected · **Select all 1,240 in New**". Choosing it switches the selection from a list of
-  ids to a **filter** (stage + search + filters), so it covers leads not yet loaded.
+  "25 selected · **Select all 1,240 in New**". Choosing it asks the server for the exact leads
+  that group + search + filters match (up to 5,000), so it covers leads not yet loaded.
 - Selection can span groups (e.g. 3 in To approve + 2 in Replied). The bulk bar only offers the
   actions every selected lead allows, and says why one is missing ("2 selected leads have no
   email yet").
@@ -114,14 +114,14 @@ shared with the chat's "approve all" card). All of it stays; it moves onto the b
 
 | Action | Allowed for | How it runs |
 |---|---|---|
-| Find contact details | New | server, by filter, chunked; task cost shown before confirming |
-| Write emails | New with a contact | server, by filter, background |
+| Find contact details | New | existing per-lead path over the selected ids, chunked; task cost shown before confirming |
+| Write emails | New with a contact | existing per-lead path over the selected ids, chunked |
 | Approve & send | To approve | `LeadBulkSend` (one at a time through the single-lead path — unchanged rules: never confirms a named inbox, never overrules do-not-contact, stops on a workspace problem) |
-| Set rating (Hot / Warm / Cold) | any | server, by filter |
-| Mark as won / Not a fit | any open stage | server, by filter; Not a fit asks for the reason once (today's reason chips) |
-| Send back to New | To approve | server, by filter |
-| Stop follow-ups | Emailed | server, by filter |
-| Delete | any | server, by filter; reason chips as today; goes to Deleted, never destroyed |
+| Set rating (Hot / Warm / Cold) | any | existing path over the selected ids, chunked |
+| Mark as won / Not a fit | any open stage | server, over the selected ids; Not a fit asks for the reason once (today's reason chips) |
+| Send back to New | To approve | existing path over the selected ids, chunked |
+| Stop follow-ups | Emailed | existing path over the selected ids, chunked |
+| Delete | any | server, over the selected ids; reason chips as today; goes to Deleted, never destroyed |
 | Export CSV | any | existing CSV path, limited to the selection |
 
 **Rules for large selections**
@@ -129,7 +129,7 @@ shared with the chat's "approve all" card). All of it stays; it moves onto the b
   confirm. **Approve & send over more than 50** becomes a background run (a job row, progress in
   the bar and the bell, stoppable), not a browser loop — 1,240 real emails from the user's own
   inbox must survive the tab being closed and must respect the inbox's daily sending limits.
-- Everything else by filter runs on the server in chunks (as the bulk delete already does to stay
+- Everything else runs through its existing server path over the selected ids, in chunks (as the bulk delete already does to stay
   under the function time limit) and reports "Done: 1,238 · Skipped 2 (why)" with the skipped
   leads left ticked.
 - The chat keeps parity: "approve all in To approve", "mark these 20 as cold" go through the same
@@ -188,15 +188,25 @@ Each phase is its own PR to staging, behind a flag until phase 5.
   drains the queue each working day, spread through working hours.
 - Can ship before the board — it protects today's Outreach "Approve & send" bar too.
 
-**Phase 2 — board API**
-- `netlify/functions/lead-board.ts`:
-  - `GET ?assistantId&stage&cursor&limit=25&q&rating&source` → `{ rows, nextCursor, total }`
-  - `GET ?assistantId&counts=1&q&rating&source` → `{ new, to_approve, emailed, replied, won, closed, needsYou }`
-  - `POST { action, filter | ids }` → bulk actions (§2a) by filter or ids, chunked, returning
-    done / skipped-with-reason. Approve & send over 50 creates a background job instead.
-- Same auth and org checks as assistant-records. Search over title + town + contact name
-  (trigram or ILIKE on an indexed text expression — decide on volume test).
-- Volume test on staging with a seeded 5,000-lead assistant (throwaway workspace, deleted after).
+**Phase 2 — board API** — BUILT 2026-12-02 on `feat/lead-board-api`
+- `netlify/functions/lead-board.ts` (auth, member access, org check) over
+  `src/lib/lead-board-read.ts` (the SQL) and `src/config/lead-board-query.ts` (filters, cursor):
+  - `GET ?assistantId&stage&cursor&q&rating&group&attention` → `{ rows, nextCursor, total? }`
+  - `GET ?assistantId&counts=1&…` → `{ stages, closedGroups, needsYou, deleted }`
+  - `POST { action: 'select', stages, …filters }` → `{ ids, total, capped }` (cap 5,000)
+- **Change from the first draft: bulk actions are NOT re-implemented "by filter" here.** Each
+  action already has a server path carrying rules (delete banks the reason and offers the domain
+  exclusion; approve & send runs the do-not-contact and named-inbox gates; outcomes halt
+  follow-ups). A second copy of each would be a second place to keep them right. So `select`
+  turns "Select all N in this group" into the exact ids, and the board (step 3) runs each action's
+  existing path over them in chunks, as the bulk delete already does. Approve & send over 50 is
+  the background job in Phase 1b.
+- First page and counts refresh the assistant's stale stages first; later pages don't, so
+  "Show 25 more" pages over a stable order. Search over company, contact, email, industry and
+  website (ILIKE, wildcards literal).
+- Verified on staging in a rolled-back transaction with ~90 seeded leads: 22/22 checks (paging
+  25/25/10 with every lead once, each stage's order, filters, counts, select, other orgs never
+  seen). Repo tests: `tests/lead-board-read.test.ts`.
 
 **Phase 3 — the board**
 - `src/components/assistant-lead-board.js` (vanilla IIFE, `window.AssistantLeadBoard`): groups,
