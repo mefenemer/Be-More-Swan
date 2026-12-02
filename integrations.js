@@ -270,6 +270,10 @@ window._intBrowseCanvaDesigns = function () {
 
 let _connToDelete = null;
 let _userConnections = [];
+// Services this person disconnected on purpose whose row is GONE (Threads, YouTube — their
+// disconnect deletes the row). Server: src/utils/deliberate-disconnects.ts. Read only by the
+// "Connect <platform>?" pop-up.
+let _disconnectedServices = new Set();
 // Monthly X posting usage { used, allowance, remaining } (Phase 1) — drives the X-card gauge.
 let _xCredits = null;
 // True when LinkedIn Company Page posting is switched on server-side (linkedinPageAccessEnabled()).
@@ -714,6 +718,7 @@ async function _loadConnections(isStale) {
         const data = await res.json();
         if (stale()) return;
         _userConnections = (data.connections || []).filter(c => c.userId !== null);
+        _disconnectedServices = new Set((Array.isArray(data.disconnectedServices) ? data.disconnectedServices : []).map(v => String(v).toLowerCase()));
         // Server-authoritative relevance allow-list (undefined when no assistant scope).
         _allowedServices = Array.isArray(data.allowedServices) ? data.allowedServices : null;
         // Supported external tools for this assistant's role, incl. "coming soon" ones.
@@ -1740,6 +1745,9 @@ function _queueConnectPermissionPrompts(platforms) {
         // A dead token reads 'needs_reconnect' / 'token_refresh_failed', so it still asks. The card's
         // own Connect button is untouched.
         if (conn && conn.status === 'disconnected') return false;
+        // Threads / YouTube: their disconnect deletes the row, so there is no 'disconnected' status
+        // to read; the server remembers the choice instead.
+        if (!conn && _disconnectedServices.has(platform.id.toLowerCase())) return false;
         try { if (sessionStorage.getItem(_connectPromptKey(platform))) return false; } catch { /* ignore */ }
         return true;
     });

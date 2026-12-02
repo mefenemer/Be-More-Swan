@@ -214,7 +214,7 @@ export const CARD_LABELS: Record<string, string> = {
     inspo_proposal: 'Add an example to Inspo',
     intro_offer: 'Change the intro offer / free trial',
     kb_article_proposal: 'Add a Knowledge Base article',
-    lead_action_proposal: 'Approve, reject or contact leads',
+    lead_action_proposal: 'Approve, reject, contact or edit leads',
     meeting_action_proposal: 'Approve or reject a meeting, add an attendee’s email, change the follow-up email',
     meeting_bot_proposal: 'Send the Note Taker into a Meet or Teams call, or cancel / remove one (when switched on)',
     lead_scoring_card: 'Score a lead against the ideal customer profile',

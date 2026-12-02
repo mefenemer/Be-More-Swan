@@ -22,6 +22,10 @@ export const RADIUS_RATIO = 0.15;  // corner radius= fontSize * RADIUS_RATIO
 export const FONT_MIN = 0.005;
 export const FONT_MAX = 0.5;
 
+// The widest a box may be, as a share of the frame's WIDTH (issue #123). Words wrap inside it.
+export const BOX_WIDTH_MIN = 0.2;
+export const BOX_WIDTH_MAX = 1;
+
 import { overlayFontStack } from './overlay-fonts';
 
 export interface Overlay {
@@ -31,6 +35,8 @@ export interface Overlay {
     y: number;            // centre Y, 0..1 of height
     fontFamily: string;
     fontSizePct: number;  // fraction of height
+    /** The widest the box may be, a fraction of WIDTH (0.2..1). Absent = 0.9. Words wrap inside it. */
+    boxWidthPct?: number;
     color: string;
     boxStroke: string | null;
     boxFill: string | null;
@@ -113,6 +119,7 @@ export function overlayAnimAt(
 export const OVERLAY_DEFAULTS = {
     fontFamily: 'Arial',
     fontSizePct: 0.07,
+    boxWidthPct: 0.9,
     color: '#ffffff',
     boxStroke: null as string | null,
     boxFill: '#000000' as string | null,
@@ -134,13 +141,21 @@ export function hexToRgba(hex: string | null, alpha: number): string {
 // Defaults are applied defensively because stored overlays predate some fields.
 export function overlayBoxStyle(ov: Partial<Overlay>, refHeightPx: number): Record<string, string | number> {
     const fontSize = clamp(ov.fontSizePct == null ? OVERLAY_DEFAULTS.fontSizePct : ov.fontSizePct, FONT_MIN, FONT_MAX) * refHeightPx;
+    const bw = Number(ov.boxWidthPct);
+    const boxWidth = Number.isFinite(bw) && bw > 0 ? clamp(bw, BOX_WIDTH_MIN, BOX_WIDTH_MAX) : OVERLAY_DEFAULTS.boxWidthPct;
     return {
         position: 'absolute',
         left: (clamp(ov.x ?? 0.5, 0, 1) * 100) + '%',
         top: (clamp(ov.y ?? 0.5, 0, 1) * 100) + '%',
         transform: 'translate(-50%, -50%)',
         boxSizing: 'border-box',
-        whiteSpace: 'pre',
+        // Wraps at the box width, keeping typed breaks (issue #123: it was 'pre', and a sentence ran
+        // off both sides of the frame). The cap is a share of the containing block — the frame, in
+        // the composition — and max-content lets a short box hug its words, as in the editor.
+        whiteSpace: 'pre-wrap',
+        overflowWrap: 'break-word',
+        width: 'max-content',
+        maxWidth: (boxWidth * 100) + '%',
         // Lines of a two-line box centre on each other, as the box centres on x.
         textAlign: 'center',
         overflow: 'visible',

@@ -347,7 +347,8 @@ function classify(email: string, leadDomain: string | null): EmailKind | null {
 // every element, and a newline in the pattern let "Tel: 01603 123456" run on into a following
 // "2024 Acme Ltd" and record "01603 123456 2024".
 
-const PHONE_LABEL_RE = /(?:^|[^a-z])(?:tel(?:ephone)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d \t().-]{5,20}\d)/gi;
+// Labels in English and the common European forms: Tél / Téléphone, Telefon, Teléfono, Telefono.
+const PHONE_LABEL_RE = /(?:^|[^a-zà-ÿ])(?:t[eé]l(?:[eé]phone|[eé]fono|efon)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d \t().-]{5,20}\d)/gi;
 
 /** A plausible phone number as printed, tidied; null if it is not one. Exported for the tests. */
 export function cleanPhone(raw: string): string | null {
@@ -380,6 +381,11 @@ export function cleanPhone(raw: string): string | null {
  */
 function looksLikeLabelledPhone(p: string): boolean {
     if (!/^(\+|0|\(\d)/.test(p)) return false;
+    // A French-style number in dotted pairs — "01.42.68.53.00", "+33 1.42.68.53.00" — matched EXACTLY:
+    // a leading 0 or country code, one digit, then four ".NN" pairs and nothing else. Anything looser let
+    // split opening hours ("09.00-12.00 14.00-18.00") and date ranges through (review on #1004); those
+    // are not this shape, so they still fall to the time and date checks below.
+    if (/^(?:0|\+\d{2,3}[ .]?)\d(?:\.\d{2}){4}$/.test(p)) return true;
     if (/(^|[^\d])\d{1,2}[.:]\d{2}($|[^\d])/.test(p)) return false;                    // 09.00, 9:30
     if (/(^|[^\d])\d{1,2}[./-]\d{1,2}[./-]\d{2,4}($|[^\d])/.test(p)) return false;    // 01.01.2024
     return true;
