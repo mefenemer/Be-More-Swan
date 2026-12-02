@@ -4699,6 +4699,12 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             if (!leadAction) {
                 content = 'I couldn’t find that lead among this assistant’s leads, so I haven’t set anything up. Which one do you mean? You can also find it on the "All leads" tab.';
             }
+        } else if (route === ROUTES.lead_qualifier && uiElement && typeof uiElement === 'object'
+            && (uiElement as { type?: unknown }).type === 'lead_action_proposal') {
+            // A lead card the server can't read (no lead number, no usable details, an unknown action) is
+            // never shown as the model wrote it: its button could only fail (review on #1004). Say so instead.
+            uiElement = null;
+            content = 'I didn’t get that quite right, so I haven’t set anything up. Tell me again which lead you mean and what to do — for a change of details, the new value itself.';
         }
         // Allowed with a post open in the editor too: the docked chat is always about one, and the
         // editor saves first and reloads afterwards (post:actionStarting / post:actionFinished).

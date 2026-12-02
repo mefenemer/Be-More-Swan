@@ -51,7 +51,9 @@ export function leadDetailChangesFrom(raw: unknown): Partial<Record<LeadDetailFi
     const out: Partial<Record<LeadDetailField, string>> = {};
     for (const k of LEAD_DETAIL_FIELDS) {
         const v = (raw as Record<string, unknown>)[k];
+        // A number is accepted as its digits — a model may send a phone number unquoted.
         if (typeof v === 'string') out[k] = v.trim().slice(0, MAX[k]);
+        else if (typeof v === 'number' && Number.isFinite(v)) out[k] = String(v).slice(0, MAX[k]);
     }
     return Object.keys(out).length ? out : null;
 }

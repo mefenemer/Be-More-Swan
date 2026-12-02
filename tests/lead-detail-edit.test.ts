@@ -167,6 +167,7 @@ check('the model\'s fields are shape-checked: unknown keys dropped, only "" remo
     // null is skipped, never a removal: "" is the only way to remove a field.
     assert.deepStrictEqual(leadDetailChangesFrom({ phone: '0800 1', website: null, notes: null, contactEmail: null }), { phone: '0800 1' });
     assert.strictEqual(leadDetailChangesFrom({ evil: 'x' }), null);
+    assert.deepStrictEqual(leadDetailChangesFrom({ phone: 1603123456 }), { phone: '1603123456' }, 'an unquoted number is kept as its digits');
     assert.strictEqual(leadDetailChangesFrom('phone'), null);
 });
 check('edit_details is a lead action, named by "#" and carrying fields', () => {
@@ -194,6 +195,12 @@ check('other assistants\' cards: describing the proposal with "is now" is not a 
 });
 
 console.log('Wiring');
+check('a lead card the server cannot read is never shown with a button', () => {
+    const o = read('netlify/functions/chat-orchestrator.ts');
+    const i = o.indexOf("(uiElement as { type?: unknown }).type === 'lead_action_proposal') {");
+    assert.ok(i >= 0, 'unreadable lead cards are not handled');
+    assert.ok(o.slice(i, i + 600).includes('uiElement = null;'), 'an unreadable lead card must be dropped');
+});
 check('the server action is org- and assistant-scoped, refuses erased leads, and writes only an unchanged lead', () => {
     const lg = read('netlify/functions/lead-generation.ts');
     const start = lg.indexOf("if (action === 'update_lead_details') {");
