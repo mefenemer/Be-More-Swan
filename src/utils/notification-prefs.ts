@@ -190,6 +190,10 @@ export const PREF_CATEGORIES: PrefCategory[] = [
             // row resolves to the workspace-wide value, which has no UI, and becomes permanently
             // ON. Same trap as strategy_proposal_pending above; don't drop it from that call.
             'lead_reply_received',
+            // A background "Approve & send" paused on a problem only the user can fix (inbox
+            // disconnected, no postal address…). Nothing more sends until they act, so it is
+            // parked on them. ⚠️ scope:'assistant': the call site passes metadata.assistantId.
+            'lead_send_job_paused',
             // A visitor sent a message from the website's contact form (site-forms.ts). Same shape
             // as a prospect replying: a person is waiting. metadata.assistantId is passed.
             'site_enquiry_received',
@@ -237,6 +241,9 @@ export const PREF_CATEGORIES: PrefCategory[] = [
             // lapse, one row per assistant per run — the same shape as the search summary above, and
             // muted on push for the same reason: it is a weekly-ish nudge, not an interruption.
             'leads_expiring_soon',
+            // A background "Approve & send" finished (process-lead-sends.ts). A summary of completed
+            // work. ⚠️ scope:'assistant': the call site passes metadata.assistantId.
+            'lead_send_job_finished',
             // The Watch list's daily note (lead-watch-effects.ts). A summary, like the two above.
             // ⚠️ scope:'assistant': the call site passes metadata.assistantId.
             'watch_list_news',

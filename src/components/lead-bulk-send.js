@@ -54,12 +54,13 @@
     /**
      * @param {{ assistantId: number, items: Array<{ recordId: number, title?: string, approveFirst?: boolean, draftHash?: string|null }>,
      *           onProgress?: (done: number, total: number) => void }} opts
-     * @returns {Promise<{ sent: Array<{recordId:number,title:string,to:string}>, skipped: Array<{recordId:number,title:string,why:string,approved:boolean}>,
+     * @returns {Promise<{ sent: Array<{recordId:number,title:string,to:string}>, queued: Array<{recordId:number,title:string,sendsFrom:string|null}>, skipped: Array<{recordId:number,title:string,why:string,approved:boolean}>,
      *           stopped: { why: string, approvedUnsent: boolean } | null }>}
      */
     async function run(opts) {
         const items = (opts && Array.isArray(opts.items)) ? opts.items : [];
-        const out = { sent: [], skipped: [], stopped: null };
+        // queued: approved, but past the day's first-email cap — the app sends it on the next working day.
+        const out = { sent: [], queued: [], skipped: [], stopped: null };
         let done = 0;
         for (const it of items) {
             const title = it.title || `#${it.recordId}`;
@@ -80,6 +81,8 @@
                 const r = await call('lead-generation', 'POST', sendBody);
                 if (r.sent) {
                     out.sent.push({ recordId: it.recordId, title, to: r.to });
+                } else if (r.queued) {
+                    out.queued.push({ recordId: it.recordId, title, sendsFrom: r.sendsFrom || null });
                 } else if (STOP_REASONS.has(r.reason)) {
                     out.skipped.push({ recordId: it.recordId, title, why: why(r), approved: true });
                     out.stopped = { why: why(r), approvedUnsent: true };
@@ -100,7 +103,9 @@
     /** One plain-English summary of a run, for a toast or a card's status line. */
     function summarise(result) {
         const n = result.sent.length;
-        const parts = [n ? `Sent ${n} email${n === 1 ? '' : 's'}.` : 'Nothing was sent.'];
+        const q = (result.queued || []).length;
+        const parts = [n ? `Sent ${n} email${n === 1 ? '' : 's'}.` : (q ? 'Nothing was sent today.' : 'Nothing was sent.')];
+        if (q) parts.push(`${q} more ${q === 1 ? 'is' : 'are'} approved and will go out on the next working day — you’ve reached today’s limit of 50 first emails.`);
         if (result.stopped) parts.push(`Stopped: ${result.stopped.why}`);
         if (result.skipped.length) {
             const left = result.skipped.map((s) => `${s.title} — ${s.why}${s.approved ? ' (approved, not sent)' : ''}`);

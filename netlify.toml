@@ -1262,6 +1262,13 @@ node_bundler = "esbuild"
 [functions.process-sequence-sends]
   schedule = "0 * * * *"
 
+# Leads board Phase 1b — sends first emails waiting in lead_send_queue (a background "Approve & send"
+# run, or single sends over the 50-a-day cap) on working days 09:00–17:00 workspace time, spread
+# through the day. Every 10 minutes because sends are paced per tick (lead-send-schedule.ts).
+# Staging drives this via run-lead-sends.ts.
+[functions.process-lead-sends]
+  schedule = "*/10 * * * *"
+
 # Account graph + memory ingestion (Phase 3, plan §5.3) — turns lead_messages and terminal
 # revenue_events into embedded memory. Every pass is idempotent via account_memory_source_uidx, so
 # a missed tick costs latency and nothing else. Every 30 min: the work is bounded per tick

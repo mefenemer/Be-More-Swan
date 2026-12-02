@@ -555,6 +555,33 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         ],
     },
     {
+        // Leads board Phase 1b: a background "Approve & send" finished (process-lead-sends.ts).
+        templateKey: 'lead_send_job_finished',
+        name: 'Background sending finished',
+        category: 'Assistants',
+        type: 'lead_send_job_finished',
+        title: 'Your emails have all gone out',
+        message: '{{assistant.name}} finished sending: {{job.sent}} sent{{job.skipped}}. Replies land in Leads.',
+        variables: [
+            ASSISTANT_NAME,
+            v('job.sent', 'Emails sent (noun phrase)', '1,238 emails'),
+            v('job.skipped', 'Skipped part, empty when none', ', 2 skipped and back in To approve'),
+        ],
+    },
+    {
+        // Leads board Phase 1b: a background "Approve & send" paused on a workspace-wide problem.
+        templateKey: 'lead_send_job_paused',
+        name: 'Background sending paused',
+        category: 'Assistants',
+        type: 'lead_send_job_paused',
+        title: 'Sending has paused',
+        message: '{{assistant.name}} paused sending your approved emails: {{job.reason}} Open Leads to resume once it is fixed.',
+        variables: [
+            ASSISTANT_NAME,
+            v('job.reason', 'Why it paused (a sentence)', 'Your sending inbox is disconnected.'),
+        ],
+    },
+    {
         // Buying triggers Phase 2: the Watch list's once-a-day note (src/utils/lead-watch-effects.ts).
         templateKey: 'watch_list_news',
         name: 'News on companies you watch',

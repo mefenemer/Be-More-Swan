@@ -22,7 +22,7 @@ export type LeadBoardRating = typeof LEAD_BOARD_RATINGS[number];
 
 /** Closed's quick filters, plus every other group a row can carry (lead-board-stage.ts). */
 export const LEAD_BOARD_GROUPS = [
-    'new', 'review', 'send_yourself', 'chasing', 'no_follow_ups', 'outside_app', 'replied',
+    'new', 'review', 'send_yourself', 'queued', 'chasing', 'no_follow_ups', 'outside_app', 'replied',
     'won', 'lost', 'disqualified', 'no_reply', 'opted_out', 'archived', 'deleted',
 ] as const;
 export type LeadBoardGroupFilter = typeof LEAD_BOARD_GROUPS[number];
