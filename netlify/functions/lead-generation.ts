@@ -5,6 +5,7 @@
 // and every produced lead lands in assistant_records as a `lead_scoring_card` so it renders
 // identically to a chat-produced lead (disruptive-ui-registry.js → renderLeadScoringCard).
 //
+//   POST { action: 'update_lead_details', assistantId, recordId, fields: { title?, contactName?, contactEmail?, phone?, website?, notes?, rating? } }  ("" removes one)
 //   POST { action: 'score_lead',    assistantId, lead: { name, company?, email?, website?, phone?, industry?, headcount?, notes? } }
 //        → LLM scores the lead against the ICP; upserts a recordType:'lead' record; returns it.
 //   POST { action: 'generate_ideas', assistantId }
@@ -95,6 +96,7 @@ import { outreachDraftFingerprint } from '../../src/utils/chat-lead-action';
 // do-not-contact gate reads the card this produces, so the two paths must not drift apart.
 import { normaliseLeadCard, type LeadScoringCard } from '../../src/lib/discovery-scoring';
 import { classifyEmailKind } from '../../src/config/lead-email-kind';
+import { applyLeadDetailEdit, leadDetailChangesFrom } from '../../src/config/lead-detail-edit';
 import { voiceDirective } from '../../src/utils/voice-profile';
 import { loadAssistantRulesBlock } from '../../src/utils/assistant-rules-prompt';
 import { withLambda } from '@netlify/aws-lambda-compat';import { addWonCustomerToAudience } from '../../src/utils/won-customer-audience';
@@ -211,6 +213,8 @@ export default withLambda(async (event) => {
         position?: unknown;
         brief?: unknown;
         planLength?: unknown;
+        /** update_lead_details: the fields to change ("" removes one). */
+        fields?: unknown;
     };
     try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
 
@@ -1009,6 +1013,46 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
         // Outcome is a SEPARATE axis from approval_status (plan §3.2) — five other assistant roles
         // read that column, and 'won' is not an approval state. It lives on the record's `data` and
         // is denormalised into the ledger, which is the only thing Phase 5 aggregates.
+        // ── Edit a lead's details from chat (the lead_action_proposal "edit_details" card) ──
+        // Company, contact name, email, phone, website, notes, rating — Edit lead's fields, by Edit
+        // lead's rules (src/config/lead-detail-edit.ts, held equal to the browser's copy by
+        // tests/lead-detail-edit.test.ts). Written only if the lead is unchanged since it was read; a
+        // changed lead is re-read and the edit applied again, so nothing written meanwhile is lost.
+        if (action === 'update_lead_details') {
+            const recordId = Number(body.recordId);
+            if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });
+            const changes = leadDetailChangesFrom(body.fields);
+            if (!changes) return json(400, { error: 'Say which details to change.' });
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                const [rec] = await db
+                    .select({ id: assistantRecords.id, title: assistantRecords.title, status: assistantRecords.status, data: assistantRecords.data })
+                    .from(assistantRecords)
+                    .where(and(
+                        eq(assistantRecords.id, recordId),
+                        eq(assistantRecords.organisationId, orgId),
+                        eq(assistantRecords.aiAssistantId, assistant.id),
+                        eq(assistantRecords.recordType, 'lead'),
+                    ))
+                    .limit(1);
+                if (!rec) return json(404, { error: 'Lead not found.' });
+                const current = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
+                if (isErasedLead(current)) return json(409, { error: ERASED_LEAD_REFUSAL });
+                const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: current }, changes);
+                if (!r.ok) return json(400, { error: r.error });
+                if (!r.changes.length) return json(200, { updated: false, changes: [], record: { id: rec.id, title: rec.title, status: rec.status, data: current } });
+                const written = await db.update(assistantRecords)
+                    .set({ title: r.title, status: r.status, data: r.data, updatedAt: new Date() })
+                    .where(and(
+                        eq(assistantRecords.id, rec.id),
+                        eq(assistantRecords.organisationId, orgId),
+                        sql`${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb`,
+                    ))
+                    .returning({ id: assistantRecords.id });
+                if (written.length) return json(200, { updated: true, changes: r.changes, record: { id: rec.id, title: r.title, status: r.status, data: r.data } });
+            }
+            return json(409, { error: 'The lead kept changing while this was being saved. Try again in a moment.' });
+        }
+
         if (action === 'set_outcome') {
             const recordId = Number(body.recordId);
             if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });

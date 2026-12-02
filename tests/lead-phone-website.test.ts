@@ -57,6 +57,17 @@ check('a labelled time or date is not a phone number', () => {
     assert.deepStrictEqual(extractPhones('<p>Call us 09.00 - 17.30</p><p>Tel: 01603 123456</p>'), ['01603 123456']);
     assert.deepStrictEqual(extractPhones('<p>Phone: (555) 123-4567</p>'), ['(555) 123-4567']);
 });
+check('dotted European numbers and their labels are taken; times and dates still are not', () => {
+    assert.deepStrictEqual(extractPhones('<p>Tél : 01.42.68.53.00</p>'), ['01.42.68.53.00']);
+    assert.deepStrictEqual(extractPhones('<p>Téléphone: +33 1.23.45.67.89</p>'), ['+33 1.23.45.67.89']);
+    assert.deepStrictEqual(extractPhones('<p>Tel: 01 42 68 53 00</p>'), ['01 42 68 53 00']);
+    assert.deepStrictEqual(extractPhones('<p>Telefon: 030 1234567</p>'), ['030 1234567']);
+    assert.deepStrictEqual(extractPhones('<p>Teléfono: 0912 345 678</p>'), ['0912 345 678']);
+    assert.deepStrictEqual(extractPhones('<p>Tél : 09.00 - 17.30</p>'), []);
+    assert.deepStrictEqual(extractPhones('<p>Tél : 01.01.2024</p>'), []);
+    // A word that merely contains "tel" is not a label.
+    assert.deepStrictEqual(extractPhones('<p>Hotel 01234 567890</p>'), []);
+});
 check('a bare run of digits is NOT taken', () => {
     assert.deepStrictEqual(extractPhones('<p>Company number 01234567. Order 445566778.</p>'), []);
 });

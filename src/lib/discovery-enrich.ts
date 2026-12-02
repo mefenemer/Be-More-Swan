@@ -347,7 +347,8 @@ function classify(email: string, leadDomain: string | null): EmailKind | null {
 // every element, and a newline in the pattern let "Tel: 01603 123456" run on into a following
 // "2024 Acme Ltd" and record "01603 123456 2024".
 
-const PHONE_LABEL_RE = /(?:^|[^a-z])(?:tel(?:ephone)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d \t().-]{5,20}\d)/gi;
+// Labels in English and the common European forms: Tél / Téléphone, Telefon, Teléfono, Telefono.
+const PHONE_LABEL_RE = /(?:^|[^a-zà-ÿ])(?:t[eé]l(?:[eé]phone|[eé]fono|efon)?|phone|call(?:\s+us)?(?:\s+on)?|mob(?:ile)?)\s*(?:no\.?|number)?\s*[:.]?\s*(\+?\(?\d[\d \t().-]{5,20}\d)/gi;
 
 /** A plausible phone number as printed, tidied; null if it is not one. Exported for the tests. */
 export function cleanPhone(raw: string): string | null {
@@ -380,6 +381,10 @@ export function cleanPhone(raw: string): string | null {
  */
 function looksLikeLabelledPhone(p: string): boolean {
     if (!/^(\+|0|\(\d)/.test(p)) return false;
+    // A number written in dotted pairs, French style — "01.23.45.67.89", "+33 1.23.45.67.89" — has
+    // four or more dot-separated groups and 9+ digits. A time ("09.00 - 17.30") or a date
+    // ("01.01.2024") has at most three groups, so they are still refused below.
+    if (p.split('.').length >= 5 && p.replace(/\D/g, '').length >= 9) return true;
     if (/(^|[^\d])\d{1,2}[.:]\d{2}($|[^\d])/.test(p)) return false;                    // 09.00, 9:30
     if (/(^|[^\d])\d{1,2}[./-]\d{1,2}[./-]\d{2,4}($|[^\d])/.test(p)) return false;    // 01.01.2024
     return true;

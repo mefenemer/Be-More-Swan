@@ -1695,6 +1695,16 @@
         } else if (d.action === 'reject') {
           await patchRecord({ id: d.recordId, approvalStatus: 'rejected' });
           respond({ ok: true, message: 'Turned down. Nothing was sent.' });
+        } else if (d.action === 'edit_details') {
+          // Edit lead's fields, by Edit lead's rules, on the server (lead-generation.ts
+          // update_lead_details → src/config/lead-detail-edit.ts). Nothing is sent to anyone.
+          const r = await postActionCall('lead-generation', {
+            action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {},
+          });
+          const changed = Array.isArray(r.changes) ? r.changes : [];
+          respond({ ok: true, message: changed.length
+            ? `Saved: ${changed.map((c) => (c.to ? `${c.label} is now ${c.to}` : `${c.label} removed`)).join('; ')}. Nothing was sent.`
+            : 'The lead already said that — nothing changed.' });
         } else if (d.action === 'set_outcome') {
           await postActionCall('lead-generation', {
             action: 'set_outcome', assistantId: aid, recordId: d.recordId, outcome: d.outcome,

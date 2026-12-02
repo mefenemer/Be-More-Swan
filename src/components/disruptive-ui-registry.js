@@ -6630,7 +6630,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   register('audience_contact_proposal', renderAudienceProposalCard);
 
   // ── Built-in: Lead Action Proposal Card (Lead Generation chat) ─────────────
-  // { type: 'lead_action_proposal', action: 'send'|'move_to_outreach'|'reject'|'set_outcome', recordId,
+  // { type: 'lead_action_proposal', action: 'send'|'move_to_outreach'|'reject'|'set_outcome'|'edit_details', recordId,
   //   assistantId, title, rating, approvalStatus, to, subject, body, signature, footerName,
   //   footerAddress, personalInbox, approveFirst, draftHash, followUps, hasEmail, outcome,
   //   outcomeLabel, lossReason, lossReasonLabel, valueGbp, currentOutcome, blocked, settled? }
@@ -6645,6 +6645,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     move_to_outreach: { head: 'Move this lead to Outreach', button: 'Move to Outreach', busy: 'Moving…' },
     reject: { head: 'Turn this lead down', button: 'Turn it down', busy: 'Turning it down…' },
     set_outcome: { head: 'Record how this deal ended', busy: 'Recording…' },
+    edit_details: { head: 'Change this lead’s details', button: 'Save changes', busy: 'Saving…' },
   };
 
   // "Approve all" (send_all): every email on the card, word for word, and ONE button. The click
@@ -6797,6 +6798,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <p class="text-sm text-gray-900 whitespace-pre-wrap break-words mt-1">${esc(ui.body)}</p>
       </div>
       <p class="text-sm text-gray-800 mt-2"><span class="font-bold">What to change:</span> ${esc(ui.instruction || 'improve it generally')}</p>` : '';
+    // edit_details: each field that changes, worked out from the lead's row (src/config/lead-detail-edit.ts).
+    const changes = ui.action === 'edit_details' && Array.isArray(ui.changes) ? ui.changes : [];
+    const editHtml = changes.length ? `
+      <dl class="mt-3 text-sm space-y-2">
+        ${changes.map((c) => `<div><dt class="font-bold text-gray-700">${esc(c.label || c.field || '')}</dt>
+          <dd class="text-gray-900 break-words">${c.to ? esc(c.to) : '<span class="text-gray-500">Removed</span>'}</dd>
+          ${c.from ? `<dd class="text-xs text-gray-500 break-words">Now: ${esc(c.from)}</dd>` : ''}</div>`).join('')}
+      </dl>` : '';
     const emailHtml = isSend && ui.body ? `
       <dl class="mt-3 text-sm space-y-1">
         <div class="flex gap-2"><dt class="font-bold text-gray-700 shrink-0">To:</dt><dd class="text-gray-900 break-all">${esc(ui.to || 'no address')}</dd></div>
@@ -6834,6 +6843,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       if (isImprove) actionHtml = '<p class="text-xs text-gray-600 mt-3">Pressing the button rewrites this email and saves it on the Outreach tab. Nothing is sent — read the new version there, or ask me to send it.</p>';
       if (ui.action === 'move_to_outreach') actionHtml = `<p class="text-xs text-gray-600 mt-3">It moves to the Outreach tab’s Review column. ${ui.hasEmail ? 'Its drafted email waits there for you to read.' : 'It has no email written or no address yet, so there will be nothing to send until it does.'} Nothing is sent.</p>`;
       if (ui.action === 'reject') actionHtml = '<p class="text-xs text-gray-600 mt-3">It’s turned down and nothing is sent. Turned-down leads teach your searches what to skip.</p>';
+      if (ui.action === 'edit_details') actionHtml = `<p class="text-xs text-gray-600 mt-3">Saves these on the lead, as Edit lead would. Nothing is sent.${changes.some((c) => c.field === 'contactEmail') ? ' A drafted email not yet sent will go to the new address.' : ''}${changes.some((c) => (c.field === 'phone' || c.field === 'website') && !c.to) ? ' A removed phone or website won’t be filled in again by a search.' : ''}</p>`;
       if (ui.action === 'set_outcome') {
         actionHtml = `<p class="text-sm text-gray-700 mt-3"><span class="font-bold">${esc(ui.outcomeLabel || ui.outcome || '')}</span>${ui.lossReasonLabel ? ` — ${esc(ui.lossReasonLabel)}` : ''}${ui.valueGbp != null ? ` · ${esc(gbp(ui.valueGbp))}` : ''}</p>
           ${ui.currentOutcome ? `<p class="text-xs text-amber-800 mt-1">It’s marked ${esc(ui.currentOutcome)} now — this changes it.</p>` : ''}
@@ -6847,7 +6857,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">${esc(copy.head)} · ${ui.settled ? 'Earlier request' : blocked ? 'Can’t be done' : 'Needs your OK'}</p>
       <p class="text-xs text-gray-500 mt-2">#${recordId}${ui.rating ? ` · ${esc(ui.rating)}` : ''}</p>
       ${ui.title ? `<p class="text-sm font-bold text-gray-900 mt-1 break-words">${esc(ui.title)}</p>` : ''}
-      ${emailHtml}${improveHtml}
+      ${emailHtml}${improveHtml}${editHtml}
       ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>` : ''}
       ${followHtml}
       ${actionHtml}
@@ -6871,6 +6881,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           draftHash: ui.draftHash || null, personalInbox: !!ui.personalInbox, approveFirst: !!ui.approveFirst,
           outcome: ui.outcome || null, lossReason: ui.lossReason || null, valueGbp: ui.valueGbp ?? null,
           instruction: ui.instruction || null,
+          fields: ui.action === 'edit_details' && ui.fields && typeof ui.fields === 'object' ? ui.fields : null,
           confirmChange: !!ui.currentOutcome,
           respond({ ok, message, error, final }) {
             if (ok) { say(message || 'Done.'); return; }

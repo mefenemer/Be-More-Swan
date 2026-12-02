@@ -49,12 +49,13 @@ import {
     type LossReason, type RevenueOutcome,
 } from '../config/revenue-events';
 import { outreachSignatureFor } from './outreach-signature';
+import { applyLeadDetailEdit, leadDetailChangesFrom, type LeadDetailChange, type LeadDetailField } from '../config/lead-detail-edit';
 import { previewFollowUps } from './outreach-sequences';
 
 type Db = ReturnType<typeof getDb>;
 
 export const LEAD_ACTION_PROPOSAL_TYPE = 'lead_action_proposal';
-export const LEAD_ACTIONS = ['send', 'send_all', 'improve', 'move_to_outreach', 'reject', 'set_outcome', 'next_step'] as const;
+export const LEAD_ACTIONS = ['send', 'send_all', 'improve', 'move_to_outreach', 'reject', 'set_outcome', 'next_step', 'edit_details'] as const;
 
 /**
  * "Approve all" (owner, 2026-10-27): the most emails one card offers. Every one of them is shown on the
@@ -100,6 +101,8 @@ export interface LeadActionRequest {
     valueGbp: number | null;
     /** improve: what the user asked to change, in their words. Null = improve it generally. */
     instruction?: string | null;
+    /** edit_details: the fields to change; "" removes one (src/config/lead-detail-edit.ts). */
+    fields?: Partial<Record<LeadDetailField, string>> | null;
 }
 
 /** Shape check on the model's output. Pure. Null when it is not a usable proposal. */
@@ -123,6 +126,11 @@ export function leadActionFromUiElement(uiElement: unknown): LeadActionRequest |
     }
     const recordId = Number(String(ui.recordId ?? ui.leadId ?? '').replace(/^#/, ''));
     if (!action || !Number.isInteger(recordId) || recordId <= 0) return null;
+    if (action === 'edit_details') {
+        const fields = leadDetailChangesFrom(ui.fields);
+        if (!fields) return null;
+        return { action, recordId, outcome: null, lossReason: null, valueGbp: null, fields };
+    }
     if (action === 'improve') {
         const instruction = typeof ui.instruction === 'string' && ui.instruction.trim() ? ui.instruction.trim().slice(0, 600) : null;
         return { action, recordId, outcome: null, lossReason: null, valueGbp: null, instruction };
@@ -181,6 +189,10 @@ export interface LeadActionCard {
     skipped?: Array<{ recordId: number; title: string; why: string }>;
     /** send_all: emails waiting beyond LEAD_BULK_MAX, left for the next card. */
     more?: number;
+    /** edit_details: each field that changes, from → to, worked out from the row by Edit lead's rules. */
+    changes?: LeadDetailChange[];
+    /** edit_details: what the click sends to lead-generation.ts update_lead_details. */
+    fields?: Partial<Record<LeadDetailField, string>> | null;
     /** next_step: what the assistant will do to each lead (src/config/lead-recipient.ts leadAssistantStep). */
     steps?: Array<{ recordId: number; title: string; rating: string | null; step: LeadAssistantStep }>;
     blocked: string | null;
@@ -228,6 +240,8 @@ function rowBlock(req: LeadActionRequest, rec: LeadRow): string | null {
         if (!hasOutreachDraft(data)) return 'No email has been written for this lead yet, so there is nothing to improve.';
         return null;
     }
+    // Details can be corrected in any state — the checks are on the values (resolveLeadActionProposal).
+    if (req.action === 'edit_details') return null;
     if (req.action === 'move_to_outreach') {
         if (status === 'approved' || status === 'scheduled') return sent ? 'Its outreach email has already gone.' : 'It’s already approved — waiting under Outreach › To approve › "Approved — send it yourself".';
         if (status === 'pending_approval' && isInOutreachReview(data)) return 'It’s already in Outreach, waiting under To approve.';
@@ -283,6 +297,22 @@ export async function resolveLeadActionProposal(
         const data = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
 
         if (req.action === 'move_to_outreach') card.hasEmail = hasOutreachDraft(data) && !!resolveLeadRecipient(data);
+
+        if (req.action === 'edit_details') {
+            // Worked out from the ROW, by the same rules the click will apply, so the card shows
+            // exactly what changes — never the model's account of it.
+            card.fields = req.fields ?? null;
+            if (typeof data.erasedAt === 'string' && data.erasedAt.trim()) {
+                card.blocked = 'This lead was erased at the request of the person it named, so its details can’t be added back.';
+            } else {
+                const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data }, req.fields ?? {});
+                if (!r.ok) card.blocked = r.error;
+                else {
+                    card.changes = r.changes;
+                    if (!r.changes.length) card.blocked = 'The lead already says that — nothing to change.';
+                }
+            }
+        }
 
         if (req.action === 'set_outcome') {
             card.outcome = req.outcome;
@@ -518,6 +548,14 @@ export async function refreshLeadActionCards<M extends { uiElement: unknown }>(
         try {
             const rec = await loadLead(db, organisationId, aiAssistantId, req.recordId);
             if (!rec) return { ...m, uiElement: { ...ui, settled: true, blocked: 'This lead no longer exists.' } };
+            if (req.action === 'edit_details') {
+                // Settled once the lead already says what the card would change — done, here or in Edit lead.
+                const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: rec.data }, req.fields ?? {});
+                if (r.ok && !r.changes.length && !ui.blocked) {
+                    return { ...m, uiElement: { ...ui, settled: true, blocked: 'Already done — the lead says this now.' } };
+                }
+                return m;
+            }
             const block = rowBlock(req, rec);
             // A card that was blocked from the start was never acted on — it keeps its own reason.
             if (block) {
