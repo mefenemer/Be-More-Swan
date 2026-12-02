@@ -28,10 +28,11 @@ const detail = read('assistant-detail.html');
 const workspace = read('workspace.html');
 
 console.log('Leads board UI — ships off');
-check('registry entry is enabled: false', () => {
+check('registry entry is enabled: true (on for everyone since step 5b) and stays the off-switch', () => {
     const at = registry.indexOf('leadBoard: {');
     assert.ok(at !== -1, 'no leadBoard entry');
-    assert.ok(/leadBoard: \{\s*label: 'Leads',\s*enabled: false,\s*\}/.test(registry.slice(at, at + 120)));
+    assert.ok(/leadBoard: \{\s*label: 'Leads',\s*enabled: true,\s*\}/.test(registry.slice(at, at + 120)));
+    assert.ok(registry.includes('This `enabled` is the OFF-SWITCH'), 'the comment says how to turn it off');
 });
 check('assistants.js shows the tab only through LeadBoardFlag', () => {
     assert.ok(assistants.includes("const leadBoardOn = !!cfg.leadBoard && !!window.LeadBoardFlag?.isOn(cfg.leadBoard);"));
@@ -219,6 +220,21 @@ check('a reply notification opens that lead on the board', () => {
 check('dashboard shortcut and page nudge point at Leads when the board is on', () => {
     assert.ok(assistants.includes("[['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']]"));
     assert.ok(assistants.includes("tab: onBoard ? 'leadboard' : 'review-queue'"));
+});
+
+console.log('Leads board UI — Help Centre file (step 5b)');
+check('the help SQL is safe to paste, idempotent, and runs after the article it rewrites', () => {
+    const { readdirSync } = require('node:fs') as typeof import('node:fs');
+    const files = readdirSync('db').filter((f: string) => f.startsWith('help-articles-2026-12z'));
+    const mine = files.find((f: string) => /-lead-board\.sql$/.test(f));
+    const stages = files.find((f: string) => /-outreach-stages\.sql$/.test(f));
+    assert.ok(mine && stages && mine > stages, 'sorts after the outreach-stages file whose article it rewrites');
+    const sql = read(`db/${mine}`);
+    const bodies = sql.split('$$').filter((_: string, i: number) => i % 2 === 1);
+    assert.strictEqual(bodies.length, 2, 'two article bodies (new article + rewritten one)');
+    for (const b of bodies) assert.ok(!b.includes(';'), 'no semicolon inside a body (the Neon editor splits on them)');
+    assert.ok(sql.includes("'The Leads Board: Every Lead in One Place'") && sql.includes('ON CONFLICT (title) DO UPDATE SET'));
+    assert.ok(sql.includes("AND content_md NOT LIKE '%are now one **Leads** tab%'"), 'the note is added once only');
 });
 
 console.log('Leads board UI — paging');

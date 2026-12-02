@@ -146,7 +146,7 @@ async function main() {
         const sent = await resolveLeadActionProposal(fakeDb([lead('scheduled', { outreachSentAt: '2026-10-20T09:00:00Z' })]), 1, 2, send);
         assert.match(String(sent?.blocked), /already gone/);
         const triage = await resolveLeadActionProposal(fakeDb([lead('pending_approval', { outreachStage: 'triage' })]), 1, 2, send);
-        assert.match(String(triage?.blocked), /still in All leads/);
+        assert.match(String(triage?.blocked), /still under New on the Leads tab/);
         const rejected = await resolveLeadActionProposal(fakeDb([lead('rejected')]), 1, 2, send);
         assert.ok(rejected?.blocked);
     });

@@ -228,12 +228,12 @@ function rowBlock(req: LeadActionRequest, rec: LeadRow): string | null {
     if (req.action === 'send') {
         if (status === 'rejected') return 'This lead was turned down. Move it back to Outreach first if you want to email it.';
         if (sent) return 'Its outreach email has already gone. When you know how it ended, I can record that.';
-        if (status === 'pending_approval' && !isInOutreachReview(data)) return 'This lead is still in All leads. Move it to Outreach first — I can do that — and its email will be waiting there.';
+        if (status === 'pending_approval' && !isInOutreachReview(data)) return 'This lead is still under New on the Leads tab. Move it to To approve first — I can do that — and its email will be waiting there.';
         if (status !== 'pending_approval' && status !== 'approved') return 'This lead isn’t waiting to be emailed.';
-        if (!hasOutreachDraft(data)) return 'No email has been written for this lead yet, so there is nothing to show you. Open it on the Outreach tab: sending from there writes one first.';
-        if (!resolveLeadRecipient(data)) return 'There’s no email address on this lead, so it can’t be emailed. Add one on the All leads tab.';
+        if (!hasOutreachDraft(data)) return 'No email has been written for this lead yet, so there is nothing to show you. Open it on the Leads tab: Approve & send from its panel writes one first.';
+        if (!resolveLeadRecipient(data)) return 'There’s no email address on this lead, so it can’t be emailed. Add one with Edit details in its panel on the Leads tab.';
         const dnc = evaluateDoNotContact(data);
-        if (dnc.blocked) return `This lead is flagged do-not-contact: ${dnc.reason || 'flagged during qualification'}. Only the Outreach tab can overrule that, and it asks you why.`;
+        if (dnc.blocked) return `This lead is flagged do-not-contact: ${dnc.reason || 'flagged during qualification'}. Only Approve & send in its panel on the Leads tab can overrule that, and it asks you why.`;
         return null;
     }
     if (req.action === 'improve') {
@@ -368,7 +368,7 @@ async function addSendContext(db: Db, organisationId: number, aiAssistantId: num
         ? assistant.onboardingContext as Record<string, unknown> : {};
     const provider = typeof ctx.outreachEmailProvider === 'string' ? ctx.outreachEmailProvider : '';
     if (provider !== 'google' && provider !== 'microsoft') {
-        card.blocked = 'No inbox is set up to send from. Connect Gmail or Outlook from the Outreach tab, or copy the draft there and send it yourself.';
+        card.blocked = 'No inbox is set up to send from. Open the lead on the Leads tab: Approve & send offers to connect Gmail or Outlook, or copy the draft from its panel and send it yourself.';
     }
     const [org] = await db.select({ name: organisations.name, postalAddress: organisations.outreachPostalAddress, websiteUrl: organisations.websiteUrl })
         .from(organisations)
@@ -441,8 +441,8 @@ async function resolveBulkSend(
     card.approveFirst = true;
     if (!items.length) {
         card.blocked = pool.length
-            ? 'None of these emails can be sent from here — the reasons are listed. Each can be dealt with on the Outreach tab.'
-            : 'There are no emails waiting in the Outreach tab’s To approve stage.';
+            ? 'None of these emails can be sent from here — the reasons are listed. Each can be dealt with from its panel on the Leads tab.'
+            : 'There are no emails waiting in To approve on the Leads tab.';
         return card;
     }
     await addSendContext(db, organisationId, aiAssistantId, card);

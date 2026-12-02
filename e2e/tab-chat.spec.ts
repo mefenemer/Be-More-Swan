@@ -5,6 +5,8 @@
 import { test, expect, openWorkspace, type ApiStub } from './fixtures';
 import type { Page } from '@playwright/test';
 
+const LEAD_BOARD_EMPTY = { stages: { new: 0, to_approve: 0, emailed: 0, replied: 0, won: 0, closed: 0 }, closedGroups: {}, deleted: 0, needsYou: { toApprove: 0, replied: 0, attention: 0 }, rows: [], nextCursor: null, total: 0 };
+
 function stubRole(api: ApiStub, roleKey: string) {
     api.set('get-assistant-context', { id: 9, name: 'Mira', role: 'Role', roleKey, status: 'working', lifecycleStatus: 'active', context: {}, goals: [], configuration: {} });
 }
@@ -76,22 +78,29 @@ test.describe('wide screen', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('Lead Generator: one conversation across Searches, All leads and Outreach', async ({ page, api, signedIn, pageErrors }) => {
+    test('Lead Generator: one conversation across Leads, Searches and the other tabs', async ({ page, api, signedIn, pageErrors }) => {
         stubRole(api, 'lead_qualifier');
+        api.set('lead-board', LEAD_BOARD_EMPTY);
         api.set('chat-orchestrator', { chatSessionId: 9, message: { id: 1, role: 'assistant', content: 'You have two hot leads.', uiElement: null } });
         await open(page);
-        await expect(page.locator('#maintab-btn-signals')).toHaveAttribute('aria-selected', 'true');
+        // The Leads board is the landing tab; All leads and Outreach are tucked away (step 5b).
+        await expect(page.locator('#maintab-btn-leadboard')).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#maintab-btn-datahub')).toBeHidden();
+        await expect(page.locator('#maintab-btn-review-queue')).toBeHidden();
         await expect(input(page)).toBeVisible();
         await input(page).fill('How many hot leads?');
         await input(page).press('Enter');
         const reply = page.locator('#tabchat-chat-host').getByText('You have two hot leads.');
         await expect(reply).toBeVisible();
 
-        for (const tab of ['datahub', 'review-queue', 'signals']) {
-            await page.locator(`#maintab-btn-${tab}`).click();
-            await expect(page.locator(`#maintab-${tab}`)).toBeVisible();
-            await expect(reply).toBeVisible();
-        }
+        // Searches opens from Find more leads, with the same conversation beside it.
+        await page.locator('[data-lb-more]').click();
+        await page.locator('[data-lb-goto="signals"]').click();
+        await expect(page.locator('#maintab-signals')).toBeVisible();
+        await expect(page.locator('#maintab-signals [data-lb-back]')).toBeVisible();
+        await expect(reply).toBeVisible();
+        await page.locator('#maintab-signals [data-lb-back]').click();
+        await expect(page.locator('#maintab-leadboard')).toBeVisible();
         await expect(page.locator('#tabchat-chat-host [data-chat-input]')).toHaveCount(1);
         for (const tab of ['calendar', 'goals', 'activity']) {
             await page.locator(`#maintab-btn-${tab}`).click();
@@ -100,14 +109,24 @@ test.describe('wide screen', () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test('All leads keeps its description readable beside the chat, on the narrowest screen it docks on', async ({ page, api, signedIn, pageErrors }) => {
+    test('a link to the old Outreach tab lands on the Leads board', async ({ page, api, signedIn, pageErrors }) => {
+        stubRole(api, 'lead_qualifier');
+        api.set('lead-board', LEAD_BOARD_EMPTY);
+        await open(page);
+        await page.evaluate(() => (window as any)._activateMainTab('review-queue'));
+        await expect(page.locator('#maintab-leadboard')).toBeVisible();
+        await expect(page.locator('#maintab-review-queue')).toBeHidden();
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('the Leads board stays readable beside the chat, on the narrowest screen it docks on', async ({ page, api, signedIn, pageErrors }) => {
         await page.setViewportSize({ width: 1280, height: 900 });
         stubRole(api, 'lead_qualifier');
+        api.set('lead-board', LEAD_BOARD_EMPTY);
         await open(page);
-        await page.locator('#maintab-btn-datahub').click();
-        const about = page.locator('#datahub-toolbar p').first();
-        await expect(about).toBeVisible();
-        expect((await about.boundingBox())!.width).toBeGreaterThan(300);
+        const head = page.locator('#leadboard-host .tab-head').first();
+        await expect(head).toBeVisible();
+        expect((await head.boundingBox())!.width).toBeGreaterThan(300);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         expect(pageErrors).toEqual([]);
     });

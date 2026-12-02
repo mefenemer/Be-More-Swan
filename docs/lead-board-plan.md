@@ -288,14 +288,31 @@ Each phase is its own PR to staging, behind a flag until phase 5.
   send-yourself leads, can't-send banners, the offer strip (also in Settings/chat), nudge and preview
   of the next follow-up, conversation search, column filters / Why now (also in Full details).
 
-**Phase 5b — switch over and tidy**
-- Flag on for everyone at release (owner decision 5); it stays as an off switch for a few weeks,
-  then the old tabs' registry entries are removed.
-- Copy that names old tabs: `NAMED_TABS` in `discovery-run-summary.ts`, search-completion
-  notification, chat prompts (lead prompt ↔ surface coupling test will fail until updated — that
-  is the point), help articles (SQL, both DBs), chat capabilities manifest regenerated, What's New
-  entry.
-- Playwright: board loads, Show more, search, approve from panel, phone width.
+**Phase 5b(ii) — the switch-over** — BUILT 2026-12-02 on `feat/lead-board-switch`
+- Registry `leadBoard.enabled: true` — the board is on for everyone and is the OFF-SWITCH (false
+  brings the old tabs back; then the chat prompt's old description must come back too).
+- Chat: `leadGeneratorSurfaces()` describes the board (groups, panel, bulk bar, More, Find more
+  leads) and maps every old name (All leads, Outreach and its stages, Conversations) to it; the lead
+  action prompt, Why now, counts and import lines point at the Leads tab.
+- Copy: search-finished messages (`NAMED_TABS = Searches, Leads`), retention notices, notification
+  templates (catalog only — see below), chat replies and chat cards ("Move to To approve"), setup help
+  text, goal metric notes.
+- Board header gains Full screen (house rule: every tab has one, before its pink button).
+- Tests: prompt/copy pins updated; Playwright `tab-chat` (landing on Leads, Searches via Find more
+  leads, an old Outreach link landing on Leads) and `full-screen-buttons` (Leads + Searches via menu).
+- Help Centre: `db/help-articles-2026-12…-lead-board.sql` — new article "The Leads Board: Every Lead
+  in One Place", "Sending Outreach and Handling Replies" rewritten, a one-line note under the title of
+  every other published article that names the old tabs. Dry-run on staging (rolled back): 11 notes,
+  none left over, second run adds nothing. ⚠️ Apply on BOTH databases.
+- What's New: `docs/whats-new-lead-board-draft.md` (send only after prod is live).
+- ⚠️ Notification TEMPLATE text lives in the DB too (seed↔DB drift): the catalog change reaches new
+  installs; existing rows need Admin ▸ notification templates (or a reseed) to pick up the new wording.
+
+**Before the release to main (owner's go-ahead):**
+1. `db/z-lead-board-stage.sql` on PROD (`--url-var DATABASE_URL_PROD`).
+2. `scripts/refresh-lead-board-stages.ts --url-var=DATABASE_URL_PROD` until it reports done.
+3. The help SQL on PROD.
+4. Release staging → main.
 
 **Later, separate plan — inbound leads into New**
 Form Builder entries, website chat and Facebook/Instagram messages arrive in New with a "Came to

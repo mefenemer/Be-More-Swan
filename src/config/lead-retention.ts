@@ -313,12 +313,12 @@ export function retentionUrgency(daysRemaining: number | null): 'none' | 'low' |
 export const RETENTION_NOTICE =
     `Leads left here for ${LEAD_RETENTION_DAYS} days are moved to Deleted automatically. `
     + 'Nothing is sent, and the move cannot be undone — but the lead is kept, with the reason it was '
-    + 'dropped, in the Deleted section of the All leads tab. To stop the countdown on a lead, send '
+    + 'dropped, in the Deleted group at the foot of the Leads tab. To stop the countdown on a lead, send '
     + 'it back for enrichment before it runs out.';
 
 /** The same fact, one line, for the Deleted section's own header. */
 export const RETENTION_DELETED_NOTICE =
-    'Leads you deleted, plus leads that sat in Outreach for '
+    'Leads you deleted, plus leads that sat waiting for '
     + `${LEAD_RETENTION_DAYS} days without a decision or that were rejected and never picked back up. `
     + 'They are kept so a later search does not surface the same company as though it were new. '
     + 'Sending one back for enrichment returns it to the pipeline.';

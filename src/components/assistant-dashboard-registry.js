@@ -1077,12 +1077,14 @@
       },
       // "Leads" board (assistant-lead-board.js → lead-board.ts). ONE board grouped by stage — New,
       // To approve, Emailed, Replied, Won, Closed — replacing All leads + Outreach. docs/lead-board-plan.md,
-      // feature request #82. ⚠️ OFF for customers until step 5: `enabled: false` shows it only to someone
-      // who opted in on this browser (?leadBoard=1 sets it, ?leadBoard=0 clears it — window.LeadBoardFlag).
-      // While in preview it is an extra first tab and the old tabs stay, so nothing anyone relies on moves.
+      // feature request #82. ON for everyone since step 5b (2026-12-02): it is the landing tab, All leads
+      // and Outreach are tucked away and every link to them lands here (assistant-lead-board.js
+      // redirectTab). ⚠️ This `enabled` is the OFF-SWITCH: set it to false to bring the old tabs back for
+      // everyone — and put back the chat prompt's old description (chat-orchestrator.ts
+      // leadGeneratorSurfaces), which describes the board.
       leadBoard: {
         label: 'Leads',
-        enabled: false,
+        enabled: true,
       },
       // "Discussions" tab (assistant-discussions.js → discussions.ts). Public forum threads where
       // someone asks for what the business sells, each with a drafted reply THE USER posts from their
