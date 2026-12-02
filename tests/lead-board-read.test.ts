@@ -18,7 +18,8 @@ import {
     decodeLeadBoardCursor, encodeLeadBoardCursor, ilikeContains, parseLeadBoardFilter,
 } from '../src/config/lead-board-query';
 import { LEAD_BOARD_STAGES } from '../src/config/lead-board-stage';
-import { stageSortKeys } from '../src/lib/lead-board-read';
+import { stageSortKeys, stepOfRow } from '../src/lib/lead-board-read';
+import { leadAssistantStep, resolveLeadRecipient } from '../src/config/lead-recipient';
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -67,6 +68,49 @@ check('each stage’s SQL sort key matches its cursor length', () => {
     for (const s of LEAD_BOARD_STAGES) assert.strictEqual(stageSortKeys(s).length, LEAD_BOARD_SORT_KEY_LENGTH[s], s);
 });
 
+console.log('Leads board reads — research eligibility (same answer as the All leads rule)');
+// What the SQL in stepColumns extracts, written in JS, so the rebuilt input can be checked against
+// leadAssistantStep on the FULL record for every case the rule distinguishes.
+function columnsOf(approval: string, d: Record<string, unknown>) {
+    const intel = d.intel;
+    const draftBody = (d.outreachDraft as Record<string, unknown> | undefined)?.body;
+    const s = (v: unknown) => (v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v));
+    return {
+        step_approval: approval,
+        step_erased: s(d.erasedAt),
+        step_outcome: d.dealOutcome && typeof d.dealOutcome === 'object' ? s((d.dealOutcome as Record<string, unknown>).outcome) : null,
+        step_sent: s(d.outreachSentAt),
+        step_has_intel: !(intel === undefined || intel === null || intel === false || intel === 0 || intel === ''),
+        step_recipient: resolveLeadRecipient(d),
+        step_stage: s(d.outreachStage),
+        step_has_draft: typeof draftBody === 'string' && draftBody.trim() !== '',
+    };
+}
+const R = { contactEmail: 'a@example.com' };
+const D = { outreachDraft: { body: 'Hi' } };
+const cases: [string, string, Record<string, unknown>][] = [
+    ['nothing yet', 'pending_approval', {}],
+    ['address but no research', 'pending_approval', { ...R }],
+    ['research is an empty object (still counts)', 'pending_approval', { intel: {} }],
+    ['research null', 'pending_approval', { intel: null, ...R }],
+    ['researched, no address', 'pending_approval', { intel: { a: 1 } }],
+    ['researched, address, no draft', 'pending_approval', { intel: { a: 1 }, ...R }],
+    ['researched, address + draft (in review)', 'pending_approval', { intel: { a: 1 }, ...R, ...D }],
+    ['researched, held in triage', 'pending_approval', { intel: { a: 1 }, ...R, ...D, outreachStage: 'triage' }],
+    ['researched, moved to review by hand', 'pending_approval', { intel: { a: 1 }, ...R, outreachStage: 'review' }],
+    ['erased', 'pending_approval', { erasedAt: '2026-11-01' }],
+    ['outcome won', 'pending_approval', { dealOutcome: { outcome: 'won' } }],
+    ['rejected', 'rejected', {}],
+    ['sent', 'pending_approval', { outreachSentAt: '2026-12-01' }],
+    ['approved', 'approved', {}],
+    ['address only in the draft', 'pending_approval', { intel: { a: 1 }, outreachDraft: { to: 'b@example.com', body: 'Hi' } }],
+];
+for (const [name, approval, data] of cases) {
+    check(`step matches the full-record rule: ${name}`, () => {
+        assert.strictEqual(stepOfRow(columnsOf(approval, data)), leadAssistantStep(approval, data).step);
+    });
+}
+
 console.log('Leads board reads — the endpoint');
 const fn = readFileSync('netlify/functions/lead-board.ts', 'utf8');
 const lib = readFileSync('src/lib/lead-board-read.ts', 'utf8');
@@ -83,8 +127,8 @@ check('every read is scoped to the org and assistant', () => {
     const needs = lib.slice(lib.indexOf('"Needs you" ignores'), lib.indexOf('const stages: Record'));
     assert.ok(needs.includes('r.organisation_id = ${orgId}') && needs.includes('r.ai_assistant_id = ${assistantId}'));
 });
-check('only one POST action, and it resolves ids — it performs no bulk action', () => {
-    assert.ok(fn.includes("params.action !== 'select'"));
+check('POST only resolves ids (select, eligible) — it performs no bulk action', () => {
+    assert.ok(fn.includes("params.action !== 'select'") && fn.includes("params.action === 'eligible'"));
     assert.ok(!/\b(UPDATE|DELETE)\s+(FROM\s+)?assistant_records\b/i.test(fn + lib), 'no writes to leads here');
 });
 check('rating is matched case-insensitively in sort, filter and row', () => {
@@ -96,7 +140,8 @@ check('rating is matched case-insensitively in sort, filter and row', () => {
     assert.ok(lib.includes(".trim().toLowerCase())"), 'row');
 });
 check('freshen drains with a time budget, not a single capped pass', () => {
-    const f = lib.slice(lib.indexOf('export async function freshenLeadBoard'), lib.indexOf('type RowRecord'));
+    const at = lib.indexOf('export async function freshenLeadBoard');
+    const f = lib.slice(at, lib.indexOf('\n}\n', at));
     assert.ok(/drainLeadBoardStages\(db, \{ orgId, assistantId, limit: 1000, budgetMs: \d+ \}\)/.test(f), f);
 });
 check('To approve never orders by updated_at (Fix #38)', () => {

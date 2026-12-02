@@ -7,7 +7,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { drainLeadBoardStages } from './lead-board-stage';
-import { LEAD_RECIPIENT_SQL_PATHS } from '../config/lead-recipient';
+import { LEAD_RECIPIENT_SQL_PATHS, leadAssistantStep } from '../config/lead-recipient';
 import type { LeadBoardStage } from '../config/lead-board-stage';
 import {
     LEAD_BOARD_PAGE_SIZE, LEAD_BOARD_SELECT_CAP, LEAD_BOARD_VISIBLE_STAGES,
@@ -16,6 +16,7 @@ import {
 } from '../config/lead-board-query';
 
 type Db = ReturnType<typeof getDb>;
+type RowRecord = Record<string, unknown>;
 
 /** Naive UTC timestamp → ISO string, formatted in SQL so no driver or local-timezone shift applies. */
 const iso = (col: SQL) => sql`to_char(${col}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -55,6 +56,40 @@ export function stageSortKeys(stage: LeadBoardStage): SQL[] {
     }
 }
 
+/**
+ * Just enough of a lead's data for leadAssistantStep (src/config/lead-recipient.ts) — the rule the
+ * All leads table, its bulk "next step" and the chat use to decide whether research is still due.
+ * Read as a few short columns instead of the whole `data` (which carries drafts and research), then
+ * rebuilt into the shape the rule reads by stepInputFromColumns. Truthiness matches the rule's `!d.x`.
+ */
+export const stepColumns = sql`r.approval_status AS step_approval,
+    r.data->>'erasedAt' AS step_erased,
+    r.data->'dealOutcome'->>'outcome' AS step_outcome,
+    r.data->>'outreachSentAt' AS step_sent,
+    (r.data->'intel' IS NOT NULL AND r.data->'intel' NOT IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '""'::jsonb)) AS step_has_intel,
+    ${recipientSql} AS step_recipient,
+    r.data->>'outreachStage' AS step_stage,
+    (NULLIF(BTRIM(r.data #>> '{outreachDraft,body}'), '') IS NOT NULL) AS step_has_draft`;
+
+/** The minimal data object that gives leadAssistantStep the same answer as the full record. */
+export function stepInputFromColumns(r: RowRecord): { approvalStatus: string; data: Record<string, unknown> } {
+    const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    const data: Record<string, unknown> = {};
+    if (str(r.step_erased) !== undefined) data.erasedAt = r.step_erased;
+    if (r.step_outcome) data.dealOutcome = { outcome: r.step_outcome };
+    if (str(r.step_sent) !== undefined) data.outreachSentAt = r.step_sent;
+    if (r.step_has_intel === true) data.intel = true;
+    if (str(r.step_recipient)) data.contactEmail = r.step_recipient;
+    if (str(r.step_stage) !== undefined) data.outreachStage = r.step_stage;
+    if (r.step_has_draft === true) data.outreachDraft = { body: 'x' };
+    return { approvalStatus: String(r.step_approval ?? ''), data };
+}
+
+export function stepOfRow(r: RowRecord) {
+    const i = stepInputFromColumns(r);
+    return leadAssistantStep(i.approvalStatus, i.data).step;
+}
+
 /** The WHERE for one assistant's leads under the user's search/filters (stage added by callers). */
 function baseWhere(orgId: number, assistantId: number, f: LeadBoardFilter): SQL {
     const parts: SQL[] = [
@@ -92,7 +127,6 @@ export async function freshenLeadBoard(db: Db, orgId: number, assistantId: numbe
     return drainLeadBoardStages(db, { orgId, assistantId, limit: 1000, budgetMs: 4000 });
 }
 
-type RowRecord = Record<string, unknown>;
 
 function shapeRow(r: RowRecord, searchName: string | null) {
     const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -113,6 +147,8 @@ function shapeRow(r: RowRecord, searchName: string | null) {
         searchName,
         nextChaseAt: str(r.next_chase_at),
         lastReplyAt: str(r.last_reply_at),
+        // What the assistant can do next on this lead (research / move), by the All leads rule.
+        assistantStep: stepOfRow(r),
         createdAt: String(r.created_at),
         updatedAt: String(r.updated_at),
     };
@@ -143,6 +179,7 @@ export async function loadLeadBoardPage(
                    ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
                    ${iso(sql`r.created_at`)} AS created_at,
                    ${iso(sql`r.updated_at`)} AS updated_at,
+                   ${stepColumns},
                    ${keyCols}
               FROM assistant_records r
               LEFT JOIN LATERAL (
@@ -245,4 +282,26 @@ export async function selectLeadBoardIds(
         total = Number(c?.n ?? ids.length);
     }
     return { ids, total, capped };
+}
+
+/**
+ * Of these leads, the ones the assistant may take `step` on now — the same filter the All leads
+ * bulk "next step" applies (leadAssistantStep), so a bulk "Find contact details" never pays to
+ * research a lead that was researched already. Scoped to the org + assistant; ids elsewhere drop.
+ */
+export async function eligibleLeadBoardIds(
+    db: Db, orgId: number, assistantId: number, ids: number[], step: 'research' | 'move_to_outreach',
+) {
+    const out: number[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+        const slice = ids.slice(i, i + 500);
+        const rows = await db.execute<RowRecord>(sql`
+            SELECT r.id, ${stepColumns} FROM assistant_records r
+             WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'
+               AND r.id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})`);
+        for (const r of rows) if (stepOfRow(r) === step) out.push(Number(r.id));
+    }
+    const order = new Map(ids.map((id, i) => [id, i]));
+    out.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    return { ids: out, checked: ids.length };
 }

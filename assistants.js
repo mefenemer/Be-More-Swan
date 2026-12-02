@@ -1172,6 +1172,7 @@ window._activateMainTab = function(name) {
     // Messages likewise — init() already fetched for the waiting-conversations badge.
     if (name === 'messages') window.AssistantMessages?.activate();
     if (name === 'watchlist') window.AssistantWatchList?.activate();
+    if (name === 'leadboard') window.AssistantLeadBoard?.activate();
     // Campaigns renders lazily for the same reason — init() already fetched, because the count
     // feeds both the tab badge and the control strip above the tab bar.
     if (name === 'campaigns') window.AssistantCampaigns?.activate();
@@ -8025,6 +8026,23 @@ function _applyDashboardRegistry(data) {
     if (siteAuditTab) {
         setText('website-tab-label', siteAuditTab.label || 'Website');
         window.AssistantSiteAudit?.init({ assistantId: data.id, assistantName: data.name });
+    }
+
+    // Leads board — lead roles only (leadBoard: lead_qualifier), docs/lead-board-plan.md. PREVIEW until
+    // step 5: shown only when the registry enables it or this browser opted in (window.LeadBoardFlag,
+    // ?leadBoard=1). It is then the landing tab; the old All leads / Outreach tabs stay beside it.
+    // ⚠️ reset() on every other role: the view is reused across assistant switches.
+    const leadBoardOn = !!cfg.leadBoard && !!window.LeadBoardFlag?.isOn(cfg.leadBoard);
+    toggle('maintab-btn-leadboard', leadBoardOn);
+    if (leadBoardOn) {
+        setText('leadboard-tab-label', cfg.leadBoard.label || 'Leads');
+        window.AssistantLeadBoard?.init({ assistantId: data.id, assistantName: data.name });
+        const btn = document.getElementById('maintab-btn-leadboard');
+        const tabsRow = btn?.parentNode;
+        if (btn && tabsRow && tabsRow.firstElementChild !== btn) tabsRow.insertBefore(btn, tabsRow.firstElementChild);
+        window._detailDefaultMainTab = 'leadboard';
+    } else {
+        window.AssistantLeadBoard?.reset?.();
     }
 
     // Signal Inbox tab — lead roles only (signalInbox: lead_qualifier): everything that came IN

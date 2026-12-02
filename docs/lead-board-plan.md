@@ -208,14 +208,31 @@ Each phase is its own PR to staging, behind a flag until phase 5.
   25/25/10 with every lead once, each stage's order, filters, counts, select, other orgs never
   seen). Repo tests: `tests/lead-board-read.test.ts`.
 
-**Phase 3 — the board**
-- `src/components/assistant-lead-board.js` (vanilla IIFE, `window.AssistantLeadBoard`): groups,
-  Show more, server search/filter, List/Columns, side panel, Needs you strip, bulk bar.
-- Side panel reuses the existing pieces: email edit/approve from `assistant-lead-outreach.js`,
-  `lead-notes-modal.js`, `lead-outcome-modal.js`, `lead-calendar-modal.js`, follow-up plan.
-- Phone: groups become stacked cards (`phoneCards`), side panel goes full screen.
-- Registry: `lead_qualifier` gets `leadBoard: { label: 'Leads' }`, `defaultMainTab: 'leads'`;
-  `hubTab` / `reviewQueue` hidden when the flag is on (kept in code until phase 5).
+**Phase 3 — the board** — BUILT 2026-12-02 on `feat/lead-board-ui`
+- `src/components/assistant-lead-board.js` (`window.AssistantLeadBoard`): groups by stage with
+  counts, "Show 25 more", server search + Hot/Warm/Cold filters, Closed's quick filters, List /
+  Columns, cards on phones, "Needs you" strip (+ tab badge), tick boxes, "Select all N in this
+  group" (server-resolved ids), sticky bulk bar.
+- `src/components/assistant-lead-board-actions.js` (`window.LeadBoardActions`): side panel and every
+  action, each through its EXISTING path — Approve & send = `LeadBulkSend.run` (all gates, cap 50),
+  research = `enrich_lead`, move / send back = `dataMerge outreachStage`, rating =
+  `update_lead_details`, won / not a fit = `set_outcome`, delete = DELETE `{ids, reason}` in 25s,
+  notes / outcome modals, Full details = the All leads panel (`openRecordModal`), Edit details =
+  `AssistantDataHub.editLead`, Add a lead = the All leads add modal (newly exported `addLead`).
+- **Preview switch:** registry `leadBoard: { enabled: false }`; `?leadBoard=1` opts one browser in,
+  `?leadBoard=0` out (`window.LeadBoardFlag`). In preview the board is the first tab and the
+  landing tab, and **the old tabs stay beside it** (a change from "hidden when the flag is on": hiding
+  them in preview would take away the email editor and conversations, which the panel does not have
+  yet).
+- **Open in the existing screens for now (bring into the panel in step 5):** editing the drafted
+  email and "mark as sent" (Outreach), reading a reply (Conversations), stopping follow-ups (needs
+  the thread id, which board rows do not carry), the domain-exclusion offer after a delete (Full
+  details still has it), Export CSV for a selection, "Try again later" for No reply (owner decision
+  1 — needs a server action).
+- Checked in a stubbed browser harness with 1,320 fake leads (nothing reached a server): paging,
+  order, select-all 38 → Approve & send through LeadBulkSend (check → approve → send ×38), panel,
+  Esc, search, Closed filters, Columns, rating and delete choices, phone width with no sideways
+  scroll. Repo tests: `tests/lead-board-ui.test.ts`.
 
 **Phase 4 — Find more leads menu**
 - Searches, Lead ideas, Discussions, Watch list, Strategy open from the menu as full-width panels
