@@ -133,6 +133,17 @@ check('the basis changes when a field the card names changes, not when another d
     assert.strictEqual(leadDetailBasis({ title: 'Acme', status: 'warm', data: { ...BASE, notes: 'new note' } }, fields), a, 'an unrelated field must not close the card');
     assert.notStrictEqual(leadDetailBasis({ title: 'Acme', status: 'warm', data: { ...BASE, phone: '01603 222222' } }, fields), a, 'a changed phone must close the card');
 });
+check('a used card never comes back: a chat save closes it even if a value is set back later', () => {
+    const fields = { phone: '0800 111 1111' };
+    const before = leadDetailBasis({ title: 'Acme', status: 'warm', data: BASE }, fields);
+    // Saved from chat (stamped), then the phone set back to its old value in Edit lead.
+    const after = leadDetailBasis({ title: 'Acme', status: 'warm', data: { ...BASE, detailsEditedAt: '2026-12-02T10:00:00.000Z' } }, fields);
+    assert.notStrictEqual(after, before);
+});
+check('a refused save keeps the card\'s button off', () => {
+    const cs = read('src/components/chat-session.js');
+    assert.ok(cs.includes('respond({ ok: false, final: res.status === 409 || res.status === 404,'));
+});
 check('a new email moves the unsent draft with it', () => {
     const r = applyLeadDetailEdit({ title: 'Acme', status: 'warm', data: BASE }, { contactEmail: 'jane@acme.com' });
     assert.ok(r.ok && (r.data.outreachDraft as Record<string, unknown>).to === 'jane@acme.com');
@@ -190,6 +201,8 @@ check('the server action is org- and assistant-scoped, refuses erased leads, and
     assert.ok(body.includes("if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back."));
     assert.ok(body.includes('applyLeadDetailEdit('));
     assert.ok(body.includes('body.expectBasis !== leadDetailBasis('), 'a click on a card drawn against an older lead must be refused');
+    assert.ok(!body.includes("attempt === 1 && typeof body.expectBasis"), 'the basis must be checked on every attempt');
+    assert.ok(body.includes('const saved = { ...r.data, detailsEditedAt: new Date().toISOString() };'), 'a chat save must stamp detailsEditedAt');
     assert.ok(body.includes('? sql`${assistantRecords.data} IS NULL`') && body.includes(': sql`${assistantRecords.data} = ${JSON.stringify(rec.data)}::jsonb`'), 'the unchanged check must handle a lead with no stored details');
     assert.ok(body.includes('${assistantRecords.title} IS NOT DISTINCT FROM ${rec.title}') && body.includes('${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}'), 'title and rating must be part of the unchanged check');
 });

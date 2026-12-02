@@ -1705,7 +1705,12 @@
             body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {}, ...(d.basis ? { expectBasis: d.basis } : {}) }),
           });
           const r = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.`);
+          if (!res.ok) {
+            // A refusal that settles it (the lead changed since the card, it was erased, it's gone) keeps the
+            // button off — retrying would only get the same answer. Other failures give the button back.
+            respond({ ok: false, final: res.status === 409 || res.status === 404, error: r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.` });
+            return;
+          }
           const changed = Array.isArray(r.changes) ? r.changes : [];
           respond({ ok: true, message: changed.length
             ? `Saved: ${changed.map((c) => (c.to ? `${c.label} is now ${c.to}` : `${c.label} removed`)).join('; ')}. Nothing was sent.`

@@ -1033,15 +1033,22 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                 if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back. Their address stays on your do-not-contact list.' });
                 // The card's own values: refused if the lead has changed since the card was drawn, so a
                 // click never puts an older value back over a later edit (send_outreach's expectDraftHash).
-                if (attempt === 1 && typeof body.expectBasis === 'string'
+                // Checked on EVERY attempt: a retry after a lost race must not put the card's value over a
+                // save that landed in between. It covers only the card's own fields, so background work on
+                // other fields is still retried.
+                if (typeof body.expectBasis === 'string'
                     && body.expectBasis !== leadDetailBasis({ title: rec.title, status: rec.status, data: current }, changes)) {
                     return json(409, { error: 'This lead has changed since the card was made, so nothing was saved. Ask again to see it as it is now.' });
                 }
                 const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: current }, changes);
                 if (!r.ok) return json(400, { error: r.error });
                 if (!r.changes.length) return json(200, { updated: false, changes: [], record: { id: rec.id, title: rec.title, status: rec.status, data: current } });
+                // `detailsEditedAt` is part of every edit card's basis (leadDetailBasis): stamping it closes
+                // every older card for this lead, so a used card can never come back live — not even after
+                // the user sets a value back to what that card was built from.
+                const saved = { ...r.data, detailsEditedAt: new Date().toISOString() };
                 const written = await db.update(assistantRecords)
-                    .set({ title: r.title, status: r.status, data: r.data, updatedAt: new Date() })
+                    .set({ title: r.title, status: r.status, data: saved, updatedAt: new Date() })
                     .where(and(
                         eq(assistantRecords.id, rec.id),
                         eq(assistantRecords.organisationId, orgId),
@@ -1055,7 +1062,7 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                         sql`${assistantRecords.status} IS NOT DISTINCT FROM ${rec.status}`,
                     ))
                     .returning({ id: assistantRecords.id });
-                if (written.length) return json(200, { updated: true, changes: r.changes, record: { id: rec.id, title: r.title, status: r.status, data: r.data } });
+                if (written.length) return json(200, { updated: true, changes: r.changes, record: { id: rec.id, title: r.title, status: r.status, data: saved } });
             }
             return json(409, { error: 'The lead kept changing while this was being saved. Try again in a moment.' });
         }

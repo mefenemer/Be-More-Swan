@@ -155,7 +155,12 @@ export function leadDetailBasis(
     changes: Partial<Record<LeadDetailField, string>>,
 ): string {
     const d = (record.data && typeof record.data === 'object' && !Array.isArray(record.data)) ? record.data as Record<string, unknown> : {};
-    return JSON.stringify(LEAD_DETAIL_FIELDS.filter((f) => changes[f] !== undefined).map((f) => [f, shown(f, record.title, record.status, d)]));
+    // `detailsEditedAt` is stamped by every chat save (lead-generation.ts update_lead_details), so a card
+    // made before any such save no longer matches — even if a value was later set back to what it was.
+    return JSON.stringify([
+        typeof d.detailsEditedAt === 'string' ? d.detailsEditedAt : null,
+        ...LEAD_DETAIL_FIELDS.filter((f) => changes[f] !== undefined).map((f) => [f, shown(f, record.title, record.status, d)]),
+    ]);
 }
 
 /**
