@@ -118,6 +118,12 @@ check('the menu lists only finders the role really shows, with their own badges'
     assert.ok(board.includes("signals: 'signals-attention-badge', discussions: 'discussions-badge', watchlist: 'watchlist-badge'"));
 });
 
+check('keyboard: arrows skip tucked tabs; Leads is the strip’s selected Tab stop on a finder', () => {
+    assert.ok(assistants.includes("t.style.display !== 'none' && getComputedStyle(t).display !== 'none'"));
+    assert.ok(board.includes("lb.setAttribute('aria-selected', 'true'); lb.tabIndex = 0;"));
+    assert.ok(board.includes("own.setAttribute('aria-selected', 'false'); own.tabIndex = -1;"));
+});
+
 console.log('Leads board UI — paging');
 check('each group asks for one stage page (cursor), never the whole list', () => {
     assert.ok(board.includes('if (more) extra.cursor = g.nextCursor;'));

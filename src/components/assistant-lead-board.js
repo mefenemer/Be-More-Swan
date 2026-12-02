@@ -320,8 +320,12 @@
       panel.prepend(bar);
     }
     // The finder's own tab button is tucked away, so the strip shows Leads as where you are.
+    // Selected for keyboard and screen reader too: the strip's one Tab stop moves to Leads, off the
+    // hidden finder button _activateMainTab just gave it to.
     const lb = document.getElementById('maintab-btn-leadboard');
-    if (lb) lb.classList.add('active-tab');
+    if (lb) { lb.classList.add('active-tab'); lb.setAttribute('aria-selected', 'true'); lb.tabIndex = 0; }
+    const own = document.getElementById(`maintab-btn-${name}`);
+    if (own) { own.setAttribute('aria-selected', 'false'); own.tabIndex = -1; }
   }
 
   function moreMenuHtml() {

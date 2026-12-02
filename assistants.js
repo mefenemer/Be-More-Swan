@@ -7043,7 +7043,9 @@ if (!window._detailTabsDelegated) {
         const tab = e.target.closest?.('.main-tab-btn, .detail-rq-col, .site-subtab');
         if (!tab) return;
         const sel = ['main-tab-btn', 'detail-rq-col', 'site-subtab'].map((c) => `.${c}`).find((c) => tab.matches(c));
-        const tabs = [...document.querySelectorAll(sel)].filter(t => !t.classList.contains('hidden') && t.style.display !== 'none');
+        // Computed display too: the Leads board tucks finder tabs away with a stylesheet rule
+        // (.lb-finders-tucked), which neither the class nor the inline style shows.
+        const tabs = [...document.querySelectorAll(sel)].filter(t => !t.classList.contains('hidden') && t.style.display !== 'none' && getComputedStyle(t).display !== 'none');
         const i = tabs.indexOf(tab);
         if (i < 0) return;
         const next = e.key === 'Home' ? tabs[0]
