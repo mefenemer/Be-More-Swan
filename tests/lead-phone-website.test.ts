@@ -65,6 +65,10 @@ check('dotted European numbers and their labels are taken; times and dates still
     assert.deepStrictEqual(extractPhones('<p>Teléfono: 0912 345 678</p>'), ['0912 345 678']);
     assert.deepStrictEqual(extractPhones('<p>Tél : 09.00 - 17.30</p>'), []);
     assert.deepStrictEqual(extractPhones('<p>Tél : 01.01.2024</p>'), []);
+    // Split opening hours and date ranges (review on #1004): never a phone number.
+    assert.deepStrictEqual(extractPhones('<p>Call us 09.00-12.00 14.00-18.00</p>'), []);
+    assert.deepStrictEqual(extractPhones('<p>Tél : 09.00-12.00 14.00-18.00</p>'), []);
+    assert.deepStrictEqual(extractPhones('<p>Phone 01.01.2024 - 31.12.2024</p>'), []);
     // A word that merely contains "tel" is not a label.
     assert.deepStrictEqual(extractPhones('<p>Hotel 01234 567890</p>'), []);
 });

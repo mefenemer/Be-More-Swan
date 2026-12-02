@@ -1698,9 +1698,14 @@
         } else if (d.action === 'edit_details') {
           // Edit lead's fields, by Edit lead's rules, on the server (lead-generation.ts
           // update_lead_details → src/config/lead-detail-edit.ts). Nothing is sent to anyone.
-          const r = await postActionCall('lead-generation', {
-            action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {},
+          // Its own request, not postActionCall: that one adds "Open the post to sort that out." to a
+          // 409, which means nothing for a lead. The server's reason is passed through as it is.
+          const res = await fetch('/.netlify/functions/lead-generation', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {} }),
           });
+          const r = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.`);
           const changed = Array.isArray(r.changes) ? r.changes : [];
           respond({ ok: true, message: changed.length
             ? `Saved: ${changed.map((c) => (c.to ? `${c.label} is now ${c.to}` : `${c.label} removed`)).join('; ')}. Nothing was sent.`

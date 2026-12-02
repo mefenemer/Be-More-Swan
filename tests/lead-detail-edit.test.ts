@@ -181,7 +181,7 @@ check('the server action is org- and assistant-scoped, refuses erased leads, and
     assert.ok(start >= 0, 'update_lead_details not found');
     const body = lg.slice(start, lg.indexOf("if (action === 'set_outcome') {", start));
     assert.ok(body.includes('eq(assistantRecords.organisationId, orgId),') && body.includes('eq(assistantRecords.aiAssistantId, assistant.id),'));
-    assert.ok(body.includes('if (isErasedLead(current)) return json(409, { error: ERASED_LEAD_REFUSAL });'));
+    assert.ok(body.includes("if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back."));
     assert.ok(body.includes('applyLeadDetailEdit('));
     assert.ok(body.includes('${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(rec.data ?? null)}::jsonb'));
 });
@@ -192,7 +192,9 @@ check('the card is built from the row by the same rules, and settles once applie
 });
 check('the click calls update_lead_details; the card shows the changes and sends the fields', () => {
     const cs = read('src/components/chat-session.js');
-    assert.ok(cs.includes("action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {},"));
+    assert.ok(cs.includes("body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {} }),"));
+    const branch = cs.slice(cs.indexOf("} else if (d.action === 'edit_details') {"), cs.indexOf("} else if (d.action === 'set_outcome') {"));
+    assert.ok(branch.length > 0 && !branch.includes('postActionCall('), 'the edit must not go through postActionCall (it adds post wording to a 409)');
     const reg = read('src/components/disruptive-ui-registry.js');
     assert.ok(reg.includes("edit_details: { head: 'Change this lead’s details'"));
     assert.ok(reg.includes("fields: ui.action === 'edit_details' && ui.fields && typeof ui.fields === 'object' ? ui.fields : null,"));

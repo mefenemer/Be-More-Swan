@@ -1036,7 +1036,7 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                     .limit(1);
                 if (!rec) return json(404, { error: 'Lead not found.' });
                 const current = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
-                if (isErasedLead(current)) return json(409, { error: ERASED_LEAD_REFUSAL });
+                if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back. Their address stays on your do-not-contact list.' });
                 const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: current }, changes);
                 if (!r.ok) return json(400, { error: r.error });
                 if (!r.changes.length) return json(200, { updated: false, changes: [], record: { id: rec.id, title: rec.title, status: rec.status, data: current } });

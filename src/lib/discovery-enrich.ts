@@ -381,10 +381,11 @@ export function cleanPhone(raw: string): string | null {
  */
 function looksLikeLabelledPhone(p: string): boolean {
     if (!/^(\+|0|\(\d)/.test(p)) return false;
-    // A number written in dotted pairs, French style — "01.23.45.67.89", "+33 1.23.45.67.89" — has
-    // four or more dot-separated groups and 9+ digits. A time ("09.00 - 17.30") or a date
-    // ("01.01.2024") has at most three groups, so they are still refused below.
-    if (p.split('.').length >= 5 && p.replace(/\D/g, '').length >= 9) return true;
+    // A French-style number in dotted pairs — "01.42.68.53.00", "+33 1.42.68.53.00" — matched EXACTLY:
+    // a leading 0 or country code, one digit, then four ".NN" pairs and nothing else. Anything looser let
+    // split opening hours ("09.00-12.00 14.00-18.00") and date ranges through (review on #1004); those
+    // are not this shape, so they still fall to the time and date checks below.
+    if (/^(?:0|\+\d{2,3}[ .]?)\d(?:\.\d{2}){4}$/.test(p)) return true;
     if (/(^|[^\d])\d{1,2}[.:]\d{2}($|[^\d])/.test(p)) return false;                    // 09.00, 9:30
     if (/(^|[^\d])\d{1,2}[./-]\d{1,2}[./-]\d{2,4}($|[^\d])/.test(p)) return false;    // 01.01.2024
     return true;
