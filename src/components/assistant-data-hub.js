@@ -3554,6 +3554,8 @@
       // row that is rendered. Re-read once on close so a decision taken in here is visible in the
       // list the user lands back on.
       renderTable();
+      // …and on the Leads board, which opens this same panel as its "Full details".
+      window.dispatchEvent(new CustomEvent('leads:changed'));
     };
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
     overlay.querySelector('[data-record-close]').addEventListener('click', close);
@@ -4012,6 +4014,7 @@
         close();
         await fetchRecords();
         renderTable();
+        window.dispatchEvent(new CustomEvent('leads:changed'));
         const card = data.record?.data || {};
         window.showToast?.(`Lead scored ${card.score ?? ''}/100 — ${card.rating || 'added'}. It's in your Leads tab.`);
         if (toolbarStatus) {
@@ -4291,5 +4294,7 @@
 
   // The name is read when something is drawn from now on (assistants.js _assistantRenamed): no repaint of the table.
   const rename = (name) => { state.assistantName = name || state.assistantName; };
-  window.AssistantDataHub = { rename, init, refresh, activate, focusRecord, openRecordModal, editLead: openEditLeadModal };
+  // addLead: the Leads board's "Add a lead" (assistant-lead-board-actions.js) opens THIS modal, so a lead
+  // added there is scored by the same path as one added here.
+  window.AssistantDataHub = { rename, init, refresh, activate, focusRecord, openRecordModal, editLead: openEditLeadModal, addLead: () => openAddLeadModal(null) };
 })();

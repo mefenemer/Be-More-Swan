@@ -1,0 +1,448 @@
+/**
+ * src/components/assistant-lead-board-actions.js
+ * What the Leads board's buttons DO — docs/lead-board-plan.md, step 3. Feature request #82.
+ * The board itself (assistant-lead-board.js) only lays leads out; every action here goes through a
+ * path that already exists, so the board can never disagree with the old tabs about what is allowed:
+ *
+ *   Approve & send      window.LeadBulkSend.run — the single-lead path with every gate (do-not-contact,
+ *                       named inbox, postal address, task allowance); stops on a workspace problem.
+ *   Research            lead-generation `enrich_lead`, one lead at a time, at most LeadAssistantStep.BULK_MAX.
+ *   Move / Send back    assistant-records PATCH `dataMerge: { outreachStage }` — the chat's own path.
+ *   Rating              lead-generation `update_lead_details { rating }` (optimistic write).
+ *   Won / Not a fit     lead-generation `set_outcome` (also stops follow-ups), reason asked once.
+ *   Delete              assistant-records DELETE `{ ids, reason }`, 25 per request — the All leads path.
+ *   Notes / Outcome     window.LeadNotesModal / window.LeadOutcomeModal.
+ *   Full details        window.AssistantDataHub.openRecordModal — the All leads panel, unchanged.
+ *
+ * Not yet in the panel (they open where they live today, which is fine while the board is a preview;
+ * step 5 brings them in): editing the drafted email, "mark as sent" for a lead you send yourself,
+ * reading a reply, and stopping follow-ups (needs the thread, which board rows do not carry).
+ *
+ * Vanilla IIFE assigning window.LeadBoardActions. Every server value is escaped.
+ */
+(function () {
+  'use strict';
+
+  const RECORDS = '/.netlify/functions/assistant-records';
+  const LEADGEN = '/.netlify/functions/lead-generation';
+  /** Approve & send over this many waits for the background sending job (plan Phase 1b, owner decision 6). */
+  const SEND_MAX = 50;
+  const DELETE_CHUNK = 25;
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  const fmt = (n) => Number(n || 0).toLocaleString('en-GB');
+  const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
+
+  async function send(url, method, body) {
+    const res = await fetch(url, {
+      method, credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || data.message || `That didn’t work (HTTP ${res.status}).`);
+      err.status = res.status; err.data = data;
+      throw err;
+    }
+    return data;
+  }
+  const leadGen = (assistantId, action, extra) => send(LEADGEN, 'POST', { action, assistantId, ...extra });
+
+  async function getRecord(assistantId, id) {
+    const res = await fetch(`${RECORDS}?assistantId=${encodeURIComponent(assistantId)}&recordId=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not load that lead.');
+    return data.record;
+  }
+
+  /** Run `fn` over ids one at a time; a failure is recorded against that lead and the run goes on. */
+  async function eachLead(ids, fn, progress) {
+    const done = []; const skipped = [];
+    for (let i = 0; i < ids.length; i++) {
+      try { await fn(ids[i]); done.push(ids[i]); }
+      catch (err) { skipped.push({ id: ids[i], why: err.message }); }
+      if (typeof progress === 'function') progress(i + 1, ids.length);
+    }
+    return { done, skipped };
+  }
+
+  function summary(verb, out) {
+    const bits = [`${verb} ${plural(out.done.length, 'lead', 'leads')}.`];
+    if (out.skipped.length) bits.push(`${plural(out.skipped.length, 'was', 'were')} skipped: ${out.skipped[0].why}${out.skipped.length > 1 ? ' (and others)' : ''}`);
+    return { ok: !out.skipped.length || out.done.length > 0, message: bits.join(' '), skippedIds: out.skipped.map((s) => s.id) };
+  }
+
+  // ── Which bulk actions a selection allows ────────────────────────────────────
+  function bulkActionsFor(stages) {
+    const only = stages.size === 1 ? [...stages][0] : null;
+    const out = [];
+    if (only === 'new') {
+      out.push({ key: 'research', label: 'Find contact details', primary: true });
+      out.push({ key: 'move', label: 'Move to To approve' });
+    }
+    if (only === 'to_approve') {
+      out.push({ key: 'approve', label: 'Approve & send', primary: true });
+      out.push({ key: 'sendback', label: 'Send back to New' });
+    }
+    out.push({ key: 'rating', label: 'Set rating' });
+    if (!(only === 'won')) out.push({ key: 'won', label: 'Mark as won' });
+    if (!(only === 'closed')) out.push({ key: 'notfit', label: 'Not a fit' });
+    out.push({ key: 'delete', label: 'Delete', danger: true });
+    return out;
+  }
+
+  // ── The pieces each action needs ─────────────────────────────────────────────
+  async function approveAndSend(assistantId, ids, progress, oneTitle) {
+    if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
+    if (ids.length > SEND_MAX) {
+      await window.alertModal?.(`Approve & send works on up to ${SEND_MAX} leads at a time for now. You picked ${fmt(ids.length)}.\n\nPick ${SEND_MAX} or fewer. Sending larger batches in the background is on its way.`, { title: 'Too many at once' });
+      return { cancelled: true };
+    }
+    const ok = await window.confirmModal?.(
+      oneTitle ? `Send the drafted email to ${esc(oneTitle)} from your connected inbox?` : `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first, exactly as when you approve it on its own.`,
+      { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' },
+    );
+    if (!ok) return { cancelled: true };
+    const result = await window.LeadBulkSend.run({ assistantId, items: ids.map((recordId) => ({ recordId })), onProgress: progress });
+    const sentIds = new Set((result.sent || []).map((s) => s.recordId));
+    return {
+      ok: sentIds.size > 0 || !result.stopped,
+      message: window.LeadBulkSend.summarise(result),
+      skippedIds: ids.filter((id) => !sentIds.has(id)),
+    };
+  }
+
+  async function chooseRating() {
+    return window.choiceModal?.('', [
+      { value: 'hot', label: 'Hot', description: 'A strong fit, worth contacting first.' },
+      { value: 'warm', label: 'Warm', description: 'A good fit.' },
+      { value: 'cold', label: 'Cold', description: 'A weak fit for now.' },
+    ], { title: 'Set rating' });
+  }
+
+  async function chooseDeleteReason() {
+    const RC = window.RevenueConstants;
+    const reasons = (RC?.leadRejectReasons || []).map((r) => ({ value: r, label: esc(RC.leadRejectReasonLabel(r)) }));
+    const value = await window.choiceModal?.('It moves to Deleted at the foot of All leads, and the reason stops later searches suggesting it again.',
+      [...reasons, { value: '__none', label: 'Delete without a reason' }], { title: 'Why delete?' });
+    if (value === null || value === undefined) return null;
+    return { reason: value === '__none' ? undefined : value };
+  }
+
+  async function chooseLossReason() {
+    const RC = window.RevenueConstants;
+    const reasons = (RC?.lossReasons || ['other']).map((r) => ({ value: r, label: esc(RC?.lossReasonLabel ? RC.lossReasonLabel(r) : r) }));
+    return window.choiceModal?.('This closes the lead and stops any follow-ups.', reasons, { title: 'Why is it not a fit?' });
+  }
+
+  async function deleteLeads(ids, reason, progress) {
+    let deleted = 0;
+    for (let i = 0; i < ids.length; i += DELETE_CHUNK) {
+      const slice = ids.slice(i, i + DELETE_CHUNK);
+      try {
+        const data = await send(RECORDS, 'DELETE', reason ? { ids: slice, reason } : { ids: slice });
+        deleted += Number(data.count) || 0;
+      } catch (err) {
+        const left = ids.slice(i);
+        return { ok: deleted > 0, message: `${deleted ? `${plural(deleted, 'lead', 'leads')} deleted, then it stopped: ` : ''}${err.status >= 500 ? 'the server took too long. Press Delete again to finish the rest.' : err.message}`, skippedIds: left };
+      }
+      if (typeof progress === 'function') progress(Math.min(ids.length, i + DELETE_CHUNK), ids.length);
+    }
+    return { ok: true, message: `${plural(deleted, 'lead', 'leads')} moved to Deleted.`, skippedIds: [] };
+  }
+
+  // ── Bulk ─────────────────────────────────────────────────────────────────────
+  async function runBulk(key, ids, ctx) {
+    const { assistantId, progress } = ctx;
+    switch (key) {
+      case 'approve':
+        return approveAndSend(assistantId, ids, progress);
+
+      case 'research': {
+        const max = window.LeadAssistantStep?.BULK_MAX || 10;
+        const take = ids.slice(0, max);
+        const ok = await window.confirmModal?.(
+          `The assistant reads each company’s website and recent news to find the right person and their email${ids.length > max ? `. It does ${max} at a time, so it will start with the first ${max} of your ${fmt(ids.length)}` : ''}. Each one uses a task from your allowance.`,
+          { title: `Find contact details for ${plural(take.length, 'lead', 'leads')}?`, confirmLabel: 'Start', tone: 'primary' },
+        );
+        if (!ok) return { cancelled: true };
+        const out = await eachLead(take, (id) => leadGen(assistantId, 'enrich_lead', { recordId: id }), progress);
+        const res = summary('Researched', out);
+        res.skippedIds = res.skippedIds.concat(ids.slice(max));
+        return res;
+      }
+
+      case 'move': {
+        const out = await eachLead(ids, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } }), progress);
+        return summary('Moved to To approve:', out);
+      }
+
+      case 'sendback': {
+        const out = await eachLead(ids, (id) => send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'triage' } }), progress);
+        return summary('Sent back to New:', out);
+      }
+
+      case 'rating': {
+        const rating = await chooseRating();
+        if (!rating) return { cancelled: true };
+        const out = await eachLead(ids, (id) => leadGen(assistantId, 'update_lead_details', { recordId: id, fields: { rating } }), progress);
+        return summary(`Marked ${rating}:`, out);
+      }
+
+      case 'won': {
+        const ok = await window.confirmModal?.(`Mark ${plural(ids.length, 'lead', 'leads')} as won? Any follow-ups stop.`, { title: 'Mark as won', confirmLabel: 'Mark as won', tone: 'primary' });
+        if (!ok) return { cancelled: true };
+        const out = await eachLead(ids, (id) => leadGen(assistantId, 'set_outcome', { recordId: id, outcome: 'won' }).catch((err) => {
+          if (err.data?.needsConfirmation) throw new Error('it already had a different outcome; change it from the lead itself');
+          throw err;
+        }), progress);
+        return summary('Marked as won:', out);
+      }
+
+      case 'notfit': {
+        const lossReason = await chooseLossReason();
+        if (!lossReason) return { cancelled: true };
+        const out = await eachLead(ids, (id) => leadGen(assistantId, 'set_outcome', { recordId: id, outcome: 'disqualified', lossReason }).catch((err) => {
+          if (err.data?.needsConfirmation) throw new Error('it already had a different outcome; change it from the lead itself');
+          throw err;
+        }), progress);
+        return summary('Closed as not a fit:', out);
+      }
+
+      case 'delete': {
+        const choice = await chooseDeleteReason();
+        if (!choice) return { cancelled: true };
+        return deleteLeads(ids, choice.reason, progress);
+      }
+
+      default:
+        throw new Error('That action isn’t available.');
+    }
+  }
+
+  // ── One row's button ─────────────────────────────────────────────────────────
+  function assistantStepFor(row) {
+    if (!row.contactEmail) return { label: 'Find contact details', act: 'research' };
+    return { label: 'Open', act: 'open' };
+  }
+
+  async function runRow(act, row, ctx) {
+    const { assistantId } = ctx;
+    if (act === 'approve') return approveAndSend(assistantId, [row.id], null, row.title);
+    if (act === 'research') {
+      const data = await leadGen(assistantId, 'enrich_lead', { recordId: row.id });
+      return { message: data.message || 'Research done.' };
+    }
+    if (act === 'reconnect') {
+      if (typeof window._rqOfferOutreachConnect === 'function') await window._rqOfferOutreachConnect();
+      else window._activateMainTab?.('review-queue');
+      return { changed: false };
+    }
+    return { openPanel: true, changed: false };
+  }
+
+  // ── The side panel ───────────────────────────────────────────────────────────
+  const panel = { id: null, record: null, row: null, loading: false, error: null, busy: null, gen: 0 };
+
+  const STAGE_LABEL = { new: 'New', to_approve: 'To approve', emailed: 'Emailed', replied: 'Replied', won: 'Won', closed: 'Closed' };
+
+  function cameFrom(row, record) {
+    if (row?.searchName) return `Found by your search “${row.searchName}”`;
+    const src = record?.source || row?.source;
+    return ({ manual: 'Added by you', csv_import: 'Imported from a list', chat: 'Added in chat', agent: 'Found by the assistant', integration: 'From a connected app' })[src] || '';
+  }
+
+  function panelBodyHtml(row, record, ctx) {
+    const d = (record && record.data && typeof record.data === 'object') ? record.data : {};
+    const stage = row?.stage || 'new';
+    const rating = row?.rating;
+    const chip = window.LeadRating?.chipFor ? window.LeadRating.chipFor(rating) : { cls: '', label: rating || '' };
+    const draft = d.outreachDraft && typeof d.outreachDraft === 'object' ? d.outreachDraft : null;
+    const email = window.LeadRecipient?.resolve ? window.LeadRecipient.resolve(d) : row?.contactEmail;
+    const reasons = Array.isArray(d.reasons) ? d.reasons.filter((x) => typeof x === 'string').slice(0, 3) : [];
+    const outcome = d.dealOutcome && typeof d.dealOutcome === 'object' ? d.dealOutcome.outcome : null;
+    const step = window.LeadAssistantStep?.of ? window.LeadAssistantStep.of(record?.approvalStatus, d) : { step: null };
+    const busy = panel.busy;
+
+    let primary = '';
+    if (row?.needsAttention) primary = btn('reconnect', 'Reconnect your inbox', true);
+    else if (stage === 'new' && step.step === 'research') primary = btn('research', 'Find contact details', true);
+    else if (stage === 'new' && step.step === 'move_to_outreach') primary = btn('move', 'Move to To approve', true);
+    else if (stage === 'to_approve' && row?.group === 'review') primary = btn('approve', 'Approve & send', true);
+    else if (stage === 'to_approve') primary = btn('outreach', 'Send it from Outreach', true);
+    else if (stage === 'replied' || stage === 'emailed') primary = btn('conversation', stage === 'replied' ? 'Read the reply' : 'Open the conversation', true);
+
+    function btn(key, label, main) {
+      return `<button type="button" data-lbp="${key}" ${busy ? 'disabled' : ''}
+        class="${main ? 'btn-primary w-full min-h-[44px] text-[15px]' : 'btn-secondary border min-h-[40px] text-sm'} px-4 rounded-lg font-bold cursor-pointer transition disabled:opacity-60">${busy === key ? 'Working…' : esc(label)}</button>`;
+    }
+    const row2 = (label, value) => value ? `<dt class="text-gray-500">${esc(label)}</dt><dd class="m-0 text-gray-900 break-words">${value}</dd>` : '';
+
+    return `
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h2 id="lbp-title" class="text-xl font-bold text-gray-900 break-words">${esc(row?.title || record?.title || '')}</h2>
+          ${d.industry || d.domain ? `<p class="text-sm text-gray-600 mt-0.5">${esc([d.industry, d.domain].filter(Boolean).join(' · '))}</p>` : ''}
+        </div>
+        <button type="button" data-lbp="close" aria-label="Close" class="w-10 h-10 shrink-0 rounded-lg hover:bg-gray-100 flex items-center justify-center cursor-pointer">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div class="flex flex-wrap gap-1.5 mt-3">
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 text-gray-800">${esc(STAGE_LABEL[stage] || stage)}</span>
+        <span class="px-2 py-0.5 rounded-full border text-[11px] font-bold ${esc(chip.cls)}">${esc(chip.label || 'Unrated')}</span>
+        ${row?.needsAttention ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800">Needs fixing</span>' : ''}
+        ${outcome ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-green-100 text-green-800">${esc(outcome === 'won' ? 'Won' : outcome === 'lost' ? 'Lost' : 'Not a fit')}</span>` : ''}
+      </div>
+      ${primary ? `<div class="mt-4">${primary}</div>` : ''}
+      ${panel.error ? `<p class="mt-3 text-sm text-red-700">${esc(panel.error)}</p>` : ''}
+      <dl class="mt-5 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
+        ${row2('Contact', esc([d.contactName, email].filter(Boolean).join(' · ')) || '<span class="text-gray-500">Not found yet</span>')}
+        ${row2('Phone', esc(d.phone || ''))}
+        ${row2('Came from', esc(cameFrom(row, record)))}
+        ${row2('Why it fits', reasons.length ? `<ul class="list-disc pl-4 space-y-0.5">${reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}
+        ${row2('Next step', esc(typeof d.suggestedNextStep === 'string' ? d.suggestedNextStep : ''))}
+      </dl>
+      ${draft && draft.body ? `
+        <section class="mt-5">
+          <h3 class="text-sm font-bold text-gray-900 mb-2">${stage === 'to_approve' ? 'Email waiting for your OK' : 'Drafted email'}</h3>
+          <div class="border border-gray-200 rounded-xl p-3.5 bg-gray-50">
+            ${draft.subject ? `<p class="text-xs text-gray-600 mb-2">Subject: <span class="font-semibold text-gray-900">${esc(draft.subject)}</span></p>` : ''}
+            <p class="text-sm leading-relaxed whitespace-pre-line text-gray-900">${esc(draft.body)}</p>
+          </div>
+          ${stage === 'to_approve' ? `<div class="mt-2">${btn('outreach', 'Edit in Outreach')}</div>` : ''}
+        </section>` : ''}
+      ${d.notes ? `<section class="mt-5"><h3 class="text-sm font-bold text-gray-900 mb-1.5">Notes</h3><p class="text-sm whitespace-pre-line text-gray-800">${esc(d.notes)}</p></section>` : ''}
+      <details class="mt-5 text-sm text-gray-600">
+        <summary class="cursor-pointer font-semibold text-gray-900">More details</summary>
+        <p class="mt-2">${row?.score != null ? `Score ${esc(row.score)} out of 100. ` : ''}${stage === 'new' || stage === 'to_approve' ? `If nothing happens to it for ${esc(window.LeadRetention?.DAYS || 30)} days, it moves to Deleted.` : ''}</p>
+      </details>
+      <div class="flex flex-wrap gap-2 mt-6 pt-4 border-t border-gray-100">
+        ${btn('notes', 'Add a note')}
+        ${btn('outcome', outcome ? 'Change outcome' : 'Record outcome')}
+        ${btn('edit', 'Edit details')}
+        ${btn('full', 'Full details')}
+        <button type="button" data-lbp="delete" ${busy ? 'disabled' : ''} class="btn-destructive border min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">Delete</button>
+      </div>`;
+  }
+
+  function panelShell(inner) {
+    return `<div data-lbp-overlay class="fixed inset-0 z-50">
+      <button type="button" data-lbp="close" aria-label="Close lead details" class="absolute inset-0 w-full h-full bg-gray-900/30 cursor-pointer"></button>
+      <aside role="dialog" aria-modal="true" aria-labelledby="lbp-title" class="absolute top-0 right-0 bottom-0 w-full sm:w-[28rem] max-w-full bg-white shadow-2xl overflow-y-auto p-5 sm:p-6">${inner}</aside>
+    </div>`;
+  }
+
+  async function renderPanel(id, ctx) {
+    const hostEl = document.querySelector('#leadboard-host [data-lb-panel-host]');
+    if (!hostEl) return;
+    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; }
+    // The row can be missing for a moment while its group reloads after an action: keep the last one.
+    if (ctx.row) panel.row = ctx.row;
+    ctx = { ...ctx, row: panel.row };
+    const paint = () => {
+      const h = document.querySelector('#leadboard-host [data-lb-panel-host]');
+      if (!h || panel.id !== id) return;
+      const wasFocused = h.contains(document.activeElement);
+      h.innerHTML = panelShell(panel.record ? panelBodyHtml(ctx.row, panel.record, ctx)
+        : panel.error ? `<p class="text-sm text-red-700">${esc(panel.error)}</p><button type="button" data-lbp="close" class="mt-3 underline font-bold">Close</button>`
+        : '<p class="text-sm text-gray-500">Loading…</p>');
+      wire(h, id, ctx);
+      if (!wasFocused) h.querySelector('[data-lbp="close"][aria-label="Close"], [data-lbp="close"]')?.focus();
+    };
+    paint();
+    if (!panel.record && !panel.loading) {
+      const gen = ++panel.gen;
+      panel.loading = true;
+      try { panel.record = await getRecord(ctx.assistantId, id); }
+      catch (err) { panel.error = err.message; }
+      finally { panel.loading = false; }
+      if (gen === panel.gen) paint();
+    }
+  }
+
+  function wire(h, id, ctx) {
+    const aside = h.querySelector('[role="dialog"]');
+    if (aside && typeof window.holdDialogFocus === 'function') window.holdDialogFocus(aside);
+    h.querySelector('[data-lbp-overlay]')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('aura-confirm-modal')) { e.stopPropagation(); closePanel(ctx); }
+    });
+    h.querySelectorAll('[data-lbp]').forEach((b) => b.addEventListener('click', () => onPanel(b.getAttribute('data-lbp'), id, ctx)));
+  }
+
+  function closePanel(ctx) {
+    panel.id = null; panel.record = null; panel.row = null; panel.busy = null; panel.error = null;
+    ctx.close();
+  }
+
+  async function onPanel(key, id, ctx) {
+    const rec = panel.record;
+    const row = ctx.row || { id, title: rec?.title };
+    const reloadPanel = () => { panel.record = null; ctx.changed(); };
+    if (key === 'close') { closePanel(ctx); return; }
+    if (key === 'full') { window.AssistantDataHub?.openRecordModal?.(id); return; }
+    if (key === 'outreach') { closePanel(ctx); window._activateMainTab?.('review-queue'); return; }
+    if (key === 'conversation') {
+      closePanel(ctx);
+      window._activateMainTab?.('review-queue');
+      setTimeout(() => window.AssistantLeadThreads?.focus?.({ recordId: id }), 0);
+      return;
+    }
+    if (key === 'notes') {
+      window.LeadNotesModal?.open({ assistantId: ctx.assistantId, recordId: id, title: row.title, existing: rec?.data?.notes || '', onSaved: reloadPanel });
+      return;
+    }
+    if (key === 'outcome') {
+      window.LeadOutcomeModal?.open({ assistantId: ctx.assistantId, recordId: id, title: row.title, existing: rec?.data?.dealOutcome || null, onSaved: reloadPanel });
+      return;
+    }
+    if (key === 'edit') {
+      if (rec) window.AssistantDataHub?.editLead?.(rec, { onSaved: reloadPanel });
+      return;
+    }
+    if (key === 'delete') {
+      const choice = await chooseDeleteReason();
+      if (!choice) return;
+      try {
+        await send(RECORDS, 'DELETE', choice.reason ? { id, reason: choice.reason } : { id });
+        window.showToast?.(`${row.title || 'Lead'} moved to Deleted.`, { icon: '✅' });
+        closePanel(ctx);
+        ctx.changed();
+      } catch (err) { panel.error = err.message; renderPanel(id, ctx); }
+      return;
+    }
+    // Actions that run and then re-read the lead.
+    panel.busy = key; panel.error = null; renderPanel(id, ctx);
+    try {
+      let out = null;
+      if (key === 'approve') out = await approveAndSend(ctx.assistantId, [id], null, row.title);
+      else if (key === 'research') { const d = await leadGen(ctx.assistantId, 'enrich_lead', { recordId: id }); out = { message: d.message || 'Research done.' }; }
+      else if (key === 'move') { await send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } }); out = { message: 'Moved to To approve.' }; }
+      else if (key === 'reconnect') { out = await runRow('reconnect', row, ctx); }
+      if (out && out.cancelled) { panel.busy = null; renderPanel(id, ctx); return; }
+      if (out && out.message) window.showToast?.(out.message, { icon: out.ok === false ? '⚠️' : '✅' });
+      panel.busy = null;
+      if (!out || out.changed !== false) reloadPanel(); else renderPanel(id, ctx);
+    } catch (err) {
+      panel.busy = null; panel.error = err.message; renderPanel(id, ctx);
+    }
+  }
+
+  // ── Header buttons ───────────────────────────────────────────────────────────
+  function addLead(assistantId) {
+    if (window.AssistantDataHub?.addLead) { window.AssistantDataHub.addLead(); return; }
+    window._activateMainTab?.('datahub');
+  }
+
+  function openLeadIdeas(assistantId) {
+    const li = window.AssistantLeadIdeas;
+    if (!li) return;
+    li.init({ assistantId, cfg: window.AssistantDashboardRegistry?.get('lead_qualifier')?.ideasReview });
+    li.open();
+  }
+
+  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, SEND_MAX };
+})();

@@ -774,6 +774,13 @@
       <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-sitelistings" id="maintab-btn-sitelistings" data-maintab="sitelistings" class="main-tab-btn hidden">
         <span>Listings</span><span id="site-listings-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
       </button>
+      <!-- Leads board — lead roles only (leadBoard: lead_qualifier), PREVIEW until step 5 of
+           docs/lead-board-plan.md: shown only when window.LeadBoardFlag says so. Badge = waiting on you
+           (to approve + replied). assistant-lead-board.js → lead-board.ts. -->
+      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-leadboard" id="maintab-btn-leadboard" data-maintab="leadboard" class="main-tab-btn hidden">
+        <span id="leadboard-tab-label">Leads</span>
+        <span id="leadboard-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
+      </button>
       <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-signals" id="maintab-btn-signals" data-maintab="signals" class="main-tab-btn hidden">
         <span id="signals-tab-label">Searches</span>
         <!-- `hidden` loses to `inline-flex` (equal specificity, emitted later in style.css), so the
@@ -1218,6 +1225,9 @@
   <div id="maintab-discussions" role="tabpanel" aria-labelledby="maintab-btn-discussions" class="main-tab-content hidden">
     <div id="discussions-host"></div>
   </div><!-- /maintab-discussions -->
+  <div id="maintab-leadboard" role="tabpanel" aria-labelledby="maintab-btn-leadboard" class="main-tab-content hidden">
+    <div id="leadboard-host"></div>
+  </div><!-- /maintab-leadboard -->
   <div id="maintab-watchlist" role="tabpanel" aria-labelledby="maintab-btn-watchlist" class="main-tab-content hidden">
     <div id="watchlist-host"></div>
   </div><!-- /maintab-watchlist -->
