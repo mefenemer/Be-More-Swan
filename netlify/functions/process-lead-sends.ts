@@ -155,8 +155,9 @@ async function skip(db: Db, row: ClaimedRow, reason: string, detail: string | nu
     await db.execute(sql`UPDATE lead_send_queue SET status = 'skipped', reason = ${reason}, detail = ${detail}, lease_until = NULL, updated_at = now() WHERE id = ${row.id}`);
     if (row.job_id) await db.execute(sql`UPDATE lead_send_jobs SET skipped = skipped + 1, updated_at = now() WHERE id = ${row.job_id}`);
     if (release) await releaseQueuedLeads(db, row.organisation_id, [row.assistant_record_id]);
-    // A single waiting email (no run, so no banner) that won't go: tell whoever approved it.
-    if (!row.job_id && row.created_by) {
+    // A single waiting email (no run, so no banner) that won't go, or any send that may have gone
+    // half-way: tell whoever approved it.
+    if ((!row.job_id || reason === 'send_uncertain') && row.created_by) {
         const [x] = await db.execute<{ title: string | null; name: string | null }>(sql`
             SELECT r.title, a.name FROM assistant_records r JOIN ai_assistants a ON a.id = r.ai_assistant_id WHERE r.id = ${row.assistant_record_id}`);
         await createNotification(db, 'lead_send_skipped', {
@@ -182,6 +183,7 @@ const SKIP_WORDS: Record<string, string> = {
     generator_declined: 'an email couldn’t honestly be written for it.',
     not_approved: 'it was no longer approved.',
     error: 'sending kept failing.',
+    send_uncertain: 'something went wrong just as it was sending, so it may have gone. Check your Sent folder before sending it yourself.',
 };
 
 async function pauseJob(db: Db, row: ClaimedRow, reason: string, detail: string | null) {
@@ -290,6 +292,19 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
         // A single waiting email has no run to pause and no banner: back to To approve, and say why.
         await skip(db, row, reason, detail);
         return 'skipped';
+    }
+    // Failed or cut off AFTER send_outreach minted the thread: the provider may already have taken
+    // the email (its bookkeeping writes come after the send). Never retry that — a duplicate cold
+    // email is worse than one the user re-sends. It stays approved without the waiting stamp, so the
+    // board offers "send it yourself / I've sent it", and the approver is told to check Sent.
+    if (status !== 200) {
+        const [t] = await db.execute<{ n: number }>(sql`
+            SELECT count(*)::int AS n FROM lead_threads WHERE assistant_record_id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+        if (Number(t?.n ?? 0) > 0) {
+            await skip(db, row, 'send_uncertain', null, false);
+            await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+            return 'skipped';
+        }
     }
     if ((status === 200 && reason && RETRY_REASONS.has(reason)) || status !== 200) {
         if (row.attempts >= MAX_ATTEMPTS) { await skip(db, row, reason || 'error', detail); return 'skipped'; }

@@ -164,6 +164,13 @@ check('review fixes: never to a decided lead, a paused assistant, or a stopped r
     assert.ok(read('netlify.toml').includes('[functions.run-lead-sends]\n  timeout = 26'));
 });
 
+check('a send that failed after the thread was minted is never retried (no duplicate cold email)', () => {
+    const i = W.indexOf('if (status !== 200) {');
+    assert.ok(i > 0 && i < W.indexOf('if ((status === 200 && reason && RETRY_REASONS.has(reason)) || status !== 200) {'), 'checked before the retry');
+    assert.ok(W.includes("await skip(db, row, 'send_uncertain', null, false);"));
+    assert.ok(W.includes("if ((!row.job_id || reason === 'send_uncertain') && row.created_by) {"), 'the approver is told to check Sent');
+});
+
 console.log('The browser');
 const BULK = read('src/components/lead-bulk-send.js');
 const ACT = read('src/components/assistant-lead-board-actions.js');
