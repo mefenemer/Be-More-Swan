@@ -13,11 +13,13 @@
 //   · It goes to the post's own platform when that takes a vertical video (Instagram, YouTube,
 //     Facebook); otherwise to Instagram, as the Videos tab defaults.
 
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, notInArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, masterAssistants, scheduledPosts, videoProjects } from '../../db/schema';
 import { VIDEO_PRODUCER_ROLE_KEY } from '../constants/roles';
 import { startProject, VIDEO_DESTINATIONS } from './video-producer';
+import { articleText } from './blog-to-social';
+import { ARTICLE_MIN_CHARS, briefFromArticle, loadArticleForVideo } from './video-from-blog';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -139,4 +141,45 @@ export async function videoFromPost(db: Db, args: {
         if (won) return { ok: true, created: false, project: won, assistantId: producer.id, assistantName: producer.name };
         throw err;
     }
+}
+
+// ── FR#80: a video of one of the workspace's published articles (src/utils/video-from-blog.ts) ──
+
+export type BlogHandoffResult =
+    | { ok: true; created: boolean; project: typeof videoProjects.$inferSelect; assistantId: number; assistantName: string }
+    | { ok: false; status: number; error: string };
+
+/** The newest live video already made from this article, or null. A failed plan doesn't count: a new press starts again (review of #1011). */
+async function liveVideoOf(db: Db, organisationId: number, assistantId: number, blogPostId: number) {
+    const [row] = await db.select().from(videoProjects)
+        .where(and(eq(videoProjects.organisationId, organisationId), eq(videoProjects.aiAssistantId, assistantId),
+            notInArray(videoProjects.status, ['cancelled', 'failed']), sql`${videoProjects.archivedAt} IS NULL`,
+            sql`(${videoProjects.brief}->'sourceArticle'->>'blogPostId') = ${String(blogPostId)}`))
+        .orderBy(desc(videoProjects.id)).limit(1);
+    return row ?? null;
+}
+
+/**
+ * Blog Studio's "Make a video of this article": a free storyboard for the active Video Producer, or the video
+ * already made from it. Never spends — making it is still the owner's click on the Videos tab.
+ */
+export async function videoFromBlog(db: Db, args: {
+    organisationId: number; userId: number; blogPostId: number; headers?: Record<string, string | undefined>;
+}): Promise<BlogHandoffResult> {
+    const producer = await activeVideoProducer(db, args.organisationId);
+    if (!producer) return { ok: false, status: 409, error: 'Hire a Video Producer (or resume yours) to make videos of your articles.' };
+    const article = await loadArticleForVideo(db, args.organisationId, args.blogPostId, { published: true });
+    if (!article) return { ok: false, status: 404, error: 'Only a published article can be made into a video.' };
+    if (articleText(article.body).length < ARTICLE_MIN_CHARS) return { ok: false, status: 400, error: 'This article has too few words to make a video from.' };
+
+    const already = await liveVideoOf(db, args.organisationId, producer.id, article.id);
+    if (already) return { ok: true, created: false, project: already, assistantId: producer.id, assistantName: producer.name };
+
+    const started = await startProject(db, {
+        organisationId: args.organisationId, assistantId: producer.id, createdBy: args.userId,
+        brief: { purpose: 'explainer', ...briefFromArticle(article) },
+        onboardingContext: producer.onboardingContext, origin: 'handoff', headers: args.headers,
+    });
+    if (!started.ok) return { ok: false, status: 400, error: started.error };
+    return { ok: true, created: true, project: started.row, assistantId: producer.id, assistantName: producer.name };
 }

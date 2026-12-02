@@ -94,6 +94,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // The ACTIVE Social Media Manager and Blog Writer a finished video can be handed to (GET ?teammates=1).
     // Restored 2026-11-30 (owner): the Video Producer still never posts — they do.
     teammates: null,
+    // FR#80: the workspace's published articles for the New video form's "Start from one of your articles"
+    // (GET ?articles=1, titles and summaries only). null = not asked yet.
+    articles: null,
     // Screen recordings made here (screen-recorder.js) for an AI presenter: ticked when the New video form's
     // screen list next draws (docs/video-producer-screen-walkthrough-plan.md Phase 3).
     pendingScreens: new Set(),
@@ -170,6 +173,43 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.teammates = r.ok ? await r.json() : { social: null, blog: null };
     } catch { state.teammates = { social: null, blog: null }; }
     if (state.rendered) render();
+  }
+
+  async function loadArticles() {
+    try {
+      const r = await fetch(`${API}?articles=1`, { credentials: 'same-origin' });
+      state.articles = r.ok ? ((await r.json()).articles || []) : [];
+    } catch { state.articles = []; }
+    if (state.rendered && state.form) {
+      // Only the picker is drawn in: the rest of an open form keeps what the owner has typed.
+      const slot = host()?.querySelector('[data-vid-form] [data-vid-article-slot]');
+      if (slot) slot.innerHTML = articlePickerHtml();
+    }
+  }
+
+  /**
+   * FR#80 "Start from one of your articles": shown only when the workspace has a published article. Choosing one
+   * fills the message and the call to action (the owner can change both); the planner reads the whole article.
+   */
+  function articlePickerHtml() {
+    const list = state.articles || [];
+    if (!list.length) return '';
+    return `<label class="block"><span class="block text-xs font-bold text-gray-600 mb-1">Start from one of your articles (optional)</span>
+          <select name="sourceArticleId" data-vid-article class="w-full text-sm border border-gray-300 rounded-lg px-2 py-2">
+            <option value="">No — I’ll say what it’s about</option>
+            ${list.map((a) => `<option value="${a.id}">${esc(a.title)}${a.publishedAt ? ` · ${esc(new Date(a.publishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</option>`).join('')}
+          </select>
+          <span data-vid-article-note class="hidden block text-[11px] text-gray-500 mt-0.5">${who()} reads the whole article when it plans the storyboard. Say below what the video is for, or leave it as it is.</span></label>`;
+  }
+
+  /** The words a chosen article puts in the form — the same as video-from-blog.ts briefFromArticle. */
+  function articleBrief(a) {
+    const title = String(a.title || 'my article').replace(/\s+/g, ' ').trim();
+    const summary = String(a.summary || '').replace(/\s+/g, ' ').trim();
+    return {
+      message: `A video of my article “${title}”${summary ? `: ${summary}` : ' — what it says, in short.'}`.slice(0, 1200),
+      cta: a.url ? `Read the full article: ${a.url}`.slice(0, 200) : '',
+    };
   }
 
   async function loadTracks() {
@@ -459,6 +499,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <form data-vid-form class="bg-white border border-gray-200 rounded-xl p-4 mb-4 space-y-3">
         <p class="text-sm font-bold text-gray-900">New video</p>
+        <div data-vid-article-slot>${articlePickerHtml()}</div>
         <label class="block"><span class="block text-xs font-bold text-gray-600 mb-1">What should it say?</span>
           <textarea name="message" rows="3" maxlength="1200" required class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2" placeholder="e.g. Our autumn menu is here — pumpkin spice latte and cinnamon buns, this week only."></textarea></label>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1449,7 +1490,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
               <svg class="w-4 h-4 mt-0.5 shrink-0 text-gray-400 transition-transform ${folded ? '-rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
               <span>${esc(v.title)}</span></button>
             ${v.brief && v.brief.clip ? `<p class="text-xs text-gray-600 mt-0.5">AI clip · ${esc(v.brief.clip.lengthS)}s · ${esc(clipStatus(v))}</p>` : ''}
-            <p class="text-xs text-gray-600 mt-0.5${v.brief && v.brief.clip ? ' hidden' : ''}">${v.version > 1 ? `Version ${esc(v.version)} · ` : ''}${v.brief && v.brief.shapeOf ? `${esc((SHAPES.find((x) => x[0] === v.brief.shape) || ['', ''])[1])} copy · ` : ''}${ORIGIN[v.origin] ? `${esc(ORIGIN[v.origin])} · ` : ''}${esc(lengthShort((v.brief && v.brief.lengthS) || ''))} · ${esc(WAITING[v.status === 'built' && v.postRenderStatus === 'failed' ? 'post_render_failed' : v.status === 'built' && (v.postRenderStatus === 'pending' || v.postRenderStatus === 'rendering') ? 'post_rendering' : v.status] || v.status)}</p>
+            <p class="text-xs text-gray-600 mt-0.5${v.brief && v.brief.clip ? ' hidden' : ''}">${v.version > 1 ? `Version ${esc(v.version)} · ` : ''}${v.brief && v.brief.shapeOf ? `${esc((SHAPES.find((x) => x[0] === v.brief.shape) || ['', ''])[1])} copy · ` : ''}${v.brief && v.brief.sourceArticle ? 'From one of your articles · ' : ORIGIN[v.origin] ? `${esc(ORIGIN[v.origin])} · ` : ''}${esc(lengthShort((v.brief && v.brief.lengthS) || ''))} · ${esc(WAITING[v.status === 'built' && v.postRenderStatus === 'failed' ? 'post_render_failed' : v.status === 'built' && (v.postRenderStatus === 'pending' || v.postRenderStatus === 'rendering') ? 'post_rendering' : v.status] || v.status)}</p>
             ${v.note ? `<p class="text-xs ${v.status === 'ready' ? 'text-emerald-800 bg-emerald-50 border-emerald-200' : 'text-amber-800 bg-amber-50 border-amber-200'} border rounded-md px-2 py-1 mt-1.5 break-words" style="overflow-wrap:anywhere">${esc(v.note)}</p>` : ''}
             ${v.screenNote && ['ready', 'rendering', 'render_failed'].includes(v.status) ? `<p class="text-xs text-amber-800 bg-amber-50 border-amber-200 border rounded-md px-2 py-1 mt-1.5 break-words" style="overflow-wrap:anywhere">${esc(v.screenNote)}</p>` : ''}
             ${note ? `<p class="text-xs font-semibold mt-1.5 ${note.error ? 'text-red-600' : 'text-gray-700'}">${esc(note.text)}</p>` : ''}
@@ -1896,7 +1937,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         act(id, { action: 'plan_from_review', id, ticks, notes }, 'Writing the storyboard from the edits you ticked — about a minute.');
         break;
       }
-      case 'new': state.form = true; state.footage = null; render(); window.VoicePicker?.load().then(paintFormVoice).catch(() => {}); break;
+      case 'new': state.form = true; state.footage = null; render(); window.VoicePicker?.load().then(paintFormVoice).catch(() => {}); loadArticles(); break;
       case 'voice-listen': window.VoicePicker?.play(b.closest('form')?.elements.voice?.value, b); break;
       case 'voice-choose': {
         const f = b.closest('form');
@@ -2140,6 +2181,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (t && t.name === 'presenterId' && host() && host().contains(t) && t.form) paintPresenterChoice(t.form);
     if (t && t.name === 'sound' && host() && host().contains(t) && t.form) paintLongLengths(t.form);
     if (t && t.name === 'screenIds' && host() && host().contains(t) && t.form) paintNewLongLengths(t.form);
+    // FR#80: choosing an article fills the message and the call to action from it; "No" leaves what is typed.
+    if (t && t.name === 'sourceArticleId' && host() && host().contains(t) && t.form) {
+      const a = (state.articles || []).find((x) => String(x.id) === t.value);
+      t.form.querySelector('[data-vid-article-note]')?.classList.toggle('hidden', !a);
+      if (a) {
+        const b = articleBrief(a);
+        t.form.querySelector('textarea[name="message"]').value = b.message;
+        if (b.cta) t.form.querySelector('input[name="cta"]').value = b.cta;
+      }
+    }
   });
 
   document.addEventListener('change', (e) => {
@@ -2218,6 +2269,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ...(voice && fd.get('ownVoice') ? { ownVoice: true } : {}),
         captions: !!fd.get('captions'), ...(captionStyle ? { captionStyle } : {}),
         shape: String(fd.get('shape') || '9:16'), ...briefExtras(fd),
+        // FR#80: made from one of their published articles — the planner reads it.
+        ...(Number(fd.get('sourceArticleId')) > 0 ? { sourceArticle: { blogPostId: Number(fd.get('sourceArticleId')) } } : {}),
         // An AI presenter (A2): they speak in their own voice, so the voiceover is on whatever the voice row says.
         ...(fd.get('presenterId') ? { presenter: { id: String(fd.get('presenterId')), ...(fd.get('presenterThroughout') ? { throughout: true } : {}) }, voiceover: true } : {}),
         // Screen recordings beside the presenter (A3), with the same permission tick as footage.

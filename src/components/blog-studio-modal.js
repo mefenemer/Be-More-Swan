@@ -682,6 +682,7 @@
     + '        <div class="bs-row" style="margin-top:12px;">'
     + '          <button id="bs-unschedule" class="bs-btn bs-btn-ghost bs-hidden">Unschedule</button>'
     + '          <button id="bs-repush" class="bs-btn bs-btn-ghost bs-hidden">Send to connected platforms</button>'
+    + '          <button id="bs-make-video" class="bs-btn bs-btn-ghost bs-hidden" type="button">Make a video of this article</button>'
     + '          <button id="bs-unpublish" class="bs-btn bs-btn-ghost bs-hidden">Unpublish</button>'
     + '          <button id="bs-discard" class="bs-btn bs-btn-danger">Remove draft</button>'
     + '        </div>'
@@ -1238,6 +1239,7 @@
     el('bs-unschedule').classList.add('bs-hidden');
     el('bs-unpublish').classList.add('bs-hidden');
     el('bs-repush').classList.add('bs-hidden');
+    syncVideoButton(null);
     el('bs-schedule-picker').classList.add('bs-hidden');
     el('bs-schedule-at').value = '';
     syncRejectButton(null);
@@ -1657,6 +1659,7 @@
         el('bs-unpublish').classList.remove('bs-hidden');
         el('bs-repush').classList.remove('bs-hidden');
       }
+      syncVideoButton(post);
     }).catch(function () { openFailed('Could not open this article: please try again.', function () { loadExistingPost(id); }); });
   }
 
@@ -2945,6 +2948,38 @@
         .catch(function () { setBusy(false); setBanner('bs-action-status', 'Could not send this post.', 'error'); });
     });
 
+    // FR#80 "Make a video of this article": the Video Producer plans a storyboard from this article (free); the owner
+    // checks it on its Videos tab before anything is made. A second press opens the video the first one started.
+    el('bs-make-video').addEventListener('click', function () {
+      if (!state.postId || state.videoBusy) return;
+      var postId = state.postId;
+      state.videoBusy = true;
+      el('bs-make-video').disabled = true;
+      setBanner('bs-action-status', 'Starting the video\u2026');
+      api('video-projects', { method: 'POST', body: JSON.stringify({ action: 'from_blog', blogPostId: postId }) }).then(function (res) {
+        state.videoBusy = false;
+        el('bs-make-video').disabled = false;
+        if (!res.ok) { setBanner('bs-action-status', (res.body && (res.body.message || res.body.error)) || 'Could not start the video.', 'error'); return; }
+        var d = res.body || {};
+        var name = d.assistantName || 'Your Video Producer';
+        setBanner('bs-action-status', d.created
+          ? name + ' is planning a video of this article \u2014 about a minute. You check the storyboard before anything is made or any task is used.'
+          : 'There is already a video of this article.');
+        var go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'bs-btn bs-btn-ghost';
+        go.style.marginLeft = '8px';
+        go.textContent = 'Open the Videos tab';
+        go.addEventListener('click', function () {
+          closeBlogStudio();
+          window._assistantDetailInitialTab = 'videos';
+          if (typeof window.routeToAssistantDetail === 'function') window.routeToAssistantDetail(String(Number(d.assistantId)));
+        });
+        var banner = el('bs-action-status');
+        if (banner && Number(d.assistantId) > 0) banner.appendChild(go);
+      });
+    });
+
     el('bs-unpublish').addEventListener('click', async function () {
       if (!state.postId) return;
       if (!(await window.confirmModal(
@@ -2966,6 +3001,7 @@
           : 'Off your site — back to draft.');
         el('bs-unpublish').classList.add('bs-hidden');
     el('bs-repush').classList.add('bs-hidden');
+        syncVideoButton(null);
         notifyChanged();   // Published → Review: same lifecycle move, same stale counts without it
       });
     });
@@ -3653,6 +3689,31 @@
   function notifyChanged(opts) {
     try { window._onBlogStudioChanged && window._onBlogStudioChanged(opts || {}); }
     catch (e) { /* the host page is optional — the modal must still close */ }
+  }
+
+  // FR#80: the workspace's active Video Producer on a plan that makes videos (video-projects.ts ?producer=1), asked
+  // once per page load. undefined = not asked; null = none, so the button never shows.
+  var videoProducerAsk = null;
+  function videoProducer() {
+    if (!videoProducerAsk) {
+      videoProducerAsk = api('video-projects?producer=1', { method: 'GET' })
+        .then(function (res) { return res.ok && res.body && res.body.producer ? res.body.producer : null; })
+        .catch(function () { return null; });
+    }
+    return videoProducerAsk;
+  }
+  /** "Make a video of this article" only on a published article, and only when there is a Video Producer to make it. */
+  function syncVideoButton(post) {
+    var btn = el('bs-make-video');
+    if (!btn) return;
+    btn.classList.add('bs-hidden');
+    if (!post || post.status !== 'published' || !post.id) return;
+    var shownFor = post.id;
+    videoProducer().then(function (producer) {
+      if (!producer || Number(state.postId) !== Number(shownFor)) return;
+      btn.title = producer.name + ' plans a video from this article. Nothing is made until you press \u201cMake the video\u201d on its Videos tab.';
+      btn.classList.remove('bs-hidden');
+    });
   }
 
   function closeBlogStudio() {

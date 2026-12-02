@@ -37,6 +37,9 @@
 //        a workspace that has lost video can still tidy what it made.
 //   POST { action:'from_post', postId }                 → "Make a video version" of a post (video-handoff.ts):
 //                                                          plans a storyboard for the active Video Producer
+//   POST { action:'from_blog', blogPostId }             → FR#80 "Make a video of this article" (Blog Studio): a free
+//                                                          storyboard for the active Video Producer, or the one already made
+//   GET  ?articles=1                                    → { articles } — published articles for "Start from one of your articles"
 //   GET  ?producer=1                                    → { producer: { id, name } | null } — is the button offered?
 //   GET  ?teammates=1                                   → { social, blog } — the ACTIVE Social Media Manager and Blog
 //                                                          Writer a finished video can be handed to, or null (restored 2026-11-30)
@@ -77,7 +80,8 @@ import { generateAndPersistImage } from '../../src/lib/media-persist';
 import { isOwnVoice, keepRecordings, linesToRecord, MAX_LINE_S, MAX_WHOLE_S, prepareOwnRecording } from '../../src/utils/own-voice';
 import { contentAssets } from '../../db/schema';
 import { randomUUID } from 'crypto';
-import { activeVideoProducer, activeAssistantInRole, videoFromPost } from '../../src/utils/video-handoff';
+import { activeVideoProducer, activeAssistantInRole, videoFromBlog, videoFromPost } from '../../src/utils/video-handoff';
+import { checkBriefArticle, loadPublishedArticles } from '../../src/utils/video-from-blog';
 import { asOwnVideos, canAffordReview, footageStatus, loadFootage, ownVideos } from '../../src/utils/footage-review';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { findPhrase, tightenStoryboard, type FootageReview } from '../../src/lib/footage';
@@ -120,6 +124,9 @@ export default withLambda(async (event) => {
             return json(200, { social, blog });
         }
         const qs = event.queryStringParameters ?? {};
+        // FR#80: the New video form's "Start from one of your articles" — published articles, titles and summaries
+        // only (never the words: the planner reads those itself, video-from-blog.ts).
+        if (qs.articles) return json(200, { articles: await loadPublishedArticles(db, orgId) });
         // The Music picker's "A track from My Content": the workspace's generated and uploaded tracks.
         if (qs.tracks) return json(200, { tracks: (await ownMusicTracks(db, orgId)).map(({ storageKey: _k, ...t }) => t) });
         // The Results tab (registry metricsSource 'video'): what a studio makes, not post engagement.
@@ -269,6 +276,9 @@ export default withLambda(async (event) => {
         if ('error' in parsed) return json(400, { error: parsed.error });
         const blocked = await enforcePromptModeration({ text: `${parsed.brief.message}\n${parsed.brief.cta ?? ''}`, userId, organisationId: orgId, source: 'video-projects' });
         if (blocked) return blocked;
+        // Made from an article (FR#80): this workspace's, published, with words to make a video from.
+        const articleRefused = await checkBriefArticle(db, orgId, parsed.brief);
+        if (articleRefused) return json(400, { error: articleRefused });
         // Screen recordings beside a presenter (A3): the workspace's own uploads, with the same permission tick as footage.
         const screenIds = parsed.brief.screenAssetIds ?? [];
         if (screenIds.length) {
@@ -320,6 +330,18 @@ export default withLambda(async (event) => {
         };
         const created = await startClip(db, { organisationId: orgId, assistantId: a.id, createdBy: userId, brief, storyboard });
         return json(201, { project: await projectView(db, orgId, created) });
+    }
+
+    // FR#80: Blog Studio's "Make a video of this article" — a free storyboard, or the video already made from it.
+    if (action === 'from_blog') {
+        const blogPostId = Number(body.blogPostId);
+        if (!Number.isInteger(blogPostId) || blogPostId <= 0) return json(400, { error: 'blogPostId is required.' });
+        const made = await videoFromBlog(db, { organisationId: orgId, userId, blogPostId, headers });
+        if (!made.ok) return json(made.status, { error: made.error });
+        return json(made.created ? 202 : 200, {
+            created: made.created, assistantId: made.assistantId, assistantName: made.assistantName,
+            project: await projectView(db, orgId, made.project),
+        });
     }
 
     if (action === 'from_post') {
