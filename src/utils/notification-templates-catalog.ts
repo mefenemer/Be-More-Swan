@@ -569,6 +569,20 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         ],
     },
     {
+        // Leads board Phase 1b: ONE waiting email (over the daily cap) that won't go after all.
+        templateKey: 'lead_send_skipped',
+        name: 'A waiting email was not sent',
+        category: 'Assistants',
+        type: 'lead_send_skipped',
+        title: 'An approved email wasn’t sent',
+        message: '{{assistant.name}} didn’t send your email to {{lead.name}}: {{lead.reason}} It’s back in To approve.',
+        variables: [
+            ASSISTANT_NAME,
+            v('lead.name', 'The lead (company)', 'Acme Retreats'),
+            v('lead.reason', 'Why (a sentence)', 'Your sending inbox is disconnected.'),
+        ],
+    },
+    {
         // Leads board Phase 1b: a background "Approve & send" paused on a workspace-wide problem.
         templateKey: 'lead_send_job_paused',
         name: 'Background sending paused',

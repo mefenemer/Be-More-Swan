@@ -63,7 +63,7 @@ export async function firstEmailCap(db: Db, orgId: number, now: Date = new Date(
  */
 export async function queueFirstEmail(db: Db, input: {
     organisationId: number; aiAssistantId: number; assistantRecordId: number; userId: number | null; jobId?: number | null;
-    timeZone?: string; now?: Date;
+    timeZone?: string; now?: Date; confirmPersonal?: boolean;
 }): Promise<{ sendsFrom: Date }> {
     const now = input.now ?? new Date();
     const timeZone = input.timeZone ?? await workspaceTimeZone(db, input.organisationId);
@@ -74,6 +74,7 @@ export async function queueFirstEmail(db: Db, input: {
         assistantRecordId: input.assistantRecordId,
         jobId: input.jobId ?? null,
         createdBy: input.userId,
+        confirmPersonal: input.confirmPersonal === true,
         nextAttemptAt: sendsFrom,
     }).onConflictDoNothing();
     await db.execute(sql`
@@ -112,6 +113,24 @@ export async function releaseQueuedLeads(db: Db, orgId: number, recordIds: numbe
              WHERE organisation_id = ${orgId}
                AND id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})
                AND NULLIF(data->>'outreachSentAt', '') IS NULL`);
+    }
+}
+
+/** A lead given an outcome (Won / Lost / Not a fit) leaves the queue; its outcome now decides where it sits. */
+export async function cancelQueuedForOutcome(db: Db, orgId: number, recordId: number): Promise<void> {
+    try {
+        const rows = await db.update(leadSendQueue)
+            .set({ status: 'cancelled', reason: 'has_outcome', updatedAt: new Date(), leaseUntil: null })
+            .where(and(eq(leadSendQueue.organisationId, orgId), eq(leadSendQueue.assistantRecordId, recordId),
+                eq(leadSendQueue.status, 'queued')))
+            .returning({ id: leadSendQueue.id });
+        if (rows.length) {
+            await db.execute(sql`UPDATE assistant_records SET data = coalesce(data, '{}'::jsonb) - 'outreachQueuedAt'
+                                  WHERE id = ${recordId} AND organisation_id = ${orgId}`);
+        }
+    } catch (err) {
+        // The worker re-checks the outcome before every send, so a failure here never sends.
+        console.warn('[lead-send-queue] cancelQueuedForOutcome failed:', err);
     }
 }
 

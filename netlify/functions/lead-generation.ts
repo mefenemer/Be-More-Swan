@@ -36,7 +36,7 @@
 // treats it as untrusted and escapes on render.
 
 import type { Handler, HandlerEvent } from '@netlify/functions';
-import { firstEmailCap, markQueuedSent, queueFirstEmail } from '../../src/utils/lead-send-queue';
+import { cancelQueuedForOutcome, firstEmailCap, markQueuedSent, queueFirstEmail } from '../../src/utils/lead-send-queue';
 import { createHash, randomUUID } from 'crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { adaptForModel, replyText } from '../../src/config/model-options';
@@ -1190,6 +1190,9 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             // won deal changes neither. Best-effort — a cadence that cannot be halted is worth a
             // log line, not a failed outcome capture.
             const sequencesHalted = await haltEnrolmentsForRecord(db, recordId);
+            // A first email still WAITING to send (over the daily cap, or a background run) must not
+            // go to a decided lead either: take it out of the queue.
+            await cancelQueuedForOutcome(db, orgId, recordId);
 
             // actor 'user': a human decided this. Until the Closing Agent (Phase 4) exists, that is
             // the only actor that can — and the baseline any future autonomous close is measured
@@ -1551,9 +1554,11 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
             if (firstCap.remaining <= 0) {
                 if (body.fromQueue === true) return json(200, { sent: false, reason: 'daily_cap', to: recipient });
                 if (body.checkOnly === true) return json(200, { sent: false, ready: true, wouldQueue: true, to: recipient });
+                // confirmPersonal is kept on the queue row: the user answered "Email a named
+                // individual?" for THIS email, and the background sender passes it on.
                 const { sendsFrom } = await queueFirstEmail(db, {
                     organisationId: orgId, aiAssistantId: assistant.id, assistantRecordId: recordId, userId,
-                    timeZone: firstCap.timeZone,
+                    timeZone: firstCap.timeZone, confirmPersonal: body.confirmPersonal === true,
                 });
                 return json(200, { sent: false, queued: true, reason: 'queued', to: recipient, sendsFrom: sendsFrom.toISOString(), detail: `You’ve sent ${MAX_FIRST_EMAILS_PER_ORG_PER_DAY} first emails today, the most for one day. This one is approved and goes out on the next working day.` });
             }

@@ -38,8 +38,11 @@ import { createNotification } from '../../src/utils/notify';
 
 type Db = ReturnType<typeof getDb>;
 
-/** Wall-clock budget per tick, under the scheduled function's limit. */
-const BUDGET_MS = 20_000;
+/**
+ * Wall-clock budget per tick, checked BETWEEN sends. One send can take a few seconds, so this leaves
+ * room under the 26s limit (netlify.toml timeout for process-lead-sends and run-lead-sends).
+ */
+const BUDGET_MS = 15_000;
 const LEASE_MINUTES = 5;
 const MAX_ATTEMPTS = 3;
 
@@ -50,7 +53,14 @@ export const STOP_REASONS: Record<string, string> = {
     no_postal_address: 'Your business postal address is missing (anti-spam law requires one).',
     task_limit: 'This month’s task allowance is used up.',
     approver_left: 'The person who approved these emails can no longer use this assistant.',
+    assistant_paused: 'The Lead Generator is paused or archived.',
 };
+
+/**
+ * Only an assistant that is switched on and working sends. A paused, system-paused or archived Lead
+ * Generator halts its outgoing actions at once — its waiting emails stay waiting (a run pauses).
+ */
+const ASSISTANT_SENDING = sql`a.is_active AND a.archived_at IS NULL AND a.lifecycle_status IN ('ready_for_work', 'working')`;
 /** Refusals worth trying again later rather than skipping the lead. */
 const RETRY_REASONS = new Set(['suppression_check_failed']);
 
@@ -58,7 +68,7 @@ export interface LeadSendResult { orgs: number; claimed: number; sent: number; s
 
 type ClaimedRow = {
     id: number; organisation_id: number; ai_assistant_id: number; assistant_record_id: number;
-    job_id: number | null; created_by: number | null; age_s: number; attempts: number;
+    job_id: number | null; created_by: number | null; age_s: number; attempts: number; confirm_personal: boolean;
 };
 
 export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): Promise<LeadSendResult> {
@@ -69,11 +79,29 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
     await db.execute(sql`UPDATE lead_send_queue SET status = 'queued', lease_until = NULL, updated_at = now()
                           WHERE status = 'sending' AND lease_until < now()`);
 
+    // A stopped run's leads that were mid-send when Stop was pressed come back here as 'queued':
+    // cancel them now and put them back in To approve, so none is left waiting under a dead run.
+    const orphaned = await db.execute<{ organisation_id: number; assistant_record_id: number }>(sql`
+        UPDATE lead_send_queue q SET status = 'cancelled', reason = 'stopped', lease_until = NULL, updated_at = now()
+          FROM lead_send_jobs j
+         WHERE q.job_id = j.id AND j.status IN ('stopped', 'done') AND q.status = 'queued'
+        RETURNING q.organisation_id, q.assistant_record_id`);
+    for (const o of orphaned) await releaseQueuedLeads(db, Number(o.organisation_id), [Number(o.assistant_record_id)]);
+
+    // A run whose Lead Generator was paused or archived pauses too, and says why.
+    const assistantPaused = await db.execute<{ id: number; created_by: number | null; ai_assistant_id: number }>(sql`
+        UPDATE lead_send_jobs j SET status = 'paused', pause_reason = 'assistant_paused', pause_detail = NULL, updated_at = now()
+          FROM ai_assistants a
+         WHERE a.id = j.ai_assistant_id AND j.status = 'running' AND NOT (${ASSISTANT_SENDING})
+        RETURNING j.id, j.created_by, j.ai_assistant_id`);
+    for (const job of assistantPaused) await notifyPaused(db, job, 'assistant_paused', null);
+
     const orgRows = await db.execute<{ organisation_id: number }>(sql`
         SELECT DISTINCT q.organisation_id FROM lead_send_queue q
+          JOIN ai_assistants a ON a.id = q.ai_assistant_id
           LEFT JOIN lead_send_jobs j ON j.id = q.job_id
          WHERE q.status = 'queued' AND q.next_attempt_at <= now()
-           AND (q.job_id IS NULL OR j.status = 'running')
+           AND (q.job_id IS NULL OR j.status = 'running') AND ${ASSISTANT_SENDING}
          LIMIT 200`);
 
     for (const { organisation_id: orgId } of orgRows) {
@@ -93,22 +121,23 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
                    lease_until = now() + make_interval(mins => ${LEASE_MINUTES})
              WHERE id IN (
                 SELECT q.id FROM lead_send_queue q
+                  JOIN ai_assistants a ON a.id = q.ai_assistant_id
                   LEFT JOIN lead_send_jobs j ON j.id = q.job_id
                  WHERE q.organisation_id = ${orgId} AND q.status = 'queued' AND q.next_attempt_at <= now()
-                   AND (q.job_id IS NULL OR j.status = 'running')
+                   AND (q.job_id IS NULL OR j.status = 'running') AND ${ASSISTANT_SENDING}
                  ORDER BY q.next_attempt_at, q.id
                  LIMIT ${n}
                  FOR UPDATE OF q SKIP LOCKED)
-            RETURNING id, organisation_id, ai_assistant_id, assistant_record_id, job_id, created_by, extract(epoch FROM now() - created_at)::int AS age_s, attempts`);
+            RETURNING id, organisation_id, ai_assistant_id, assistant_record_id, job_id, created_by, extract(epoch FROM now() - created_at)::int AS age_s, attempts, confirm_personal`);
         result.claimed += claimed.length;
+        let halt = false;
         for (const row of claimed) {
-            if (Date.now() - started > BUDGET_MS) {
-                await requeue(db, row.id, now);   // out of time: hand it straight back
-                continue;
-            }
+            // Out of time, or nothing else in this workspace would go now: hand the rest straight
+            // back rather than leaving them claimed until their lease runs out.
+            if (halt || Date.now() - started > BUDGET_MS) { await requeue(db, row.id, now, true); continue; }
             const outcome = await sendQueued(db, row, now);
             if (outcome !== 'other') result[outcome] += 1;
-            if (outcome === 'paused' || outcome === 'waiting') break;   // nothing else in this workspace would go now
+            if (outcome === 'paused' || outcome === 'waiting') halt = true;
         }
     }
 
@@ -116,15 +145,44 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
     return result;
 }
 
-async function requeue(db: Db, id: number, at: Date) {
-    await db.execute(sql`UPDATE lead_send_queue SET status = 'queued', lease_until = NULL, next_attempt_at = ${at.toISOString()}, updated_at = now() WHERE id = ${id}`);
+/** Back to the queue. `uncount`: this claim was not a real attempt (out of time, not approved yet, waiting). */
+async function requeue(db: Db, id: number, at: Date, uncount = false) {
+    await db.execute(sql`UPDATE lead_send_queue SET status = 'queued', lease_until = NULL, next_attempt_at = ${at.toISOString()},
+                          attempts = CASE WHEN ${uncount} THEN greatest(attempts - 1, 0) ELSE attempts END, updated_at = now() WHERE id = ${id}`);
 }
 
 async function skip(db: Db, row: ClaimedRow, reason: string, detail: string | null, release = true) {
     await db.execute(sql`UPDATE lead_send_queue SET status = 'skipped', reason = ${reason}, detail = ${detail}, lease_until = NULL, updated_at = now() WHERE id = ${row.id}`);
     if (row.job_id) await db.execute(sql`UPDATE lead_send_jobs SET skipped = skipped + 1, updated_at = now() WHERE id = ${row.job_id}`);
     if (release) await releaseQueuedLeads(db, row.organisation_id, [row.assistant_record_id]);
+    // A single waiting email (no run, so no banner) that won't go: tell whoever approved it.
+    if (!row.job_id && row.created_by) {
+        const [x] = await db.execute<{ title: string | null; name: string | null }>(sql`
+            SELECT r.title, a.name FROM assistant_records r JOIN ai_assistants a ON a.id = r.ai_assistant_id WHERE r.id = ${row.assistant_record_id}`);
+        await createNotification(db, 'lead_send_skipped', {
+            userId: Number(row.created_by),
+            category: 'suggested_action',
+            context: {
+                assistant: { name: x?.name || 'Your Lead Generator' },
+                lead: { name: x?.title || 'a lead', reason: STOP_REASONS[reason] || SKIP_WORDS[reason] || detail || 'it couldn’t be sent.' },
+            },
+            metadata: { assistantId: row.ai_assistant_id, recordId: row.assistant_record_id, reason },
+        });
+    }
 }
+
+/** Plain words for the per-lead refusals, for the "not sent" notice. */
+const SKIP_WORDS: Record<string, string> = {
+    do_not_contact: 'it is flagged do-not-contact.',
+    suppressed: 'the company is on your suppression list.',
+    unsubscribed: 'they unsubscribed from your emails.',
+    paused: 'they paused emails from you.',
+    personal_inbox_unconfirmed: 'the address looks like a named person’s own inbox. Approve it on its own to confirm.',
+    no_recipient: 'there is no email address on it.',
+    generator_declined: 'an email couldn’t honestly be written for it.',
+    not_approved: 'it was no longer approved.',
+    error: 'sending kept failing.',
+};
 
 async function pauseJob(db: Db, row: ClaimedRow, reason: string, detail: string | null) {
     if (!row.job_id) return;
@@ -132,8 +190,11 @@ async function pauseJob(db: Db, row: ClaimedRow, reason: string, detail: string 
         UPDATE lead_send_jobs SET status = 'paused', pause_reason = ${reason}, pause_detail = ${detail}, updated_at = now()
          WHERE id = ${row.job_id} AND status = 'running'
         RETURNING id, created_by, ai_assistant_id`);
-    const job = paused[0];
-    if (!job?.created_by) return;   // already paused (notified then), or nobody to tell
+    if (paused[0]) await notifyPaused(db, paused[0], reason, detail);   // none: already paused (told then)
+}
+
+async function notifyPaused(db: Db, job: { id: number; created_by: number | null; ai_assistant_id: number }, reason: string, detail: string | null) {
+    if (!job.created_by) return;
     const [a] = await db.execute<{ name: string | null }>(sql`SELECT name FROM ai_assistants WHERE id = ${job.ai_assistant_id}`);
     await createNotification(db, 'lead_send_job_paused', {
         userId: Number(job.created_by),
@@ -145,9 +206,13 @@ async function pauseJob(db: Db, row: ClaimedRow, reason: string, detail: string 
 
 /** One queued lead through send_outreach. Returns which counter it lands in. */
 async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 'skipped' | 'waiting' | 'paused' | 'other'> {
-    const [rec] = await db.execute<{ approval_status: string; sent_at: string | null; has_thread: boolean }>(sql`
+    // "Already emailed" = a recorded outbound message, NOT merely a thread: send_outreach mints the
+    // thread BEFORE sending, so a send refused by the mailbox (or cut off) leaves a thread behind.
+    const [rec] = await db.execute<{ approval_status: string; sent_at: string | null; has_thread: boolean; outcome: string | null; board_stage: string | null }>(sql`
         SELECT r.approval_status, NULLIF(r.data->>'outreachSentAt', '') AS sent_at,
-               EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id) AS has_thread
+               EXISTS (SELECT 1 FROM lead_threads t JOIN lead_messages m ON m.lead_thread_id = t.id AND m.direction = 'outbound'
+                        WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id) AS has_thread,
+               NULLIF(r.data->'dealOutcome'->>'outcome', '') AS outcome, r.board_stage
           FROM assistant_records r
          WHERE r.id = ${row.assistant_record_id} AND r.organisation_id = ${row.organisation_id} AND r.record_type = 'lead'`);
     if (!rec) {
@@ -160,10 +225,16 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
         await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
         return 'other';
     }
+    // Decided while it waited — Won, Lost, Not a fit — or deleted: it must never be cold-emailed now.
+    if (rec.outcome || rec.board_stage === 'deleted' || rec.approval_status === 'rejected') {
+        await db.execute(sql`UPDATE lead_send_queue SET status = 'cancelled', reason = ${rec.outcome ? 'has_outcome' : 'removed'}, lease_until = NULL, updated_at = now() WHERE id = ${row.id}`);
+        await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+        return 'other';
+    }
     if (rec.approval_status !== 'approved') {
         // A background run is approved by the browser right after it starts; give that a moment.
         if (rec.approval_status === 'pending_approval' && Number(row.age_s) < 2 * 3600) {
-            await requeue(db, row.id, new Date(now.getTime() + 15 * 60_000));
+            await requeue(db, row.id, new Date(now.getTime() + 15 * 60_000), true);
             return 'other';
         }
         await skip(db, row, 'not_approved', null);
@@ -187,7 +258,8 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
     let r: Record<string, unknown> = {};
     try {
         const res = await leadGenerationAction(db, { organisationId: row.organisation_id, userId }, {
-            body: JSON.stringify({ action: 'send_outreach', assistantId: row.ai_assistant_id, recordId: row.assistant_record_id, fromQueue: true }),
+            // confirmPersonal: the approver confirmed "Email a named individual?" when it was queued.
+            body: JSON.stringify({ action: 'send_outreach', assistantId: row.ai_assistant_id, recordId: row.assistant_record_id, fromQueue: true, ...(row.confirm_personal ? { confirmPersonal: true } : {}) }),
             headers: {},
         });
         status = Number(res?.statusCode ?? 500);
@@ -210,9 +282,14 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
         return 'waiting';
     }
     if (status === 200 && reason && STOP_REASONS[reason]) {
-        await requeue(db, row.id, new Date(now.getTime() + 60 * 60_000));
-        if (row.job_id) { await pauseJob(db, row, reason, detail); return 'paused'; }
-        return 'waiting';
+        if (row.job_id) {
+            await requeue(db, row.id, new Date(now.getTime() + 60 * 60_000));
+            await pauseJob(db, row, reason, detail);
+            return 'paused';
+        }
+        // A single waiting email has no run to pause and no banner: back to To approve, and say why.
+        await skip(db, row, reason, detail);
+        return 'skipped';
     }
     if ((status === 200 && reason && RETRY_REASONS.has(reason)) || status !== 200) {
         if (row.attempts >= MAX_ATTEMPTS) { await skip(db, row, reason || 'error', detail); return 'skipped'; }

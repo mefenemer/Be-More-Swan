@@ -150,6 +150,20 @@ check('the SQL is additive, and a lead waits in the queue at most once', () => {
     assert.ok(!/\bDROP\b|DELETE FROM|ALTER TABLE assistant_records/.test(S));
 });
 
+check('review fixes: never to a decided lead, a paused assistant, or a stopped run; confirmation kept', () => {
+    assert.ok(W.includes("if (rec.outcome || rec.board_stage === 'deleted' || rec.approval_status === 'rejected') {"), 'outcome / deleted re-checked before each send');
+    assert.ok(LG.includes('await cancelQueuedForOutcome(db, orgId, recordId);'), 'set_outcome takes it out of the queue');
+    assert.ok(W.includes("const ASSISTANT_SENDING = sql`a.is_active AND a.archived_at IS NULL AND a.lifecycle_status IN ('ready_for_work', 'working')`;"));
+    assert.ok((W.match(/AND \$\{ASSISTANT_SENDING\}/g) || []).length === 2, 'both the org scan and the claim filter on it');
+    assert.ok(W.includes("pause_reason = 'assistant_paused'"));
+    assert.ok(W.includes("WHERE q.job_id = j.id AND j.status IN ('stopped', 'done') AND q.status = 'queued'"), 'a stopped run leaves nothing waiting');
+    assert.ok(W.includes("JOIN lead_messages m ON m.lead_thread_id = t.id AND m.direction = 'outbound'"), 'sent = an outbound message, not a thread');
+    assert.ok(W.includes('...(row.confirm_personal ? { confirmPersonal: true } : {})') && LG.includes("confirmPersonal: body.confirmPersonal === true,"));
+    assert.ok(read('db/z-lead-send-queue.sql').includes('confirm_personal     BOOLEAN NOT NULL DEFAULT false'));
+    assert.ok(W.includes("await createNotification(db, 'lead_send_skipped', {"), 'a single waiting email that will not go is announced');
+    assert.ok(read('netlify.toml').includes('[functions.run-lead-sends]\n  timeout = 26'));
+});
+
 console.log('The browser');
 const BULK = read('src/components/lead-bulk-send.js');
 const ACT = read('src/components/assistant-lead-board-actions.js');

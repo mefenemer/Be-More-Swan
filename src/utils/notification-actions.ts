@@ -151,6 +151,8 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
     lead_send_job_finished: 'state_change',
     // It paused on a problem only the user can fix (reconnect the inbox, add the postal address).
     lead_send_job_paused: 'suggested_action',
+    // One waiting email that won't go: it is back in To approve for the user to decide.
+    lead_send_skipped: 'suggested_action',
     // News on a watched company (Watch list, lead-watch-effects.ts): a reason to get in touch now.
     watch_list_news: 'suggested_action',
     // A company was excluded from every search because someone erased a prospect we held no address

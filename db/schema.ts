@@ -5068,6 +5068,7 @@ export const leadSendQueue = pgTable("lead_send_queue", {
   status: text("status").notNull().default("queued"),
   reason: text("reason"),
   detail: text("detail"),
+  confirmPersonal: boolean("confirm_personal").notNull().default(false),
   attempts: integer("attempts").notNull().default(0),
   nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
   leaseUntil: timestamp("lease_until"),

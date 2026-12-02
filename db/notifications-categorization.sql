@@ -106,6 +106,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     WHEN 'site_booking_changed' THEN 'state_change'      -- a customer cancelled or moved their booking (call site passes category)
     WHEN 'site_review_received' THEN 'suggested_action'  -- a customer sent a review that waits for approval (call site passes category)
     WHEN 'leads_expiring_soon' THEN 'suggested_action'   -- leads about to leave the Outreach queue
+    WHEN 'lead_send_skipped' THEN 'suggested_action'     -- one waiting outreach email was not sent; back in To approve (call site passes category)
     WHEN 'lead_send_job_paused' THEN 'suggested_action'  -- background Approve & send paused: reconnect the inbox etc. (call site passes category)
     WHEN 'watch_list_news' THEN 'suggested_action'       -- Watch list: Companies House news on a watched company
     -- state_change

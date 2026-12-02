@@ -194,6 +194,9 @@ export const PREF_CATEGORIES: PrefCategory[] = [
             // disconnected, no postal address…). Nothing more sends until they act, so it is
             // parked on them. ⚠️ scope:'assistant': the call site passes metadata.assistantId.
             'lead_send_job_paused',
+            // One waiting email that won't go (process-lead-sends.ts): back in To approve, the user
+            // decides. ⚠️ scope:'assistant': the call site passes metadata.assistantId.
+            'lead_send_skipped',
             // A visitor sent a message from the website's contact form (site-forms.ts). Same shape
             // as a prospect replying: a person is waiting. metadata.assistantId is passed.
             'site_enquiry_received',

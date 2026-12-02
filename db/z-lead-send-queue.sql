@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS lead_send_queue (
   -- The send_outreach reason when skipped ('do_not_contact', 'suppressed', …) and its detail.
   reason               TEXT,
   detail               TEXT,
+  -- The user confirmed "Email a named individual?" for this lead when it was queued; passed on at send.
+  confirm_personal     BOOLEAN NOT NULL DEFAULT false,
   attempts             INTEGER NOT NULL DEFAULT 0,
   next_attempt_at      TIMESTAMP NOT NULL DEFAULT now(),
   -- Claimed by a worker tick until this time; a crashed tick's rows return to 'queued' after it.
