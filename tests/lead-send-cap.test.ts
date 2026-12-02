@@ -169,6 +169,8 @@ check('a send that failed after the thread was minted is never retried (no dupli
     assert.ok(i > 0 && i < W.indexOf('if ((status === 200 && reason && RETRY_REASONS.has(reason)) || status !== 200) {'), 'checked before the retry');
     assert.ok(W.includes("await skip(db, row, 'send_uncertain', null, false);"));
     assert.ok(W.includes("if ((!row.job_id || reason === 'send_uncertain') && row.created_by) {"), 'the approver is told to check Sent');
+    // A tick KILLED mid-send gets nothing back: its expired lease is the signal.
+    assert.ok(W.includes("WHERE q.status = 'sending' AND q.lease_until < now()") && W.includes('if (!row.has_thread) continue;'));
 });
 
 console.log('The browser');

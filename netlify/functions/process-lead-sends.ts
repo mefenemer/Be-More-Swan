@@ -39,8 +39,9 @@ import { createNotification } from '../../src/utils/notify';
 type Db = ReturnType<typeof getDb>;
 
 /**
- * Wall-clock budget per tick, checked BETWEEN sends. One send can take a few seconds, so this leaves
- * room under the 26s limit (netlify.toml timeout for process-lead-sends and run-lead-sends).
+ * Wall-clock budget per tick, checked BETWEEN sends. One send can take a few seconds (longer when it
+ * must draft first), so this leaves room under run-lead-sends' 26s timeout and the scheduled
+ * function's own limit. A tick killed mid-send is caught by the lease recovery below.
  */
 const BUDGET_MS = 15_000;
 const LEASE_MINUTES = 5;
@@ -75,9 +76,21 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
     const started = Date.now();
     const result: LeadSendResult = { orgs: 0, claimed: 0, sent: 0, skipped: 0, waiting: 0, paused: 0, finished: 0 };
 
-    // A crashed tick's claims go back to the queue once their lease runs out.
-    await db.execute(sql`UPDATE lead_send_queue SET status = 'queued', lease_until = NULL, updated_at = now()
-                          WHERE status = 'sending' AND lease_until < now()`);
+    // A crashed tick's claims, once their lease runs out. A row whose lead already has a thread was
+    // killed MID-SEND (send_outreach mints the thread just before the provider call), so the email
+    // may have gone: never send it again — send_uncertain, the approver checks Sent. The rest wait again.
+    const expired = await db.execute<ClaimedRow & { has_thread: boolean }>(sql`
+        UPDATE lead_send_queue q SET status = 'queued', lease_until = NULL, updated_at = now()
+         WHERE q.status = 'sending' AND q.lease_until < now()
+        RETURNING q.id, q.organisation_id, q.ai_assistant_id, q.assistant_record_id, q.job_id, q.created_by,
+                  0 AS age_s, q.attempts, q.confirm_personal,
+                  EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = q.assistant_record_id
+                           AND t.organisation_id = q.organisation_id) AS has_thread`);
+    for (const row of expired) {
+        if (!row.has_thread) continue;
+        await skip(db, row, 'send_uncertain', null, false);
+        await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+    }
 
     // A stopped run's leads that were mid-send when Stop was pressed come back here as 'queued':
     // cancel them now and put them back in To approve, so none is left waiting under a dead run.
