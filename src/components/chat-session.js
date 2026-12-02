@@ -1706,9 +1706,9 @@
           });
           const r = await res.json().catch(() => ({}));
           if (!res.ok) {
-            // A refusal that settles it (the lead changed since the card, it was erased, it's gone) keeps the
-            // button off — retrying would only get the same answer. Other failures give the button back.
-            respond({ ok: false, final: res.status === 409 || res.status === 404, error: r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.` });
+            // Final: a value the rules refuse (400), a lead changed since the card or erased (409), or gone (404).
+            // Only the server's "kept changing — try again" (retry: true) and other failures give it back.
+            respond({ ok: false, final: !r.retry && [400, 404, 409].includes(res.status), error: r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.` });
             return;
           }
           const changed = Array.isArray(r.changes) ? r.changes : [];

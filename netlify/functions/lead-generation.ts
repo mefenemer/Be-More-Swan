@@ -1064,7 +1064,8 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                     .returning({ id: assistantRecords.id });
                 if (written.length) return json(200, { updated: true, changes: r.changes, record: { id: rec.id, title: r.title, status: r.status, data: saved } });
             }
-            return json(409, { error: 'The lead kept changing while this was being saved. Try again in a moment.' });
+            // `retry: true` — the one refusal worth pressing the button again for (chat-session.js keeps it on).
+            return json(409, { error: 'The lead kept changing while this was being saved. Try again in a moment.', retry: true });
         }
 
         // ── Record the deal outcome for a lead (Phase 4.5) ────────────────────────

@@ -142,7 +142,9 @@ check('a used card never comes back: a chat save closes it even if a value is se
 });
 check('a refused save keeps the card\'s button off', () => {
     const cs = read('src/components/chat-session.js');
-    assert.ok(cs.includes('respond({ ok: false, final: res.status === 409 || res.status === 404,'));
+    assert.ok(cs.includes('respond({ ok: false, final: !r.retry && [400, 404, 409].includes(res.status),'), 'refusals are final except the retryable one');
+    const lg = read('netlify/functions/lead-generation.ts');
+    assert.ok(lg.includes("'The lead kept changing while this was being saved. Try again in a moment.', retry: true"), '"kept changing" must be marked retryable');
 });
 check('a new email moves the unsent draft with it', () => {
     const r = applyLeadDetailEdit({ title: 'Acme', status: 'warm', data: BASE }, { contactEmail: 'jane@acme.com' });
