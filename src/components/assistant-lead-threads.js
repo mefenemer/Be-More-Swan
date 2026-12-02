@@ -1726,9 +1726,10 @@
     const before = t.phase;
     const r = P.of({
       approvalStatus: t.approvalStatus,
-      data: { dealOutcome: t.dealOutcome, outreachSentAt: t.outreachSentAt },
+      data: { dealOutcome: t.dealOutcome, outreachSentAt: t.outreachSentAt, outreachRound: t.outreachRound, roundStartedAt: t.roundStartedAt },
       threadState: t.state,
       enrolment: t.sequence,
+      threadCreatedAt: t.createdAt,
     });
     t.needsAttention = r.needsAttention || (!!t.needsAttention && !!t.sequence && t.sequence.state === 'active');
     t.phase = r.phase;

@@ -100,6 +100,7 @@ import {
     type ContactProposalCard, type SegmentProposalCard,
 } from '../../src/utils/chat-audience';
 import { LEAD_BULK_MAX, leadActionFromUiElement, resolveLeadActionProposal, sendableDraft, type LeadActionCard } from '../../src/utils/chat-lead-action';
+import { TRY_AGAIN_BULK_MAX, TRY_AGAIN_GAP_DAYS, tryAgainBlock } from '../../src/config/lead-try-again';
 import { discussionActionFromUiElement, resolveDiscussionActionProposal } from '../../src/utils/chat-discussion-action';
 import { buildDiscussionsChatBlock } from '../../src/utils/discussions';
 import { buildCommentsChatBlock } from '../../src/utils/page-comments';
@@ -670,7 +671,7 @@ FINDING NEW LEADS — when the user asks you to find leads, create a search, bui
 // the email are load-bearing: the card shows the stored draft verbatim, and a reply that paraphrases it
 // would put two versions of one email in front of the user with one button under them.
 function leadActionsPrompt(): string {
-    return `EXISTING LEADS — you can act on the leads listed in YOUR LEADS RIGHT NOW, each named by its "#" number, by emitting a lead_action_proposal (shape 4). Eight actions:
+    return `EXISTING LEADS — you can act on the leads listed in YOUR LEADS RIGHT NOW, each named by its "#" number, by emitting a lead_action_proposal (shape 4). Nine actions:
 - "send" — approve a lead's outreach email and send it. Only for a lead under "IN OUTREACH, NOT YET EMAILED" that has an email written. The card shows the user the whole email exactly as it will go: who it is to, the subject, every word of the message, the signature and legal footer added at the bottom, and the follow-up emails that would follow if they do not reply. Nothing is sent until they press the button on the card. Do NOT restate, summarise or rewrite the email in your reply — the card shows it word for word. If they want different wording, offer the "improve" card, or tell them to open that lead on the Leads tab and use "Edit email" in its panel, and then ask you again.
 - "send_all" — approve and send several outreach emails at once, when the user asks to approve or send all of them (or a list of them). Leave out "recordIds" for every email waiting in the Leads tab's "To approve" group, or give the "#" numbers they named. The card shows every email word for word, up to ${LEAD_BULK_MAX} at a time, and lists any lead it will not send and why — a named person's own inbox and a do-not-contact flag each need their own decision, so those are never sent this way. Nothing is sent until they press the card's one button. Do NOT list or summarise the emails in your reply — the card shows them.
 - "improve" — ask for a lead's drafted email (not yet sent) to be rewritten, when the user wants it better, shorter, warmer, to mention something, and so on. Put what they asked for in "instruction", in their words, or null to improve it generally. Clicking rewrites and saves the email — it sends nothing; the new version is in that lead's panel on the Leads tab, and they can ask you to send it afterwards. Do not write the new email yourself in your reply.
@@ -678,6 +679,7 @@ function leadActionsPrompt(): string {
 - "next_step" — do the suggested next step yourself, on one lead or several, when the user asks you to action, do, handle or "take care of" the next step(s) — or asks what you can do on their leads. Put the "#" numbers in "recordIds" (one or many). Each lead in YOUR LEADS RIGHT NOW shows "you can: research it" or "you can: move it to To approve" when there is a step you can carry out, and nothing when the next step is the user's. Researching reads the company's site and recent news, re-scores the lead, names the person to write to and looks for their address — up to ${LEAD_NEXT_STEP_BULK_MAX} leads per card, because each one spends searches. Moving puts it in the Leads tab's "To approve" group. The card lists what you will do to each lead and which ones are left for the user and why; nothing is emailed. Offer this card whenever the user's next step is something you can do — never tell them to do by hand a step the card can do.
 - "edit_details" — change a lead's details when the user tells you them: the company name ("title"), the contact's name ("contactName"), their email address ("contactEmail"), the phone number ("phone"), the website ("website"), the notes ("notes") or the rating ("rating": "hot", "warm" or "cold"). Put ONLY the fields they gave you in "fields", exactly as they said them; "" removes one. Never guess or make up an address, number or website — if they have not told you the value, ask. The card shows each field's current value beside the new one; nothing changes until they press its button. A new email address becomes the one their drafted (not yet sent) email goes to. A phone number or website they remove is never filled in again by a search.
 - "reject" — turn a lead down, before its email has gone.
+- "try_again" — try again later: a second approach to one lead under CLOSED › NO REPLY marked "can try again now" (the follow-ups ran and nobody answered, and the last email was ${TRY_AGAIN_GAP_DAYS} or more days ago). Clicking writes a fresh first email that mentions the earlier one lightly and puts the lead back in To approve; nothing is sent until the user approves it there. Each lead gets one second approach only. For a lead marked "can try again from …", tell them the date instead of offering the card. On the Leads tab they can try up to ${TRY_AGAIN_BULK_MAX} at once from the Closed group.
 - "set_outcome" — record how a deal ended: "won" (with valueGbp only if the user gave a value), or "lost" / "disqualified", which need a lossReason. If they say it was lost but not why, ask them why before emitting the card.
 You never do any of these yourself: the user confirms on the card, and only that click changes anything. So never say an email HAS been sent, or a lead HAS been moved, turned down, marked or changed — say the card is there to confirm. One card per reply. If you cannot tell which lead they mean, ask, quoting the candidates by name. You cannot overrule a do-not-contact flag, type an email's words for them, or connect an inbox from this chat: for those, tell them to open the lead on the Leads tab — its "Approve & send" asks about the flag and offers to connect an inbox.`;
 }
@@ -857,6 +859,29 @@ async function buildLeadsSnapshot(
         }
         const waitingQuoted = quoteLeadEmails(waitingLines, wordingBudget);
         wordingBudget = waitingQuoted.left;
+        // Closed › No reply, for "try again later" (lead-try-again.ts): which can be tried again now,
+        // which not yet (and from when), and which have had their second approach already.
+        const noReplyRows = await db.execute<{ id: number; title: string | null; round: number | null; last_email: string | null }>(sql`
+            SELECT r.id, r.title,
+                   CASE WHEN jsonb_typeof(r.data->'outreachRound') = 'number' THEN (r.data->>'outreachRound')::int END AS round,
+                   (SELECT max(m.occurred_at)::text FROM lead_messages m JOIN lead_threads t ON t.id = m.lead_thread_id
+                     WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id AND m.direction = 'outbound') AS last_email
+              FROM assistant_records r
+             WHERE r.organisation_id = ${organisationId} AND r.ai_assistant_id = ${aiAssistantId}
+               AND r.record_type = 'lead' AND r.board_group = 'no_reply'
+             ORDER BY r.updated_at DESC
+             LIMIT 15`);
+        const noReplyList = noReplyRows.length
+            ? `\nCLOSED › NO REPLY (newest ${noReplyRows.length}${noReplyRows.length === 15 ? ', there may be more' : ''}; "try_again" works only on the ones marked "can try again now"):\n${noReplyRows.map((r) => {
+                const last = r.last_email ? new Date(`${r.last_email.replace(' ', 'T')}Z`) : null;
+                const block = tryAgainBlock({ group: 'no_reply', round: r.round ?? 1, erased: false, lastOutboundAt: last });
+                const when = !block ? 'can try again now' : block.code === 'too_soon' && block.availableFrom
+                    ? `can try again from ${new Date(block.availableFrom).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'Europe/London' })}`
+                    : block.code === 'already_tried' ? 'already tried a second time' : 'cannot be tried again';
+                return `- #${r.id} ${r.title} (${when})`;
+            }).join('\n')}`
+            : '';
+
         const outreachList = waiting.length
             ? `\nIN OUTREACH, NOT YET EMAILED (newest ${waiting.length}${waiting.length === LEAD_SNAPSHOT_OUTREACH ? ', there may be more' : ''}):\n${[waitingQuoted.text, ...unwritten].filter(Boolean).join('\n')}`
             : '\nIN OUTREACH, NOT YET EMAILED: none.';
@@ -932,6 +957,7 @@ Closed: ${c.won} won, ${c.lost} lost.
 ${list}${truncated}
 ${whyNowList}
 ${outreachList}
+${noReplyList}
 ${sentList}
 
 ${LEAD_EMAIL_WORDING_RULE}
@@ -2610,7 +2636,7 @@ Return STRICT JSON (no markdown, no prose outside the JSON). uiElement is EXACTL
   "reply": "your conversational message to the user",
   "uiElement": {                      // shape 4 — act on a lead that already exists (see EXISTING LEADS)
     "type": "lead_action_proposal",
-    "action": "send" | "send_all" | "improve" | "move_to_outreach" | "reject" | "set_outcome" | "next_step" | "edit_details",
+    "action": "send" | "send_all" | "improve" | "move_to_outreach" | "reject" | "try_again" | "set_outcome" | "next_step" | "edit_details",
     "instruction": "<what to change, in the user's words>" | null,   // improve only
     "fields": { "title"?: "...", "contactName"?: "...", "contactEmail"?: "...", "phone"?: "...", "website"?: "...", "notes"?: "...", "rating"?: "hot" | "warm" | "cold" } | null,   // edit_details only: just the fields the user gave; "" removes one
     "recordId": <the number after # in YOUR LEADS RIGHT NOW>,   // omit for send_all and next_step

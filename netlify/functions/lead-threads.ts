@@ -495,6 +495,7 @@ export default withLambda(async (event) => {
                         data: t.recordData,
                         threadState: t.state,
                         enrolment: e ?? null,
+                        threadCreatedAt: t.createdAt ?? null,
                     });
                     return {
                         key: `t:${t.id}`,

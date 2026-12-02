@@ -32,6 +32,12 @@ export interface OpenThreadInput {
     discoveredLeadId?: number | null;
     contactEmail?: string | null;
     channel?: 'email' | 'dm';
+    /**
+     * A second approach ("Try again later"): never reuse a thread created before this moment. The
+     * first approach's thread keeps its own reply token and unsubscribe link, so a reply or an
+     * opt-out lands on the round it answers; the new round gets a new thread and a new token.
+     */
+    notBefore?: Date | null;
 }
 
 export interface ThreadRef { id: number; replyToken: string }
@@ -74,6 +80,7 @@ export async function openLeadThread(db: Db, input: OpenThreadInput): Promise<Th
                     replyToken: leadThreads.replyToken,
                     state: leadThreads.state,
                     contactEmail: leadThreads.contactEmail,
+                    createdAt: leadThreads.createdAt,
                 })
                 .from(leadThreads)
                 .where(and(
@@ -82,7 +89,8 @@ export async function openLeadThread(db: Db, input: OpenThreadInput): Promise<Th
                 ))
                 .orderBy(desc(leadThreads.createdAt))
                 .limit(1);
-            if (existing && existing.state !== 'closed') {
+            const fromEarlierRound = !!(existing && input.notBefore && existing.createdAt && existing.createdAt.getTime() < input.notBefore.getTime());
+            if (existing && existing.state !== 'closed' && !fromEarlierRound) {
                 const known = normaliseAddress(existing.contactEmail);
                 const wanted = normaliseAddress(input.contactEmail);
 

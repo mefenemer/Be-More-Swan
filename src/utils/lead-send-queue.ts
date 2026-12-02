@@ -19,6 +19,17 @@ import { safeTimeZone } from './mentor-morning';
 
 type Db = ReturnType<typeof getDb>;
 
+/**
+ * SQL: when this lead's CURRENT approach began — data.roundStartedAt for a second approach ("Try
+ * again later"), else the beginning of time. A thread created before it is an earlier round's, so
+ * it never means "emailed in this round". `alias` is the assistant_records alias in the query.
+ * Naive UTC, to compare with lead_threads.created_at (TIMESTAMP).
+ */
+export function roundStartSql(alias: 'r') {
+    const col = sql.raw(`${alias}.data->>'roundStartedAt'`);
+    return sql`COALESCE(CASE WHEN pg_input_is_valid(${col}, 'timestamptz') THEN (${col})::timestamptz AT TIME ZONE 'UTC' END, '-infinity'::timestamp)`;
+}
+
 /** The workspace's time zone (Opening hours & bookings), Europe/London when unset. */
 export async function workspaceTimeZone(db: Db, orgId: number): Promise<string> {
     try {

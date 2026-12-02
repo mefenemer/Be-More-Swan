@@ -33,7 +33,8 @@
 // ⚠️ Never throws.
 
 import { createHash } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { tryAgainBlock } from '../config/lead-try-again';
 import type { getDb } from '../../db/client';
 import { aiAssistants, assistantRecords, organisations } from '../../db/schema';
 import {
@@ -55,7 +56,7 @@ import { previewFollowUps } from './outreach-sequences';
 type Db = ReturnType<typeof getDb>;
 
 export const LEAD_ACTION_PROPOSAL_TYPE = 'lead_action_proposal';
-export const LEAD_ACTIONS = ['send', 'send_all', 'improve', 'move_to_outreach', 'reject', 'set_outcome', 'next_step', 'edit_details'] as const;
+export const LEAD_ACTIONS = ['send', 'send_all', 'improve', 'move_to_outreach', 'reject', 'try_again', 'set_outcome', 'next_step', 'edit_details'] as const;
 
 /**
  * "Approve all" (owner, 2026-10-27): the most emails one card offers. Every one of them is shown on the
@@ -201,12 +202,12 @@ export interface LeadActionCard {
     settled?: boolean;
 }
 
-type LeadRow = { id: number; title: string | null; status: string | null; approvalStatus: string | null; data: unknown };
+type LeadRow = { id: number; title: string | null; status: string | null; approvalStatus: string | null; data: unknown; boardGroup?: string | null };
 
 async function loadLead(db: Db, organisationId: number, aiAssistantId: number, recordId: number): Promise<LeadRow | null> {
     const [rec] = await db.select({
         id: assistantRecords.id, title: assistantRecords.title, status: assistantRecords.status,
-        approvalStatus: assistantRecords.approvalStatus, data: assistantRecords.data,
+        approvalStatus: assistantRecords.approvalStatus, data: assistantRecords.data, boardGroup: assistantRecords.boardGroup,
     })
         .from(assistantRecords)
         .where(and(
@@ -248,6 +249,12 @@ function rowBlock(req: LeadActionRequest, rec: LeadRow): string | null {
         if (status === 'approved' || status === 'scheduled') return sent ? 'Its outreach email has already gone.' : 'It’s already approved — waiting under To approve on the Leads tab, for you to send it yourself.';
         if (status === 'pending_approval' && isInOutreachReview(data)) return 'It’s already waiting under To approve on the Leads tab.';
         return null;
+    }
+    if (req.action === 'try_again') {
+        // Group, round and erasure from the row; the 90-day gap needs the last email, which
+        // resolveLeadActionProposal reads (an epoch date here passes the gap so the rest is judged).
+        const b = tryAgainBlock({ group: rec.boardGroup ?? null, round: d.outreachRound, erased: typeof d.erasedAt === 'string' && !!d.erasedAt.trim(), lastOutboundAt: new Date(0) });
+        return b ? b.message : null;
     }
     if (req.action === 'reject') {
         if (status === 'rejected') return 'This lead has already been turned down.';
@@ -299,6 +306,16 @@ export async function resolveLeadActionProposal(
         const data = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
 
         if (req.action === 'move_to_outreach') card.hasEmail = hasOutreachDraft(data) && !!resolveLeadRecipient(data);
+
+        if (req.action === 'try_again' && !card.blocked) {
+            // The 90-day gap, from the last email actually sent (the click checks it again).
+            const [last] = await db.execute<{ at: string | null }>(sql`
+                SELECT max(m.occurred_at)::text AS at FROM lead_messages m JOIN lead_threads t ON t.id = m.lead_thread_id
+                 WHERE t.assistant_record_id = ${rec.id} AND t.organisation_id = ${organisationId} AND m.direction = 'outbound'`);
+            const lastAt = last?.at ? new Date(`${last.at.replace(' ', 'T')}Z`) : null;
+            const b = tryAgainBlock({ group: rec.boardGroup ?? null, round: data.outreachRound, erased: false, lastOutboundAt: lastAt });
+            if (b) card.blocked = b.message;
+        }
 
         if (req.action === 'edit_details') {
             // Worked out from the ROW, by the same rules the click will apply, so the card shows

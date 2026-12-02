@@ -211,7 +211,7 @@ check('the not-migrated fallback reads err.cause, not err.message', () => {
 check('a lead with no discovery row still counts as itself', () => {
     // CSV-imported and hand-added leads have no discovered_lead_id. Keying on it alone would
     // collapse every one of them into a single NULL bucket.
-    assert.match(FN, /COALESCE\(discovered_lead_id::text, 'r' \|\| assistant_record_id::text\)/,
+    assert.match(FN, /COALESCE\(e\.discovered_lead_id::text, 'r' \|\| e\.assistant_record_id::text\)/,
         'the lead key must fall back to the record id');
 });
 

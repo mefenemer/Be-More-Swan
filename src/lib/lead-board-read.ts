@@ -149,6 +149,12 @@ export async function freshenLeadBoard(db: Db, orgId: number, assistantId: numbe
 }
 
 
+/** Try again later's two row fields. The last-email lookup runs for No reply rows only. */
+const tryAgainCols = sql`CASE WHEN r.board_group = 'no_reply' THEN ${iso(sql`(
+        SELECT max(m.occurred_at) FROM lead_messages m JOIN lead_threads t2 ON t2.id = m.lead_thread_id
+         WHERE t2.assistant_record_id = r.id AND t2.organisation_id = r.organisation_id AND m.direction = 'outbound')`)} END AS last_email_at,
+    CASE WHEN jsonb_typeof(r.data->'outreachRound') = 'number' THEN (r.data->>'outreachRound')::int END AS outreach_round`;
+
 function shapeRow(r: RowRecord, searchName: string | null) {
     const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -172,6 +178,10 @@ function shapeRow(r: RowRecord, searchName: string | null) {
         // Why it is in Deleted (LeadRetention.REASON_LABELS), for the Deleted group's rows.
         retentionReason: str(r.retention_reason),
         lastReplyAt: str(r.last_reply_at),
+        // Try again later (src/config/lead-try-again.ts): the last email, for No reply leads only, and
+        // the approach this lead is on (2 = already tried again).
+        lastEmailAt: str(r.last_email_at),
+        round: num(r.outreach_round) ?? 1,
         // What the assistant can do next on this lead (research / move), by the All leads rule.
         assistantStep: stepOfRow(r),
         createdAt: String(r.created_at),
@@ -204,6 +214,7 @@ export async function loadLeadBoardPage(
                    ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
                    th.id AS thread_id,
                    r.data #>> '{retention,reason}' AS retention_reason,
+                   ${tryAgainCols},
                    ${iso(sql`r.created_at`)} AS created_at,
                    ${iso(sql`r.updated_at`)} AS updated_at,
                    ${stepColumns},
@@ -414,6 +425,7 @@ export async function loadLeadBoardRow(db: Db, orgId: number, assistantId: numbe
                ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
                th.id AS thread_id,
                r.data #>> '{retention,reason}' AS retention_reason,
+               ${tryAgainCols},
                ${iso(sql`r.created_at`)} AS created_at,
                ${iso(sql`r.updated_at`)} AS updated_at,
                ${stepColumns}

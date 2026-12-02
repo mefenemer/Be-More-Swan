@@ -6650,6 +6650,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     improve: { head: 'Improve this outreach email', button: 'Rewrite it', busy: 'Rewriting…' },
     move_to_outreach: { head: 'Move this lead to To approve', button: 'Move to To approve', busy: 'Moving…' },
     reject: { head: 'Turn this lead down', button: 'Turn it down', busy: 'Turning it down…' },
+    try_again: { head: 'Try this lead again', button: 'Write a new email', busy: 'Writing…' },
     set_outcome: { head: 'Record how this deal ended', busy: 'Recording…' },
     edit_details: { head: 'Change this lead’s details', button: 'Save changes', busy: 'Saving…' },
   };

@@ -92,6 +92,8 @@ import { OUTREACH_SUBJECT_RULES } from '../../src/constants/outreach-subject';
 import { cleanOutreachOfferKind, outreachFirstEmailBlock } from '../../src/config/outreach-offer';
 import { listGiftForms, offerChoiceFromContext, resolveOutreachOffer } from '../../src/utils/outreach-offer';
 import { evaluateDoNotContact } from '../../src/config/do-not-contact';
+import { secondApproachBlock, tryAgainBlock } from '../../src/config/lead-try-again';
+import { loadLeadBoardRow } from '../../src/lib/lead-board-read';
 import { outreachDraftFingerprint } from '../../src/utils/chat-lead-action';
 // One normaliser for the lead_scoring_card wire shape, shared with discovery scoring — the
 // do-not-contact gate reads the card this produces, so the two paths must not drift apart.
@@ -148,7 +150,9 @@ async function firstOutreachAt(
         // An un-migrated environment has no revenue_events table. Fall through — a missing cycle
         // time is a gap in analytics, never a reason to refuse to record the outcome.
     }
-    const stamped = typeof data.outreachSentAt === 'string' ? new Date(data.outreachSentAt) : null;
+    // A second approach moved the first send's stamp to firstOutreachSentAt (try_again): prefer it.
+    const first = typeof data.firstOutreachSentAt === 'string' ? data.firstOutreachSentAt : data.outreachSentAt;
+    const stamped = typeof first === 'string' ? new Date(first) : null;
     return stamped && !Number.isNaN(stamped.getTime()) ? stamped : null;
 }
 
@@ -957,6 +961,125 @@ ${outreachFirstEmailBlock(leadSender.outreachOffer)}`;
         // first-email offer, the user's Do's and don'ts), and `to` is never touched: the address is a
         // fact, not wording. `draftOriginal` is left alone — it is the agent's FIRST draft, which is
         // what the template-feedback loop compares a human's edit against.
+        // ── Try again later (a second approach to a No reply lead) ─────────────────────────────
+        // docs/lead-try-again-later-plan.md; rules in src/config/lead-try-again.ts. Puts the lead back
+        // in To approve with a FRESH first email that mentions the earlier one lightly. Nothing is
+        // sent: the user approves it like any first email (and the 50-a-day cap applies on send).
+        // The first approach's send moves into data.previousApproaches, so every "has this lead been
+        // emailed?" check reads THIS round; the old thread is ignored by the stage rule (step 5) and
+        // by openLeadThread (notBefore), so a reply or opt-out still lands on the round it answers.
+        if (action === 'try_again') {
+            const recordId = Number(body.recordId);
+            if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });
+            const [rec] = await db
+                .select({ id: assistantRecords.id, title: assistantRecords.title, data: assistantRecords.data })
+                .from(assistantRecords)
+                .where(and(
+                    eq(assistantRecords.id, recordId),
+                    eq(assistantRecords.organisationId, orgId),
+                    eq(assistantRecords.aiAssistantId, assistant.id),
+                    eq(assistantRecords.recordType, 'lead'),
+                ))
+                .limit(1);
+            if (!rec) return json(404, { error: 'Lead not found.' });
+            const data = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
+
+            // The board group, fresh (drains this lead's pending stage mark first), and the last email.
+            const row = await loadLeadBoardRow(db, orgId, assistant.id, recordId);
+            const [last] = await db.execute<{ at: string | null }>(sql`
+                SELECT max(m.occurred_at)::text AS at FROM lead_messages m JOIN lead_threads t ON t.id = m.lead_thread_id
+                 WHERE t.assistant_record_id = ${recordId} AND t.organisation_id = ${orgId} AND m.direction = 'outbound'`);
+            const lastOutboundAt = last?.at ? new Date(`${last.at.replace(' ', 'T')}Z`) : null;
+            const block = tryAgainBlock({ group: row?.group ?? null, round: data.outreachRound, erased: isErasedLead(data), lastOutboundAt });
+            if (block) return json(409, { error: block.message, code: block.code, availableFrom: block.availableFrom ?? null });
+
+            const prevDraft = (data.outreachDraft && typeof data.outreachDraft === 'object') ? data.outreachDraft as Record<string, unknown> : {};
+            const leadObj = (data.lead && typeof data.lead === 'object') ? data.lead as Record<string, unknown> : {};
+            const recipient = str(prevDraft.to as string, 200) || str(data.contactEmail as string, 200) || str(leadObj.email as string, 200);
+            if (!recipient) return json(409, { error: 'There’s no email address on this lead any more.', code: 'no_recipient' });
+            // The same "must never be emailed" checks a send makes, asked BEFORE anything is drafted.
+            const dnc = evaluateDoNotContact(data);
+            if (dnc.blocked) return json(409, { error: `This lead is flagged do-not-contact: ${dnc.reason}`, code: 'do_not_contact' });
+            const suppression = await checkSuppression(db, orgId, recipient);
+            if (suppression.suppressed) {
+                return json(409, {
+                    error: suppression.unknown ? 'Your do-not-email list couldn’t be checked just now, so nothing was done. Try again shortly.'
+                        : suppression.source === 'audience' ? 'They unsubscribed from your emails, so they can’t be contacted again.'
+                        : 'This address or company is on your do-not-email list.',
+                    code: suppression.unknown ? 'suppression_check_failed' : 'suppressed',
+                });
+            }
+
+            // One drafted email, metered like a preview (a refused try costs nothing).
+            const credit = await meterInteraction(db, orgId, 'helpers');
+            if (!credit.allowed) {
+                if (credit.failed) return json(503, { error: credit.limitMessage });
+                if (credit.fairUse) return json(429, { error: credit.limitMessage, code: 'FAIR_USE_LIMIT' });
+                return json(403, { error: credit.limitMessage, upgradeRequired: true });
+            }
+
+            const firstSentAt = typeof data.outreachSentAt === 'string' ? data.outreachSentAt : null;
+            const sendSender = await sender();
+            const rulesBlock = await loadAssistantRulesBlock(db, { assistantId: assistant.id, organisationId: orgId });
+            const system =
+`You write a short, personalised cold outreach email to the lead below. No placeholders or brackets.
+Never invent facts, people, numbers or events that are not in the lead details.
+
+${voiceDirective(onboarding.salesTone, { surface: 'outreach', fallback: 'professional' })}
+
+WHO THE EMAIL IS FROM:
+${senderIdentityBlock(sendSender)}
+
+${SENDER_IDENTITY_RULE}
+
+${OUTREACH_SUBJECT_RULES}
+
+${outreachFirstEmailBlock(sendSender.outreachOffer)}
+
+${secondApproachBlock({ sentAt: firstSentAt, subject: str(prevDraft.subject as string, 300), body: str(prevDraft.body as string, 4000) })}
+${rulesBlock ? `\nRULES FOR THE OUTREACH EMAILS — the business's own rules for this assistant. Follow every one.\n${rulesBlock}\n` : ''}
+Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 75 WORDS>" }`;
+            const { resp, model: usedModel } = await leadCall({
+                max_tokens: 700, system,
+                messages: [{ role: 'user', content: `Lead: ${JSON.stringify({ title: rec.title, ...data, outreachDraft: undefined, draftOriginal: undefined, previousApproaches: undefined })}` }],
+            });
+            await logUsage(resp, 'try_again_draft', usedModel);
+            const gen = parseModelJson<{ subject?: string; body?: string }>(replyText(resp.content)) || {};
+            const newBody = str(gen.body, 4000);
+            if (!newBody) return json(502, { error: 'Couldn’t write the new email just now — please try again.' });
+            const newSubject = str(gen.subject, 300) || `Quick note for ${rec.title}`;
+
+            // Re-read and merge onto the CURRENT row, so a note saved while the model ran is kept.
+            const [fresh] = await db.select({ data: assistantRecords.data }).from(assistantRecords)
+                .where(eq(assistantRecords.id, recordId)).limit(1);
+            const freshData = (fresh?.data && typeof fresh.data === 'object' && !Array.isArray(fresh.data)) ? fresh.data as Record<string, unknown> : data;
+            const {
+                outreachSentAt: _sentAt, outreachSentVia: _sentVia, outreachDraftedAt: _drafted, outreachQueuedAt: _queued,
+                draftOriginal: _orig, ...keep
+            } = freshData;
+            const history = Array.isArray(freshData.previousApproaches) ? freshData.previousApproaches as unknown[] : [];
+            const startedAt = new Date().toISOString();
+            const nextData = {
+                ...keep,
+                previousApproaches: [...history, {
+                    round: typeof freshData.outreachRound === 'number' ? freshData.outreachRound : 1,
+                    sentAt: firstSentAt, sentVia: freshData.outreachSentVia ?? null,
+                    subject: str(prevDraft.subject as string, 300) ?? null, body: str(prevDraft.body as string, 4000) ?? null,
+                    lastEmailAt: lastOutboundAt ? lastOutboundAt.toISOString() : null,
+                }],
+                // The sales cycle starts at the FIRST email ever sent (firstOutreachAt reads this).
+                firstOutreachSentAt: typeof freshData.firstOutreachSentAt === 'string' ? freshData.firstOutreachSentAt : firstSentAt,
+                outreachRound: 2,
+                roundStartedAt: startedAt,
+                outreachStage: 'review',
+                outreachDraft: { to: recipient, subject: newSubject, body: newBody },
+            };
+            await db.update(assistantRecords)
+                .set({ approvalStatus: 'pending_approval', scheduledFor: null, data: nextData, updatedAt: new Date() })
+                .where(eq(assistantRecords.id, recordId));
+            return json(200, { ok: true, outreachDraft: nextData.outreachDraft, message: `${rec.title} is back in To approve with a new email. Nothing was sent.` });
+        }
+
         if (action === 'improve_draft') {
             const recordId = Number(body.recordId);
             if (!Number.isInteger(recordId)) return json(400, { error: 'recordId is required.' });
@@ -1625,11 +1748,14 @@ Otherwise return STRICT JSON only: { "subject": "<subject>", "body": "<email bod
             // one we can actually resolve. If the thread write fails we send without a Reply-To
             // rather than not sending — losing reply tracking is recoverable, a lead who never
             // hears from us is not.
+            // A second approach (Try again later) gets its own thread: never the first round's.
+            const roundStart = typeof data.roundStartedAt === 'string' && Number(data.outreachRound) >= 2 ? new Date(data.roundStartedAt) : null;
             const thread = await openLeadThread(db, {
                 organisationId: orgId,
                 aiAssistantId: assistant.id,
                 assistantRecordId: recordId,
                 contactEmail: recipient,
+                notBefore: roundStart && !Number.isNaN(roundStart.getTime()) ? roundStart : null,
             });
 
             // Compliance footer — the opt-out mechanism, the sender's identity and their postal
