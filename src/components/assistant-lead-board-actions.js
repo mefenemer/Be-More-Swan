@@ -85,12 +85,10 @@
   // ── Which bulk actions a selection allows ────────────────────────────────────
   function bulkActionsFor(stages) {
     const only = stages.size === 1 ? [...stages][0] : null;
-    // Deleted leads can only come back (Send back for enrichment) or be exported.
-    if (stages.has('deleted')) {
-      return only === 'deleted'
-        ? [{ key: 'restore', label: 'Send back for enrichment', primary: true }, { key: 'export', label: 'Export CSV' }]
-        : [{ key: 'export', label: 'Export CSV' }];
-    }
+    // Deleted leads: export only in bulk. Send back for enrichment runs a PAID lookup + model call per
+    // lead with no allowance check (lead-generation.ts: "no bulk version" on purpose), so it stays one
+    // lead at a time — on the row and in the panel — as it always was in All leads.
+    if (stages.has('deleted')) return [{ key: 'export', label: 'Export CSV' }];
     const out = [];
     if (only === 'new') {
       out.push({ key: 'research', label: 'Find contact details', primary: true });
@@ -162,7 +160,16 @@
     }
     if (!ready) return { ok: false, message: 'Nothing was sent. Try again from the panel.', changed: false };
     await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });
-    const r = await leadGen(assistantId, 'send_outreach', { recordId: id, ...(confirmPersonal ? { confirmPersonal: true } : {}) });
+    const sendNow = () => leadGen(assistantId, 'send_outreach', { recordId: id, ...(confirmPersonal ? { confirmPersonal: true } : {}) });
+    let r = await sendNow();
+    // A dead connection shows only on the real send (the check reads the setup answer): offer to
+    // reconnect here too, as the Outreach tab does, and send once more if it worked.
+    if (!r.sent && (r.reason === 'not_connected' || r.reason === 'no_provider') && !connectTried && typeof window._rqOfferOutreachConnect === 'function') {
+      connectTried = true;
+      const o = await window._rqOfferOutreachConnect();
+      if (o && o.retry) r = await sendNow();
+      else if (o && o.connecting) return { message: 'Approved. Nothing sent yet: finish connecting your inbox, then send it from the panel.' };
+    }
     if (!r.sent) return { ok: false, message: `Approved, but not sent: ${why(r)} It’s waiting in To approve for you to send.` };
     const d = r.chaseDate ? new Date(r.chaseDate) : null;
     return { message: `Emailed ${r.to}${d ? `. Chase reminder set for ${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}${r.followUps === 'started' ? '. Follow-ups will go unless they reply' : ''}.` };
@@ -326,14 +333,6 @@
         const { csv } = await send(BOARD, 'POST', { action: 'export', assistantId, ids });
         downloadCsv(csv, `leads-${new Date().toISOString().slice(0, 10)}.csv`);
         return { message: `Exported ${plural(ids.length, 'lead', 'leads')}.`, skippedIds: ids, changed: false, keepSelection: true };
-      }
-
-      case 'restore': {
-        const ok = await window.confirmModal?.(`Send ${plural(ids.length, 'lead', 'leads')} back for enrichment? Each one returns to your leads and the assistant reads their website again, including the paid lookup if it is available.`,
-          { title: 'Send back for enrichment', confirmLabel: 'Send back', tone: 'primary' });
-        if (!ok) return { cancelled: true };
-        const out = await eachLead(ids, (id) => leadGen(assistantId, 'send_back_for_enrichment', { recordId: id }), progress);
-        return summary('Sent back for enrichment:', out);
       }
 
       case 'delete': {

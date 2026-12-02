@@ -392,5 +392,11 @@ export async function loadLeadBoardRow(db: Db, orgId: number, assistantId: numbe
          WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId}
            AND r.record_type = 'lead' AND r.id = ${id} AND r.board_stage IS NOT NULL
          LIMIT 1`);
-    return rows[0] ? shapeRow(rows[0], null) : null;
+    if (!rows[0]) return null;
+    // Same "Found by your search …" line the row has on a page of the board.
+    const found = await db.execute<{ name: string | null }>(sql`
+        SELECT c.name FROM discovered_leads dl JOIN discovery_campaigns c ON c.id = dl.campaign_id
+         WHERE dl.organisation_id = ${orgId} AND dl.assistant_record_id = ${id}
+         ORDER BY dl.id DESC LIMIT 1`);
+    return shapeRow(rows[0], found[0]?.name || null);
 }

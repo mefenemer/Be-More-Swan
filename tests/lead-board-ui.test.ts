@@ -190,11 +190,15 @@ check('a single send asks what Outreach asked: named inbox, do-not-contact (with
     assert.ok(actions.includes("reason.trim().length < 10"), 'the reason is the audit trail (server needs 10+)');
     const approveAt = actions.indexOf("await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });");
     assert.ok(approveAt > actions.indexOf('if (!ready) return'), 'approves only once the send is ready');
+    assert.ok(actions.includes("if (!r.sent && (r.reason === 'not_connected' || r.reason === 'no_provider') && !connectTried"), 'a dead connection found at send time is offered a reconnect');
 });
 check('Deleted leads are on the board, folded, with Send back for enrichment', () => {
     assert.ok(board.includes("const LIST_STAGES = [...STAGES, 'deleted'];") && board.includes("collapsed: { won: true, closed: true, deleted: true }"));
-    assert.ok(actions.includes("leadGen(assistantId, 'send_back_for_enrichment', { recordId: id })"));
-    assert.ok(actions.includes("if (stages.has('deleted')) {"), 'only restore / export for deleted');
+    assert.ok(actions.includes("leadGen(assistantId, 'send_back_for_enrichment', { recordId: row.id })"), 'row');
+    assert.ok(actions.includes("leadGen(ctx.assistantId, 'send_back_for_enrichment', { recordId: id })"), 'panel');
+    assert.ok(actions.includes("if (stages.has('deleted')) return [{ key: 'export', label: 'Export CSV' }];"), 'no bulk Send back: it is a paid lookup per lead');
+    assert.ok(!actions.includes("case 'restore':"), 'restore is one lead at a time (row and panel)');
+    assert.ok(actions.includes("if (act === 'restore') {") && actions.includes("else if (key === 'restore') {"));
 });
 check('Import and Export open the All leads modals; Follow-up plan opens its editor', () => {
     assert.ok(board.includes("window.AssistantDataHub?.importLeads?.()") && board.includes("window.AssistantDataHub?.exportLeads?.()"));

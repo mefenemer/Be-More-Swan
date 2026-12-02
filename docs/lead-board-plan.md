@@ -269,7 +269,8 @@ Each phase is its own PR to staging, behind a flag until phase 5.
    do-not-contact flag (confirm + 10-character reason, stored), connect an inbox — then approves and
    sends (check → approve → send). Bulk stays `LeadBulkSend` (skips those, and says so).
 2. Deleted group, folded at the foot of the list (stage `deleted`, reason from
-   `LeadRetention.REASON_LABELS/NOTES`), with Send back for enrichment (row, panel, bulk).
+   `LeadRetention.REASON_LABELS/NOTES`), with Send back for enrichment on the row and in the panel — never in bulk (a paid lookup + model
+   call per lead, no allowance check; All leads never offered a bulk version either).
 3. Header "More": Import a list (CSV) and Export all leads (CSV / HubSpot / Salesforce) open the
    All leads modals (`AssistantDataHub.importLeads/exportLeads`, new); Follow-up plan opens its
    editor in a pop-up (the element is lent from the Outreach panel and returned).
