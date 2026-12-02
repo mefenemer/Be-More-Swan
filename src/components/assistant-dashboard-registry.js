@@ -1075,6 +1075,15 @@
       signalInbox: {
         label: 'Searches',
       },
+      // "Leads" board (assistant-lead-board.js → lead-board.ts). ONE board grouped by stage — New,
+      // To approve, Emailed, Replied, Won, Closed — replacing All leads + Outreach. docs/lead-board-plan.md,
+      // feature request #82. ⚠️ OFF for customers until step 5: `enabled: false` shows it only to someone
+      // who opted in on this browser (?leadBoard=1 sets it, ?leadBoard=0 clears it — window.LeadBoardFlag).
+      // While in preview it is an extra first tab and the old tabs stay, so nothing anyone relies on moves.
+      leadBoard: {
+        label: 'Leads',
+        enabled: false,
+      },
       // "Discussions" tab (assistant-discussions.js → discussions.ts). Public forum threads where
       // someone asks for what the business sells, each with a drafted reply THE USER posts from their
       // own account — nothing here posts anywhere (src/config/discussion-sites.ts says why). Sits
