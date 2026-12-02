@@ -261,8 +261,9 @@
     return `<div class="flex items-center justify-between gap-3"><h2 class="text-lg font-bold">Leads</h2><div class="flex gap-2">${right}</div></div>`;
   }
 
-  // The tabs that FIND leads, behind one button. Each opens the tab it always was (step 4 turns
-  // them into panels; until then this is a shortcut, so nothing anyone relies on moves).
+  // The tabs that FIND leads, behind one button (step 4). With the board on, their tab buttons are
+  // tucked away (FINDER_TABS, by CSS so later toggles cannot bring them back) and each opens as it
+  // always did, with a "Back to leads" bar on top. Old links to those tabs still land on them.
   const MORE = [
     ['signals', 'Searches', 'Describe who you want; the assistant finds and scores them.'],
     ['ideas', 'Lead ideas', 'Suggestions for where to look next.'],
@@ -270,14 +271,70 @@
     ['watchlist', 'Watch list', 'News about companies you follow.'],
     ['strategy', 'Strategy', 'What is working and what to change.'],
   ];
+  // A finder tab is available when its role shows it (the registry/server gates it — Strategy needs
+  // a plan feature, Discussions can be switched off). Hidden by the board's own CSS doesn't count:
+  // that is only the tab BUTTON tucked away, which is the point of the menu.
+  function finderAvailable(tab) {
+    if (tab === 'ideas') return true;
+    const b = document.getElementById(`maintab-btn-${tab}`);
+    return !!b && !b.classList.contains('hidden') && b.style.display !== 'none';
+  }
+  // Each tucked tab's own badge (what it counts is that tab's business), shown beside its menu item.
+  function finderBadge(tab) {
+    const b = document.getElementById(FINDER_BADGE[tab] || '');
+    if (!b || b.classList.contains('hidden') || b.style.display === 'none') return '';
+    return (b.textContent || '').trim();
+  }
+  const FINDER_TABS = ['signals', 'discussions', 'watchlist', 'strategy'];
+  const FINDER_BADGE = { signals: 'signals-attention-badge', discussions: 'discussions-badge', watchlist: 'watchlist-badge' };
+  const FINDER_LABEL = { signals: 'Searches', discussions: 'Discussions', watchlist: 'Watch list', strategy: 'Strategy' };
+
+  // Injected once: tuck the finder tab buttons away while the strip carries .lb-finders-tucked.
+  function ensureTuckStyle() {
+    if (document.getElementById('lb-tuck-style')) return;
+    const st = document.createElement('style');
+    st.id = 'lb-tuck-style';
+    st.textContent = FINDER_TABS.map((t) => `.lb-finders-tucked #maintab-btn-${t}`).join(',\n') + ' { display: none !important; }';
+    document.head.appendChild(st);
+  }
+  function setTucked(on) {
+    const strip = document.getElementById('maintab-btn-leadboard')?.parentNode;
+    if (on) ensureTuckStyle();
+    if (strip) strip.classList.toggle('lb-finders-tucked', !!on);
+    if (!on) document.querySelectorAll('[data-lb-backbar]').forEach((b) => b.remove());
+  }
+
+  /** Called on every tab switch (assistants.js _activateMainTab). */
+  function onTab(name) {
+    if (!state.assistantId || !FINDER_TABS.includes(name)) return;
+    const panel = document.getElementById(`maintab-${name}`);
+    if (panel && !panel.querySelector(':scope > [data-lb-backbar]')) {
+      const bar = document.createElement('div');
+      bar.setAttribute('data-lb-backbar', '');
+      bar.className = 'flex items-center gap-3 mb-4';
+      bar.innerHTML = `<button type="button" data-lb-back class="btn-secondary border min-h-[40px] px-3 rounded-lg text-sm font-bold cursor-pointer inline-flex items-center gap-1.5">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>
+          Back to leads</button>
+        <span class="text-sm text-gray-600">Finding more leads: <strong class="text-gray-900">${esc(FINDER_LABEL[name] || '')}</strong></span>`;
+      bar.querySelector('[data-lb-back]').addEventListener('click', () => window._activateMainTab?.('leadboard'));
+      panel.prepend(bar);
+    }
+    // The finder's own tab button is tucked away, so the strip shows Leads as where you are.
+    const lb = document.getElementById('maintab-btn-leadboard');
+    if (lb) lb.classList.add('active-tab');
+  }
+
   function moreMenuHtml() {
-    const items = MORE.filter(([tab]) => tab === 'ideas' || document.querySelector(`.main-tab-btn[data-maintab="${tab}"]:not(.hidden)`));
+    const items = MORE.filter(([tab]) => finderAvailable(tab));
     return `<div role="menu" class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-xl shadow-lg p-1.5 z-30">
-      ${items.map(([tab, label, desc]) => `<button type="button" role="menuitem" data-lb-goto="${tab}"
+      ${items.map(([tab, label, desc]) => {
+        const n = finderBadge(tab);
+        return `<button type="button" role="menuitem" data-lb-goto="${tab}"
           class="block w-full text-left px-3 py-2.5 rounded-lg hover:bg-gray-50 cursor-pointer">
-          <span class="block text-sm font-bold text-gray-900">${esc(label)}</span>
+          <span class="flex items-center gap-2 text-sm font-bold text-gray-900">${esc(label)}${n ? `<span class="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-black inline-flex items-center justify-center">${esc(n)}</span>` : ''}</span>
           <span class="block text-xs text-gray-600 mt-0.5">${esc(desc)}</span>
-        </button>`).join('')}
+        </button>`;
+      }).join('')}
     </div>`;
   }
 
@@ -719,6 +776,7 @@
         state.counts = null;
       }
       bind();
+      setTucked(true);
       // Counts load eagerly: "waiting on you" is the tab badge, visible from every tab.
       state.gen++;
       for (const s of STAGES) state.groups[s] = blankGroup();
@@ -731,12 +789,14 @@
       for (const s of STAGES) if ((!state.collapsed[s] || state.view === 'columns') && !state.groups[s].loaded) loadGroup(s, false);
     },
     reset() {
+      setTucked(false);
       state.active = false;
       state.assistantId = null;
       state.selected.clear(); state.allIn.clear(); state.openId = null;
       const b = document.getElementById('leadboard-badge');
       if (b) { b.classList.add('hidden'); b.style.display = 'none'; }
     },
+    onTab,
     /** Re-read everything (another tab or the chat changed leads). */
     refresh() { if (state.assistantId) reload(); },
     _state: state,

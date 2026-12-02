@@ -1158,6 +1158,9 @@ window._activateMainTab = function(name) {
         b.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll('.main-tab-content').forEach(c => c.classList.toggle('hidden', c.id !== 'maintab-' + name));
+    // Leads board (step 4): a finder tab opened from "Find more leads" gets its Back to leads bar, and
+    // Leads stays highlighted while its own button is tucked away. No-op unless the board is on.
+    window.AssistantLeadBoard?.onTab?.(name);
     // Which tabs a role shows is settled by now, so the strips' widths are final.
     _syncTabScrollerFade();
     // Recompute auto-grow heights now panels are visible (scrollHeight was 0 while hidden).
