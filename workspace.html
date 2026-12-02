@@ -11027,6 +11027,13 @@ function _pceBindCropFrame() {
 async function _rqPersistOverlays(postId) {
     const post = _rqPostCache[postId];
     if (!post) return;
+    const seq = _rqBumpOverlaySeq(postId);
+    // Snapshot what is sent: the cache keeps changing during a drag while this request is in flight.
+    const sent = JSON.stringify({
+        postId,
+        overlays: post.overlays || [],
+        applyToGroup: _pceOverlayApplyToGroup(),
+    });
     try {
         const res = await fetch('/.netlify/functions/save-post-overlays', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -11037,14 +11044,55 @@ async function _rqPersistOverlays(postId) {
             // only editable there the default held — moving the editing inline quietly turned every
             // cross-post into a single-platform write, with the tick-box still on screen saying
             // otherwise. Nothing fails; the other platforms just do not get the text.
-            body: JSON.stringify({
-                postId,
-                overlays: post.overlays || [],
-                applyToGroup: _pceOverlayApplyToGroup(),
-            }),
+            body: sent,
         });
-        return res.ok;
+        if (!res.ok) return false;
+        // ── Show the other platforms what the server just wrote to them (FR#78) ─────────────────
+        // save-post-overlays fans the design out to every platform the tick-box covers and returns
+        // their ids, but this function used to ignore them. Switching tabs redraws from
+        // _rqPostCache without a refetch, so the Facebook tab went on showing its old (often empty)
+        // text: the reviewer concluded the text "doesn't carry over" and re-added it by hand — and
+        // the next save from that stale tab sent ITS set to every platform, wiping what they had
+        // just placed on Instagram.
+        //
+        // Only the newest save may mirror: a drag fires several saves, and an older reply landing
+        // late must not overwrite the newer design in the other tabs.
+        const d = await res.json().catch(() => ({}));
+        if (_rqOverlaySaveSeqs[postId] === seq) _rqMirrorOverlaysToSiblings(postId, d.postIds, sent);
+        return true;
     } catch { /* a dropped save is recoverable — the next edit re-sends the whole set */ return false; }
+}
+
+// Newest-write marker PER POST, bumped for the whole cross-post group a write covers. Per group, not
+// one page-wide counter: a save on an unrelated post must not stop this group's tabs being updated.
+// Every path that writes text into the group's cache bumps it (a save, Remove all text, the AI
+// image's text layers), so an older save's reply landing afterwards copies nothing.
+let _rqOverlaySeqCounter = 0;
+const _rqOverlaySaveSeqs = {};
+function _rqBumpOverlaySeq(postId, extraIds) {
+    const n = ++_rqOverlaySeqCounter;
+    const group = (_rqReviewGroupIds || []).includes(postId) ? _rqReviewGroupIds : [postId];
+    [...group, ...(extraIds || [])].forEach(id => { if (id != null) _rqOverlaySaveSeqs[id] = n; });
+    return n;
+}
+
+/**
+ * Copy the design that was just saved into the cache of every OTHER post the server wrote it to.
+ * `body` is the JSON string that was sent, parsed afresh per post so no two tabs share one array
+ * (editing one tab's box must never move another's until it too is saved).
+ */
+function _rqMirrorOverlaysToSiblings(postId, postIds, body) {
+    if (!Array.isArray(postIds)) return 0;
+    let saved;
+    try { saved = JSON.parse(body).overlays || []; } catch { return 0; }
+    let n = 0;
+    postIds.map(Number).forEach(id => {
+        if (!id || id === Number(postId) || !_rqPostCache[id]) return;
+        _rqPostCache[id].overlays = JSON.parse(JSON.stringify(saved));
+        _gpOverlayCountByPost[id] = saved.length;
+        n++;
+    });
+    return n;
 }
 
 // Find the cache item a timeline segment stands for (by id, falling back to index for text, whose
@@ -16677,6 +16725,7 @@ function _pceSetOverlayMsg(text, kind) {
 async function _pceClearOverlays() {
     const postId = _rqReviewPostId;
     if (!postId) return;
+    _rqBumpOverlaySeq(postId);   // an in-flight save's late reply must not copy the old text back
     _pceSetOverlayMsg('Removing…');
     try {
         // Removal takes the same scope as the design it undoes — the tick-box is on screen while the
@@ -23226,6 +23275,7 @@ async function gpAiRunGenerate() {
         // text layers the server already saved (planImage in image-prompt.ts) — FLUX can't spell them.
         // The two calls above emptied the cache's overlays; put the new ones in and repaint.
         const planned = Array.isArray(d.overlays) ? d.overlays : [];
+        _rqBumpOverlaySeq(_gpCurrentPostId, d.postIds);   // the server's new layers outrank any in-flight save
         if (planned.length) {
             (d.postIds || [_gpCurrentPostId]).forEach(id => {
                 if (_rqPostCache[id]) _rqPostCache[id].overlays = planned.map(o => ({ ...o }));
