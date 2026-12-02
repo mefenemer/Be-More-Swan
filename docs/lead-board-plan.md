@@ -263,6 +263,31 @@ Each phase is its own PR to staging, behind a flag until phase 5.
   would suppress the wrong person). It needs a "round 2" field the phase rule reads and a NEW thread
   per round. Proposed as a separate small plan.
 
+**Phase 5b(i) — gaps that had to close before the switch** — BUILT 2026-12-02 on `feat/lead-board-gaps`
+(inventory of what lived only in All leads / Outreach; owner agreed fixes 1–7):
+1. Single Approve & send asks what Outreach asked — confirm a named person's inbox, overrule a
+   do-not-contact flag (confirm + 10-character reason, stored), connect an inbox — then approves and
+   sends (check → approve → send). Bulk stays `LeadBulkSend` (skips those, and says so).
+2. Deleted group, folded at the foot of the list (stage `deleted`, reason from
+   `LeadRetention.REASON_LABELS/NOTES`), with Send back for enrichment on the row and in the panel — never in bulk (a paid lookup + model
+   call per lead, no allowance check; All leads never offered a bulk version either).
+3. Header "More": Import a list (CSV) and Export all leads (CSV / HubSpot / Salesforce) open the
+   All leads modals (`AssistantDataHub.importLeads/exportLeads`, new); Follow-up plan opens its
+   editor in a pop-up (the element is lent from the Outreach panel and returned).
+4. The page's Needs-you card counts and opens the board (source `module`, fed by `setBadge`); the
+   board's own strip hides when that card is in the header.
+5. "They replied to me directly" in the panel (`record_direct_reply`) for Emailed leads.
+6. With the board on, All leads / Outreach / Conversations buttons are tucked and ONE redirect at the
+   top of `_activateMainTab` sends every request for them to Leads (notifications, dashboard, inbox
+   reconnect, old links, in-app jumps). A reply notification opens that lead's panel (thread → lead,
+   `GET row`). Dashboard shortcut and page nudge say Leads.
+7. Follow-up plan button (see 3).
+- Their components still initialise (hubTab / reviewQueue unchanged), so Add a lead, Full details,
+  Import and the follow-up editor keep working.
+- After the switch (agreed): archive/restore for Closed, "Send email now"/"Clear chase reminder" for
+  send-yourself leads, can't-send banners, the offer strip (also in Settings/chat), nudge and preview
+  of the next follow-up, conversation search, column filters / Why now (also in Full details).
+
 **Phase 5b — switch over and tidy**
 - Flag on for everyone at release (owner decision 5); it stays as an off switch for a few weeks,
   then the old tabs' registry entries are removed.

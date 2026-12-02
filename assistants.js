@@ -476,15 +476,18 @@ window.generateAssistantCardHTML = function(assistant) {
     // labels as its own Data Hub / Review Queue tabs (AssistantDashboardRegistry), so a
     // lead_qualifier card links to "Leads" while a tier1_support_agent links to "Tickets".
     const dReg = window.AssistantDashboardRegistry ? window.AssistantDashboardRegistry.get(assistant.roleKey) : null;
+    // The Lead Generator's Leads board (docs/lead-board-plan.md) replaces All leads + Outreach when on.
+    const leadBoardChip = !!(dReg && dReg.leadBoard && window.LeadBoardFlag?.isOn(dReg.leadBoard));
     const quickActions = dReg ? [
-        ...(dReg.hideDataHub ? [] : [['🗂️', dReg.hubTab?.label || 'Data Hub', 'datahub']]),
+        ...(leadBoardChip ? [['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']] : []),
+        ...(dReg.hideDataHub || leadBoardChip ? [] : [['🗂️', dReg.hubTab?.label || 'Data Hub', 'datahub']]),
         ...(dReg.mentorTab ? [['🧭', dReg.mentorTab.label || 'Suggestions', 'mentor']] : []),
         ...(dReg.mentorPlanTab ? [['🗺️', dReg.mentorPlanTab.label || 'Plan', 'mentorplan']] : []),
         ...(dReg.briefsTab ? [['🎨', dReg.briefsTab.label || 'Briefs', 'briefs']] : []),
         ...(dReg.videosTab ? [['🎬', dReg.videosTab.label || 'Videos', 'videos']] : []),
         ...(dReg.siteAuditTab ? [['🔍', dReg.siteAuditTab.label || 'Website', 'website']] : []),
         ...(dReg.siteEditorTab ? [['🌐', dReg.siteEditorTab.label || 'Website', 'sitebuilder']] : []),
-        ...(dReg.hideReviewQueue ? [] : [['✅', dReg.reviewQueue?.label || 'Review', 'review-queue']]),
+        ...(dReg.hideReviewQueue || leadBoardChip ? [] : [['✅', dReg.reviewQueue?.label || 'Review', 'review-queue']]),
         ...(dReg.hideCalendar ? [] : [['📅', 'Calendar', 'calendar']]),
     ] : [];
     const quickActionsHtml = quickActions.length ? `
@@ -1135,6 +1138,9 @@ function _syncTabChat(name) {
     if (here && !_tabChat.dock.isOn() && _tabChat.dock.wanted()) _tabChat.dock.setOn(true, false);
 }
 window._activateMainTab = function(name) {
+    // Leads board on: All leads / Outreach / Conversations are replaced, so any request for them
+    // (notification, dashboard, inbox reconnect, an old link, in-app jumps) lands on Leads.
+    name = window.AssistantLeadBoard?.redirectTab?.(name) ?? name;
     const siteSubtab = _SITE_SUBTAB_OF[name];
     if (siteSubtab) name = 'sitebuilder';
     // The retired Conversations tab is now stages 2–4 of a staged Outreach tab. Old links,
@@ -5920,10 +5926,13 @@ function _scheduleAssistantNudges(data) {
             if (Number(window._currentAssistantId) !== id) return;
         }
         const items = [];
-        const n = window._detailOpSignals?.pendingReview || 0;
-        const where = (window._detailReviewQueue || {}).label || 'Review';
+        // Leads board on: its own "waiting on you" count, and it opens Leads.
+        const boardN = window.AssistantLeadBoard?.isOn?.() ? window.AssistantLeadBoard.needsYouCount() : null;
+        const onBoard = boardN !== null && boardN !== undefined;
+        const n = onBoard ? boardN : (window._detailOpSignals?.pendingReview || 0);
+        const where = onBoard ? 'Leads' : ((window._detailReviewQueue || {}).label || 'Review');
         if (n > 0) {
-            items.push({ key: 'review-waiting', tab: 'review-queue', label: `Open ${where}`,
+            items.push({ key: 'review-waiting', tab: onBoard ? 'leadboard' : 'review-queue', label: `Open ${where}`,
                 text: `${n} ${n === 1 ? 'thing is' : 'things are'} waiting for you in ${where}. Nothing goes out until you approve it.` });
         }
         if (data.lifecycleStatus === 'paused') {
@@ -8046,6 +8055,10 @@ function _applyDashboardRegistry(data) {
         const tabsRow = btn?.parentNode;
         if (btn && tabsRow && tabsRow.firstElementChild !== btn) tabsRow.insertBefore(btn, tabsRow.firstElementChild);
         window._detailDefaultMainTab = 'leadboard';
+        // The page's Needs-you card counts what the BOARD says is waiting (to approve + replies),
+        // fed by assistant-lead-board.js setBadge, and opens Leads — not Outreach's pending total.
+        window._detailNeedsYouSource = 'module';
+        window._detailNeedsYouModule = { tab: 'leadboard', where: 'Leads' };
     } else {
         window.AssistantLeadBoard?.reset?.();
     }

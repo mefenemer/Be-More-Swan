@@ -6,7 +6,7 @@
 
 import { sql, type SQL } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { drainLeadBoardStages } from './lead-board-stage';
+import { drainLeadBoardStages, refreshLeadBoardStages } from './lead-board-stage';
 import { LEAD_RECIPIENT_SQL_PATHS, leadAssistantStep } from '../config/lead-recipient';
 import { csvCell } from '../utils/shop-orders';
 import type { LeadBoardStage } from '../config/lead-board-stage';
@@ -149,6 +149,8 @@ function shapeRow(r: RowRecord, searchName: string | null) {
         nextChaseAt: str(r.next_chase_at),
         // The live conversation (newest thread), for the panel's conversation and Stop follow-ups.
         threadId: r.thread_id == null ? null : Number(r.thread_id),
+        // Why it is in Deleted (LeadRetention.REASON_LABELS), for the Deleted group's rows.
+        retentionReason: str(r.retention_reason),
         lastReplyAt: str(r.last_reply_at),
         // What the assistant can do next on this lead (research / move), by the All leads rule.
         assistantStep: stepOfRow(r),
@@ -181,6 +183,7 @@ export async function loadLeadBoardPage(
                    CASE WHEN e.state = 'active' THEN ${iso(sql`e.next_send_at`)} END AS next_chase_at,
                    ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
                    th.id AS thread_id,
+                   r.data #>> '{retention,reason}' AS retention_reason,
                    ${iso(sql`r.created_at`)} AS created_at,
                    ${iso(sql`r.updated_at`)} AS updated_at,
                    ${stepColumns},
@@ -356,4 +359,44 @@ export async function exportLeadBoardCsv(db: Db, orgId: number, assistantId: num
         }
     }
     return lines.join('\r\n');
+}
+
+/**
+ * ONE lead as a board row, whatever its stage — for opening a lead's panel from a link (a reply
+ * notification names a thread, not a page of the board). Scoped to the org + assistant; null if the
+ * lead is not theirs or not a lead.
+ */
+export async function loadLeadBoardRow(db: Db, orgId: number, assistantId: number, id: number) {
+    await refreshLeadBoardStages(db, { orgId, assistantId, limit: 50 });
+    const rows = await db.execute<RowRecord>(sql`
+        SELECT r.id, r.title, r.status, r.source, r.board_stage, r.board_group, r.board_needs_attention,
+               CASE WHEN jsonb_typeof(r.data->'score') = 'number' THEN (r.data->>'score')::numeric END AS score,
+               r.data->>'contactName' AS contact_name,
+               ${recipientSql} AS contact_email,
+               r.data->>'industry' AS industry,
+               r.data->>'domain' AS domain,
+               CASE WHEN e.state = 'active' THEN ${iso(sql`e.next_send_at`)} END AS next_chase_at,
+               ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
+               th.id AS thread_id,
+               r.data #>> '{retention,reason}' AS retention_reason,
+               ${iso(sql`r.created_at`)} AS created_at,
+               ${iso(sql`r.updated_at`)} AS updated_at,
+               ${stepColumns}
+          FROM assistant_records r
+          LEFT JOIN LATERAL (
+              SELECT t.id, t.last_inbound_at FROM lead_threads t
+               WHERE t.assistant_record_id = r.id
+               ORDER BY t.updated_at DESC, t.id DESC LIMIT 1
+          ) th ON true
+          LEFT JOIN sequence_enrolments e ON e.lead_thread_id = th.id
+         WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId}
+           AND r.record_type = 'lead' AND r.id = ${id} AND r.board_stage IS NOT NULL
+         LIMIT 1`);
+    if (!rows[0]) return null;
+    // Same "Found by your search …" line the row has on a page of the board.
+    const found = await db.execute<{ name: string | null }>(sql`
+        SELECT c.name FROM discovered_leads dl JOIN discovery_campaigns c ON c.id = dl.campaign_id
+         WHERE dl.organisation_id = ${orgId} AND dl.assistant_record_id = ${id}
+         ORDER BY dl.id DESC LIMIT 1`);
+    return shapeRow(rows[0], found[0]?.name || null);
 }

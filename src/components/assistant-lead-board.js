@@ -31,7 +31,11 @@
     replied:    { label: 'Replied',    dot: 'bg-violet-500', pill: 'bg-violet-100 text-violet-800', hint: 'They wrote back' },
     won:        { label: 'Won',        dot: 'bg-green-600',  pill: 'bg-green-100 text-green-800',   hint: 'Now a customer' },
     closed:     { label: 'Closed',     dot: 'bg-red-400',    pill: 'bg-red-50 text-red-800',        hint: 'Lost, no reply, opted out or not a fit' },
+    deleted:    { label: 'Deleted',    dot: 'bg-gray-300',   pill: 'bg-gray-100 text-gray-600',     hint: 'Kept so later searches don’t suggest them again; send one back to work on it' },
   };
+  // The Deleted section (the retention sweep and deleted leads) sits folded at the foot of the list,
+  // as it did at the foot of All leads. Not a column in the Columns view: it is not a step.
+  const LIST_STAGES = [...STAGES, 'deleted'];
   // The row's grey reason line: the outreach phase's own group names (lead-outreach-phase.ts).
   const GROUP_LABEL = {
     new: '', review: 'Waiting for your OK', send_yourself: 'Approved: send it yourself',
@@ -72,8 +76,11 @@
     active: false,
     counts: null,
     countsError: null,
-    groups: Object.fromEntries(STAGES.map((s) => [s, blankGroup()])),
-    collapsed: { won: true, closed: true },
+    groups: Object.fromEntries(LIST_STAGES.map((s) => [s, blankGroup()])),
+    collapsed: { won: true, closed: true, deleted: true },
+    // Rows fetched one at a time (a lead opened from a notification that is not on a loaded page).
+    extraRows: new Map(),
+    pendingFocus: null,
     view: store.get('bms.leadBoard.view') === 'columns' ? 'columns' : 'list',
     q: '',
     rating: '',
@@ -158,9 +165,10 @@
   /** Reload everything visible: counts, then each open group's first page. */
   function reload() {
     state.gen++;
-    for (const s of STAGES) state.groups[s] = blankGroup();
+    for (const s of LIST_STAGES) state.groups[s] = blankGroup();
+    state.extraRows.clear();
     loadCounts();
-    for (const s of STAGES) if (!state.collapsed[s] || state.view === 'columns') loadGroup(s, false);
+    for (const s of LIST_STAGES) if (state.view === 'columns' ? s !== 'deleted' : !state.collapsed[s]) loadGroup(s, false);
   }
 
   /** After an action changed some leads: re-read counts and the groups those leads were in. */
@@ -170,12 +178,23 @@
   }
 
   function setBadge() {
+    const ny = state.counts?.needsYou || {};
+    const n = (ny.toApprove || 0) + (ny.replied || 0);
     const b = document.getElementById('leadboard-badge');
-    if (!b) return;
-    const n = (state.counts?.needsYou?.toApprove || 0) + (state.counts?.needsYou?.replied || 0);
-    b.textContent = n > 99 ? '99+' : String(n);
-    b.classList.toggle('hidden', !n);
-    b.style.display = n ? '' : 'none';
+    if (b) {
+      b.textContent = n > 99 ? '99+' : String(n);
+      b.classList.toggle('hidden', !n);
+      b.style.display = n ? '' : 'none';
+    }
+    // The page's Needs-you card (assistants.js _renderNeedsYou, source 'module'): the board's own
+    // count and words, so it says "waiting in To approve and Replies" and opens Leads.
+    if (state.assistantId && typeof window._setNeedsYouCount === 'function') {
+      window._detailNeedsYouItems = [
+        { label: 'To approve', count: ny.toApprove || 0, tab: 'leadboard' },
+        { label: 'Replies', count: ny.replied || 0, tab: 'leadboard' },
+      ].filter((x) => x.count);
+      window._setNeedsYouCount(n);
+    }
   }
 
   // ── Small pieces ──────────────────────────────────────────────────────────────
@@ -230,6 +249,8 @@
         return { label: 'Read reply', act: 'open' };
       case 'won':
         return { text: 'Customer' };
+      case 'deleted':
+        return { label: 'Send back for enrichment', act: 'restore' };
       default:
         return { text: GROUP_LABEL[r.group] || 'Closed' };
     }
@@ -246,7 +267,21 @@
   // ── Render ────────────────────────────────────────────────────────────────────
   function headHtml() {
     const explain = 'Every lead in one place, grouped by where it is: new, waiting for your OK, emailed, replied, won or closed. Each group shows 25 at a time; search looks through all of them.';
-    const right = `${window._tabSecBtn ? window._tabSecBtn('Add a lead', 'data-lb-add') : '<button type="button" data-lb-add>Add a lead</button>'}
+    const tools = `<div class="relative">
+        <button type="button" data-lb-tools aria-haspopup="menu" aria-expanded="${state.busy === 'tools' ? 'true' : 'false'}"
+          class="btn-secondary border min-h-[44px] sm:min-h-0 px-3 py-2 text-sm font-bold rounded-lg transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap">
+          More
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+        </button>
+        ${state.busy === 'tools' ? `<div role="menu" class="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-xl shadow-lg p-1.5 z-30">
+          ${[['import', 'Import a list (CSV)', 'Bring leads you already have.'],
+             ['export', 'Export all leads', 'A CSV, or shaped for HubSpot or Salesforce.'],
+             ['followup', 'Follow-up plan', 'The emails that chase a lead until they reply.']]
+            .map(([k, l, d]) => `<button type="button" role="menuitem" data-lb-tool="${k}" class="block w-full text-left px-3 py-2.5 rounded-lg hover:bg-gray-50 cursor-pointer">
+              <span class="block text-sm font-bold text-gray-900">${l}</span><span class="block text-xs text-gray-600 mt-0.5">${d}</span></button>`).join('')}
+        </div>` : ''}
+      </div>`;
+    const right = `${tools}${window._tabSecBtn ? window._tabSecBtn('Add a lead', 'data-lb-add') : '<button type="button" data-lb-add>Add a lead</button>'}
       <div class="relative">
         <button type="button" data-lb-more aria-haspopup="menu" aria-expanded="${state.busy === 'menu' ? 'true' : 'false'}"
           class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -286,6 +321,9 @@
     return (b.textContent || '').trim();
   }
   const FINDER_TABS = ['signals', 'discussions', 'watchlist', 'strategy'];
+  // The tabs the board REPLACES (step 5b): tucked the same way, and any request for them goes to
+  // Leads instead (redirectTab) — a notification, the dashboard, an inbox reconnect, old links.
+  const REPLACED_TABS = ['datahub', 'review-queue', 'conversations'];
   const FINDER_BADGE = { signals: 'signals-attention-badge', discussions: 'discussions-badge', watchlist: 'watchlist-badge' };
   const FINDER_LABEL = { signals: 'Searches', discussions: 'Discussions', watchlist: 'Watch list', strategy: 'Strategy' };
 
@@ -294,7 +332,7 @@
     if (document.getElementById('lb-tuck-style')) return;
     const st = document.createElement('style');
     st.id = 'lb-tuck-style';
-    st.textContent = FINDER_TABS.map((t) => `.lb-finders-tucked #maintab-btn-${t}`).join(',\n') + ' { display: none !important; }';
+    st.textContent = [...FINDER_TABS, ...REPLACED_TABS].map((t) => `.lb-finders-tucked #maintab-btn-${t}`).join(',\n') + ' { display: none !important; }';
     document.head.appendChild(st);
   }
   function setTucked(on) {
@@ -302,6 +340,18 @@
     if (on) ensureTuckStyle();
     if (strip) strip.classList.toggle('lb-finders-tucked', !!on);
     if (!on) document.querySelectorAll('[data-lb-backbar]').forEach((b) => b.remove());
+  }
+
+  /**
+   * Called at the top of _activateMainTab: with the board on, a request for a tab it replaced lands
+   * on Leads; a pending thread focus (a reply notification) opens that lead's panel.
+   */
+  function redirectTab(name) {
+    if (!state.assistantId || !REPLACED_TABS.includes(name)) return name;
+    window._assistantDetailInitialRqStatus = null;
+    const t = window._assistantDetailFocusThreadId;
+    if (t) { window._assistantDetailFocusThreadId = null; state.pendingFocus = { threadId: t }; }
+    return 'leadboard';
   }
 
   /** Called on every tab switch (assistants.js _activateMainTab). */
@@ -345,6 +395,9 @@
   function needsYouHtml() {
     const n = state.counts?.needsYou;
     if (!n) return '';
+    // The compact page header already shows a Needs-you card on every tab; one is enough. The
+    // board's strip stays only where there is no such card.
+    if (document.getElementById('detail-needs-you')?.parentNode?.id === 'detail-top-row' && !n.attention) return '';
     const parts = [];
     if (n.toApprove) parts.push(`<button type="button" data-lb-focus="to_approve" class="min-h-[36px] px-3 rounded-full border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold cursor-pointer">${fmt(n.toApprove)} ${n.toApprove === 1 ? 'email' : 'emails'} to approve</button>`);
     if (n.replied) parts.push(`<button type="button" data-lb-focus="replied" class="min-h-[36px] px-3 rounded-full border border-violet-200 bg-violet-50 text-violet-800 text-xs font-bold cursor-pointer">${fmt(n.replied)} ${n.replied === 1 ? 'reply' : 'replies'} to answer</button>`);
@@ -374,6 +427,7 @@
   function stageTotal(stage) {
     const g = state.groups[stage];
     if (typeof g.total === 'number') return g.total;
+    if (stage === 'deleted') return state.counts?.deleted ?? null;
     return state.counts?.stages?.[stage] ?? null;
   }
 
@@ -395,7 +449,8 @@
   function rowHtml(r) {
     const s = STAGE[r.stage] || STAGE.new;
     const sel = state.selected.has(r.id);
-    const reason = r.stage === 'closed' || r.stage === 'emailed' ? (GROUP_LABEL[r.group] || '') : '';
+    const reason = r.stage === 'deleted' ? ((window.LeadRetention?.REASON_LABELS || {})[r.retentionReason] || '')
+      : r.stage === 'closed' || r.stage === 'emailed' ? (GROUP_LABEL[r.group] || '') : '';
     return `<tr class="border-t border-gray-100 ${sel ? 'bg-blue-50/60' : 'hover:bg-gray-50'}">
       <td class="pl-4 py-2.5 w-10 align-middle">
         <input type="checkbox" data-lb-select="${r.id}" data-lb-stage="${r.stage}" ${sel ? 'checked' : ''} aria-label="Select ${esc(r.title)}" class="h-4 w-4 cursor-pointer">
@@ -540,7 +595,7 @@
       ? document.activeElement.getAttribute('data-lbp') : null;
     const groups = state.view === 'columns'
       ? `<div class="overflow-x-auto pb-2"><div class="flex gap-3 min-w-min">${STAGES.map(columnHtml).join('')}</div></div>`
-      : `<div class="flex flex-col gap-3">${STAGES.map(groupHtml).join('')}</div>`;
+      : `<div class="flex flex-col gap-3">${LIST_STAGES.map(groupHtml).join('')}</div>`;
     el.innerHTML = `<div class="flex flex-col gap-4 ${state.selected.size ? 'pb-24' : ''}">
       ${headHtml()}
       ${state.countsError ? `<p class="text-sm text-red-700">${esc(state.countsError)}</p>` : ''}
@@ -574,9 +629,66 @@
     }
   }
 
+  // ── Follow-up plan (borrowed from the Outreach tab) ──────────────────────────
+  // The editor (assistant-follow-up-plan.js) paints into #lead-follow-up-plan, which lives inside the
+  // Outreach tab's panel. With that tab hidden, the board lends the element to a pop-up while it is
+  // open and puts it back where it came from on close — same editor, same saves.
+  function openFollowUpPlan() {
+    const el = document.getElementById('lead-follow-up-plan');
+    const fup = window.LeadFollowUpPlan;
+    if (!el || !fup) { window.showToast?.('The follow-up plan isn’t available here. Ask the chat to show it.', { icon: '⚠️' }); return; }
+    const home = { parent: el.parentNode, next: el.nextSibling };
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 z-50 bg-gray-900/40 flex items-start justify-center p-4 overflow-y-auto';
+    overlay.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Follow-up plan" class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl my-8 p-5">
+        <div class="flex items-center justify-between gap-3 mb-3"><h2 class="text-lg font-bold text-gray-900">Follow-up plan</h2>
+        <button type="button" data-fup-x aria-label="Close" class="w-10 h-10 rounded-lg hover:bg-gray-100 flex items-center justify-center cursor-pointer">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+        <div data-fup-slot></div></div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('[data-fup-slot]').appendChild(el);
+    if (!fup.isOpen()) fup.toggle();
+    const close = () => {
+      if (fup.isOpen()) fup.toggle();
+      if (home.parent) home.parent.insertBefore(el, home.next);
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      document.querySelector('[data-lb-tools]')?.focus();
+    };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.getElementById('aura-confirm-modal')) { e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    overlay.querySelector('[data-fup-x]').addEventListener('click', close);
+    overlay.querySelector('[data-fup-x]').focus();
+  }
+
+  // ── Opening one lead from a link (a reply notification, a deep link) ─────────
+  async function openLead({ recordId, threadId } = {}) {
+    try {
+      let id = Number(recordId) || null;
+      if (!id && threadId) {
+        const res = await fetch('/.netlify/functions/lead-threads', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'get', assistantId: state.assistantId, threadId: Number(threadId) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        id = Number(data?.thread?.assistantRecordId) || null;
+      }
+      if (!id) return;
+      const data = await getJson(new URLSearchParams({ assistantId: String(state.assistantId), row: String(id) }));
+      if (!data.row) return;
+      state.extraRows.set(id, data.row);
+      state.openId = id;
+      render();
+    } catch {
+      window.showToast?.('Couldn’t open that lead. It may have been removed.', { icon: '⚠️' });
+    }
+  }
+
   // ── Finding a row ─────────────────────────────────────────────────────────────
   function rowById(id) {
-    for (const s of STAGES) {
+    if (state.extraRows.has(id)) return state.extraRows.get(id);
+    for (const s of LIST_STAGES) {
       const r = state.groups[s].rows.find((x) => x.id === id);
       if (r) return r;
     }
@@ -634,11 +746,20 @@
     el.addEventListener('click', async (e) => {
       const t = e.target.closest('button');
       if (!t || !el.contains(t)) {
-        if (state.busy === 'menu' && !e.target.closest('[role="menu"]')) { state.busy = null; render(); }
+        if ((state.busy === 'menu' || state.busy === 'tools') && !e.target.closest('[role="menu"]')) { state.busy = null; render(); }
         return;
       }
       if (t.matches('[data-lb-more]')) { state.busy = state.busy === 'menu' ? null : 'menu'; render(); return; }
-      if (state.busy === 'menu' && !t.closest('[role="menu"]')) { state.busy = null; }
+      if (t.matches('[data-lb-tools]')) { state.busy = state.busy === 'tools' ? null : 'tools'; render(); return; }
+      if ((state.busy === 'menu' || state.busy === 'tools') && !t.closest('[role="menu"]')) { state.busy = null; }
+      const tool = t.getAttribute('data-lb-tool');
+      if (tool) {
+        state.busy = null; render();
+        if (tool === 'import') window.AssistantDataHub?.importLeads?.();
+        if (tool === 'export') window.AssistantDataHub?.exportLeads?.();
+        if (tool === 'followup') openFollowUpPlan();
+        return;
+      }
 
       const goto = t.getAttribute('data-lb-goto');
       if (goto) {
@@ -676,7 +797,7 @@
       }
       const focus = t.getAttribute('data-lb-focus');
       if (focus) {
-        for (const s of STAGES) state.collapsed[s] = s !== focus;
+        for (const s of LIST_STAGES) state.collapsed[s] = s !== focus;
         state.view = 'list';
         if (!state.groups[focus].loaded) loadGroup(focus, false);
         render();
@@ -764,12 +885,12 @@
     document.addEventListener('keydown', (e) => {
       if (!state.active || e.key !== 'Escape') return;
       if (document.querySelector('[role="dialog"]:not([inert]):not(.hidden)')) return; // a pop-up handles its own Esc
-      if (state.busy === 'menu') { state.busy = null; render(); return; }
+      if (state.busy === 'menu' || state.busy === 'tools') { state.busy = null; render(); return; }
       if (state.selected.size && !state.openId) { state.selected.clear(); state.allIn.clear(); render(); }
     });
   }
 
-  function renderGroupAll() { for (const s of STAGES) renderGroup(s); }
+  function renderGroupAll() { for (const s of LIST_STAGES) renderGroup(s); }
 
   // ── Public ────────────────────────────────────────────────────────────────────
   window.AssistantLeadBoard = {
@@ -783,16 +904,22 @@
       }
       bind();
       setTucked(true);
+      // A reply notification names its thread; LeadThreads.init (called later) would take it.
+      if (window._assistantDetailFocusThreadId) {
+        state.pendingFocus = { threadId: window._assistantDetailFocusThreadId };
+        window._assistantDetailFocusThreadId = null;
+      }
       // Counts load eagerly: "waiting on you" is the tab badge, visible from every tab.
       state.gen++;
-      for (const s of STAGES) state.groups[s] = blankGroup();
+      for (const s of LIST_STAGES) state.groups[s] = blankGroup();
       loadCounts();
     },
     activate() {
       state.active = true;
       bind();
       render();
-      for (const s of STAGES) if ((!state.collapsed[s] || state.view === 'columns') && !state.groups[s].loaded) loadGroup(s, false);
+      if (state.pendingFocus) { const f = state.pendingFocus; state.pendingFocus = null; openLead(f); }
+      for (const s of LIST_STAGES) if ((state.view === 'columns' ? s !== 'deleted' : !state.collapsed[s]) && !state.groups[s].loaded) loadGroup(s, false);
     },
     reset() {
       setTucked(false);
@@ -803,6 +930,12 @@
       if (b) { b.classList.add('hidden'); b.style.display = 'none'; }
     },
     onTab,
+    redirectTab,
+    openLead,
+    /** True while the board is on for the assistant on screen. */
+    isOn() { return !!state.assistantId; },
+    /** "Needs you" as the board counts it (to approve + replies), or null before the first count. */
+    needsYouCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) : null; },
     /** Re-read everything (another tab or the chat changed leads). */
     refresh() { if (state.assistantId) reload(); },
     _state: state,
