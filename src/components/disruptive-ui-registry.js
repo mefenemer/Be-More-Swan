@@ -6882,6 +6882,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           outcome: ui.outcome || null, lossReason: ui.lossReason || null, valueGbp: ui.valueGbp ?? null,
           instruction: ui.instruction || null,
           fields: ui.action === 'edit_details' && ui.fields && typeof ui.fields === 'object' ? ui.fields : null,
+          basis: ui.action === 'edit_details' && typeof ui.basis === 'string' ? ui.basis : null,
           confirmChange: !!ui.currentOutcome,
           respond({ ok, message, error, final }) {
             if (ok) { say(message || 'Done.'); return; }

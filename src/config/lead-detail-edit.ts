@@ -146,6 +146,19 @@ function shown(field: LeadDetailField, title: string | null, status: string | nu
 }
 
 /**
+ * What the named fields show NOW, as one string — the values an edit card was built from. A card whose
+ * basis no longer matches the lead was made against an older version of it and is closed, not re-offered
+ * (the send card's draftHash, for details).
+ */
+export function leadDetailBasis(
+    record: { title: string | null; status: string | null; data: unknown },
+    changes: Partial<Record<LeadDetailField, string>>,
+): string {
+    const d = (record.data && typeof record.data === 'object' && !Array.isArray(record.data)) ? record.data as Record<string, unknown> : {};
+    return JSON.stringify(LEAD_DETAIL_FIELDS.filter((f) => changes[f] !== undefined).map((f) => [f, shown(f, record.title, record.status, d)]));
+}
+
+/**
  * Apply the changes the user asked for to one lead, by Edit lead's rules. Only the fields named in
  * `changes` are touched; `""` removes one. Returns the new title, status and data, and the list of
  * fields that actually change (from → to) — empty when the lead already says all of it.

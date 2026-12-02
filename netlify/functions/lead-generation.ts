@@ -96,7 +96,7 @@ import { outreachDraftFingerprint } from '../../src/utils/chat-lead-action';
 // do-not-contact gate reads the card this produces, so the two paths must not drift apart.
 import { normaliseLeadCard, type LeadScoringCard } from '../../src/lib/discovery-scoring';
 import { classifyEmailKind } from '../../src/config/lead-email-kind';
-import { applyLeadDetailEdit, leadDetailChangesFrom } from '../../src/config/lead-detail-edit';
+import { applyLeadDetailEdit, leadDetailBasis, leadDetailChangesFrom } from '../../src/config/lead-detail-edit';
 import { voiceDirective } from '../../src/utils/voice-profile';
 import { loadAssistantRulesBlock } from '../../src/utils/assistant-rules-prompt';
 import { withLambda } from '@netlify/aws-lambda-compat';import { addWonCustomerToAudience } from '../../src/utils/won-customer-audience';
@@ -215,6 +215,8 @@ export default withLambda(async (event) => {
         planLength?: unknown;
         /** update_lead_details: the fields to change ("" removes one). */
         fields?: unknown;
+        /** update_lead_details: the card's basis (leadDetailBasis) — refused when the lead has changed since. */
+        expectBasis?: unknown;
     };
     try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
 
@@ -1029,6 +1031,12 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                 if (!rec) return json(404, { error: 'Lead not found.' });
                 const current = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data as Record<string, unknown> : {};
                 if (isErasedLead(current)) return json(409, { error: 'This lead was erased at the request of the person it named, so its details can’t be added back. Their address stays on your do-not-contact list.' });
+                // The card's own values: refused if the lead has changed since the card was drawn, so a
+                // click never puts an older value back over a later edit (send_outreach's expectDraftHash).
+                if (attempt === 1 && typeof body.expectBasis === 'string'
+                    && body.expectBasis !== leadDetailBasis({ title: rec.title, status: rec.status, data: current }, changes)) {
+                    return json(409, { error: 'This lead has changed since the card was made, so nothing was saved. Ask again to see it as it is now.' });
+                }
                 const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: current }, changes);
                 if (!r.ok) return json(400, { error: r.error });
                 if (!r.changes.length) return json(200, { updated: false, changes: [], record: { id: rec.id, title: rec.title, status: rec.status, data: current } });

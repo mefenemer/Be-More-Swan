@@ -1702,7 +1702,7 @@
           // 409, which means nothing for a lead. The server's reason is passed through as it is.
           const res = await fetch('/.netlify/functions/lead-generation', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-            body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {} }),
+            body: JSON.stringify({ action: 'update_lead_details', assistantId: aid, recordId: d.recordId, fields: d.fields || {}, ...(d.basis ? { expectBasis: d.basis } : {}) }),
           });
           const r = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(r.error || `That didn’t work (HTTP ${res.status}). Nothing was changed.`);

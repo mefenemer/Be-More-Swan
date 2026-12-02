@@ -49,7 +49,7 @@ import {
     type LossReason, type RevenueOutcome,
 } from '../config/revenue-events';
 import { outreachSignatureFor } from './outreach-signature';
-import { applyLeadDetailEdit, leadDetailChangesFrom, type LeadDetailChange, type LeadDetailField } from '../config/lead-detail-edit';
+import { applyLeadDetailEdit, leadDetailBasis, leadDetailChangesFrom, type LeadDetailChange, type LeadDetailField } from '../config/lead-detail-edit';
 import { previewFollowUps } from './outreach-sequences';
 
 type Db = ReturnType<typeof getDb>;
@@ -193,6 +193,8 @@ export interface LeadActionCard {
     changes?: LeadDetailChange[];
     /** edit_details: what the click sends to lead-generation.ts update_lead_details. */
     fields?: Partial<Record<LeadDetailField, string>> | null;
+    /** edit_details: the lead's values the card was built from (leadDetailBasis) — it closes once they change. */
+    basis?: string | null;
     /** next_step: what the assistant will do to each lead (src/config/lead-recipient.ts leadAssistantStep). */
     steps?: Array<{ recordId: number; title: string; rating: string | null; step: LeadAssistantStep }>;
     blocked: string | null;
@@ -302,6 +304,7 @@ export async function resolveLeadActionProposal(
             // Worked out from the ROW, by the same rules the click will apply, so the card shows
             // exactly what changes — never the model's account of it.
             card.fields = req.fields ?? null;
+            card.basis = leadDetailBasis({ title: rec.title, status: rec.status, data }, req.fields ?? {});
             if (typeof data.erasedAt === 'string' && data.erasedAt.trim()) {
                 card.blocked = 'This lead was erased at the request of the person it named, so its details can’t be added back.';
             } else {
@@ -549,23 +552,27 @@ export async function refreshLeadActionCards<M extends { uiElement: unknown }>(
             const rec = await loadLead(db, organisationId, aiAssistantId, req.recordId);
             if (!rec) return { ...m, uiElement: { ...ui, settled: true, blocked: 'This lead no longer exists.' } };
             if (req.action === 'edit_details') {
-                // Rebuilt from the lead AS IT IS NOW each time the chat opens, reason included, so the card
-                // never states stale values or a stale reason (reviews on #1004). In order:
-                //   erased → settled with that reason; a value the rules refuse → that reason;
-                //   nothing left to change → "Already done" if the card was usable, else "already says that";
-                //   otherwise the current from → to list and the button.
+                // An edit card is NEVER re-offered against a lead that has changed since it was made — like
+                // a send card whose draft was edited (draftHash). In order:
+                //   erased → closed with that reason;
+                //   the lead now says what the card would change → "Already done" (or, for a card that
+                //     never had a button, it keeps "already says that");
+                //   the lead's values differ from the card's basis → closed: "changed since — ask again";
+                //   otherwise the card stays exactly as it was built.
+                // (Reviews on #1004: re-offering a used card could put an old value back over a later edit.)
                 const d = (rec.data && typeof rec.data === 'object' ? rec.data : {}) as Record<string, unknown>;
                 if (typeof d.erasedAt === 'string' && d.erasedAt.trim()) {
                     return { ...m, uiElement: { ...ui, settled: true, blocked: 'This lead was erased at the request of the person it named, so its details can’t be added back.' } };
                 }
                 const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data: rec.data }, req.fields ?? {});
-                if (!r.ok) return { ...m, uiElement: { ...ui, blocked: r.error } };
-                if (!r.changes.length) {
-                    return ui.blocked
-                        ? { ...m, uiElement: { ...ui, changes: [], blocked: 'The lead already says that — nothing to change.' } }
-                        : { ...m, uiElement: { ...ui, settled: true, blocked: 'Already done — the lead says this now.' } };
+                if (r.ok && !r.changes.length) {
+                    return ui.blocked ? m : { ...m, uiElement: { ...ui, settled: true, blocked: 'Already done — the lead says this now.' } };
                 }
-                return { ...m, uiElement: { ...ui, changes: r.changes, blocked: null } };
+                const basis = leadDetailBasis({ title: rec.title, status: rec.status, data: rec.data }, req.fields ?? {});
+                if (typeof ui.basis === 'string' && ui.basis !== basis) {
+                    return { ...m, uiElement: { ...ui, settled: true, blocked: 'This lead has changed since this card was made. Ask me again to see it as it is now.' } };
+                }
+                return m;
             }
             const block = rowBlock(req, rec);
             // A card that was blocked from the start was never acted on — it keeps its own reason.
