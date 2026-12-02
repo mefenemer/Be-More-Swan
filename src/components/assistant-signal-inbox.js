@@ -293,8 +293,8 @@
       .map((s) => Date.parse(s.nextRunAt || ''))
       .filter((t) => t);
     if (!times.length) return searches.length
-      ? 'No search is scheduled to run again — start one on the Searches tab when you want more leads.'
-      : 'No searches yet — press “New search” to describe who you’re after.';
+      ? 'No search is scheduled to run again — start one from Find more leads ▸ Searches when you want more leads.'
+      : 'No searches yet — open Find more leads ▸ Searches and press “New search” to describe who you’re after.';
     const t = Math.min(...times);
     return t <= Date.now() ? 'A scheduled search is due and starts within the hour.' : `The next scheduled search runs ${when(t)}.`;
   }

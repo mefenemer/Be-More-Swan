@@ -259,6 +259,21 @@ check('the help SQL is safe to paste, idempotent, and runs after the article it 
     assert.ok(sql.includes("AND content_md NOT LIKE '%are now one **Leads** tab%'"), 'the note is added once only');
 });
 
+console.log('Leads board UI — staging check fixes (2026-12-02)');
+check('handlers follow the host element: a re-injected page is wired again', () => {
+    assert.ok(board.includes('if (!el || el === boundEl) return;') && board.includes('boundEl = el;'));
+    assert.ok(!/let bound = false;/.test(board), 'no global wired-once flag');
+    assert.ok(board.includes('if (docBound) return;'), 'the page-wide Escape handler stays single');
+});
+check('the page Needs-you card counts leads that need fixing, like the board', () => {
+    assert.ok(board.includes("const n = (ny.toApprove || 0) + (ny.replied || 0) + (ny.attention || 0);"));
+    assert.ok(board.includes("{ label: 'Needs fixing', count: ny.attention || 0, tab: 'leadboard' }"));
+});
+check('the What happens next line points at Find more leads, not a Searches tab', () => {
+    const inbox = read('src/components/assistant-signal-inbox.js');
+    assert.ok(inbox.includes('start one from Find more leads ▸ Searches') && !inbox.includes('start one on the Searches tab'));
+});
+
 console.log('Leads board UI — paging');
 check('each group asks for one stage page (cursor), never the whole list', () => {
     assert.ok(board.includes('if (more) extra.cursor = g.nextCursor;'));
