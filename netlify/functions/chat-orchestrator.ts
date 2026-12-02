@@ -751,6 +751,22 @@ async function buildLeadsSnapshot(
                 // I write to at Bloom?" is answered from the record, not guessed.
                 contactName: sql<string | null>`${assistantRecords.data} ->> 'contactName'`,
                 contactTitle: sql<string | null>`${assistantRecords.data} ->> 'contactTitle'`,
+                // The company's main number and website, so "what's Bloom's number?" or "which site
+                // should I look at to find who to contact?" is answered from the record.
+                phone: sql<string | null>`${assistantRecords.data} ->> 'phone'`,
+                // A website the user removed (`websiteCleared`) is not brought back from the domain.
+                // Same order as the lead panel (assistant-data-hub.js websiteOf): Website, an older
+                // import's lead.website, then the search's domain.
+                // A value with no dot ("acme") is not a web address and is skipped, as the panel does.
+                website: sql<string | null>`coalesce(
+                    CASE WHEN ${assistantRecords.data} ->> 'website' LIKE '%.%' THEN ${assistantRecords.data} ->> 'website' END,
+                    CASE WHEN ${assistantRecords.data} ->> 'websiteCleared' IS NULL
+                         THEN coalesce(
+                             CASE WHEN ${assistantRecords.data} #>> '{lead,website}' LIKE '%.%' THEN ${assistantRecords.data} #>> '{lead,website}' END,
+                             ${assistantRecords.data} ->> 'domain',
+                             (SELECT dl.domain FROM discovered_leads dl
+                               WHERE dl.assistant_record_id = ${assistantRecords.id} AND dl.domain IS NOT NULL
+                               ORDER BY dl.id DESC LIMIT 1)) END)`,
                 // What the assistant can do next (leadAssistantStep) and the model's suggestion. Only
                 // the keys the rule reads, so a page of researched leads does not haul their intel.
                 stepData: sql<Record<string, unknown> | null>`jsonb_build_object(
@@ -787,12 +803,13 @@ async function buildLeadsSnapshot(
             const rating = (n.status || 'unrated').toLowerCase();
             const gate = APPROVAL_WORDS[n.approvalStatus ?? ''] ?? 'no approval state recorded';
             const who = n.contactName ? `, contact: ${n.contactName}${n.contactTitle ? ` (${n.contactTitle})` : ''}` : '';
+            const reach = `${n.phone ? `, phone: ${n.phone.slice(0, 40)}` : ''}${n.website ? `, website: ${n.website.slice(0, 120)}` : ''}`;
             const sd = n.stepData ?? {};
             const suggested = typeof sd.suggestedNextStep === 'string' && sd.suggestedNextStep.trim()
                 ? `, suggested next step: "${sd.suggestedNextStep.trim().replace(/\s+/g, ' ').slice(0, 140)}"` : '';
             const step = leadAssistantStep(n.approvalStatus, sd).step;
             const can = step === 'research' ? ', you can: research it' : step === 'move_to_outreach' ? ', you can: move it to Outreach' : '';
-            return `- #${n.id} ${n.title} (${rating}, ${gate}${who}${suggested}${can})`;
+            return `- #${n.id} ${n.title} (${rating}, ${gate}${who}${reach}${suggested}${can})`;
         }).join('\n');
 
         // The leads whose email can be sent from a lead_action_proposal card right now — the Outreach

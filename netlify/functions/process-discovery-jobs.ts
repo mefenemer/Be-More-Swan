@@ -28,7 +28,7 @@ import { resolveSearchArea } from '../../src/lib/discovery-search-area';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { search, isSearchConfigured, normaliseDomain, fetchSiteIdentity, SearchNotConfiguredError } from '../../src/lib/discovery-search';
 import { ENRICH_ELIGIBLE_SQL, PAID_ENRICH_ELIGIBLE_SQL, isPaidEnrichEligible } from '../../src/config/lead-contact-state';
-import { recordEnrichment, runContactWaterfall, researchAndName } from '../../src/utils/lead-enrichment';
+import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain, ownSiteDomain, mergeRefoundLead, type ContactWaterfallResult } from '../../src/utils/lead-enrichment';
 import type { SenderIdentity } from '../../src/config/sender-identity';
 import {
     isEnrichProviderConfigured,
@@ -688,6 +688,7 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
                 // 'promoted' + links the assistant_record, so the promoting stage skips it later.
                 const recordId = await promoteOne(db, job.organisation_id, campaign.aiAssistantId, {
                     id: inserted[i].id, companyName: inserted[i].companyName, rating: card.rating, scoringCard: card,
+                    domain: inserted[i].domain,
                 }, approvalStatus);
 
                 // Revenue ledger (Phase 0). Emitted AFTER promoteOne so both events carry the
@@ -791,7 +792,7 @@ async function enterPromoting(db: Db, jobId: number, counters: Counters): Promis
 
 async function promoteBatch(db: Db, job: JobRow, assistantId: number, guardrails: Guardrails, counters: Counters): Promise<void> {
     const batch = await db
-        .select({ id: discoveredLeads.id, companyName: discoveredLeads.companyName, rating: discoveredLeads.rating, scoringCard: discoveredLeads.scoringCard })
+        .select({ id: discoveredLeads.id, companyName: discoveredLeads.companyName, rating: discoveredLeads.rating, scoringCard: discoveredLeads.scoringCard, domain: discoveredLeads.domain })
         .from(discoveredLeads)
         .where(and(
             eq(discoveredLeads.campaignId, job.campaign_id),
@@ -848,11 +849,17 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     // to refuse to learn how to contact a real company.
     // ai_assistant_id is joined in (rather than fetched separately) purely so the ledger event can
     // be attributed to the assistant — this stage has the job, not the campaign row.
-    const batch = await db.execute<{ id: number; domain: string | null; company_name: string; assistant_record_id: number | null; ai_assistant_id: number; prospect_type: string | null }>(
+    // `website` / `website_removed`: what the user did to the lead's Website in Edit lead (see
+    // siteToRead below). LEFT JOIN — the WHERE clause is unchanged, so the run's "anything left?"
+    // count still matches exactly the rows this batch can visit.
+    const batch = await db.execute<{ id: number; domain: string | null; company_name: string; assistant_record_id: number | null; ai_assistant_id: number; prospect_type: string | null; website: string | null; website_removed: boolean }>(
         `SELECT dl.id, dl.domain, dl.company_name, dl.assistant_record_id, dc.ai_assistant_id,
-                dl.scoring_card ->> 'prospectType' AS prospect_type
+                dl.scoring_card ->> 'prospectType' AS prospect_type,
+                ar.data ->> 'website' AS website,
+                (ar.data ->> 'websiteCleared') IS NOT NULL AND COALESCE(ar.data ->> 'website', '') = '' AS website_removed
            FROM discovered_leads dl
            JOIN discovery_campaigns dc ON dc.id = dl.campaign_id
+           LEFT JOIN assistant_records ar ON ar.id = dl.assistant_record_id
          WHERE dl.campaign_id = ${job.campaign_id}
            AND dl.status = 'promoted'
            AND dl.domain IS NOT NULL
@@ -885,7 +892,7 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     //
     // ⚠️ The per-run cap is ALLOCATED BEFORE the concurrent map: decrementing a shared counter inside
     // parallel callbacks would let a batch overrun the cap by however many run at once.
-    const paidEligible = batch.filter((l) => isPaidEnrichEligible({ prospectType: l.prospect_type }));
+    const paidEligible = batch.filter((l) => !l.website_removed && isPaidEnrichEligible({ prospectType: l.prospect_type }));
     let allowed = 0;
     if (paidEligible.length > 0 && isEnrichProviderConfigured()) {
         const [{ spent } = { spent: 0 }] = await db.execute<{ spent: number }>(
@@ -904,8 +911,10 @@ async function enrichBatch(db: Db, job: JobRow, guardrails: Guardrails, counters
     // costs the slowest lead, not the sum.
     const results = await Promise.all(batch.map(async (lead) => ({
         lead,
-        r: await runContactWaterfall({
-            domain: lead.domain as string,
+        // A lead whose Website the user removed is stamped as looked-at and NOT read: that site
+        // was rejected, and its number or email must not fill the lead's empty boxes.
+        r: lead.website_removed ? NOTHING_READ : await runContactWaterfall({
+            domain: siteToRead(lead.website, lead.domain as string),
             companyName: lead.company_name,
             ukSearch,
             allowPaid: mayBuy.has(lead.id),
@@ -985,10 +994,12 @@ async function researchBatch(db: Db, job: JobRow, guardrails: Guardrails, counte
            AND dl.signals ->> 'researchedAt' IS NULL
            AND (dl.rating IN ('hot', 'warm') OR ${PAID_ENRICH_ELIGIBLE_SQL})
            AND COALESCE(ar.data ->> 'erasedAt', '') = ''`;
-    const batch = await db.execute<{ id: number; domain: string; assistant_record_id: number; ai_assistant_id: number; prospect_type: string | null; paid: boolean }>(
+    const batch = await db.execute<{ id: number; domain: string; assistant_record_id: number; ai_assistant_id: number; prospect_type: string | null; paid: boolean; website: string | null; website_removed: boolean }>(
         `SELECT dl.id, dl.domain, dl.assistant_record_id, dc.ai_assistant_id,
                 dl.scoring_card ->> 'prospectType' AS prospect_type,
-                (dl.signals ->> 'paidLookupAt') IS NOT NULL AS paid
+                (dl.signals ->> 'paidLookupAt') IS NOT NULL AS paid,
+                ar.data ->> 'website' AS website,
+                (ar.data ->> 'websiteCleared') IS NOT NULL AND COALESCE(ar.data ->> 'website', '') = '' AS website_removed
            FROM discovered_leads dl
            JOIN discovery_campaigns dc ON dc.id = dl.campaign_id
            JOIN assistant_records ar ON ar.id = dl.assistant_record_id
@@ -1009,14 +1020,15 @@ async function researchBatch(db: Db, job: JobRow, guardrails: Guardrails, counte
 
     await Promise.all(batch.map(async (lead) => {
         let paidAnswered = false;
-        if (!overBudget) {
+        // A removed Website is not read (see enrichBatch); the lead is still stamped below.
+        if (!overBudget && !lead.website_removed) {
             // A lead already bought for holds its cap slot; a new one takes a slot only if one is left.
             const mayBuy = isPaidEnrichEligible({ prospectType: lead.prospect_type }) && (lead.paid || paidSlots-- > 0);
             try {
                 const r = await researchAndName(db, {
                     assistantRecordId: lead.assistant_record_id,
                     discoveredLeadId: lead.id,
-                    domain: lead.domain,
+                    domain: siteToRead(lead.website, lead.domain),
                     sender: ctx.sender,
                     icp: ctx.icp,
                     ledger: { organisationId: job.organisation_id, aiAssistantId: lead.ai_assistant_id, blueprintVersion: ctx.blueprintVersion },
@@ -1159,11 +1171,21 @@ async function publishSignals(db: Db, job: JobRow): Promise<void> {
 /** Returns the assistant_records id the lead was mirrored onto — the ledger links its events to it. */
 async function promoteOne(
     db: Db, organisationId: number, assistantId: number,
-    lead: { id: number; companyName: string; rating: string | null; scoringCard: unknown },
+    lead: { id: number; companyName: string; rating: string | null; scoringCard: unknown; domain?: string | null },
     approvalStatus: string,
 ): Promise<number> {
+    // The Website field is filled the moment the lead is filed, from the domain the search found
+    // it on — before the contact search has run, and whether or not that search finds anything.
+    // A website already on the card (it never is today) is left alone.
+    const cardObj = (lead.scoringCard && typeof lead.scoringCard === 'object') ? lead.scoringCard as Record<string, unknown> : {};
+    const site = websiteFromDomain(lead.domain);
+    // `domain` rides along too: the scoring card never carried one, yet the panel, erasure, the
+    // hand-off and the site watch all read `data.domain`, and the same-company check below needs it.
+    const withDomain = lead.domain && !cardObj.domain ? { ...cardObj, domain: lead.domain } : cardObj;
+    const data = (site && !withDomain.website) ? { ...withDomain, website: site } : withDomain;
+
     const [existing] = await db
-        .select({ id: assistantRecords.id })
+        .select({ id: assistantRecords.id, data: assistantRecords.data })
         .from(assistantRecords)
         .where(and(
             eq(assistantRecords.organisationId, organisationId),
@@ -1175,16 +1197,69 @@ async function promoteOne(
 
     let recordId: number;
     if (existing) {
-        await db.update(assistantRecords)
-            .set({ status: lead.rating, data: lead.scoringCard as object, source: 'integration', updatedAt: new Date() })
-            .where(eq(assistantRecords.id, existing.id));
+        // ⚠️ MERGED, not replaced — when it is the SAME company. A later search finding a company
+        // already on the list used to overwrite the lead's whole `data` with the new scoring card,
+        // losing everything a person had entered or the product had learned since: the contact
+        // name and email typed in Edit lead, Phone and Website (including one the user removed),
+        // notes, research, outreach state, even an erasure marker. The new card now refreshes the
+        // scoring fields (score, rating, reasons, next step, do-not-contact), and Website is filled
+        // only under the same rule as a search (empty, not removed).
+        //
+        // ⚠️ The lead is matched by NAME, and two companies can share one ("Acme" on acme.com and
+        // on acme.co.uk). When the lead already belongs to a different site, the old behaviour —
+        // replace — stays: merging would pin the first company's Website, contacts and draft onto
+        // the second, and its contact search would then read the wrong site.
+        const old = (existing.data && typeof existing.data === 'object') ? existing.data as Record<string, unknown> : {};
+        // A lead filed before `domain` was stored has only its discovery row to say which site it was
+        // found on — read it (any earlier row for this record, not the one being promoted now).
+        let oldSite = (typeof old.domain === 'string' && old.domain.trim().toLowerCase().replace(/^www\./, ''))
+            || ownSiteDomain(typeof old.website === 'string' ? old.website : null);
+        if (!oldSite) {
+            const [prior] = await db.select({ domain: discoveredLeads.domain }).from(discoveredLeads)
+                .where(and(
+                    eq(discoveredLeads.organisationId, organisationId),
+                    eq(discoveredLeads.assistantRecordId, existing.id),
+                    sql`${discoveredLeads.id} <> ${lead.id}`,
+                    sql`${discoveredLeads.domain} IS NOT NULL`,
+                ))
+                // The newest earlier row: the one the lead's data describes now.
+                .orderBy(sql`${discoveredLeads.id} DESC`)
+                .limit(1);
+            oldSite = prior?.domain ? prior.domain.toLowerCase().replace(/^www\./, '') : null;
+        }
+        const newSite = lead.domain ? lead.domain.toLowerCase().replace(/^www\./, '') : null;
+        const sameCompany = !oldSite || !newSite || oldSite === newSite;
+        // The merge itself is a plain function so it can be tested across two searches
+        // (tests/lead-phone-website.test.ts): mergeRefoundLead in src/utils/lead-enrichment.ts.
+        //
+        // ⚠️ Written ONLY IF the lead is still as it was read. Between the read above and this write
+        // another job's contact search or the user's Edit lead can change the same lead, and a plain
+        // write would silently throw that away. A changed lead is re-read and merged again; after a
+        // few tries the latest version is merged and written regardless, so promotion never stalls.
+        let current: Record<string, unknown> = old;
+        for (let attempt = 1; ; attempt++) {
+            const next = mergeRefoundLead(current, data as Record<string, unknown>, sameCompany);
+            const unchanged = attempt < 4
+                ? sql`${assistantRecords.data} IS NOT DISTINCT FROM ${JSON.stringify(existing.data ?? null)}::jsonb`
+                : sql`TRUE`;
+            const written = await db.update(assistantRecords)
+                .set({ status: lead.rating, data: next, source: 'integration', updatedAt: new Date() })
+                .where(and(eq(assistantRecords.id, existing.id), unchanged))
+                .returning({ id: assistantRecords.id });
+            if (written.length > 0) break;
+            const [fresh] = await db.select({ data: assistantRecords.data }).from(assistantRecords)
+                .where(eq(assistantRecords.id, existing.id)).limit(1);
+            if (!fresh) break;
+            existing.data = fresh.data;
+            current = (fresh.data && typeof fresh.data === 'object') ? fresh.data as Record<string, unknown> : {};
+        }
         recordId = existing.id;
     } else {
         const [created] = await db.insert(assistantRecords)
             .values({
                 organisationId, aiAssistantId: assistantId,
                 recordType: 'lead', title: lead.companyName, status: lead.rating,
-                source: 'integration', approvalStatus, data: lead.scoringCard as object,
+                source: 'integration', approvalStatus, data,
             })
             .returning({ id: assistantRecords.id });
         recordId = created.id;
@@ -1219,6 +1294,21 @@ async function promoteOne(
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
+
+/**
+ * The site the worker reads for a lead: the Website the user corrected in Edit lead when it is the
+ * company's own site, else the domain the search found. The same rule as the Research and Look
+ * again buttons (lead-generation.ts). A search sets Website from that domain, so they differ only
+ * when someone changed it.
+ */
+function siteToRead(website: string | null, foundDomain: string): string {
+    return ownSiteDomain(website) || foundDomain;
+}
+
+/** The outcome of a contact search that read nothing — for a lead whose Website the user removed. */
+const NOTHING_READ: ContactWaterfallResult = {
+    found: { contact: null, handles: {} }, named: {}, paidAttempted: false, paidFailedReason: null, costGbp: 0,
+};
 
 /** The queries from a stored approved brief, flattened. Empty when none was ever approved. */
 function approvedQueriesOf(brief: unknown): string[] {
