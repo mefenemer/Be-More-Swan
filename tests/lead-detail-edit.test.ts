@@ -196,6 +196,11 @@ check('the card is built from the row by the same rules, and settles once applie
     const cla = read('src/utils/chat-lead-action.ts');
     assert.ok(cla.includes("if (req.action === 'edit_details') {") && cla.includes('const r = applyLeadDetailEdit({ title: rec.title, status: rec.status, data }, req.fields ?? {});'));
     assert.ok(cla.includes("'Already done — the lead says this now.'"));
+    // A card not yet settled is rebuilt from the lead as it is now, so "Now:" is never stale.
+    assert.ok(cla.includes('return { ...m, uiElement: { ...ui, changes: r.ok ? r.changes : ui.changes, blocked: r.ok ? (ui.blocked ?? null) : r.error } };'));
+});
+check('the panel\'s score line shows the lead\'s own rating, so a changed rating is not contradicted', () => {
+    assert.ok(hub.includes("const rawRating = ['hot', 'warm', 'cold'].includes(envRating) ? envRating : (typeof d.rating === 'string' ? d.rating : '');"));
 });
 check('the click calls update_lead_details; the card shows the changes and sends the fields', () => {
     const cs = read('src/components/chat-session.js');
