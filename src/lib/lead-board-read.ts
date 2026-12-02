@@ -1,0 +1,237 @@
+// src/lib/lead-board-read.ts
+// The Leads board's database reads (docs/lead-board-plan.md §2, step 2), used by
+// netlify/functions/lead-board.ts. Kept apart from the handler so tests can drive them on a
+// transaction with seeded leads. Every function is scoped to ONE org + assistant; the handler does
+// the auth and the ownership check before calling any of them.
+
+import { sql, type SQL } from 'drizzle-orm';
+import type { getDb } from '../../db/client';
+import { refreshLeadBoardStages } from './lead-board-stage';
+import { LEAD_RECIPIENT_SQL_PATHS } from '../config/lead-recipient';
+import type { LeadBoardStage } from '../config/lead-board-stage';
+import {
+    LEAD_BOARD_PAGE_SIZE, LEAD_BOARD_SELECT_CAP, LEAD_BOARD_VISIBLE_STAGES,
+    encodeLeadBoardCursor, ilikeContains,
+    type LeadBoardFilter,
+} from '../config/lead-board-query';
+
+type Db = ReturnType<typeof getDb>;
+
+/** Naive UTC timestamp → ISO string, formatted in SQL so no driver or local-timezone shift applies. */
+const iso = (col: SQL) => sql`to_char(${col}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+const epoch = (col: SQL) => sql`extract(epoch from ${col})::float8`;
+
+const recipientSql = sql.raw(
+    `COALESCE(${LEAD_RECIPIENT_SQL_PATHS.map((p) => `NULLIF(BTRIM(r.data #>> '${p}'), '')`).join(', ')})`,
+);
+
+/**
+ * Each stage's order as plain numbers, ALL ascending, so the keyset test is one row comparison.
+ * Must match LEAD_BOARD_SORT_KEY_LENGTH (src/config/lead-board-query.ts) and the plan's §2 rule 2.
+ */
+export function stageSortKeys(stage: LeadBoardStage): SQL[] {
+    switch (stage) {
+        case 'new': // Hot → Warm → Cold → unrated, newest first inside each (owner decision 3)
+            return [
+                sql`(CASE r.status WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 WHEN 'cold' THEN 2 ELSE 3 END)::float8`,
+                sql`-${epoch(sql`r.created_at`)}`,
+                sql`(-r.id)::float8`,
+            ];
+        case 'to_approve': // oldest first; never by updated_at, so editing an email does not move it (Fix #38)
+            return [epoch(sql`r.created_at`), sql`r.id::float8`];
+        case 'emailed': // next chase soonest; leads with no chase running go last
+            return [sql`COALESCE(CASE WHEN e.state = 'active' THEN ${epoch(sql`e.next_send_at`)} END, 1e12)`, sql`r.id::float8`];
+        case 'replied': // newest reply first
+            return [sql`-COALESCE(${epoch(sql`th.last_inbound_at`)}, ${epoch(sql`r.updated_at`)})`, sql`(-r.id)::float8`];
+        default: // won, closed, deleted: most recently touched first
+            return [sql`-${epoch(sql`r.updated_at`)}`, sql`(-r.id)::float8`];
+    }
+}
+
+/** The WHERE for one assistant's leads under the user's search/filters (stage added by callers). */
+function baseWhere(orgId: number, assistantId: number, f: LeadBoardFilter): SQL {
+    const parts: SQL[] = [
+        sql`r.organisation_id = ${orgId}`,
+        sql`r.ai_assistant_id = ${assistantId}`,
+        sql`r.record_type = 'lead'`,
+    ];
+    if (f.q) {
+        const like = ilikeContains(f.q);
+        parts.push(sql`(r.title ILIKE ${like}
+            OR (r.data->>'contactName') ILIKE ${like}
+            OR ${recipientSql} ILIKE ${like}
+            OR (r.data->>'industry') ILIKE ${like}
+            OR (r.data->>'domain') ILIKE ${like})`);
+    }
+    if (f.rating === 'unrated') parts.push(sql`(r.status IS NULL OR r.status NOT IN ('hot','warm','cold'))`);
+    else if (f.rating) parts.push(sql`r.status = ${f.rating}`);
+    if (f.group) parts.push(sql`r.board_group = ${f.group}`);
+    if (f.attention) parts.push(sql`r.board_needs_attention`);
+    return sql.join(parts, sql` AND `);
+}
+
+/** Re-mark leads with no stage, then recompute this assistant's marked leads. */
+export async function freshenLeadBoard(db: Db, orgId: number, assistantId: number) {
+    await db.execute(sql`
+        INSERT INTO lead_board_dirty (record_id)
+        SELECT id FROM assistant_records
+         WHERE organisation_id = ${orgId} AND ai_assistant_id = ${assistantId}
+           AND record_type = 'lead' AND board_stage IS NULL
+        ON CONFLICT (record_id) DO NOTHING`);
+    return refreshLeadBoardStages(db, { orgId, assistantId, limit: 1000 });
+}
+
+type RowRecord = Record<string, unknown>;
+
+function shapeRow(r: RowRecord, searchName: string | null) {
+    const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    return {
+        id: Number(r.id),
+        title: String(r.title ?? ''),
+        stage: r.board_stage as LeadBoardStage,
+        group: str(r.board_group),
+        needsAttention: !!r.board_needs_attention,
+        rating: ['hot', 'warm', 'cold'].includes(String(r.status)) ? String(r.status) : null,
+        score: num(r.score),
+        contactName: str(r.contact_name),
+        contactEmail: str(r.contact_email),
+        industry: str(r.industry),
+        domain: str(r.domain),
+        source: str(r.source),
+        searchName,
+        nextChaseAt: str(r.next_chase_at),
+        lastReplyAt: str(r.last_reply_at),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+    };
+}
+
+
+export async function loadLeadBoardPage(
+    db: Db, orgId: number, assistantId: number, stage: LeadBoardStage, filter: LeadBoardFilter, cursor: number[] | null,
+) {
+    if (!cursor) await freshenLeadBoard(db, orgId, assistantId);
+
+    const keys = stageSortKeys(stage);
+    const keyCols = sql.join(keys.map((k, i) => sql`${k} AS ${sql.raw(`k${i}`)}`), sql`, `);
+    const keyNames = sql.raw(keys.map((_, i) => `s.k${i}`).join(', '));
+    const after = cursor
+        ? sql`WHERE (${keyNames}) > (${sql.join(cursor.map((n) => sql`${n}::float8`), sql`, `)})`
+        : sql``;
+
+    const rows = await db.execute<RowRecord>(sql`
+        SELECT * FROM (
+            SELECT r.id, r.title, r.status, r.source, r.board_stage, r.board_group, r.board_needs_attention,
+                   CASE WHEN jsonb_typeof(r.data->'score') = 'number' THEN (r.data->>'score')::numeric END AS score,
+                   r.data->>'contactName' AS contact_name,
+                   ${recipientSql} AS contact_email,
+                   r.data->>'industry' AS industry,
+                   r.data->>'domain' AS domain,
+                   CASE WHEN e.state = 'active' THEN ${iso(sql`e.next_send_at`)} END AS next_chase_at,
+                   ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
+                   ${iso(sql`r.created_at`)} AS created_at,
+                   ${iso(sql`r.updated_at`)} AS updated_at,
+                   ${keyCols}
+              FROM assistant_records r
+              LEFT JOIN LATERAL (
+                  SELECT t.id, t.last_inbound_at FROM lead_threads t
+                   WHERE t.assistant_record_id = r.id
+                   ORDER BY t.updated_at DESC, t.id DESC LIMIT 1
+              ) th ON true
+              LEFT JOIN sequence_enrolments e ON e.lead_thread_id = th.id
+             WHERE ${baseWhere(orgId, assistantId, filter)} AND r.board_stage = ${stage}
+        ) s
+        ${after}
+        ORDER BY ${keyNames}
+        LIMIT ${LEAD_BOARD_PAGE_SIZE + 1}`);
+
+    const page = rows.slice(0, LEAD_BOARD_PAGE_SIZE);
+    const last = page[page.length - 1];
+    const nextCursor = rows.length > LEAD_BOARD_PAGE_SIZE && last
+        ? encodeLeadBoardCursor(keys.map((_, i) => Number(last[`k${i}`])))
+        : null;
+
+    // "Found by your search …": the search that promoted each lead on THIS page only.
+    const ids = page.map((r) => Number(r.id));
+    const searchById = new Map<number, string>();
+    if (ids.length) {
+        const found = await db.execute<{ record_id: number; name: string | null }>(sql`
+            SELECT DISTINCT ON (dl.assistant_record_id) dl.assistant_record_id AS record_id, c.name
+              FROM discovered_leads dl JOIN discovery_campaigns c ON c.id = dl.campaign_id
+             WHERE dl.organisation_id = ${orgId}
+               AND dl.assistant_record_id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+             ORDER BY dl.assistant_record_id, dl.id DESC`);
+        for (const f of found) if (f.name) searchById.set(Number(f.record_id), f.name);
+    }
+
+    let total: number | undefined;
+    if (!cursor) {
+        const [c] = await db.execute<{ n: number }>(sql`
+            SELECT count(*)::int AS n FROM assistant_records r
+             WHERE ${baseWhere(orgId, assistantId, filter)} AND r.board_stage = ${stage}`);
+        total = Number(c?.n ?? 0);
+    }
+
+    return {
+        stage,
+        rows: page.map((r) => shapeRow(r, searchById.get(Number(r.id)) ?? null)),
+        nextCursor,
+        ...(total !== undefined ? { total } : {}),
+    };
+}
+
+export async function loadLeadBoardCounts(db: Db, orgId: number, assistantId: number, filter: LeadBoardFilter) {
+    const refreshed = await freshenLeadBoard(db, orgId, assistantId);
+    const byStage = await db.execute<{ stage: string; n: number }>(sql`
+        SELECT r.board_stage AS stage, count(*)::int AS n FROM assistant_records r
+         WHERE ${baseWhere(orgId, assistantId, filter)} GROUP BY r.board_stage`);
+    const byClosedGroup = await db.execute<{ grp: string; n: number }>(sql`
+        SELECT r.board_group AS grp, count(*)::int AS n FROM assistant_records r
+         WHERE ${baseWhere(orgId, assistantId, { ...filter, group: null })} AND r.board_stage = 'closed'
+         GROUP BY r.board_group`);
+    // "Needs you" ignores search and filters: it is what is waiting, not what matches.
+    const [needs] = await db.execute<{ to_approve: number; replied: number; attention: number }>(sql`
+        SELECT count(*) FILTER (WHERE r.board_stage = 'to_approve')::int AS to_approve,
+               count(*) FILTER (WHERE r.board_stage = 'replied')::int AS replied,
+               count(*) FILTER (WHERE r.board_needs_attention AND r.board_stage NOT IN ('closed','deleted'))::int AS attention
+          FROM assistant_records r
+         WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'`);
+
+    const stages: Record<string, number> = Object.fromEntries(LEAD_BOARD_VISIBLE_STAGES.map((s) => [s, 0]));
+    let deleted = 0;
+    for (const r of byStage) {
+        if (r.stage === 'deleted') deleted = Number(r.n);
+        else if (r.stage && r.stage in stages) stages[r.stage] = Number(r.n);
+    }
+    const closedGroups: Record<string, number> = {};
+    for (const r of byClosedGroup) if (r.grp) closedGroups[r.grp] = Number(r.n);
+    return {
+        stages, closedGroups, deleted,
+        needsYou: { toApprove: Number(needs?.to_approve ?? 0), replied: Number(needs?.replied ?? 0), attention: Number(needs?.attention ?? 0) },
+        refreshed: refreshed.refreshed,
+    };
+}
+
+/** "Select all N in this group": the exact lead ids, capped at LEAD_BOARD_SELECT_CAP. */
+export async function selectLeadBoardIds(
+    db: Db, orgId: number, assistantId: number, stages: LeadBoardStage[], filter: LeadBoardFilter,
+) {
+    await freshenLeadBoard(db, orgId, assistantId);
+    const inStages = sql.join(stages.map((s) => sql`${s}`), sql`, `);
+    const rows = await db.execute<{ id: number }>(sql`
+        SELECT r.id FROM assistant_records r
+         WHERE ${baseWhere(orgId, assistantId, filter)} AND r.board_stage IN (${inStages})
+         ORDER BY r.id
+         LIMIT ${LEAD_BOARD_SELECT_CAP + 1}`);
+    const capped = rows.length > LEAD_BOARD_SELECT_CAP;
+    const ids = rows.slice(0, LEAD_BOARD_SELECT_CAP).map((r) => Number(r.id));
+    let total = ids.length;
+    if (capped) {
+        const [c] = await db.execute<{ n: number }>(sql`
+            SELECT count(*)::int AS n FROM assistant_records r
+             WHERE ${baseWhere(orgId, assistantId, filter)} AND r.board_stage IN (${inStages})`);
+        total = Number(c?.n ?? ids.length);
+    }
+    return { ids, total, capped };
+}
