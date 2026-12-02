@@ -220,6 +220,7 @@ check('a reply notification opens that lead on the board', () => {
 check('dashboard shortcut and page nudge point at Leads when the board is on', () => {
     assert.ok(assistants.includes("[['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']]"));
     assert.ok(assistants.includes("tab: onBoard ? 'leadboard' : 'review-queue'"));
+    assert.ok(assistants.includes('window.AssistantLeadBoard.waitingCount()'), 'the approve-worded nudge counts only approvals + replies');
 });
 
 console.log('Leads board UI — no visible copy sends people to a hidden tab (step 5b)');
@@ -257,6 +258,21 @@ check('the help SQL is safe to paste, idempotent, and runs after the article it 
     for (const b of bodies) assert.ok(!b.includes(';'), 'no semicolon inside a body (the Neon editor splits on them)');
     assert.ok(sql.includes("'The Leads Board: Every Lead in One Place'") && sql.includes('ON CONFLICT (title) DO UPDATE SET'));
     assert.ok(sql.includes("AND content_md NOT LIKE '%are now one **Leads** tab%'"), 'the note is added once only');
+});
+
+console.log('Leads board UI — staging check fixes (2026-12-02)');
+check('handlers follow the host element: a re-injected page is wired again', () => {
+    assert.ok(board.includes('if (!el || el === boundEl) return;') && board.includes('boundEl = el;'));
+    assert.ok(!/let bound = false;/.test(board), 'no global wired-once flag');
+    assert.ok(board.includes('if (docBound) return;'), 'the page-wide Escape handler stays single');
+});
+check('the page Needs-you card counts leads that need fixing, like the board', () => {
+    assert.ok(board.includes("const n = (ny.toApprove || 0) + (ny.replied || 0) + (ny.attention || 0);"));
+    assert.ok(board.includes("{ label: 'Needs fixing', count: ny.attention || 0, tab: 'leadboard' }"));
+});
+check('the What happens next line points at Find more leads, not a Searches tab', () => {
+    const inbox = read('src/components/assistant-signal-inbox.js');
+    assert.ok(inbox.includes('start one from Find more leads ▸ Searches') && !inbox.includes('start one on the Searches tab'));
 });
 
 console.log('Leads board UI — paging');

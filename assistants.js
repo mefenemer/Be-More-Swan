@@ -3572,7 +3572,7 @@ const _RQ_BRIEF_LABELS = [
  * order carried neither, the card listed a bare "Narrow the targeting", and approving changed nothing.
  */
 const _RQ_NARROW_LABELS = [['previousIdea', 'Search now'], ['idea', 'Changes to']];
-const _RQ_NARROW_PAUSE = 'Pauses this search. No narrower description could be worked out from its cold leads, so it stops running until you edit who it looks for on the Searches tab and resume it.';
+const _RQ_NARROW_PAUSE = 'Pauses this search. No narrower description could be worked out from its cold leads, so it stops running until you edit who it looks for in Find more leads ▸ Searches and resume it.';
 const _RQ_EMAIL_TRIGGER_LABELS = {
     form: 'A follow-up for people who sign up through a form — saved switched off',
     custom: 'Emails you send to a group yourself — saved as drafts',
@@ -3600,7 +3600,7 @@ function _rqDecisionDetail(r, statusKey) {
             .map(([k, label]) => line(label, brief[k]));
         if (narrow && !fields.length) {
             fields.push(line('What happens', brief.pauseSearch === true ? _RQ_NARROW_PAUSE
-                : 'Nothing — this was raised before proposals carried a new description, so there is nothing to apply. Edit who the search looks for on the Searches tab instead.'));
+                : 'Nothing — this was raised before proposals carried a new description, so there is nothing to apply. Edit who the search looks for in Find more leads ▸ Searches instead.'));
         }
         return `<li class="rounded-lg border border-gray-200 bg-white px-3 py-2">
             <p class="text-sm font-bold text-gray-900">${_rqEsc(actionLabel(o && o.action))}</p>
@@ -5927,7 +5927,8 @@ function _scheduleAssistantNudges(data) {
         }
         const items = [];
         // Leads board on: its own "waiting on you" count, and it opens Leads.
-        const boardN = window.AssistantLeadBoard?.isOn?.() ? window.AssistantLeadBoard.needsYouCount() : null;
+        // Only what waits for an APPROVAL or an answer: the message says "nothing goes out until you approve it".
+        const boardN = window.AssistantLeadBoard?.isOn?.() ? window.AssistantLeadBoard.waitingCount() : null;
         const onBoard = boardN !== null && boardN !== undefined;
         const n = onBoard ? boardN : (window._detailOpSignals?.pendingReview || 0);
         const where = onBoard ? 'Leads' : ((window._detailReviewQueue || {}).label || 'Review');
@@ -11931,7 +11932,7 @@ function _setMetricsEmptyState(mode, info) {
         // true of it. What is actually missing is lead activity, and that is something the user can
         // go and start.
         if (title) title.textContent = 'No lead activity to measure yet';
-        if (body)  body.textContent  = 'These fill in as your assistant finds leads, you approve or turn them down, and outreach gets replies. Start or run a search on the Searches tab to get the first numbers in.';
+        if (body)  body.textContent  = 'These fill in as your assistant finds leads, you approve or turn them down, and outreach gets replies. Start or run a search from Find more leads ▸ Searches to get the first numbers in.';
         if (note) note.textContent = '';
     } else if (mode === 'blog-no-data') {
         // Distinct from 'no-data' for the same reason the lead and campaign variants are: this

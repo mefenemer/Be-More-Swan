@@ -179,7 +179,9 @@
 
   function setBadge() {
     const ny = state.counts?.needsYou || {};
-    const n = (ny.toApprove || 0) + (ny.replied || 0);
+    // Waiting on the user: emails to approve, replies to answer, and leads stuck until they fix
+    // something (a disconnected inbox) — the board's own strip counts all three, so the card does too.
+    const n = (ny.toApprove || 0) + (ny.replied || 0) + (ny.attention || 0);
     const b = document.getElementById('leadboard-badge');
     if (b) {
       b.textContent = n > 99 ? '99+' : String(n);
@@ -192,6 +194,7 @@
       window._detailNeedsYouItems = [
         { label: 'To approve', count: ny.toApprove || 0, tab: 'leadboard' },
         { label: 'Replies', count: ny.replied || 0, tab: 'leadboard' },
+        { label: 'Needs fixing', count: ny.attention || 0, tab: 'leadboard' },
       ].filter((x) => x.count);
       window._setNeedsYouCount(n);
     }
@@ -399,7 +402,7 @@
     if (!n) return '';
     // The compact page header already shows a Needs-you card on every tab; one is enough. The
     // board's strip stays only where there is no such card.
-    if (document.getElementById('detail-needs-you')?.parentNode?.id === 'detail-top-row' && !n.attention) return '';
+    if (document.getElementById('detail-needs-you')?.parentNode?.id === 'detail-top-row') return '';
     const parts = [];
     if (n.toApprove) parts.push(`<button type="button" data-lb-focus="to_approve" class="min-h-[36px] px-3 rounded-full border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold cursor-pointer">${fmt(n.toApprove)} ${n.toApprove === 1 ? 'email' : 'emails'} to approve</button>`);
     if (n.replied) parts.push(`<button type="button" data-lb-focus="replied" class="min-h-[36px] px-3 rounded-full border border-violet-200 bg-violet-50 text-violet-800 text-xs font-bold cursor-pointer">${fmt(n.replied)} ${n.replied === 1 ? 'reply' : 'replies'} to answer</button>`);
@@ -707,13 +710,18 @@
     };
   }
 
-  // ── Events (bound once) ───────────────────────────────────────────────────────
-  let bound = false;
+  // ── Events (bound once PER HOST ELEMENT) ───────────────────────────────────────
+  // ⚠️ The assistant page is re-injected whenever the user leaves an assistant and comes back (and
+  // sometimes twice on one load), which REPLACES #leadboard-host. Wiring "once" globally left the new
+  // host with no click handling at all — nothing on the board responded (found on staging,
+  // 2026-12-02). So the handlers follow the element: a new host is wired again; the old one is gone.
+  let boundEl = null;
+  let docBound = false;
   let searchTimer = null;
   function bind() {
     const el = host();
-    if (!el || bound) return;
-    bound = true;
+    if (!el || el === boundEl) return;
+    boundEl = el;
 
     el.addEventListener('input', (e) => {
       if (!e.target.matches('[data-lb-search]')) return;
@@ -884,6 +892,8 @@
       }
     });
 
+    if (docBound) return;       // the page-wide Escape handler is wired once, not once per host
+    docBound = true;
     document.addEventListener('keydown', (e) => {
       if (!state.active || e.key !== 'Escape') return;
       if (document.querySelector('[role="dialog"]:not([inert]):not(.hidden)')) return; // a pop-up handles its own Esc
@@ -937,7 +947,9 @@
     /** True while the board is on for the assistant on screen. */
     isOn() { return !!state.assistantId; },
     /** "Needs you" as the board counts it (to approve + replies), or null before the first count. */
-    needsYouCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) : null; },
+    needsYouCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) + (ny.attention || 0) : null; },
+    /** Emails to approve + replies to answer (not "needs fixing"): for messages about approving. */
+    waitingCount() { const ny = state.counts?.needsYou; return ny ? (ny.toApprove || 0) + (ny.replied || 0) : null; },
     /** Re-read everything (another tab or the chat changed leads). */
     refresh() { if (state.assistantId) reload(); },
     _state: state,
