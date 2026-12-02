@@ -187,6 +187,7 @@ import { platformCraftBlock } from '../../src/constants/platform-craft';
 import { emailCraftBlock } from '../../src/constants/email-craft';
 import { BLOG_CRAFT } from '../../src/constants/blog-craft';
 import { loadRecentArticles, renderRecentArticlesForChat, RECENT_ARTICLE_DAYS } from '../../src/utils/blog-to-social';
+import { buildArticleTextBlock } from '../../src/utils/chat-blog-article-text';
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 
@@ -3094,6 +3095,8 @@ The card shows the titles and briefs with one button ("Write it", or "Write all 
 
 If what they want is too vague to title (just "write me a blog"), ask one short question about the subject instead of guessing. Once an article is in your list below, you can offer to approve, schedule, revise or reject it (see EXISTING ARTICLES). You can never publish one immediately from this chat: point at Blog Studio for that.
 
+READING AN ARTICLE — your list below shows each article's title and keywords only. When the user names an article by its #number or its title, its full words are added below under ARTICLE TEXT, and you can summarise it, answer questions about it or rework it for another assistant from those words. If they ask about an article's content and there is no ARTICLE TEXT for it, ask them which article, by its #number from your list — never say you can only see titles, and never guess what an article says.
+
 WHAT YOU CANNOT SEE — you can see your own articles (listed below), but not how any of them is performing. If they ask about performance, say plainly that you cannot see it from here (it is on this assistant's page) and offer to write something new. Never guess at a figure.
 
 TOP LISTS — when the user asks for a list article ("a top 7 on…", "10 ways to…", "turn that into a list"), set "articleType": "list" on that topic, and give it a title with the count in it. The writer then writes it as a Top list and corrects the count to the items it really wrote. ${TOP_LIST_RULES}
@@ -3728,7 +3731,12 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             await loadRecentArticles(db, orgId).then((a) => renderRecentArticlesForChat(a, RECENT_ARTICLE_DAYS))
                 .catch((err) => { console.error('[chat] recent articles read failed (non-fatal)', err); return 'RECENT ARTICLES ON THEIR BLOG: could not be read this turn — say so; never write about an article you cannot see.'; }),
           ].filter(Boolean).join('\n\n')
-        : route.contentSnapshot === 'blog' ? await buildBlogSnapshot(db, orgId, session.aiAssistantId, snapshotTz)
+        : route.contentSnapshot === 'blog' ? await buildBlogSnapshot(db, orgId, session.aiAssistantId, snapshotTz).then(async (snap) => snap
+            // FR#81: the WORDS of an article the user names ("#163", or its title), this turn only. Only
+            // with a snapshot: a null snapshot is what puts the route's "could not be read" line in place.
+            ? [snap, await buildArticleTextBlock(db, orgId, session.aiAssistantId, typed,
+                history.filter((m) => m.role === 'user').map((m) => String(m.content || '')))].filter(Boolean).join('\n\n')
+            : null)
         : route.contentSnapshot === 'emails' ? await buildEmailsSnapshot(db, orgId, session.aiAssistantId, snapshotTz)
         : null;
 
