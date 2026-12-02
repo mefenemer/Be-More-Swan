@@ -58,8 +58,8 @@ export function titlesInText(text: string, articles: { id: number; title: string
 
 /**
  * Which articles this turn is about: whatever THIS message names (ids, then titles); if it names none,
- * the newest earlier user message that does. Ids not among `articles` are returned in `unknown`, so
- * the reply can say "#999 is not one of your articles" instead of guessing. Pure.
+ * the newest earlier user message that does. Ids not among `articles` are returned in `unknown` only
+ * when no article is in play at all, so a real wrong number is answered honestly rather than guessed. Pure.
  */
 export function pickArticles(
     typed: string,
@@ -73,14 +73,15 @@ export function pickArticles(
         return { known: all.filter((id) => own.has(id)), unknown: ids.filter((id) => !own.has(id)) };
     };
     const now = named(typed);
-    if (now.known.length || now.unknown.length) {
-        return { ids: now.known.slice(0, MAX_ARTICLES), unknown: now.unknown, fromEarlier: false };
-    }
+    if (now.known.length) return { ids: now.known.slice(0, MAX_ARTICLES), unknown: [], fromEarlier: false };
+    // A "#" number that is no article ("rank #1 on Google", "make tip #3 shorter") is ordinary wording far
+    // more often than a wrong article number — so it never stops the look-back, and it is only mentioned
+    // (softly, see renderArticleText) when no article at all is in play.
     for (const text of earlierUserTexts.slice(-LOOKBACK_MESSAGES).reverse()) {
         const was = named(text);
         if (was.known.length) return { ids: was.known.slice(0, MAX_ARTICLES), unknown: [], fromEarlier: true };
     }
-    return { ids: [], unknown: [], fromEarlier: false };
+    return { ids: [], unknown: now.unknown, fromEarlier: false };
 }
 
 // The snapshot's own words for each status (content-snapshot.ts BLOG_WORDS), so the two blocks agree.
@@ -105,7 +106,7 @@ export function renderArticleText(picked: { ids: number[]; unknown: number[]; fr
         parts.push(`#${r.id} "${r.title}" (${STATUS_WORDS[r.status] || r.status})\n${words ? clipArticle(words, ARTICLE_TEXT_CHARS) : '(This article has no text yet — say so; do not invent what it says.)'}`);
     }
     for (const id of picked.unknown) {
-        parts.push(`#${id} is NOT one of this assistant's articles — say so plainly; never guess what it says. (It may be a post or an email, or belong to another assistant.)`);
+        parts.push(`#${id} is not one of this assistant's articles. Only if the user plainly meant #${id} as an article, say it is not one of yours and never guess what it says; if it is ordinary wording ("#1 on Google", "tip #3"), ignore this line.`);
     }
     return parts.join('\n\n');
 }

@@ -49,7 +49,17 @@ async function check(name: string, fn: () => void | Promise<void>) {
     await check('an id that is not this assistant\'s article is reported, never guessed', () => {
         const picked = pickArticles('summarise #999', [], articles);
         assert.deepStrictEqual(picked, { ids: [], unknown: [999], fromEarlier: false });
-        assert.match(renderArticleText(picked, []), /#999 is NOT one of this assistant's articles/);
+        assert.match(renderArticleText(picked, []), /#999 is not one of this assistant's articles/);
+    });
+
+    await check('a "#" number that is ordinary wording never loses the article named a moment ago', () => {
+        // Review finding on #1021: "tip #3" stopped the look-back, so #163's text vanished.
+        assert.deepStrictEqual(pickArticles('make tip #3 shorter', ['summarise #163'], articles),
+            { ids: [163], unknown: [], fromEarlier: true });
+        assert.deepStrictEqual(pickArticles('in #163 make tip #3 about pricing', [], articles),
+            { ids: [163], unknown: [], fromEarlier: false });
+        // With no article in play the line is there, but tells the model to ignore ordinary wording.
+        assert.match(renderArticleText(pickArticles('how do I rank #1 on Google?', [], articles), []), /ignore this line/);
     });
 
     await check(`at most ${MAX_ARTICLES} articles ride on one turn`, () => {
