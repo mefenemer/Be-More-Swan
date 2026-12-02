@@ -124,7 +124,7 @@ check('the worker sends only through send_outreach, in-process, as the approver'
 });
 check('claims with a lease, skips locked rows, never sends a lead already emailed', () => {
     assert.ok(W.includes('FOR UPDATE OF q SKIP LOCKED'));
-    assert.ok(W.includes("WHERE status = 'sending' AND lease_until < now()"));
+    assert.ok(W.includes("WHERE q.status = 'sending' AND q.lease_until < now()"));
     assert.ok(W.includes("reason = 'already_sent'"));
 });
 check('lead-generation exports the post-auth action and the handler still authenticates first', () => {
