@@ -787,14 +787,19 @@ const EMPTY_RESCORE: RescoreResult = {
  * whose very next reason said those pages were undated. So the rule is enforced here, on data the
  * model cannot talk its way around: a rise needs at least one POSITIVE signal pointing at an
  * evidence item that carries a date. Otherwise the score and rating stay where they were. Falls
- * are never held — evidence that a lead is a worse fit counts with or without a date.
+ * are never held — evidence that a lead is a worse fit counts with or without a date — and nor is
+ * the first score of a lead that was never scored (`current.scoringFailed`).
  */
 export function holdRiseWithoutDatedEvidence(
     card: LeadScoringCard,
-    current: Pick<LeadScoringCard, 'score' | 'rating'>,
+    current: Pick<LeadScoringCard, 'score' | 'rating' | 'scoringFailed'>,
     signals: InterpretedSignal[],
     evidence: Array<{ url: string; date: string | null }>,
 ): LeadScoringCard {
+    // ⚠️ A lead that was never scored has no score to hold it at. Its 0 is "nothing has judged
+    // this", not a verdict, and research is how it gets its first real score — holding it would
+    // file an unscored lead as cold, which unscoredCard() exists to prevent.
+    if (current.scoringFailed) return card;
     if (card.score <= current.score) return card;
     const dated = new Set(evidence.filter((e) => typeof e.date === 'string' && e.date.trim()).map((e) => e.url));
     if (signals.some((s) => s.direction === 'positive' && dated.has(s.url))) return card;

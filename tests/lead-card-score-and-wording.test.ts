@@ -64,6 +64,25 @@ check('a dated item that is not a positive signal does not unlock a rise', () =>
     assert.equal(out.score, 35);
 });
 
+check('a lead that was never scored gets its first score, not a hold at 0', () => {
+    const out = holdRiseWithoutDatedEvidence(
+        base({ score: 55, rating: 'warm' }),
+        { score: 0, rating: 'cold', scoringFailed: true },
+        [], [{ url: 'https://acme.example/', date: null }],
+    );
+    assert.equal(out.score, 55);
+    assert.equal(out.rating, 'warm');
+    const enrich = read('src/utils/lead-enrichment.ts');
+    assert.ok(enrich.includes("data.scoringFailed === true || typeof data.score !== 'number' ? { scoringFailed: true }"),
+        'research must tell the re-scorer when the lead was never scored');
+    assert.ok(enrich.includes("(COALESCE(${assistantRecords.data}, '{}'::jsonb) - 'scoringFailed') ||"),
+        'research must clear scoringFailed once it has scored the lead');
+});
+
+check('research saves tooBig every time, so a later card clears it', () => {
+    assert.ok(read('src/utils/lead-enrichment.ts').includes('tooBig: next.tooBig ?? null,'));
+});
+
 check('a fall is never held', () => {
     const out = holdRiseWithoutDatedEvidence(base({ score: 20 }), { score: 35, rating: 'cold' }, [], []);
     assert.equal(out.score, 20);
