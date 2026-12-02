@@ -14,9 +14,13 @@
  *   Notes / Outcome     window.LeadNotesModal / window.LeadOutcomeModal.
  *   Full details        window.AssistantDataHub.openRecordModal — the All leads panel, unchanged.
  *
- * Not yet in the panel (they open where they live today, which is fine while the board is a preview;
- * step 5 brings them in): editing the drafted email, "mark as sent" for a lead you send yourself,
- * reading a reply, and stopping follow-ups (needs the thread, which board rows do not carry).
+ *   Edit email          assistant-records PATCH `dataMerge: { outreachDraft, draftOriginal }` (first edit
+ *                       keeps the original, as the Outreach tab does); rewrite = `improve_draft`.
+ *   Mark as sent        the Outreach tab's write: scheduled + chase date + outreachSentAt/Via, drafted stamp cleared.
+ *   Conversation        lead-threads `get` / `reply` / `stop_follow_ups` on the lead's newest thread.
+ *   Export CSV          lead-board POST `export` (formula-safe cells).
+ *
+ * Still elsewhere: "Try again later" for No reply (needs its own design — see docs/lead-board-plan.md).
  *
  * Vanilla IIFE assigning window.LeadBoardActions. Every server value is escaped.
  */
@@ -26,6 +30,8 @@
   const RECORDS = '/.netlify/functions/assistant-records';
   const BOARD = '/.netlify/functions/lead-board';
   const LEADGEN = '/.netlify/functions/lead-generation';
+  const THREADS = '/.netlify/functions/lead-threads';
+  const DISCOVERY = '/.netlify/functions/discovery-campaigns';
   /** Approve & send over this many waits for the background sending job (plan Phase 1b, owner decision 6). */
   const SEND_MAX = 50;
   const DELETE_CHUNK = 25;
@@ -88,9 +94,11 @@
       out.push({ key: 'approve', label: 'Approve & send', primary: true });
       out.push({ key: 'sendback', label: 'Send back to New' });
     }
+    if (only === 'emailed') out.push({ key: 'stopfollowups', label: 'Stop follow-ups' });
     out.push({ key: 'rating', label: 'Set rating' });
     if (!(only === 'won')) out.push({ key: 'won', label: 'Mark as won' });
     if (!(only === 'closed')) out.push({ key: 'notfit', label: 'Not a fit' });
+    out.push({ key: 'export', label: 'Export CSV' });
     out.push({ key: 'delete', label: 'Delete', danger: true });
     return out;
   }
@@ -168,14 +176,14 @@
         const max = window.LeadAssistantStep?.BULK_MAX || 10;
         const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'research' });
         if (!due.length) {
-          await window.alertModal?.(`All ${plural(ids.length, 'lead you picked has', 'leads you picked have')} been researched already, so there is nothing to find. Add an email by hand, or move ${ids.length === 1 ? 'it' : 'them'} on.`, { title: 'Nothing to research' });
+          await window.alertModal?.(`None of the ${plural(ids.length, 'lead', 'leads')} you picked ${ids.length === 1 ? 'is' : 'are'} due for research: ${ids.length === 1 ? 'it was' : 'they were'} researched already, or closed. Add an email by hand, or move ${ids.length === 1 ? 'it' : 'them'} on.`, { title: 'Nothing to research' });
           return { cancelled: true };
         }
         const take = due.slice(0, max);
         const left = ids.length - due.length;
         const ok = await window.confirmModal?.(
           `The assistant reads each company’s website and recent news to find the right person and their email. Each one uses a task from your allowance.`
-          + (left ? `<br><br>${plural(left, 'lead was', 'leads were')} researched already and will be left alone.` : '')
+          + (left ? `<br><br>${plural(left, 'lead isn’t', 'leads aren’t')} due for research (researched already, or closed) and will be left alone.` : '')
           + (due.length > max ? `<br><br>It does ${max} at a time, so it will start with the first ${max} of ${fmt(due.length)}.` : ''),
           { title: `Find contact details for ${plural(take.length, 'lead', 'leads')}?`, confirmLabel: 'Start', tone: 'primary' },
         );
@@ -184,7 +192,7 @@
         const res = summary('Researched', out);
         const doneSet = new Set(out.done);
         res.skippedIds = ids.filter((id) => !doneSet.has(id) && !(left && !due.includes(id)));
-        if (left) res.message += ` ${plural(left, 'was', 'were')} researched already.`;
+        if (left) res.message += ` ${plural(left, 'wasn’t', 'weren’t')} due for research.`;
         return res;
       }
 
@@ -234,6 +242,27 @@
         return summary('Closed as not a fit:', out);
       }
 
+      case 'stopfollowups': {
+        const ok = await window.confirmModal?.(`Stop the follow-up emails for ${plural(ids.length, 'lead', 'leads')}? Nothing more is sent to them unless you write yourself.`, { title: 'Stop follow-ups', confirmLabel: 'Stop follow-ups', tone: 'primary' });
+        if (!ok) return { cancelled: true };
+        const { threads } = await send(BOARD, 'POST', { action: 'threads', assistantId, ids });
+        const out = await eachLead(ids, (id) => {
+          const threadId = threads[id];
+          if (!threadId) throw new Error('it has no conversation to stop');
+          return send(THREADS, 'POST', { action: 'stop_follow_ups', assistantId, threadId }).catch((err) => {
+            if (err.status === 409) throw new Error('no follow-ups were running');
+            throw err;
+          });
+        }, progress);
+        return summary('Stopped follow-ups for', out);
+      }
+
+      case 'export': {
+        const { csv } = await send(BOARD, 'POST', { action: 'export', assistantId, ids });
+        downloadCsv(csv, `leads-${new Date().toISOString().slice(0, 10)}.csv`);
+        return { message: `Exported ${plural(ids.length, 'lead', 'leads')}.`, skippedIds: ids, changed: false, keepSelection: true };
+      }
+
       case 'delete': {
         const choice = await chooseDeleteReason();
         if (!choice) return { cancelled: true };
@@ -243,6 +272,23 @@
       default:
         throw new Error('That action isn’t available.');
     }
+  }
+
+  /** Save a CSV made here as a file (same-origin Blob, so no cross-origin download rules apply). */
+  function downloadCsv(text, name) {
+    const url = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /** The Outreach tab's chase date: 3 days out at 09:00, moved off a weekend. */
+  function chaseDate() {
+    if (typeof window._rqChaseDate === 'function') return window._rqChaseDate();
+    const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(9, 0, 0, 0);
+    while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+    return d;
   }
 
   // ── One row's button ─────────────────────────────────────────────────────────
@@ -274,7 +320,10 @@
   }
 
   // ── The side panel ───────────────────────────────────────────────────────────
-  const panel = { id: null, record: null, row: null, loading: false, error: null, busy: null, gen: 0 };
+  // draftReply / draftEdit hold what the user typed, in STATE, so a redraw (the "Working…" one, a
+  // board refresh, a reloaded conversation) or a cancelled confirm never wipes it. Cleared only once
+  // the save or send really happened.
+  const panel = { id: null, record: null, row: null, loading: false, error: null, busy: null, gen: 0, editing: false, thread: null, threadLoading: false, threadError: null, draftReply: '', draftEdit: null };
 
   const STAGE_LABEL = { new: 'New', to_approve: 'To approve', emailed: 'Emailed', replied: 'Replied', won: 'Won', closed: 'Closed' };
 
@@ -301,8 +350,7 @@
     else if (stage === 'new' && step.step === 'research') primary = btn('research', 'Find contact details', true);
     else if (stage === 'new' && step.step === 'move_to_outreach') primary = btn('move', 'Move to To approve', true);
     else if (stage === 'to_approve' && row?.group === 'review') primary = btn('approve', 'Approve & send', true);
-    else if (stage === 'to_approve') primary = btn('outreach', 'Send it from Outreach', true);
-    else if (stage === 'replied' || stage === 'emailed') primary = btn('conversation', stage === 'replied' ? 'Read the reply' : 'Open the conversation', true);
+    else if (stage === 'to_approve' && row?.group === 'send_yourself') primary = btn('marksent', 'I’ve sent it: mark as sent', true);
 
     function btn(key, label, main) {
       return `<button type="button" data-lbp="${key}" ${busy ? 'disabled' : ''}
@@ -335,15 +383,8 @@
         ${row2('Why it fits', reasons.length ? `<ul class="list-disc pl-4 space-y-0.5">${reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}
         ${row2('Next step', esc(typeof d.suggestedNextStep === 'string' ? d.suggestedNextStep : ''))}
       </dl>
-      ${draft && draft.body ? `
-        <section class="mt-5">
-          <h3 class="text-sm font-bold text-gray-900 mb-2">${stage === 'to_approve' ? 'Email waiting for your OK' : 'Drafted email'}</h3>
-          <div class="border border-gray-200 rounded-xl p-3.5 bg-gray-50">
-            ${draft.subject ? `<p class="text-xs text-gray-600 mb-2">Subject: <span class="font-semibold text-gray-900">${esc(draft.subject)}</span></p>` : ''}
-            <p class="text-sm leading-relaxed whitespace-pre-line text-gray-900">${esc(draft.body)}</p>
-          </div>
-          ${stage === 'to_approve' ? `<div class="mt-2">${btn('outreach', 'Edit in Outreach')}</div>` : ''}
-        </section>` : ''}
+      ${emailSectionHtml(stage, row, draft, sentAlready(d))}
+      ${conversationSectionHtml(stage, row)}
       ${d.notes ? `<section class="mt-5"><h3 class="text-sm font-bold text-gray-900 mb-1.5">Notes</h3><p class="text-sm whitespace-pre-line text-gray-800">${esc(d.notes)}</p></section>` : ''}
       <details class="mt-5 text-sm text-gray-600">
         <summary class="cursor-pointer font-semibold text-gray-900">More details</summary>
@@ -358,6 +399,99 @@
       </div>`;
   }
 
+  const sentAlready = (d) => typeof d.outreachSentAt === 'string' && d.outreachSentAt.trim() !== '';
+
+  function emailSectionHtml(stage, row, draft, sent) {
+    if (!draft || !draft.body) return '';
+    const busy = panel.busy;
+    const small = (key, label) => `<button type="button" data-lbp="${key}" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-60">${busy === key ? 'Working…' : esc(label)}</button>`;
+    const editable = !sent && (stage === 'to_approve' || stage === 'new');
+    if (panel.editing && editable) {
+      return `<section class="mt-5">
+        <h3 class="text-sm font-bold text-gray-900 mb-2">Edit the email</h3>
+        <label class="block text-xs font-semibold text-gray-700 mb-1" for="lbp-subject">Subject</label>
+        <input id="lbp-subject" data-lbp-subject type="text" value="${esc(panel.draftEdit ? panel.draftEdit.subject : (draft.subject || ''))}" class="w-full min-h-[40px] px-3 rounded-lg border border-gray-300 text-sm">
+        <label class="block text-xs font-semibold text-gray-700 mt-3 mb-1" for="lbp-body">Email</label>
+        <textarea id="lbp-body" data-lbp-body rows="10" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm leading-relaxed">${esc(panel.draftEdit ? panel.draftEdit.body : draft.body)}</textarea>
+        <div class="flex flex-wrap gap-2 mt-2">
+          <button type="button" data-lbp="saveemail" ${busy ? 'disabled' : ''} class="btn-primary min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${busy === 'saveemail' ? 'Saving…' : 'Save'}</button>
+          ${small('canceledit', 'Cancel')}
+        </div>
+      </section>`;
+    }
+    return `<section class="mt-5">
+      <h3 class="text-sm font-bold text-gray-900 mb-2">${sent ? 'Email sent' : stage === 'to_approve' && row?.group === 'review' ? 'Email waiting for your OK' : 'Drafted email'}</h3>
+      <div class="border border-gray-200 rounded-xl p-3.5 bg-gray-50">
+        ${draft.subject ? `<p class="text-xs text-gray-600 mb-2">Subject: <span class="font-semibold text-gray-900">${esc(draft.subject)}</span></p>` : ''}
+        <p class="text-sm leading-relaxed whitespace-pre-line text-gray-900">${esc(draft.body)}</p>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-2">
+        ${editable ? small('editemail', 'Edit email') + small('rewrite', 'Ask for a rewrite') : ''}
+        ${small('copyemail', 'Copy')}
+      </div>
+    </section>`;
+  }
+
+  function conversationSectionHtml(stage, row) {
+    if (!row || !row.threadId || !['emailed', 'replied', 'won', 'closed'].includes(stage)) return '';
+    const t = panel.thread;
+    if (panel.threadError) return `<section class="mt-5"><h3 class="text-sm font-bold text-gray-900 mb-1.5">Conversation</h3><p class="text-sm text-red-700">${esc(panel.threadError)}</p></section>`;
+    if (!t) return `<section class="mt-5"><h3 class="text-sm font-bold text-gray-900 mb-1.5">Conversation</h3><p class="text-sm text-gray-500">Loading…</p></section>`;
+    const busy = panel.busy;
+    const msgs = (t.messages || []).slice(-6);
+    const who = (m) => (m.direction === 'inbound' ? (t.thread?.contactEmail || 'They') : 'You');
+    const enrol = t.enrolment;
+    const canReply = (stage === 'replied' || stage === 'emailed') && !t.thread?.erasedAt && t.thread?.state !== 'closed';
+    return `<section class="mt-5">
+      <h3 class="text-sm font-bold text-gray-900 mb-2">Conversation</h3>
+      ${enrol && enrol.state === 'active' ? `<div class="flex flex-wrap items-center gap-2 mb-2 text-xs text-gray-700"><span>Follow-ups running${enrol.nextSendAt ? `: next on ${esc(new Date(enrol.nextSendAt).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}` : ''}.</span>
+        <button type="button" data-lbp="stopfollowups" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[32px] px-2.5 rounded-lg font-bold cursor-pointer disabled:opacity-60">${busy === 'stopfollowups' ? 'Stopping…' : 'Stop follow-ups'}</button></div>`
+        : enrol && enrol.haltReasonLabel ? `<p class="text-xs text-gray-600 mb-2">${esc(enrol.haltReasonLabel)}</p>` : ''}
+      ${(t.messages || []).length > msgs.length ? `<p class="text-xs text-gray-500 mb-1.5">Showing the last ${msgs.length} of ${fmt(t.messages.length)} emails.</p>` : ''}
+      <ol class="flex flex-col gap-2 list-none p-0 m-0">${msgs.map((m) => `<li class="rounded-xl border p-3 ${m.direction === 'inbound' ? 'bg-violet-50 border-violet-200' : 'bg-white border-gray-200'}">
+          <p class="text-xs text-gray-600 mb-1"><span class="font-semibold text-gray-900">${esc(who(m))}</span> · ${esc(new Date(m.occurredAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</p>
+          <p class="text-sm whitespace-pre-line text-gray-900">${esc(String(m.body || '').slice(0, 1500))}${String(m.body || '').length > 1500 ? '…' : ''}</p>
+        </li>`).join('') || '<li class="text-sm text-gray-500">No emails yet.</li>'}</ol>
+      ${canReply ? `<label class="block text-xs font-semibold text-gray-700 mt-3 mb-1" for="lbp-reply">Your reply</label>
+        <textarea id="lbp-reply" data-lbp-reply rows="4" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm" placeholder="Write a reply. It goes from your connected inbox.">${esc(panel.draftReply)}</textarea>
+        <div class="mt-2"><button type="button" data-lbp="reply" ${busy ? 'disabled' : ''} class="btn-primary min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${busy === 'reply' ? 'Sending…' : 'Send reply'}</button></div>` : ''}
+    </section>`;
+  }
+
+  /**
+   * "Why did you change it?" after an email edit — the Outreach tab's optional question, so edits
+   * made here feed the template-feedback loop too (lead-generation `record_edit_feedback`).
+   */
+  async function askEditReason(assistantId, recordId) {
+    const RC = window.RevenueConstants;
+    if (!RC || !Array.isArray(RC.editReasons)) return;
+    const reason = await window.choiceModal?.('Optional. Your edit is already saved; this teaches the drafter for next time.',
+      RC.editReasons.map((r) => ({ value: r, label: esc(RC.editReasonLabel(r)) })), { title: 'Why did you change it?', cancelLabel: 'Skip' });
+    if (!reason) return;
+    let note;
+    if (reason === 'other') {
+      note = await window.promptModal?.('What was the reason?', { title: 'Why did you change it?', confirmLabel: 'Save', multiline: true });
+      if (note === null || note === undefined) return;
+      note = String(note).trim().slice(0, Number(RC.editNoteMax) || 500);
+    }
+    try {
+      const r = await leadGen(assistantId, 'record_edit_feedback', { recordId, editReason: reason, ...(note ? { editNote: note } : {}) });
+      window.showToast?.(r && r.recorded === false ? 'Your edit is saved, but the reason didn’t save.' : 'Thanks — noted for next time.', { icon: '✅' });
+    } catch (err) {
+      window.showToast?.(err.message || 'Couldn’t save the reason.', { icon: '⚠️' });
+    }
+  }
+
+  async function loadThread(id, ctx) {
+    const row = ctx.row;
+    if (!row || !row.threadId || panel.thread || panel.threadLoading) return;
+    panel.threadLoading = true;
+    try { panel.thread = await send(THREADS, 'POST', { action: 'get', assistantId: ctx.assistantId, threadId: row.threadId }); }
+    catch (err) { panel.threadError = err.message; }
+    finally { panel.threadLoading = false; }
+    if (panel.id === id) renderPanel(id, ctx);
+  }
+
   function panelShell(inner) {
     return `<div data-lbp-overlay class="fixed inset-0 z-50">
       <button type="button" data-lbp="close" aria-label="Close lead details" class="absolute inset-0 w-full h-full bg-gray-900/30 cursor-pointer"></button>
@@ -368,7 +502,7 @@
   async function renderPanel(id, ctx) {
     const hostEl = document.querySelector('#leadboard-host [data-lb-panel-host]');
     if (!hostEl) return;
-    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; panel.focused = false; }
+    if (panel.id !== id) { panel.id = id; panel.record = null; panel.row = null; panel.error = null; panel.busy = null; panel.focused = false; panel.editing = false; panel.thread = null; panel.threadError = null; panel.draftReply = ''; panel.draftEdit = null; }
     // The row can be missing for a moment while its group reloads after an action: keep the last one.
     if (ctx.row) panel.row = ctx.row;
     ctx = { ...ctx, row: panel.row };
@@ -399,6 +533,7 @@
       finally { panel.loading = false; }
       if (gen === panel.gen) paint();
     }
+    loadThread(id, ctx);
   }
 
   function wire(h, id, ctx) {
@@ -415,6 +550,12 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     });
     h.querySelectorAll('[data-lbp]').forEach((b) => b.addEventListener('click', () => onPanel(b.getAttribute('data-lbp'), id, ctx)));
+    h.querySelector('[data-lbp-reply]')?.addEventListener('input', (e) => { panel.draftReply = e.target.value; });
+    const syncEdit = () => {
+      panel.draftEdit = { subject: h.querySelector('[data-lbp-subject]')?.value ?? '', body: h.querySelector('[data-lbp-body]')?.value ?? '' };
+    };
+    h.querySelector('[data-lbp-subject]')?.addEventListener('input', syncEdit);
+    h.querySelector('[data-lbp-body]')?.addEventListener('input', syncEdit);
   }
 
   function closePanel(ctx) {
@@ -428,11 +569,16 @@
     const reloadPanel = () => { panel.record = null; ctx.changed(); };
     if (key === 'close') { closePanel(ctx); return; }
     if (key === 'full') { window.AssistantDataHub?.openRecordModal?.(id); return; }
-    if (key === 'outreach') { closePanel(ctx); window._activateMainTab?.('review-queue'); return; }
-    if (key === 'conversation') {
-      closePanel(ctx);
-      window._activateMainTab?.('review-queue');
-      setTimeout(() => window.AssistantLeadThreads?.focus?.({ recordId: id }), 0);
+    if (key === 'editemail') {
+      const dr = rec?.data?.outreachDraft || {};
+      panel.draftEdit = { subject: dr.subject || '', body: dr.body || '' };
+      panel.editing = true; renderPanel(id, ctx); setTimeout(() => document.getElementById('lbp-body')?.focus(), 0); return; }
+    if (key === 'canceledit') { panel.editing = false; panel.draftEdit = null; renderPanel(id, ctx); return; }
+    if (key === 'copyemail') {
+      const dr = rec?.data?.outreachDraft || {};
+      const text = `${dr.subject ? `Subject: ${dr.subject}\n\n` : ''}${dr.body || ''}`;
+      try { await navigator.clipboard.writeText(text); window.showToast?.('Email copied.', { icon: '✅' }); }
+      catch { window.showToast?.('Couldn’t copy. Select the text and copy it yourself.', { icon: '⚠️' }); }
       return;
     }
     if (key === 'notes') {
@@ -451,18 +597,77 @@
       const choice = await chooseDeleteReason();
       if (!choice) return;
       try {
-        await send(RECORDS, 'DELETE', choice.reason ? { id, reason: choice.reason } : { id });
+        const del = await send(RECORDS, 'DELETE', choice.reason ? { id, reason: choice.reason } : { id });
         window.showToast?.(`${row.title || 'Lead'} moved to Deleted.`, { icon: '✅' });
         closePanel(ctx);
         ctx.changed();
+        // The one follow-up that changes what the next run finds (the All leads offer): block the domain.
+        if (del && del.canExcludeDomain && del.domain && del.campaignId) {
+          const yes = await window.confirmModal?.(`Stop this search finding <strong>${esc(del.domain)}</strong>? It is added to the search’s exclusions; you can remove it by editing the search.`, { title: 'Noted', confirmLabel: 'Yes, exclude it', cancelLabel: 'No thanks', tone: 'primary' });
+          if (yes) {
+            try { await send(DISCOVERY, 'POST', { action: 'exclude_domain', campaignId: del.campaignId, domain: del.domain }); window.showToast?.(`${del.domain} won’t be suggested by that search again.`, { icon: '✅' }); }
+            catch (err) { window.showToast?.(err.message || 'Could not exclude that domain.', { icon: '⚠️' }); }
+          }
+        }
       } catch (err) { panel.error = err.message; renderPanel(id, ctx); }
       return;
     }
+    // Read what the user typed BEFORE the "Working…" redraw below rebuilds the boxes from the record.
+    const typed = {
+      subject: String(panel.draftEdit?.subject ?? '').trim(),
+      body: String(panel.draftEdit?.body ?? ''),
+      reply: String(panel.draftReply || '').trim(),
+    };
     // Actions that run and then re-read the lead.
     panel.busy = key; panel.error = null; renderPanel(id, ctx);
     try {
       let out = null;
       if (key === 'approve') out = await approveAndSend(ctx.assistantId, [id], null, row.title);
+      else if (key === 'saveemail') {
+        const { subject, body } = typed;
+        if (!body.trim()) throw new Error('The email can’t be empty.');
+        const old = rec?.data?.outreachDraft || {};
+        // Same as the Outreach tab's save: subject trimmed, body as typed; the first edit keeps what
+        // the assistant wrote (draftOriginal, subject null when it had none).
+        const merge = { outreachDraft: { ...old, subject, body } };
+        if (!rec?.data?.draftOriginal) merge.draftOriginal = { subject: old.subject ?? null, body: old.body || '', at: new Date().toISOString() };
+        await send(RECORDS, 'PATCH', { id, dataMerge: merge });
+        panel.editing = false; panel.draftEdit = null;
+        out = { message: 'Email saved.' };
+        askEditReason(ctx.assistantId, id);
+      }
+      else if (key === 'rewrite') {
+        const instruction = await window.promptModal?.('What should change? Leave it blank for a general improvement.', { title: 'Ask for a rewrite', confirmLabel: 'Rewrite', multiline: true });
+        if (instruction === null || instruction === undefined) out = { cancelled: true };
+        else { await leadGen(ctx.assistantId, 'improve_draft', { recordId: id, instruction: instruction.trim() || undefined }); out = { message: 'Rewritten. Read it before you send.' }; }
+      }
+      else if (key === 'marksent') {
+        const ok = await window.confirmModal?.('Mark this email as sent? Use this when you sent it yourself. The lead moves to Emailed with a chase reminder.', { title: 'Mark as sent', confirmLabel: 'Mark as sent', tone: 'primary' });
+        if (!ok) out = { cancelled: true };
+        else {
+          await send(RECORDS, 'PATCH', { id, approvalStatus: 'scheduled', scheduledFor: chaseDate().toISOString(), dataMerge: { outreachSentAt: new Date().toISOString(), outreachSentVia: 'manual', outreachDraftedAt: null } });
+          out = { message: 'Marked as sent.' };
+        }
+      }
+      else if (key === 'stopfollowups') {
+        await send(THREADS, 'POST', { action: 'stop_follow_ups', assistantId: ctx.assistantId, threadId: row.threadId });
+        panel.thread = null;
+        out = { message: 'Follow-ups stopped.' };
+      }
+      else if (key === 'reply') {
+        const replyBody = typed.reply;
+        if (!replyBody) throw new Error('Write your reply first.');
+        const ok = await window.confirmModal?.(`Send this reply to ${esc(panel.thread?.thread?.contactEmail || 'them')} from your connected inbox?`, { title: 'Send reply', confirmLabel: 'Send', tone: 'primary' });
+        if (!ok) out = { cancelled: true };
+        else {
+          const r = await send(THREADS, 'POST', { action: 'reply', assistantId: ctx.assistantId, threadId: row.threadId, replyBody });
+          panel.thread = null;
+          // Only a real send clears the box: on "not sent" (no inbox, suppressed…) the words stay, so
+          // the user can copy them as the message suggests.
+          if (r.sent === false) out = { ok: false, message: r.message || 'Nothing was sent.' };
+          else { panel.draftReply = ''; out = { message: 'Reply sent.' }; }
+        }
+      }
       else if (key === 'research') { const d = await leadGen(ctx.assistantId, 'enrich_lead', { recordId: id }); out = { message: d.message || 'Research done.' }; }
       else if (key === 'move') { await send(RECORDS, 'PATCH', { id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } }); out = { message: 'Moved to To approve.' }; }
       else if (key === 'reconnect') { out = await runRow('reconnect', row, ctx); }

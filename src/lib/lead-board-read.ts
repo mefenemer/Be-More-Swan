@@ -8,6 +8,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { drainLeadBoardStages } from './lead-board-stage';
 import { LEAD_RECIPIENT_SQL_PATHS, leadAssistantStep } from '../config/lead-recipient';
+import { csvCell } from '../utils/shop-orders';
 import type { LeadBoardStage } from '../config/lead-board-stage';
 import {
     LEAD_BOARD_PAGE_SIZE, LEAD_BOARD_SELECT_CAP, LEAD_BOARD_VISIBLE_STAGES,
@@ -146,6 +147,8 @@ function shapeRow(r: RowRecord, searchName: string | null) {
         source: str(r.source),
         searchName,
         nextChaseAt: str(r.next_chase_at),
+        // The live conversation (newest thread), for the panel's conversation and Stop follow-ups.
+        threadId: r.thread_id == null ? null : Number(r.thread_id),
         lastReplyAt: str(r.last_reply_at),
         // What the assistant can do next on this lead (research / move), by the All leads rule.
         assistantStep: stepOfRow(r),
@@ -177,6 +180,7 @@ export async function loadLeadBoardPage(
                    r.data->>'domain' AS domain,
                    CASE WHEN e.state = 'active' THEN ${iso(sql`e.next_send_at`)} END AS next_chase_at,
                    ${iso(sql`th.last_inbound_at`)} AS last_reply_at,
+                   th.id AS thread_id,
                    ${iso(sql`r.created_at`)} AS created_at,
                    ${iso(sql`r.updated_at`)} AS updated_at,
                    ${stepColumns},
@@ -304,4 +308,52 @@ export async function eligibleLeadBoardIds(
     const order = new Map(ids.map((id, i) => [id, i]));
     out.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
     return { ids: out, checked: ids.length };
+}
+
+/**
+ * The live conversation (newest thread, as the board and lead-threads.ts `board` choose it) for each
+ * of these leads — for bulk "Stop follow-ups" over a selection not loaded on screen.
+ */
+export async function threadIdsFor(db: Db, orgId: number, assistantId: number, ids: number[]) {
+    const out: Record<number, number> = {};
+    for (let i = 0; i < ids.length; i += 500) {
+        const slice = ids.slice(i, i + 500);
+        const rows = await db.execute<{ record_id: number; thread_id: number }>(sql`
+            SELECT DISTINCT ON (t.assistant_record_id) t.assistant_record_id AS record_id, t.id AS thread_id
+              FROM lead_threads t
+             WHERE t.organisation_id = ${orgId} AND t.ai_assistant_id = ${assistantId}
+               AND t.assistant_record_id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})
+             ORDER BY t.assistant_record_id, t.updated_at DESC, t.id DESC`);
+        for (const r of rows) out[Number(r.record_id)] = Number(r.thread_id);
+    }
+    return out;
+}
+
+export const LEAD_BOARD_CSV_HEADERS = ['Company', 'Contact name', 'Email', 'Phone', 'Website', 'Industry', 'Rating', 'Score', 'Stage', 'Added'] as const;
+const STAGE_WORD: Record<string, string> = { new: 'New', to_approve: 'To approve', emailed: 'Emailed', replied: 'Replied', won: 'Won', closed: 'Closed', deleted: 'Deleted' };
+
+/** The selected leads as CSV (formula-safe cells), scoped to the org + assistant. */
+export async function exportLeadBoardCsv(db: Db, orgId: number, assistantId: number, ids: number[]) {
+    const lines = [LEAD_BOARD_CSV_HEADERS.map(csvCell).join(',')];
+    for (let i = 0; i < ids.length; i += 500) {
+        const slice = ids.slice(i, i + 500);
+        const rows = await db.execute<RowRecord>(sql`
+            SELECT r.title, r.data->>'contactName' AS contact_name, ${recipientSql} AS contact_email,
+                   r.data->>'phone' AS phone, COALESCE(r.data->>'website', r.data->>'domain') AS website,
+                   r.data->>'industry' AS industry, lower(btrim(coalesce(r.status, ''))) AS rating,
+                   CASE WHEN jsonb_typeof(r.data->'score') = 'number' THEN (r.data->>'score')::numeric END AS score,
+                   r.board_stage, to_char(r.created_at, 'YYYY-MM-DD') AS added
+              FROM assistant_records r
+             WHERE r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'
+               AND r.id IN (${sql.join(slice.map((id) => sql`${id}`), sql`, `)})
+             ORDER BY r.id`);
+        for (const r of rows) {
+            lines.push([
+                r.title, r.contact_name, r.contact_email, r.phone, r.website, r.industry,
+                ['hot', 'warm', 'cold'].includes(String(r.rating)) ? String(r.rating) : '',
+                r.score ?? '', STAGE_WORD[String(r.board_stage)] || '', r.added,
+            ].map(csvCell).join(','));
+        }
+    }
+    return lines.join('\r\n');
 }

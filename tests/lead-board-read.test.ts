@@ -18,7 +18,7 @@ import {
     decodeLeadBoardCursor, encodeLeadBoardCursor, ilikeContains, parseLeadBoardFilter,
 } from '../src/config/lead-board-query';
 import { LEAD_BOARD_STAGES } from '../src/config/lead-board-stage';
-import { stageSortKeys, stepOfRow } from '../src/lib/lead-board-read';
+import { LEAD_BOARD_CSV_HEADERS, stageSortKeys, stepOfRow } from '../src/lib/lead-board-read';
 import { leadAssistantStep, resolveLeadRecipient } from '../src/config/lead-recipient';
 
 let passed = 0;
@@ -148,6 +148,19 @@ check('To approve never orders by updated_at (Fix #38)', () => {
     const k = lib.slice(lib.indexOf("case 'to_approve'"), lib.indexOf("case 'emailed'"));
     const code = k.split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');   // ignore the comment
     assert.ok(code.includes('r.created_at') && !code.includes('updated_at'), code);
+});
+
+check('rows carry the live thread; threads + export are scoped and capped', () => {
+    assert.ok(lib.includes('th.id AS thread_id') && lib.includes('threadId: r.thread_id == null ? null : Number(r.thread_id)'));
+    const t = lib.slice(lib.indexOf('export async function threadIdsFor'), lib.indexOf('export const LEAD_BOARD_CSV_HEADERS'));
+    assert.ok(t.includes('t.organisation_id = ${orgId} AND t.ai_assistant_id = ${assistantId}') && t.includes('ORDER BY t.assistant_record_id, t.updated_at DESC, t.id DESC'));
+    const e = lib.slice(lib.indexOf('export async function exportLeadBoardCsv'));
+    assert.ok(e.includes("r.organisation_id = ${orgId} AND r.ai_assistant_id = ${assistantId} AND r.record_type = 'lead'"));
+    assert.ok(e.includes('.map(csvCell)'), 'formula-safe cells');
+    assert.ok(fn.includes("if (params.action === 'threads' || params.action === 'export')") && fn.includes('ids.length > LEAD_BOARD_SELECT_CAP'));
+});
+check('CSV headers are plain and stable', () => {
+    assert.deepStrictEqual([...LEAD_BOARD_CSV_HEADERS], ['Company', 'Contact name', 'Email', 'Phone', 'Website', 'Industry', 'Rating', 'Score', 'Stage', 'Added']);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

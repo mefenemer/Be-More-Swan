@@ -725,6 +725,8 @@
           // Leads that were skipped stay ticked so the user can deal with each one.
           const keep = new Set((out && out.skippedIds) || []);
           for (const id of [...state.selected.keys()]) if (!keep.has(id)) state.selected.delete(id);
+          // An action that changed nothing (Export CSV) keeps the selection and skips the re-read.
+          if (out && out.changed === false) return;
           state.allIn.clear();
           refreshAfter();
         } catch (err) {
