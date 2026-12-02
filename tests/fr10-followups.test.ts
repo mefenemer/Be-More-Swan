@@ -89,7 +89,7 @@ function runQueue(labels: string[], clicks: Array<'cancel' | 'confirm'>) {
     const store = new Map<string, string>();
     const ctx: Record<string, unknown> = {
         _selectedAssistantId: 17,
-        _userConnections: [],
+        _userConnections: [], _disconnectedServices: new Set(),
         _handleFor: () => '@handle',
         _serviceMatchesPlatform: () => false,
         sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
@@ -120,7 +120,7 @@ test('a second visit this session asks nothing', () => {
     const store = new Map<string, string>();
     let shown = 0;
     const ctx: Record<string, unknown> = {
-        _selectedAssistantId: 17, _userConnections: [], _handleFor: () => '@h', _serviceMatchesPlatform: () => false,
+        _selectedAssistantId: 17, _userConnections: [], _disconnectedServices: new Set(), _handleFor: () => '@h', _serviceMatchesPlatform: () => false,
         sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
         window: { _intStartOAuth: () => {}, _intOpenModal: () => {}, showConfirmModal: (_m: string, _c: () => void, o: { onCancel?: () => void }) => { shown++; o.onCancel?.(); } },
     };
@@ -138,18 +138,18 @@ test('"an Instagram", "a LinkedIn"', () => {
 console.log('\n4. Connect pop-up: a deliberate disconnect is not asked again (prod, 2026-12-02)');
 
 /** Shown pop-up count for one fresh browser session with these connection rows. */
-function shownWith(rows: Array<{ serviceName: string; status: string }>): string[] {
+function shownWith(rows: Array<{ serviceName: string; status: string }>, gone: string[] = [], platform = { id: 'X', label: 'X (Twitter)', oauthPlatform: true }): string[] {
     const src = read('integrations.js');
     const code = `${fnSource(src, 'function _connectPromptKey')}\n${fnSource(src, 'function _queueConnectPermissionPrompts')}`;
     const shown: string[] = [];
     const ctx: Record<string, unknown> = {
-        _selectedAssistantId: 1, _userConnections: rows, _handleFor: () => '@BeMoreSwan',
+        _selectedAssistantId: 1, _userConnections: rows, _disconnectedServices: new Set(gone), _handleFor: () => '@BeMoreSwan',
         _serviceMatchesPlatform: (svc: string, id: string) => svc.toLowerCase() === id.toLowerCase(),
         sessionStorage: { getItem: () => null, setItem: () => {} }, // new tab: nothing remembered
         window: { _intStartOAuth: () => {}, _intOpenModal: () => {}, showConfirmModal: (m: string) => { shown.push(m); } },
     };
     vm.createContext(ctx);
-    vm.runInContext(`${code}\n_queueConnectPermissionPrompts([{ id: 'X', label: 'X (Twitter)', oauthPlatform: true }]);`, ctx);
+    vm.runInContext(`${code}\n_queueConnectPermissionPrompts([${JSON.stringify(platform)}]);`, ctx);
     return shown;
 }
 
@@ -168,6 +168,31 @@ test('never connected still asks', () => {
 
 test('connected asks nothing', () => {
     assert.deepStrictEqual(shownWith([{ serviceName: 'x', status: 'active' }]), []);
+});
+
+console.log('\n5. Threads / YouTube: disconnect deletes the row, the server remembers the choice');
+
+const THREADS = { id: 'Threads', label: 'Threads', oauthPlatform: true };
+const YOUTUBE = { id: 'YouTube', label: 'YouTube', oauthPlatform: true };
+
+test('Threads disconnected on purpose (no row, in disconnectedServices) → no pop-up', () => {
+    assert.deepStrictEqual(shownWith([], ['threads'], THREADS), []);
+});
+
+test('YouTube disconnected on purpose → no pop-up', () => {
+    assert.deepStrictEqual(shownWith([], ['youtube'], YOUTUBE), []);
+});
+
+test('Threads never connected (no mark) still asks', () => {
+    assert.strictEqual(shownWith([], [], THREADS).length, 1);
+});
+
+test('a mark for another platform does not silence this one', () => {
+    assert.strictEqual(shownWith([], ['youtube'], THREADS).length, 1);
+});
+
+test('a Threads row that has expired still asks, mark or not', () => {
+    assert.strictEqual(shownWith([{ serviceName: 'threads', status: 'expired' }], ['threads'], THREADS).length, 1);
 });
 
 console.log(`\n${passed}/${total} passed`);
