@@ -109,5 +109,6 @@
         return parts.join(' ');
     }
 
-    window.LeadBulkSend = { run, summarise, STOP_REASONS };
+    // `why`: the same plain-English reason for a single send on the Leads board's panel.
+    window.LeadBulkSend = { run, summarise, STOP_REASONS, why };
 })();

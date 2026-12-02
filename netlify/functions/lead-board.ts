@@ -7,6 +7,7 @@
 //                                                     `total` only on the first page (no cursor).
 //   GET  ?assistantId&counts=1[&q][&rating][&group][&attention=1]
 //        → { stages: {new,…,closed}, closedGroups: {no_reply,…}, needsYou: {toApprove, replied, attention}, deleted }
+//   GET  ?assistantId&row=<id>  → { row }                   ONE lead as a board row (opening a lead from a link)
 //   POST { assistantId, action: 'eligible', ids: [...], step: 'research'|'move_to_outreach' }
 //        → { ids, checked }                              the leads the assistant may take that step on
 //                                                     now (leadAssistantStep, the All leads rule).
@@ -40,7 +41,7 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
-import { eligibleLeadBoardIds, exportLeadBoardCsv, loadLeadBoardCounts, loadLeadBoardPage, selectLeadBoardIds, threadIdsFor } from '../../src/lib/lead-board-read';
+import { eligibleLeadBoardIds, exportLeadBoardCsv, loadLeadBoardCounts, loadLeadBoardPage, loadLeadBoardRow, selectLeadBoardIds, threadIdsFor } from '../../src/lib/lead-board-read';
 import { LEAD_BOARD_SELECT_CAP, decodeLeadBoardCursor, isLeadBoardStage, parseLeadBoardFilter } from '../../src/config/lead-board-query';
 
 function json(statusCode: number, body: unknown) {
@@ -94,6 +95,12 @@ export default withLambda(async (event) => {
         if (event.httpMethod !== 'GET') return json(405, { error: 'Method Not Allowed' });
 
         if (params.counts) return json(200, await loadLeadBoardCounts(db, orgId, assistantId, filter));
+        if (params.row) {
+            const rowId = Number(params.row);
+            if (!Number.isInteger(rowId) || rowId <= 0) return json(400, { error: 'Bad lead id.' });
+            const row = await loadLeadBoardRow(db, orgId, assistantId, rowId);
+            return row ? json(200, { row }) : json(404, { error: 'Lead not found.' });
+        }
 
         const stage = params.stage;
         if (!isLeadBoardStage(stage)) return json(400, { error: 'Unknown stage.' });

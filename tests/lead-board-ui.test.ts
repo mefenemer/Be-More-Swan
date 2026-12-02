@@ -41,9 +41,10 @@ check('the flag is on only for enabled:true or this browser’s opt-in', () => {
     assert.ok(board.includes("isOn(cfg) { return !!(cfg && cfg.enabled === true) || store.get(FLAG_KEY) === '1'; }"));
     assert.ok(board.includes("if (p === '1') store.set(FLAG_KEY, '1');") && board.includes("if (p === '0') store.set(FLAG_KEY, null);"));
 });
-check('the old All leads / Outreach tabs are left in place', () => {
-    assert.ok(registry.includes("label: 'All leads'"), 'All leads kept');
-    assert.ok(!/toggle\('maintab-btn-datahub', false\)|toggle\('maintab-btn-review-queue', !leadBoardOn\)/.test(assistants));
+check('All leads / Outreach stay configured (their components still run), only their buttons hide', () => {
+    assert.ok(registry.includes("label: 'All leads'"), 'hubTab kept: AssistantDataHub still initialises (Add a lead, Full details, Import)');
+    assert.ok(!/toggle\('maintab-btn-datahub', false\)|toggle\('maintab-btn-review-queue', !leadBoardOn\)/.test(assistants), 'never hidden in a way that skips their init');
+    assert.ok(!/hideDataHub:\s*true/.test(registry.slice(registry.indexOf('lead_qualifier: {'), registry.indexOf('accounts_receivable_clerk'))));
 });
 
 console.log('Leads board UI — wiring');
@@ -65,12 +66,17 @@ check('other roles reset the board (the view is reused across assistants)', () =
 console.log('Leads board UI — reuses existing actions');
 check('the board itself calls only the board endpoint', () => {
     const urls = [...board.matchAll(/'\/\.netlify\/functions\/([\w-]+)'/g)].map((m) => m[1]);
-    assert.deepStrictEqual([...new Set(urls)], ['lead-board']);
+    // lead-threads only to turn a notification's thread into its lead (openLead).
+    assert.deepStrictEqual([...new Set(urls)].sort(), ['lead-board', 'lead-threads']);
+    assert.ok(/fetch\('\/\.netlify\/functions\/lead-threads'[^]*?action: 'get'/.test(board));
 });
 check('Approve & send goes through LeadBulkSend, capped at 50', () => {
     assert.ok(actions.includes('window.LeadBulkSend.run({ assistantId, items: ids.map((recordId) => ({ recordId }))'));
     assert.ok(actions.includes('const SEND_MAX = 50;') && actions.includes('if (ids.length > SEND_MAX)'));
-    assert.ok(!/action: 'send_outreach'|'send_outreach'/.test(actions), 'never calls send_outreach directly');
+    // send_outreach directly ONLY in sendOne (one lead, the Outreach tab's questions); many go through LeadBulkSend.
+    const one = actions.slice(actions.indexOf('async function sendOne('), actions.indexOf('async function approveAndSend('));
+    const rest = actions.replace(one, '');
+    assert.ok(one.includes("'send_outreach'") && !rest.includes("'send_outreach'"));
 });
 check('research and move only touch leads the All leads rule allows (no paid re-research)', () => {
     assert.ok(actions.includes("{ action: 'eligible', assistantId, ids, step: 'research' }"));
@@ -105,8 +111,11 @@ check('the four finder tab buttons are tucked by CSS while the board is on', () 
     assert.ok(/init\([^]*?setTucked\(true\)/.test(board), 'init tucks');
     assert.ok(/reset\(\) \{\s*setTucked\(false\);/.test(board), 'reset untucks (another role reuses the view)');
 });
-check('All leads and Outreach are NOT tucked in preview', () => {
-    assert.ok(!/FINDER_TABS = \[[^\]]*'(datahub|review-queue)'/.test(board));
+check('with the board on, All leads / Outreach / Conversations are tucked and every request for them lands on Leads', () => {
+    assert.ok(board.includes("const REPLACED_TABS = ['datahub', 'review-queue', 'conversations'];"));
+    assert.ok(board.includes('[...FINDER_TABS, ...REPLACED_TABS].map((t) => `.lb-finders-tucked #maintab-btn-${t}`)'));
+    assert.ok(assistants.includes("name = window.AssistantLeadBoard?.redirectTab?.(name) ?? name;"), 'one redirect at the top of _activateMainTab');
+    assert.ok(/redirectTab\(name\) \{\s*if \(!state\.assistantId \|\| !REPLACED_TABS\.includes\(name\)\) return name;/.test(board), 'no-op unless the board is on');
 });
 check('every tab switch tells the board, and a finder gets one Back to leads bar', () => {
     assert.ok(assistants.includes('window.AssistantLeadBoard?.onTab?.(name);'));
@@ -171,6 +180,41 @@ check('Export CSV comes from the server for the exact selection and keeps it sel
 });
 check('research wording no longer claims every left-out lead was researched', () => {
     assert.ok(!actions.includes('researched already and will be left alone') && actions.includes('due for research'));
+});
+
+console.log('Leads board UI — before the switch-over (step 5b gaps)');
+check('a single send asks what Outreach asked: named inbox, do-not-contact (with a reason), connect an inbox', () => {
+    assert.ok(actions.includes("if (ids.length === 1) return sendOne(assistantId, ids[0], oneTitle);"));
+    for (const m of ["check.reason === 'do_not_contact'", "leadGen(assistantId, 'override_do_not_contact', { recordId: id, reason: reason.trim() })",
+        "check.reason === 'personal_inbox_unconfirmed'", "confirmPersonal: true", "window._rqOfferOutreachConnect()"]) assert.ok(actions.includes(m), m);
+    assert.ok(actions.includes("reason.trim().length < 10"), 'the reason is the audit trail (server needs 10+)');
+    const approveAt = actions.indexOf("await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });");
+    assert.ok(approveAt > actions.indexOf('if (!ready) return'), 'approves only once the send is ready');
+});
+check('Deleted leads are on the board, folded, with Send back for enrichment', () => {
+    assert.ok(board.includes("const LIST_STAGES = [...STAGES, 'deleted'];") && board.includes("collapsed: { won: true, closed: true, deleted: true }"));
+    assert.ok(actions.includes("leadGen(assistantId, 'send_back_for_enrichment', { recordId: id })"));
+    assert.ok(actions.includes("if (stages.has('deleted')) {"), 'only restore / export for deleted');
+});
+check('Import and Export open the All leads modals; Follow-up plan opens its editor', () => {
+    assert.ok(board.includes("window.AssistantDataHub?.importLeads?.()") && board.includes("window.AssistantDataHub?.exportLeads?.()"));
+    assert.ok(read('src/components/assistant-data-hub.js').includes('exportLeads: () => openExportModal(),'));
+    assert.ok(board.includes("document.getElementById('lead-follow-up-plan')") && board.includes('home.parent.insertBefore(el, home.next)'), 'borrowed and returned');
+});
+check('the page Needs-you card counts and opens the board', () => {
+    assert.ok(assistants.includes("window._detailNeedsYouModule = { tab: 'leadboard', where: 'Leads' };"));
+    assert.ok(board.includes('window._setNeedsYouCount(n);'));
+});
+check('They replied to me directly is in the panel', () => {
+    assert.ok(actions.includes("send(THREADS, 'POST', { action: 'record_direct_reply', assistantId: ctx.assistantId, threadId: row.threadId, note: String(note || '').trim() })"));
+});
+check('a reply notification opens that lead on the board', () => {
+    assert.ok(board.includes("state.pendingFocus = { threadId: window._assistantDetailFocusThreadId };"));
+    assert.ok(board.includes("row: String(id)") && read('netlify/functions/lead-board.ts').includes('loadLeadBoardRow(db, orgId, assistantId, rowId)'));
+});
+check('dashboard shortcut and page nudge point at Leads when the board is on', () => {
+    assert.ok(assistants.includes("[['🎯', dReg.leadBoard.label || 'Leads', 'leadboard']]"));
+    assert.ok(assistants.includes("tab: onBoard ? 'leadboard' : 'review-queue'"));
 });
 
 console.log('Leads board UI — paging');

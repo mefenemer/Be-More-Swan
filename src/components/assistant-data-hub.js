@@ -3778,6 +3778,7 @@
         const result = await importCsv(file, modalStatus);
         await fetchRecords();
         renderTable();
+        window.dispatchEvent(new CustomEvent('leads:changed'));
         const done = `Imported ${result.inserted} new record${result.inserted === 1 ? '' : 's'}`
           + `${result.updated ? ` and refreshed ${result.updated} existing` : ''}.`;
         say(done, 'done');
@@ -4296,5 +4297,28 @@
   const rename = (name) => { state.assistantName = name || state.assistantName; };
   // addLead: the Leads board's "Add a lead" (assistant-lead-board-actions.js) opens THIS modal, so a lead
   // added there is scored by the same path as one added here.
-  window.AssistantDataHub = { rename, init, refresh, activate, focusRecord, openRecordModal, editLead: openEditLeadModal, addLead: () => openAddLeadModal(null) };
+  /**
+   * The Leads board's header Import / Export (assistant-lead-board.js) open THESE modals, so a list
+   * imported or exported there goes through the same parsing, scoring and CRM shaping as here. The
+   * import modal needs a file input, the button it disables and a status line: when this tab's own
+   * toolbar has never been drawn (the board hides it), throwaway ones are made for it.
+   */
+  function importLeads() {
+    let holder = document.getElementById('hub-import-holder');
+    if (!holder) {
+      holder = document.createElement('div');
+      holder.id = 'hub-import-holder';
+      holder.hidden = true;
+      holder.innerHTML = '<input type="file" accept=".csv"><button type="button"></button><p></p>';
+      document.body.appendChild(holder);
+    }
+    const [fileInput, importBtn, status] = holder.children;
+    openImportModal(fileInput, importBtn, status);
+  }
+  window.AssistantDataHub = {
+    rename, init, refresh, activate, focusRecord, openRecordModal, editLead: openEditLeadModal,
+    addLead: () => openAddLeadModal(null),
+    importLeads,
+    exportLeads: () => openExportModal(),
+  };
 })();

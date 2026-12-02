@@ -85,6 +85,12 @@
   // ── Which bulk actions a selection allows ────────────────────────────────────
   function bulkActionsFor(stages) {
     const only = stages.size === 1 ? [...stages][0] : null;
+    // Deleted leads can only come back (Send back for enrichment) or be exported.
+    if (stages.has('deleted')) {
+      return only === 'deleted'
+        ? [{ key: 'restore', label: 'Send back for enrichment', primary: true }, { key: 'export', label: 'Export CSV' }]
+        : [{ key: 'export', label: 'Export CSV' }];
+    }
     const out = [];
     if (only === 'new') {
       out.push({ key: 'research', label: 'Find contact details', primary: true });
@@ -104,14 +110,73 @@
   }
 
   // ── The pieces each action needs ─────────────────────────────────────────────
+  /**
+   * ONE lead, the Outreach tab's way (assistants.js _rqSendLeadOutreach): what a bulk run must skip,
+   * a single send asks about — overrule a do-not-contact flag (confirm + a reason of 10+ characters,
+   * stored as the audit trail), confirm a named person's inbox, connect an inbox when none is set up.
+   * Approves only once the server says the send is ready, then sends.
+   */
+  async function sendOne(assistantId, id, title) {
+    const ok = await window.confirmModal?.(`Send the drafted email to ${esc(title || 'this lead')} from your connected inbox?`,
+      { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' });
+    if (!ok) return { cancelled: true };
+    const why = (r) => (window.LeadBulkSend?.why ? window.LeadBulkSend.why(r) : (r && (r.detail || r.reason)) || 'not sent');
+    let confirmPersonal = false;
+    let connectTried = false;
+    let ready = false;
+    for (let i = 0; i < 4 && !ready; i++) {
+      const check = await leadGen(assistantId, 'send_outreach', { recordId: id, checkOnly: true, ...(confirmPersonal ? { confirmPersonal: true } : {}) });
+      if (check.ready) { ready = true; break; }
+      if (check.reason === 'do_not_contact') {
+        const proceed = await window.confirmModal?.(
+          `This lead is flagged do-not-contact:<br><br>${esc(check.detail || 'Flagged during qualification.')}<br><br>`
+          + 'That usually means an internal account, a competitor or an existing customer, and nothing has been sent.<br><br>Override it and email this lead anyway?',
+          { title: 'Overrule the do-not-contact flag?', confirmLabel: 'Override and send', cancelLabel: 'Leave it alone' });
+        if (!proceed) return { cancelled: true };
+        const reason = await window.promptModal?.('This is recorded against the lead, and it needs at least 10 characters.',
+          { title: 'Why is this verdict wrong?', confirmLabel: 'Save and send', required: true, multiline: true });
+        if (!reason || reason.trim().length < 10) return { ok: false, message: 'No reason given, so nothing was sent.', changed: false };
+        await leadGen(assistantId, 'override_do_not_contact', { recordId: id, reason: reason.trim() });
+        continue;
+      }
+      if (check.reason === 'personal_inbox_unconfirmed') {
+        const yes = await window.confirmModal?.(
+          `This lead’s only contact address looks like a personal inbox:<br><br><strong>${esc(check.to || '')}</strong><br><br>`
+          + 'It was found on the company’s website, not supplied by them, and it appears to belong to a named individual rather than a general enquiries address.<br><br>Send the outreach email to this address?',
+          { title: 'Email a named individual?', confirmLabel: 'Yes, send it', cancelLabel: 'No, don’t send' });
+        if (!yes) return { cancelled: true };
+        confirmPersonal = true;
+        continue;
+      }
+      if ((check.reason === 'no_provider' || check.reason === 'not_connected') && !connectTried && typeof window._rqOfferOutreachConnect === 'function') {
+        connectTried = true;
+        const o = await window._rqOfferOutreachConnect();
+        if (o && o.retry) continue;
+        if (o && o.connecting) return { message: 'Nothing sent yet. Finish connecting your inbox, then press Approve & send again.', changed: false };
+        // Declined: it is now the user's email to send, exactly as on the Outreach tab — approved and
+        // stamped "drafted", so the panel offers Copy and "I've sent it".
+        await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved', dataMerge: { outreachDraftedAt: new Date().toISOString() } });
+        return { message: 'It’s yours to send now: copy the email from the panel, send it, then press “I’ve sent it”.', openPanel: true };
+      }
+      return { ok: false, message: `Nothing was sent: ${why(check)}`, changed: false };
+    }
+    if (!ready) return { ok: false, message: 'Nothing was sent. Try again from the panel.', changed: false };
+    await send(RECORDS, 'PATCH', { id, approvalStatus: 'approved' });
+    const r = await leadGen(assistantId, 'send_outreach', { recordId: id, ...(confirmPersonal ? { confirmPersonal: true } : {}) });
+    if (!r.sent) return { ok: false, message: `Approved, but not sent: ${why(r)} It’s waiting in To approve for you to send.` };
+    const d = r.chaseDate ? new Date(r.chaseDate) : null;
+    return { message: `Emailed ${r.to}${d ? `. Chase reminder set for ${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}` : ''}${r.followUps === 'started' ? '. Follow-ups will go unless they reply' : ''}.` };
+  }
+
   async function approveAndSend(assistantId, ids, progress, oneTitle) {
+    if (ids.length === 1) return sendOne(assistantId, ids[0], oneTitle);
     if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
     if (ids.length > SEND_MAX) {
       await window.alertModal?.(`Approve & send works on up to ${SEND_MAX} leads at a time for now. You picked ${fmt(ids.length)}.<br><br>Pick ${SEND_MAX} or fewer. Sending larger batches in the background is on its way.`, { title: 'Too many at once' });
       return { cancelled: true };
     }
     const ok = await window.confirmModal?.(
-      oneTitle ? `Send the drafted email to ${esc(oneTitle)} from your connected inbox?` : `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first, exactly as when you approve it on its own.`,
+      `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped; open it to send it on its own.`,
       { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };
@@ -135,7 +200,7 @@
   async function chooseDeleteReason() {
     const RC = window.RevenueConstants;
     const reasons = (RC?.leadRejectReasons || []).map((r) => ({ value: r, label: esc(RC.leadRejectReasonLabel(r)) }));
-    const value = await window.choiceModal?.('It moves to Deleted at the foot of All leads, and the reason stops later searches suggesting it again.',
+    const value = await window.choiceModal?.('It moves to Deleted at the foot of your leads, and the reason stops later searches suggesting it again.',
       [...reasons, { value: '__none', label: 'Delete without a reason' }], { title: 'Why delete?' });
     if (value === null || value === undefined) return null;
     return { reason: value === '__none' ? undefined : value };
@@ -263,6 +328,14 @@
         return { message: `Exported ${plural(ids.length, 'lead', 'leads')}.`, skippedIds: ids, changed: false, keepSelection: true };
       }
 
+      case 'restore': {
+        const ok = await window.confirmModal?.(`Send ${plural(ids.length, 'lead', 'leads')} back for enrichment? Each one returns to your leads and the assistant reads their website again, including the paid lookup if it is available.`,
+          { title: 'Send back for enrichment', confirmLabel: 'Send back', tone: 'primary' });
+        if (!ok) return { cancelled: true };
+        const out = await eachLead(ids, (id) => leadGen(assistantId, 'send_back_for_enrichment', { recordId: id }), progress);
+        return summary('Sent back for enrichment:', out);
+      }
+
       case 'delete': {
         const choice = await chooseDeleteReason();
         if (!choice) return { cancelled: true };
@@ -307,6 +380,10 @@
       const data = await leadGen(assistantId, 'enrich_lead', { recordId: row.id });
       return { message: data.message || 'Research done.' };
     }
+    if (act === 'restore') {
+      const data = await leadGen(assistantId, 'send_back_for_enrichment', { recordId: row.id });
+      return { message: data.message || 'Back in your leads.' };
+    }
     if (act === 'move') {
       await send(RECORDS, 'PATCH', { id: row.id, approvalStatus: 'pending_approval', dataMerge: { outreachStage: 'review' } });
       return { message: `${row.title} moved to To approve.` };
@@ -346,7 +423,8 @@
     const busy = panel.busy;
 
     let primary = '';
-    if (row?.needsAttention) primary = btn('reconnect', 'Reconnect your inbox', true);
+    if (stage === 'deleted') primary = btn('restore', 'Send back for enrichment', true);
+    else if (row?.needsAttention) primary = btn('reconnect', 'Reconnect your inbox', true);
     else if (stage === 'new' && step.step === 'research') primary = btn('research', 'Find contact details', true);
     else if (stage === 'new' && step.step === 'move_to_outreach') primary = btn('move', 'Move to To approve', true);
     else if (stage === 'to_approve' && row?.group === 'review') primary = btn('approve', 'Approve & send', true);
@@ -376,6 +454,7 @@
       </div>
       ${primary ? `<div class="mt-4">${primary}</div>` : ''}
       ${panel.error ? `<p class="mt-3 text-sm text-red-700">${esc(panel.error)}</p>` : ''}
+      ${stage === 'deleted' ? deletedNoteHtml(row) : ''}
       <dl class="mt-5 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
         ${row2('Contact', esc([d.contactName, email].filter(Boolean).join(' · ')) || '<span class="text-gray-500">Not found yet</span>')}
         ${row2('Phone', esc(d.phone || ''))}
@@ -390,13 +469,21 @@
         <summary class="cursor-pointer font-semibold text-gray-900">More details</summary>
         <p class="mt-2">${row?.score != null ? `Score ${esc(row.score)} out of 100. ` : ''}${stage === 'new' || stage === 'to_approve' ? `If nothing happens to it for ${esc(window.LeadRetention?.DAYS || 30)} days, it moves to Deleted.` : ''}</p>
       </details>
-      <div class="flex flex-wrap gap-2 mt-6 pt-4 border-t border-gray-100">
+      ${stage === 'deleted' ? '' : `<div class="flex flex-wrap gap-2 mt-6 pt-4 border-t border-gray-100">
         ${btn('notes', 'Add a note')}
         ${btn('outcome', outcome ? 'Change outcome' : 'Record outcome')}
         ${btn('edit', 'Edit details')}
         ${btn('full', 'Full details')}
         <button type="button" data-lbp="delete" ${busy ? 'disabled' : ''} class="btn-destructive border min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">Delete</button>
-      </div>`;
+      </div>`}`;
+  }
+
+  function deletedNoteHtml(row) {
+    const R = window.LeadRetention || {};
+    const key = row?.retentionReason;
+    const label = (R.REASON_LABELS && R.REASON_LABELS[key]) || 'Deleted';
+    const note = (R.REASON_NOTES && R.REASON_NOTES[key]) || 'Kept so a later search does not suggest the same company as though it were new. Sending it back for enrichment returns it to your leads.';
+    return `<div class="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm"><p class="font-semibold text-gray-900">${esc(label)}</p><p class="text-gray-700 mt-1">${esc(note)}</p></div>`;
   }
 
   const sentAlready = (d) => typeof d.outreachSentAt === 'string' && d.outreachSentAt.trim() !== '';
@@ -452,6 +539,8 @@
           <p class="text-xs text-gray-600 mb-1"><span class="font-semibold text-gray-900">${esc(who(m))}</span> · ${esc(new Date(m.occurredAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</p>
           <p class="text-sm whitespace-pre-line text-gray-900">${esc(String(m.body || '').slice(0, 1500))}${String(m.body || '').length > 1500 ? '…' : ''}</p>
         </li>`).join('') || '<li class="text-sm text-gray-500">No emails yet.</li>'}</ol>
+      ${stage === 'emailed' && t.thread?.state !== 'replied' && t.thread?.state !== 'closed' ? `<div class="mt-2"><button type="button" data-lbp="directreply" ${busy ? 'disabled' : ''} class="btn-secondary border min-h-[36px] px-3 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-60">${busy === 'directreply' ? 'Recording…' : 'They replied to me directly'}</button>
+        <span class="block text-xs text-gray-500 mt-1">Use this if they answered by phone or another email: it stops the follow-ups.</span></div>` : ''}
       ${canReply ? `<label class="block text-xs font-semibold text-gray-700 mt-3 mb-1" for="lbp-reply">Your reply</label>
         <textarea id="lbp-reply" data-lbp-reply rows="4" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm" placeholder="Write a reply. It goes from your connected inbox.">${esc(panel.draftReply)}</textarea>
         <div class="mt-2"><button type="button" data-lbp="reply" ${busy ? 'disabled' : ''} class="btn-primary min-h-[40px] px-4 rounded-lg text-sm font-bold cursor-pointer disabled:opacity-60">${busy === 'reply' ? 'Sending…' : 'Send reply'}</button></div>` : ''}
@@ -647,6 +736,21 @@
         else {
           await send(RECORDS, 'PATCH', { id, approvalStatus: 'scheduled', scheduledFor: chaseDate().toISOString(), dataMerge: { outreachSentAt: new Date().toISOString(), outreachSentVia: 'manual', outreachDraftedAt: null } });
           out = { message: 'Marked as sent.' };
+        }
+      }
+      else if (key === 'restore') {
+        const d = await leadGen(ctx.assistantId, 'send_back_for_enrichment', { recordId: id });
+        out = { message: d.message || 'Back in your leads.' };
+      }
+      else if (key === 'directreply') {
+        // null is Cancel; an empty string is "record it with no text" (assistant-lead-threads.js).
+        const note = await window.promptModal?.('Paste what they said, if you have it. It goes into the conversation so the next person reading it knows what was said. You can leave it empty.',
+          { title: 'They replied to you directly', confirmLabel: 'Record it', multiline: true, required: false });
+        if (note === null || note === undefined) out = { cancelled: true };
+        else {
+          const r = await send(THREADS, 'POST', { action: 'record_direct_reply', assistantId: ctx.assistantId, threadId: row.threadId, note: String(note || '').trim() });
+          panel.thread = null;
+          out = { message: r.message || 'Recorded. The follow-ups have stopped.' };
         }
       }
       else if (key === 'stopfollowups') {
