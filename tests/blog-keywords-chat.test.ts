@@ -131,7 +131,7 @@ const ROWS = [
         assert.ok(i > 0, 'KEYWORDS paragraph');
         const para = chat.slice(i, chat.indexOf('\n', i));
         for (const s of ['never "tags"', 'Keywords, SEO & social preview', 'Blog setup', 'action "keywords"', '"blog_keyword_proposal"', 'Topics & themes']) assert.ok(para.includes(s), s);
-        assert.ok(chat.includes('| "pictures" | "keywords",'), 'the action is in the JSON shape');
+        assert.ok(chat.includes('| "pictures" | "keywords"'), 'the action is in the JSON shape');
         assert.ok(chat.includes('blogKeywordFromUiElement(uiElement)') && chat.includes('resolveBlogKeywordProposal(db, orgId, blogKeywordReq)'));
         assert.ok(chat.includes('(!!blogKeyword && uiElement === blogKeyword)'), 'the reply beside the card never claims it is done');
     });

@@ -20,6 +20,7 @@
 //
 // ⚠️ Still scenes need a Remotion bundle from 2026-10-31 or later — redeploy both sites first.
 
+import { articleVideoBlock, loadArticleForVideo, readSourceArticle } from './video-from-blog';
 import { randomUUID } from 'crypto';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lt, notInArray, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
@@ -181,6 +182,8 @@ export function readBrief(raw: unknown): { brief: VideoBrief & { platforms: stri
             shape: isVideoShape(b.shape) ? b.shape : '9:16',
             // A countdown (Top lists Phase 3) is planned from scratch; own footage keeps its own order.
             ...(b.countdown === true && !footage.length ? { countdown: true } : {}),
+            // Made from one of their published articles (FR#80): the planner reads it (video-from-blog.ts).
+            ...(readSourceArticle(b.sourceArticle) ? { sourceArticle: readSourceArticle(b.sourceArticle) } : {}),
         },
     }.brief;
     // A long length (2, 5 or 10 minutes, Phase 4b) only for a video in its own footage's sound: anything else
@@ -334,13 +337,17 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
     const mode = current && (opts.mode === 'script' || opts.mode === 'notes') ? opts.mode : null;
     const noted = mode === 'notes' ? notesByScene(readNotes(p.momentNotes)) : {};
     try {
-        const [[org], products, library, footage] = await Promise.all([
+        const articleRef = readSourceArticle(brief.sourceArticle);
+        const [[org], products, library, footage, article] = await Promise.all([
             db.select({ name: organisations.name, description: organisations.businessDescription, industry: organisations.industry })
                 .from(organisations).where(eq(organisations.id, p.organisationId)).limit(1),
             loadOrgProducts(db, p.organisationId),
             libraryPictures(db, p.organisationId),
             loadFootage(db, p.organisationId, brief.footageAssetIds ?? []),
+            // FR#80: the article's CURRENT words, whatever its status now (a video already started still plans).
+            articleRef ? loadArticleForVideo(db, p.organisationId, articleRef.blogPostId) : Promise.resolve(null),
         ]);
+        const articleBlock = articleVideoBlock(article);
         // Screen recordings beside a presenter (A3): known to the storyboard rules and the presenter instruction, never
         // listed as footage (the planner would cut scenes of their own from them).
         const screens = asOwnVideos(await loadFootage(db, p.organisationId, brief.screenAssetIds ?? []));
@@ -365,6 +372,7 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
                     footageBlock: footagePlannerBlock(footage), acceptedEdits, declinedEdits, screens,
                     scriptOf: mode === 'script' ? current : null,
                     sceneNotes: mode === 'notes' && current ? { storyboard: current, notes: noted } : null,
+                    articleBlock,
                 }) }],
                 // A long video's plan is up to 20 scenes (Phase 4b): room for all of them, and the time to write them.
                 maxTokens: isLongLength(brief.lengthS) ? 8000 : 2500,
@@ -1879,7 +1887,7 @@ export async function buildVideosSnapshot(db: Db, orgId: number, assistantId: nu
         const unit = tasks ? (n === 1 ? 'task' : 'tasks') : (n === 1 ? 'credit' : 'credits');
         const cost = sb && (r.status === 'planned' || r.status === 'failed') ? ` · would use ${n} ${unit} to make` : '';
         const note = r.note ? ` · note: ${r.note.slice(0, 160)}` : '';
-        const from = ORIGIN_LABELS[r.origin] ? ` · ${ORIGIN_LABELS[r.origin]}` : '';
+        const from = readSourceArticle(brief.sourceArticle) ? ` · from their article (blog post ${readSourceArticle(brief.sourceArticle)!.blogPostId})` : ORIGIN_LABELS[r.origin] ? ` · ${ORIGIN_LABELS[r.origin]}` : '';
         // Its scenes: a storyboard to check, AND a finished video (issue #51: a READY video listed no scenes, so the
         // chat couldn't tell what "scene 1" or "the words on screen" were and sent the customer to the tab).
         const lines = sb && ['planned', 'failed', 'ready', 'render_failed', 'rendering'].includes(r.status)

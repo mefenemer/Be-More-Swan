@@ -1833,6 +1833,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ...(VIDEO_LOWER_THIRDS[ui.lowerThird] ? { lowerThird: ui.lowerThird } : {}),
       // Top lists Phase 3: a countdown video (the server checks the hook's count against the scenes).
       ...(ui.countdown === true ? { countdown: true } : {}),
+      // FR#80: made from one of their published articles — the server checks it is theirs and published.
+      ...(Number.isInteger(Number(ui.sourceBlogPostId)) && Number(ui.sourceBlogPostId) > 0 ? { sourceArticle: { blogPostId: Number(ui.sourceBlogPostId) } } : {}),
       // An AI presenter (A2): the server keeps it only where the workspace has the ai_presenter flag.
       ...(typeof ui.presenter === 'string' && /^[a-z]{2,20}$/.test(ui.presenter) ? { presenter: { id: ui.presenter, ...(ui.presenterThroughout === true ? { throughout: true } : {}) }, voiceover: true } : {}),
     };
@@ -1846,6 +1848,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ${row('Length', `${brief.lengthS} seconds`)}
       ${row('Kind', brief.purpose)}
       ${brief.countdown ? row('Shape of the story', 'Countdown — one scene per item, down to number 1') : ''}
+      ${brief.sourceArticle ? row('Made from your article', `${clean(ui.sourceArticleTitle, 160) || 'the article you named'} — the whole article is read when the storyboard is planned`) : ''}
       ${row('Ends with', brief.cta)}
       ${brief.presenter ? row('AI presenter', `${window.PresenterPicker?.describe(brief.presenter.id) || brief.presenter.id}${brief.presenter.throughout ? ' — throughout' : ' — at the key moments'} (made by AI; uses tasks per second on screen, shown before anything is made)`) : ''}
       ${row('Voiceover', brief.voiceover ? (brief.voice ? (window.VoicePicker?.describe(brief.voice) || brief.voice) : 'Yes, in your set-up voice') : 'No — on-screen text only')}
@@ -6307,6 +6310,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     pictures: { head: 'Add pictures to this article', button: 'Add pictures', busy: 'Finding pictures — about a minute…' },
     // Blog Studio's keyword box (save-blog-draft { tags }).
     keywords: { head: 'Change this article’s keywords', button: 'Use these keywords', busy: 'Saving…' },
+    // FR#80: Blog Studio's "Make a video of this article" — the Video Producer plans a storyboard (free).
+    video: { head: 'Make a video of this article', button: 'Plan the video', busy: 'Starting the video…' },
   };
 
   function renderBlogActionProposalCard(ui, esc) {
@@ -6354,6 +6359,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <p class="text-xs text-gray-600 mt-2">${replaceAsset
           ? 'The picture you selected is swapped for the new one, in the same place. The words aren’t changed, and the old picture stays in your library.'
           : 'Up to 3 pictures, placed where they help the reader. The words aren’t changed; move or remove any picture in Blog Studio.'}</p>` : ''}
+      ${!blocked && ui.action === 'video' ? '<p class="text-xs text-gray-600 mt-3">Your Video Producer reads the whole article and plans a short video from it. You check the storyboard on its Videos tab before anything is made or any task is used. The article isn’t changed.</p>' : ''}
       ${!blocked && ui.action === 'remove' ? '<p class="text-xs text-gray-600 mt-3">It moves to Archived. Nothing is learned from it and no replacement is written.</p>' : ''}
       ${!blocked && ui.action === 'keywords' ? `
         <p class="text-xs font-bold text-gray-700 mt-3">Keywords now</p><div class="mt-1">${kwChips(ui.currentKeywords)}</div>

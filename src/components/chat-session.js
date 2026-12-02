@@ -1179,6 +1179,13 @@
         } else if (d.action === 'reject') {
           const r = await postActionCall('reject-blog-post', { id: d.postId, feedbackText: d.reason, applyAsRule: d.applyAsRule === true, redraft: d.redraft === true });
           message = 'Rejected.' + (r.ruleId ? ' Your assistant will remember why.' : '') + (r.redraftQueued ? ' A replacement is being written for this slot.' : '');
+        } else if (d.action === 'video') {
+          // FR#80: Blog Studio's "Make a video of this article" — video-projects.ts `from_blog`. Free: a storyboard on the
+          // Video Producer's Videos tab; making the video is a click there.
+          const r = await postActionCall('video-projects', { action: 'from_blog', blogPostId: d.postId });
+          message = r.created
+            ? `${r.assistantName || 'Your Video Producer'} is planning a video of this article — it appears on its Videos tab in about a minute.`
+            : 'There is already a video of this article — it’s on your Video Producer’s Videos tab.';
         } else if (d.action === 'remove') {
           // The Blogs tab's bulk Remove, for this one article.
           const res = await fetch(`/.netlify/functions/blog-posts?ids=${d.postId}`, { method: 'DELETE', credentials: 'same-origin' });

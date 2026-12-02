@@ -43,7 +43,7 @@ import { normalizeKeywords } from './blog-keywords';
 type Db = ReturnType<typeof getDb>;
 
 export const BLOG_ACTION_PROPOSAL_TYPE = 'blog_action_proposal';
-export const BLOG_ACTIONS = ['approve', 'schedule', 'unschedule', 'reject', 'remove', 'shorter', 'longer', 'revise', 'pictures', 'keywords'] as const;
+export const BLOG_ACTIONS = ['approve', 'schedule', 'unschedule', 'reject', 'remove', 'shorter', 'longer', 'revise', 'pictures', 'keywords', 'video'] as const;
 export type BlogAction = typeof BLOG_ACTIONS[number];
 
 /** Which statuses each action applies to. Mirrors the Blogs tab's columns (assistants.js). */
@@ -69,6 +69,8 @@ const ACTIONABLE: Record<BlogAction, readonly string[]> = {
     // save-blog-draft { tags } — any article but one publishing right now or archived. On a LIVE
     // article the new keywords show on the blog straight away (the card says so).
     keywords: ['draft', 'pending_approval', 'in_review', 'approved', 'scheduled', 'published', 'failed', 'paused', 'rejected'],
+    // FR#80: Blog Studio's "Make a video of this article" (video-projects { action:'from_blog' }) — a published article only.
+    video: ['published'],
 };
 
 /** Said on the card when the article is not in a state the action applies to. */
@@ -83,6 +85,7 @@ const NOT_NOW: Record<BlogAction, string> = {
     revise: 'This article can’t be rewritten now: it is live or publishing (unpublish it first), or it was turned down or archived.',
     pictures: 'Pictures can’t be added now: the article is live or publishing (unpublish it first), or it was turned down or archived.',
     keywords: 'This article’s keywords can’t be changed right now: it is publishing at this moment, or it has been archived.',
+    video: 'Only a published article can be made into a video — publish it first.',
 };
 
 const TITLE_MAX = 200;
@@ -233,6 +236,16 @@ export async function resolveBlogActionProposal(
         };
         if (!card.blocked && req.action === 'keywords' && sameKeywords(card.currentKeywords ?? [], card.keywords ?? [])) {
             card.blocked = 'This article already has exactly these keywords, so there is nothing to change.';
+        }
+        // A video needs someone to make it: the workspace's active Video Producer on a plan with video (the same
+        // gate as video-projects ?producer=1). Loaded only for this action — the module pulls in the video engine.
+        if (!card.blocked && req.action === 'video') {
+            const [{ activeVideoProducer }, { getActiveTierKeyByOrg }, { tierCanGenerateVideo }] = await Promise.all([
+                import('./video-handoff'), import('./plan-features'), import('./ai-credits'),
+            ]);
+            const producer = await activeVideoProducer(db, organisationId);
+            if (!producer) card.blocked = 'You need an active Video Producer to make videos of your articles. Hire one, or resume yours.';
+            else if (!tierCanGenerateVideo(await getActiveTierKeyByOrg(db, organisationId))) card.blocked = 'Videos are on the Busywork Buster and Digital Employee plans.';
         }
         if (!card.blocked && req.replaceAsset && !bodyHasPicture(String(post.bodyMarkdown ?? ''), req.replaceAsset)) {
             card.blocked = 'That picture isn’t in this article any more. Select it again in Blog Studio and ask once more.';
