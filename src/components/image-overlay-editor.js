@@ -918,6 +918,52 @@
     return ov;
   }
 
+  // ── Lining a box up with the middle of the picture (FR#79) ───────────────────────────────────
+  // Positions are the CENTRE of the box (x/y above), so "is it centred?" is simply "is x 0.5?" —
+  // which nobody can judge by eye while dragging. Near the middle the box locks onto it and a guide
+  // line shows; Option/Alt held while dragging turns the lock off for a deliberate near-miss.
+  //
+  // The distance is in SCREEN pixels, not a fraction of the picture: 2% of a wide photo is a big jump
+  // on a laptop and nothing on a phone, while a few pixels feels the same everywhere.
+  const SNAP_PX = 8;
+
+  /** Pure. `v` 0..1 along an axis `sizePx` long → { v, snapped }. Exported for the tests. */
+  function snapToCentre(v, sizePx, off) {
+    if (off || !(sizePx > 0) || !(Math.abs(v - 0.5) * sizePx <= SNAP_PX)) return { v, snapped: false };
+    return { v: 0.5, snapped: true };
+  }
+
+  /**
+   * The two guide lines, drawn over the PICTURE's rectangle (`m`, viewport pixels — the same rect
+   * the drag measures against, so the line is exactly where the box locks). position:fixed on the
+   * body rather than inside the host's layer: the modal and the post editor's canvas lay their layers
+   * out differently, and this way neither can clip or offset the line. pointer-events:none so they
+   * never take the pointer from the box being dragged.
+   */
+  function centreGuides(m) {
+    const line = (vertical) => {
+      const el = document.createElement('div');
+      el.className = 'ioe-guide';
+      el.setAttribute('aria-hidden', 'true');
+      Object.assign(el.style, {
+        position: 'fixed', zIndex: '10000', pointerEvents: 'none', display: 'none',
+        background: '#ec4899', boxShadow: '0 0 0 1px rgba(255,255,255,.7)',
+        left: (vertical ? m.left + m.w / 2 : m.left) + 'px',
+        top: (vertical ? m.top : m.top + m.h / 2) + 'px',
+        width: vertical ? '1px' : m.w + 'px',
+        height: vertical ? m.h + 'px' : '1px',
+      });
+      document.body.appendChild(el);
+      return el;
+    };
+    const v = line(true);
+    const h = line(false);
+    return {
+      show(x, y) { v.style.display = x ? 'block' : 'none'; h.style.display = y ? 'block' : 'none'; },
+      remove() { v.remove(); h.remove(); },
+    };
+  }
+
   /**
    * Drag a box around whatever it is drawn over.
    *
@@ -948,15 +994,20 @@
       if (!m || !(m.w > 0) || !(m.h > 0)) return;
       let moved = false;
       try { node.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+      const guides = centreGuides(m);
       const move = (ev) => {
         moved = true;
-        ov.x = clamp((ev.clientX - m.left) / m.w, 0, 1);
-        ov.y = clamp((ev.clientY - m.top) / m.h, 0, 1);
+        const sx = snapToCentre(clamp((ev.clientX - m.left) / m.w, 0, 1), m.w, ev.altKey);
+        const sy = snapToCentre(clamp((ev.clientY - m.top) / m.h, 0, 1), m.h, ev.altKey);
+        ov.x = sx.v;
+        ov.y = sy.v;
+        guides.show(sx.snapped, sy.snapped);
         node.style.left = (ov.x * 100) + '%';
         node.style.top = (ov.y * 100) + '%';
         if (hooks.onMove) hooks.onMove(ov);
       };
       const up = () => {
+        guides.remove();
         node.removeEventListener('pointermove', move);
         node.removeEventListener('pointerup', up);
         // ⚠️ pointercancel too. Without it a drag the browser cancels — a touch turning into a
@@ -1014,6 +1065,23 @@
           <span data-ai-msg class="ioe-ai-msg"></span>
         </div>` : ''}
         <div class="ioe-emojis" data-emojis>${EMOJIS.map((em) => `<button type="button" data-em="${em}">${em}</button>`).join('')}</div>
+      </div>
+      ${centreRowHtml()}`;
+  }
+
+  /**
+   * Centre buttons (FR#79). The drag snaps to the middle too, but a finger on a phone, or someone
+   * using the keyboard, cannot line a box up by dragging — a button can. No "already centred" state:
+   * a drag moves the box without redrawing this panel, so a lit button would soon be telling a lie.
+   */
+  function centreRowHtml() {
+    return `
+      <div class="ioe-row" data-centre-row>
+        <label>Line it up</label>
+        <div class="ioe-chips">
+          <button type="button" data-centre="x" class="ioe-chip">\u2194 Centre across</button>
+          <button type="button" data-centre="y" class="ioe-chip">\u2195 Centre up and down</button>
+        </div>
       </div>`;
   }
 
@@ -1095,6 +1163,13 @@
       changed();
     });
     if (ta) ta.addEventListener('change', committed);
+
+    root.querySelectorAll('[data-centre]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ov[b.getAttribute('data-centre') === 'y' ? 'y' : 'x'] = 0.5;
+        changed(); committed();
+      });
+    });
 
     const aiRow = q('[data-ai-row]');
     if (aiRow && typeof opts.suggestText === 'function') {
@@ -1278,5 +1353,5 @@
     draw();
   }
 
-  window.ImageOverlayEditor = { open, bake, render, styleControls, layout, newOverlay };
+  window.ImageOverlayEditor = { open, bake, render, styleControls, layout, snapToCentre, newOverlay };
 })();
