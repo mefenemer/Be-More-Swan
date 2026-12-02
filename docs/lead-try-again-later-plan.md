@@ -94,6 +94,12 @@ ordering; add one only if the volume test says so).
 - A late round-1 reply after round 2 started must still be seen (rule above), or a reply is missed.
 
 ## 6. Decisions for the owner
+
+Recommended (2026-12-02, awaiting the owner's yes): **90 days**; **one second approach only**;
+**bulk yes, capped at 10 per click** (each drafts; sending then obeys the 50-a-day cap); **count the
+lead once** in the reply rate, plus a "Replied after trying again: N" line in Results; **mention the
+first email lightly** ("I got in touch in March about…").
+
 1. **Gap** before Try again later is available: 60, 90 or 180 days after the last email?
 2. **Cap**: one second approach only (round 2), or allow a third?
 3. **Bulk**: allow "Try again later" on several No reply leads at once (capped like research at 10,

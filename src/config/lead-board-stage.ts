@@ -95,6 +95,8 @@ export function leadBoardStage(input: LeadBoardStageInput): LeadBoardStageResult
         default:
             // Approved but unsent is the user's to send — it is waiting on them, so To approve.
             if (p.group === 'send_yourself') return { stage: 'to_approve', group: p.group, needsAttention: p.needsAttention };
+            // Approved and waiting under the daily cap: the app sends it, so it sits with Emailed.
+            if (p.group === 'queued') return { stage: 'emailed', group: p.group, needsAttention: false };
             // Pending: ready to approve (address + draft, or a person moved it there) or still New.
             return isInOutreachReview(i.data)
                 ? { stage: 'to_approve', group: 'review', needsAttention: p.needsAttention }

@@ -148,6 +148,8 @@ jobs:
           # `run-scenario-jobs` (5m) drains the Integration Scenario Library's outbound hand-offs (process-scenario-jobs.ts):
           # what approving a meeting or lead sends — follow-up email, Slack, Notion, Jira/Asana, CRM. Idempotent:
           # each job is claimed atomically. NOT `process-scenario-jobs` itself: scheduled, so a URL call is a 403.
+          # `run-lead-sends` (10m) sends first emails waiting under the 50-a-day cap / background runs
+          # (process-lead-sends.ts). Idempotent: rows are claimed with a lease; paced to working hours.
           # `run-partner-sweep` (24h) makes partner commissions past their holding period payable.
           # Idempotent; daily matches production.
           # `run-partner-weekly-nudge` (7d) sends each partner their assistant's weekly summary
@@ -170,6 +172,7 @@ jobs:
           run-discovery-jobs        300     120
           run-blog-jobs             1800    300
           run-sequence-sends        3600    120
+          run-lead-sends            600     120
           run-account-memory        3600    120
           run-goal-telemetry        3600    120
           run-campaign-reconciler   3600    120

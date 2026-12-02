@@ -142,7 +142,7 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
         'discovery_schedules', 'inspo_chunks', 'inspo_style_profiles', 'kb_chunks', 'media_generation_jobs',
         'pending_actions', 'post_render_jobs', 'rate_limit_states', 'scenario_jobs', 'site_audit_item_checks', 'site_audit_runs', 'site_imports',
         'storage_usage', 'swan_index_posts', 'swan_index_profiles', 'task_runs', 'vector_embeddings', 'webhook_deliveries',
-        'webhook_events', 'widget_configs', 'site_domains',
+        'webhook_events', 'widget_configs', 'site_domains', 'lead_send_jobs', 'lead_send_queue',
     ]),
     ...group('never', 'Assistant-owned detail the Mentor sees through counts and results instead', [
         'ad_variant_metrics', 'ad_variants', 'audience_forms', 'audience_import_jobs', 'bookable_resources', 'calendar_events',

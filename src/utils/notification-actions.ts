@@ -147,6 +147,12 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
     // Leads that will leave the Outreach queue on the retention clock. LAPSING, by definition —
     // the whole point of the notification is the deadline.
     leads_expiring_soon: 'suggested_action',
+    // A background "Approve & send" finished — done, nothing to do (process-lead-sends.ts).
+    lead_send_job_finished: 'state_change',
+    // It paused on a problem only the user can fix (reconnect the inbox, add the postal address).
+    lead_send_job_paused: 'suggested_action',
+    // One waiting email that won't go: it is back in To approve for the user to decide.
+    lead_send_skipped: 'suggested_action',
     // News on a watched company (Watch list, lead-watch-effects.ts): a reason to get in touch now.
     watch_list_news: 'suggested_action',
     // A company was excluded from every search because someone erased a prospect we held no address

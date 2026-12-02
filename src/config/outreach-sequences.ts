@@ -141,6 +141,16 @@ export const MAX_STEPS_PER_ENROLMENT = 5;
  */
 export const MAX_SENDS_PER_ORG_PER_DAY = 50;
 
+/**
+ * Ceiling on FIRST outreach emails per workspace per day (its own local day). Owner decision 6
+ * (docs/lead-board-plan.md §4): a bulk "Approve & send 1,240" removes the natural brake of one
+ * click per email, so first emails get their own budget beside the follow-ups'. With the 50
+ * follow-ups that keeps one mailbox at or under ~100 outreach emails a day. Over it, a lead is
+ * QUEUED for the next working day (lead_send_queue), never refused. Enforced in send_outreach, so
+ * every path — single, bulk, chat, the background run — obeys it. Operator-only, not a setting.
+ */
+export const MAX_FIRST_EMAILS_PER_ORG_PER_DAY = 50;
+
 /** Ceiling on new enrolments per organisation per UTC day. */
 export const MAX_ENROLMENTS_PER_ORG_PER_DAY = 100;
 
