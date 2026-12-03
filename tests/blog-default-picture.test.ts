@@ -161,7 +161,10 @@ async function main() {
         assert.ok(publish.includes("(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}"));
         assert.ok(/refreshLivePostsShowingPicture\(db: any, organisationId: number, assetId: number, budgetMs = 6_000\)/.test(publish), 'inside the DELETE\'s default 10 s');
         assert.ok(assetsFn.includes('blogArticlesLeft'), 'reports what is left');
-        assert.ok(read('my-content.js').includes("body: JSON.stringify({ refreshOnly: true })"), 'My Content finishes the rest');
+        assert.ok(read('my-content.js').includes("body: JSON.stringify({ refreshOnly: true, organisationId: d.blogOrganisationId })"), 'My Content finishes the rest, in the picture\'s own workspace');
+        assert.ok(assetsFn.includes('blogOrganisationId: existing.organisationId'));
+        assert.ok(/requireOrgMembership\(db, ctx\.userId, other\)/.test(endpoint), 'only a workspace the caller belongs to');
+        assert.ok(endpoint.indexOf('body.refreshOnly === true && body.organisationId != null') >= 0, 'only for a rebuild, never a change to the setting');
     });
     await check('the default picture is kept out of retention, and a purged one is never used', () => {
         assert.ok(defaultUtil.includes('library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL'));
