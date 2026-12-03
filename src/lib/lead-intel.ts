@@ -39,7 +39,7 @@ import * as cheerio from 'cheerio';
 import { safeFetchText } from '../utils/safe-fetch';
 import { isSearchConfigured, search, type SearchResult } from './discovery-search';
 import { discoverSitePaths } from './discovery-enrich';
-import { cleanCompanyName, domainLabel, matchesDomain, splitTitle, squash } from './company-name';
+import { brandLabel, cleanCompanyName, matchesDomain, splitTitle, squash } from './company-name';
 
 const TIMEOUT_MS = Number(process.env.LEAD_INTEL_TIMEOUT_MS ?? '8000');
 const ENABLED = (process.env.LEAD_INTEL_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -322,7 +322,8 @@ export function isAboutCompany(
     const text = `${r.title ?? ''} ${r.snippet ?? ''} ${r.url ?? ''}`;
     if (text.toLowerCase().includes(host)) return true;
 
-    const label = domainLabel(domain);
+    // The brand part, not a sub-address's first label: "apple", not "podcasts".
+    const label = brandLabel(domain);
     if (label.length >= 4 && squash(text).includes(label)) return true;
 
     const trusted = searchableName(companyName, domain);

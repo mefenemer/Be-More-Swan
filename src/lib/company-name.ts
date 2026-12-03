@@ -15,8 +15,15 @@
 // Pure and dependency-free so the discovery worker, lead research and the backfill script
 // (scripts/backfill-lead-company-names.ts) all apply the same rule.
 
-/** Separators sites put between the page name, the brand and the tagline. Spaced, so "Marks-and-Spencer" stays whole. */
-const SEPARATOR = /\s+[|–—·•»:~-]\s+|\s*\|\s*|\s+::\s+/;
+/**
+ * Separators sites put between the page name, the brand and the tagline. Spaced, so
+ * "Marks-and-Spencer" stays whole. A colon splits when a space FOLLOWS it ("Sevenoaks School: Home"
+ * — 40 prod leads were titled like that), but not inside a word or a time ("10:30").
+ */
+const SEPARATOR = /\s+[|–—·•»:~-]\s+|\s*\|\s*|\s+::\s+|:\s+/;
+
+/** Punctuation a name must never end on, e.g. the colon left behind by "Sevenoaks School: Home". */
+const TRAILING_PUNCTUATION = /[\s:;,|·•»~–—-]+$/;
 
 /**
  * Words sites tack onto their brand in a title. Only ever stripped from the END of a segment that
@@ -52,15 +59,49 @@ export function squash(text: string): string {
     return text.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
 }
 
+/** Second-level labels that sit under a country code: brambleandco.CO.UK, school.SCH.UK. */
+const SECOND_LEVEL = new Set(['co', 'org', 'ac', 'gov', 'net', 'sch', 'ltd', 'plc', 'me', 'nhs', 'com', 'edu', 'nom', 'mod', 'police', 'gob', 'govt']);
+
+/**
+ * The BRAND label of a domain — the part before its public suffix, squashed. Differs from
+ * domainLabel only on a sub-address: podcasts.apple.com → "apple", where domainLabel gives
+ * "podcasts". UK schools sit under a county (school.kent.sch.uk), so .sch.uk takes one more label.
+ */
+export function brandLabel(domain: string | null | undefined): string {
+    const host = String(domain ?? '').trim().toLowerCase()
+        .replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '');
+    const parts = host.split('.').filter(Boolean);
+    if (parts.length <= 2) return squash(parts[0] ?? '');
+    let suffix = 1;
+    if (parts[parts.length - 1].length === 2 && SECOND_LEVEL.has(parts[parts.length - 2])) {
+        suffix = parts[parts.length - 2] === 'sch' && parts.length >= 4 ? 3 : 2;
+    }
+    return squash(parts[parts.length - suffix - 1] ?? parts[0]);
+}
+
+/**
+ * Which label of the domain this text names, or null.
+ *
+ * The text may CONTAIN either the first label or the brand label ("Enfield High School" on
+ * enfieldhigh.sharpschool.com). The other way round — the text is a fragment of the label, as in
+ * "Mountain Warehouse" on mountainwarehouseuk.com — counts only against the BRAND label, and only
+ * when it is most of it: otherwise "Podcast" would name podcasts.apple.com and "Son" smythson.com.
+ */
+export function matchedLabel(text: string, domain: string | null | undefined): string | null {
+    const s = squash(text);
+    if (s.length < 3) return null;
+    const first = domainLabel(domain);
+    const brand = brandLabel(domain);
+    for (const label of [brand, first]) {
+        if (label.length >= 3 && s.includes(label)) return label;
+    }
+    if (brand.length >= 3 && brand.includes(s) && s.length >= Math.max(4, Math.ceil(brand.length * 0.6))) return brand;
+    return null;
+}
+
 /** Does this piece of text name the business behind `domain`? */
 export function matchesDomain(text: string, domain: string | null | undefined): boolean {
-    const label = domainLabel(domain);
-    const s = squash(text);
-    if (label.length < 3 || s.length < 3) return false;
-    if (s.includes(label)) return true;
-    // The other way round ("Mountain Warehouse" on mountainwarehouseuk.com) only when the text is most of the
-    // label — otherwise "Son" would name smythson.com.
-    return label.includes(s) && s.length >= Math.max(4, Math.ceil(label.length * 0.6));
+    return matchedLabel(text, domain) !== null;
 }
 
 /**
@@ -80,10 +121,12 @@ export function cleanCompanyName(title: string | null | undefined, domain: strin
     // as long as what remains still names the domain. When several pieces name it — a product page
     // titled "Smythson Panama Diary 2027 | Smythson" — the one closest in length to the domain is
     // the company; the longer one is the product.
-    const label = domainLabel(domain);
     let best: string | null = null;
+    let bestLabel = '';
+    const distance = (n: string, label: string) => Math.abs(squash(n).length - label.length);
     for (const seg of segments) {
-        if (!matchesDomain(seg, domain)) continue;
+        const label = matchedLabel(seg, domain);
+        if (!label) continue;
         // Strip only while the WHOLE domain label survives: "The Paper Shop" on thepapershop.com
         // must not lose "Shop" just because "thepaper" is still inside "thepapershop".
         let name = seg;
@@ -92,14 +135,14 @@ export function cleanCompanyName(title: string | null | undefined, domain: strin
             if (shorter === name || !squash(shorter).includes(label)) break;
             name = shorter;
         }
-        const distance = (n: string) => Math.abs(squash(n).length - label.length);
-        if (best === null || distance(name) < distance(best)) best = name;
+        if (best === null || distance(name, label) < distance(best, bestLabel)) { best = name; bestLabel = label; }
     }
     if (best !== null) {
         // Trusted only when it is about as long as the domain word. "Smythson Panama Diary 2027"
         // names smythson.com but is a product; marked unsure, it is looked up rather than quoted.
+        const label = bestLabel;
         const confident = squash(best).length <= Math.max(Math.ceil(label.length * 1.6), label.length + 6);
-        return { name: best, confident };
+        return { name: best.replace(TRAILING_PUNCTUATION, '') || best, confident };
     }
 
     // Nothing names the domain. Keep the title as the name — never worse than before — but say we

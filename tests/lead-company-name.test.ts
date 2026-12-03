@@ -41,6 +41,19 @@ check('a trailing word that is part of the brand is NOT stripped', () => {
     assert.equal(cleanCompanyName('Shop UK', 'shopuk.com').name, 'Shop UK');
 });
 
+check('a colon title splits, and no name ends on punctuation', () => {
+    assert.deepEqual(cleanCompanyName('Sevenoaks School: Home', 'sevenoaksschool.org'), { name: 'Sevenoaks School', confident: true });
+    assert.equal(cleanCompanyName('Cheam School: Welcome', 'cheamschool.com').name, 'Cheam School');
+    assert.equal(cleanCompanyName('Open 10:30 daily | Wild Oak Bakery', 'wildoakbakery.com').name, 'Wild Oak Bakery');
+});
+
+check('a sub-address is matched on its brand, and a fragment never on its first label', () => {
+    // "Podcast" is a fragment of "podcasts", the first label — not the brand (apple).
+    assert.equal(cleanCompanyName('DTC POD: How The Best Brands Are Built — Podcast', 'podcasts.apple.com').confident, false);
+    assert.equal(cleanCompanyName('District Building Administrators - Enfield High School', 'enfieldhigh.sharpschool.com').name, 'Enfield High School');
+    assert.equal(cleanCompanyName('Borden Grammar School - Home', 'bordengrammar.kent.sch.uk').name, 'Borden Grammar School');
+});
+
 check('hyphenated names are not split', () => {
     assert.equal(cleanCompanyName('Marks-and-Spencer', 'marks-and-spencer.com').name, 'Marks-and-Spencer');
 });
