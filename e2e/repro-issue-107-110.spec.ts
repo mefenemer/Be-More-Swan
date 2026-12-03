@@ -109,22 +109,25 @@ test('#109: Settings changes the page that gets scored', async ({ page, api, sig
     expect(pageErrors).toEqual([]);
 });
 
-test('#110: the score chart shows one page at a time and says which', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+test('#110: the score chart never joins two pages into one line, and names each', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
     stubShopper(api);
     await openWebsiteTab(page);
     await page.locator('#maintab-btn-goals').click();
     const card = page.locator('#site-audit-results-host');
     await card.getByText('Website score over time').click();             // cards start closed (fold.js)
-    await expect(card.locator('select[data-sa-chart-page]')).toBeVisible();
     await card.locator('[data-sa-range="month"]').click();
-    // The page being checked now, alone: one check (55), not a line down from the home page's 90.
-    await expect(card).toContainText('how-it-works');
-    await expect(card.locator('table tbody tr')).toHaveCount(1);
-    // The other page's history is one choice away, under its own name.
-    const pick = card.locator('select[data-sa-chart-page]');
-    await expect(pick).toBeVisible();
-    await pick.selectOption(HOME);
-    await expect(card.locator('table tbody tr')).toHaveCount(3);
+    // A line per page (pages first, Slice 3): the page scored now, and the page it used to score, faded.
+    const legend = card.locator('[data-sa-chart-legend]');
+    await expect(legend).toContainText('how-it-works');
+    await expect(legend).toContainText('bemoreswan.com (no longer scored)');
+    await expect(card.locator('select[data-sa-chart-page]')).toHaveCount(0);   // the drop-down went
+    // The home page's three checks make its own line; the new page's one check is a point, not a drop from 90.
+    await expect(card.locator('[data-sa-chart] svg path')).toHaveCount(1);
+    await expect(card.locator('[data-sa-chart] svg path')).toHaveAttribute('stroke-dasharray', '4 3');
+    await card.getByText('Show as a table').click();
+    await expect(card.locator('table tbody tr')).toHaveCount(4);
+    await expect(card.locator('table tbody tr').first()).toContainText('how-it-works');
     await page.screenshot({ path: 'test-results/repro-issue-110.png' });
     expect(pageErrors).toEqual([]);
 });
+

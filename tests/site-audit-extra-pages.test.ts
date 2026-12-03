@@ -106,7 +106,9 @@ check('the next page follows each check, but not after the allowance ran out', (
 check('the API keeps the main page\'s check as "latest" and sends each page\'s score', () => {
     const api = read('netlify/functions/site-audits.ts');
     assert.match(api, /sql`\(\$\{siteAuditRuns\.pageUrl\} IS NULL OR \$\{siteAuditRuns\.pageUrl\} = \$\{audit\.url\}\)`\)\)\n\s*\.orderBy\(desc\(siteAuditRuns\.id\)\)\.limit\(1\);/);
-    assert.match(api, /const pageScores = auditPageList\(audit\)\.map/);
+    // Each page's score reaches the tab through `pages` (site-audit-pages.ts); `pageScores` went in Slice 3.
+    assert.match(api, /const pages = pageViews\(\{\n\s*pages: auditPageList\(audit\),/);
+    assert.ok(!/pageScores/.test(api));
     assert.match(api, /'checkWeekday', 'extraPages'\]\) \{/);
     assert.match(api, /pageHashes: _p, \.\.\.auditOut \} = audit;/);
 });

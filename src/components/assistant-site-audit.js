@@ -66,7 +66,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     rendered: false,
     settingsOpen: false,
     range: 'month',        // the Results tab's score chart: month | quarter | year
-    chartPage: null,       // the page the chart shows (#110); null = the page being scored now
     pastOpen: false,       // "View past checks"
     whyOpen: false,        // "Why your score isn't higher" expanded
     watching: new Set(),   // "kind:id" of items a "Check if this is done" click is waiting on
@@ -250,13 +249,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // only cue: each bar also says ▲/▼ and by how much, in text.
   const TREND = { up: '#15803d', down: '#dc2626', flat: '#9ca3af' };
 
-  /** FR#76: every page it scores now, main page first, with its latest score (site-audits.ts pageScores). */
-  const pageScores = () => state.data?.pageScores || [];
-  const multiPage = () => pageScores().length > 1;
-
   // ── Pages first (2026-12-03) ───────────────────────────────────────────────
   /** Each page's latest check (site-audits.ts `pages`, site-audit-pages.ts), main page first. */
   const pageList = () => state.data?.pages || [];
+  /** FR#76: it scores several pages — the main page and up to four more. */
+  const multiPage = () => pageList().length > 1;
   const mainUrl = () => state.data?.audit?.url || null;
   const sameUrl = (a, b) => !!a && !!b && pageKey(a) === pageKey(b);
   const pageView = (u) => pageList().find((p) => sameUrl(p.url, u)) || null;
@@ -289,21 +286,42 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const r = 18, c = 2 * Math.PI * r, col = band(score)[2], v = score === null || score === undefined ? 0 : Math.max(0, Math.min(100, score));
     return `<svg width="${size}" height="${size}" viewBox="0 0 46 46" aria-hidden="true" class="shrink-0"><circle cx="23" cy="23" r="${r}" fill="none" stroke="#f3f4f6" stroke-width="5"/><circle cx="23" cy="23" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${((v / 100) * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 23 23)"/></svg>`;
   }
+  /**
+   * Results tab, several pages (Slice 3): each page as a bar against the target, coloured by the target band
+   * and named in words. A bar opens that page on the Website tab.
+   */
   function pagesBlock() {
-    const rows = pageScores().map((p) => `
-      <li class="flex items-baseline justify-between gap-3 text-xs">
-        <span class="text-gray-700 truncate">${esc(pageName(p.url))}${p.main ? ' <span class="text-gray-500">(main page)</span>' : ''}</span>
-        <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${p.score === null || p.score === undefined ? 'not scored yet' : `${esc(p.score)}/100`}</span>${p.at ? ` <span class="text-gray-500">· ${esc(fmtDay(p.at))}</span>` : ''}</span>
-      </li>`).join('');
-    return `<div class="mt-4 border-t border-gray-100 pt-3"><p class="text-xs font-bold text-gray-700">Each page's latest score</p><ul class="mt-2 space-y-1.5" data-sa-page-scores>${rows}</ul></div>`;
+    const t = state.data?.audit?.targetScore ?? 75;
+    const rows = pageList().map((p) => {
+      const has = p.score !== null && p.score !== undefined;
+      const [words, , col] = band(p.score);
+      const change = changeWords(p.score, p.previousScore);
+      return `
+      <li><button type="button" data-sa-results-page="${esc(p.url)}" class="w-full text-left rounded-lg px-2 py-1.5 -mx-2 hover:bg-gray-50 transition" aria-label="Open ${esc(pageName(p.url))} on the Website tab">
+        <span class="flex flex-wrap items-baseline justify-between text-xs" style="column-gap:12px">
+          <span class="text-gray-800 font-semibold break-all">${esc(pageName(p.url))}${p.main ? ' <span class="font-normal text-gray-500">(main page)</span>' : ''}</span>
+          <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${has ? `${esc(p.score)}/100` : 'not scored yet'}</span>${has ? ` <span class="text-gray-600">· ${esc(words)}</span>` : ''}${has && change ? ` <span style="color:${changeColour(p.score, p.previousScore)}">· ${esc(change)}</span>` : ''}</span>
+        </span>
+        <span class="relative block h-2 bg-gray-100 rounded-full mt-1.5">
+          <span class="absolute left-0 top-0 h-2 rounded-full" style="background:${col};width:${has ? Math.max(2, Math.min(100, p.score)) : 0}%"></span>
+          <span class="absolute" style="background:#374151;left:${Math.max(0, Math.min(100, t))}%;top:-3px;width:2px;height:14px;border-radius:1px" aria-hidden="true"></span>
+        </span>
+      </button></li>`;
+    }).join('');
+    return `<div class="mt-4 border-t border-gray-100 pt-3">
+      <div class="flex flex-wrap items-baseline justify-between gap-2"><p class="text-xs font-bold text-gray-700">Each page's latest score</p><p class="text-[11px] text-gray-500">Pick a page to see what the shopper found on it</p></div>
+      <ul class="mt-2 space-y-1" data-sa-page-scores>${rows}</ul>
+      <p class="text-[11px] text-gray-500 mt-2">The dark mark is your target (${esc(t)}). Green: on target · amber: within 10 · red: needs work.</p>
+    </div>`;
   }
   function scoreBlock(audit, latest) {
     // Several pages (FR#76): the headline is the overall score — the average of each page's latest score,
-    // the number the target is set against. The three bars stay the main page's own.
+    // the number the target is set against — then each page as a bar. One page: its three parts.
     const multi = multiPage();
     const score = multi ? (audit.overallScore ?? null) : audit.currentScore;
-    const lenses = latest?.scores?.lenses || {};
-    const prev = state.data?.previousLenses || null;
+    const main = pageList()[0] || null;
+    const lenses = main?.lenses || latest?.scores?.lenses || {};
+    const prev = main?.previousLenses || null;
     const delta = (!multi && score !== null && audit.baselineScore !== null && score !== audit.baselineScore)
       ? `${score > audit.baselineScore ? '+' : ''}${score - audit.baselineScore} since your first check` : '';
     const bars = LENSES.map(([k, label, help]) => {
@@ -320,81 +338,120 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div class="h-2 bg-gray-100 rounded-full mt-1"><div class="h-2 rounded-full" style="background:${TREND[dir]};width:${v === null ? 0 : Math.max(2, Math.min(100, v))}%"></div></div>
         </div>`;
     }).join('');
-    return `
-      <div class="flex flex-wrap items-end gap-6">
+    const head = `
         <div>
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">${multi ? 'Overall website score' : 'Website score'}</p>
           <p class="text-4xl font-black text-gray-900 mt-1" data-sa-headline-score>${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
-          <p class="text-xs text-gray-500 mt-1">${multi ? `Average of ${esc(pageScores().length)} pages · ` : ''}Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
-        </div>
-        <div class="flex-1 min-w-[200px] space-y-3">${multi ? `<p class="text-xs font-bold text-gray-700">${esc(pageName(audit.url))} — main page</p>` : ''}${bars}</div>
+          <p class="text-xs text-gray-500 mt-1">${multi ? `Average of ${esc(pageList().length)} pages · ` : ''}Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
+        </div>`;
+    if (multi) return `${head}${pagesBlock()}`;
+    return `
+      <div class="flex flex-wrap items-end gap-6">${head}
+        <div class="flex-1 min-w-[200px] space-y-3">${bars}</div>
       </div>
-      ${multi ? pagesBlock() : ''}
       <p class="text-[11px] text-gray-500 mt-3"><span style="color:${TREND.up}">▲</span> green: up since the last check · <span style="color:${TREND.down}">▼</span> red: down · grey: no change</p>`;
   }
 
   // ── Score over time (the Results tab) ──────────────────────────────────────
-  // One series, so no legend: the card's title names it. Line 2px, points r=4 with a 2px surface
-  // ring, hairline grid, the target as a reference line; a crosshair snaps to the nearest check and
-  // a tooltip reads it. A table view carries every value for anyone who can't use the chart.
+  // One line per page (Slice 3, 2026-12-03), never one line joining pages (#110: a home page at 90 and a new
+  // page's first 55 read as a drop). Several pages: a bold overall line too. Lines 2px, points r=4 with a 2px
+  // surface ring, hairline grid, the target as a reference line; a crosshair snaps to the nearest check and a
+  // tooltip reads it. A legend names every line (two or more); a table view carries every value.
   const RANGES = [['month', 'Month', 31], ['quarter', 'Quarter', 92], ['year', 'Year', 366]];
-  const LINE = '#d6006b';
+  const LINE = '#d6006b';   // one line only: the brand colour, as before
+  // Categorical slots in fixed order, by page (dataviz palette; validate_palette light: all checks pass, contrast
+  // WARN → the legend and the table view carry identity and values). A page keeps its colour across ranges.
+  const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+  const OVERALL = '#1f1e1b';
   const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  // One page's history at a time (#110): "The page it scores" can change, and its old scores stay. Joined into
-  // one line, a home page at 90 and a new page's first 55 read as a drop. Same normalising as site-audit.ts samePage.
+  // Same normalising as site-audit.ts samePage.
   const pageKey = (u) => String(u || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
-  const chartPage = () => state.chartPage || state.data?.audit?.url || null;
-  /** Pages with scores, the one being scored now first. A check that didn't record its page counts as the current one. */
-  function chartPages() {
-    const now = state.data?.audit?.url || null;
-    const seen = new Map(now ? [[pageKey(now), now]] : []);
-    // Every page it scores now (FR#76), then pages it used to score.
-    for (const p of pageScores()) if (!seen.has(pageKey(p.url))) seen.set(pageKey(p.url), p.url);
-    for (const h of state.data?.scoreHistory || []) if (h.page && !seen.has(pageKey(h.page))) seen.set(pageKey(h.page), h.page);
-    return [...seen.values()];
-  }
-  function historyIn(days) {
+
+  /**
+   * The chart's lines for the last `days`: every page it scores now (list order), then pages it used to score
+   * (faded, "no longer scored"), at most eight; and, with several pages, the overall score after each check —
+   * the average of each listed page's latest score up to then, worked out the way site-audit.ts overallScoreOf is.
+   * A check that recorded no page is the main page's.
+   */
+  function chartData(days) {
+    const now = mainUrl();
+    const listed = (pageList().length ? pageList().map((p) => p.url) : now ? [now] : []);
+    const listedKeys = listed.map(pageKey);
+    const keyOf = (h) => pageKey(h.page || now);
+    const hist = (state.data?.scoreHistory || []).filter((h) => h.score !== null && h.score !== undefined);
+    const urls = new Map(listed.map((u) => [pageKey(u), u]));
+    for (const h of hist) if (h.page && !urls.has(pageKey(h.page))) urls.set(pageKey(h.page), h.page);
+    const one = urls.size === 1;
+    const series = [...urls.entries()].slice(0, SERIES.length).map(([key, url], i) => ({
+      key, url, colour: one ? LINE : SERIES[i], gone: !listedKeys.includes(key), pts: [],
+    }));
+    const byKey = new Map(series.map((s) => [s.key, s]));
+    const multi = listed.length > 1;
     const from = Date.now() - days * 864e5;
-    const want = pageKey(chartPage());
-    const now = pageKey(state.data?.audit?.url);
-    return (state.data?.scoreHistory || []).filter((h) => h.score !== null && new Date(h.at).getTime() >= from
-      && (h.page ? pageKey(h.page) === want : want === now));
+    const last = new Map();
+    const events = [];
+    for (const h of hist) {
+      const k = keyOf(h);
+      const isListed = listedKeys.includes(k);
+      if (isListed) last.set(k, h.score);
+      if (new Date(h.at).getTime() < from) continue;
+      const s = byKey.get(k);
+      if (!s) continue;
+      const vals = [...last.values()];
+      const ev = { at: h.at, score: h.score, s, overall: multi && isListed ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null };
+      events.push(ev);
+      s.pts.push(ev);
+    }
+    // The overall line takes one point per round of checks: a week's pages are checked minutes apart, and a point
+    // after each would draw a staircase. The table keeps the overall after every check.
+    const overall = [];
+    for (const e of events) {
+      if (e.overall === null) continue;
+      const prev = overall[overall.length - 1];
+      if (prev && new Date(e.at).getTime() - new Date(prev.at).getTime() < 3 * 3600e3) overall[overall.length - 1] = e;
+      else overall.push(e);
+    }
+    return { series: series.filter((s) => s.pts.length), overall, events, multi };
   }
+
   function trendCardHtml(audit) {
     const range = RANGES.find((r) => r[0] === state.range) || RANGES[0];
-    const pts = historyIn(range[2]);
-    const pages = chartPages();
-    const shown = chartPage();
-    // Still scored: the main page or one of the other pages it scores (FR#76).
-    const listed = (u) => pageKey(u) === pageKey(audit.url) || pageScores().some((p) => pageKey(p.url) === pageKey(u));
-    const isNow = listed(shown);
-    const picker = pages.length > 1 ? `<label class="flex items-center gap-2 text-xs text-gray-600 mt-2">Page
-        <select data-sa-chart-page class="border border-gray-300 rounded-lg px-2 py-1 text-xs">${pages.map((u) => `
-          <option value="${esc(u)}" ${pageKey(u) === pageKey(shown) ? 'selected' : ''}>${esc(pageName(u))}${pageKey(u) === pageKey(audit.url) ? (multiPage() ? ' (main page)' : ' (scored now)') : listed(u) ? '' : ' (no longer scored)'}</option>`).join('')}</select></label>` : '';
+    const { series, overall, events, multi } = chartData(range[2]);
+    const lines = series.length + (overall.length ? 1 : 0);
+    const swatch = (colour, bold, gone) => `<span aria-hidden="true" style="display:inline-block;width:16px;height:0;border-top:${bold ? 3 : 2}px ${gone ? 'dashed' : 'solid'} ${colour};opacity:${gone ? 0.5 : 1};vertical-align:middle"></span>`;
+    const legend = lines > 1 ? `<ul class="flex flex-wrap mt-2 text-xs text-gray-700" style="column-gap:16px;row-gap:4px" data-sa-chart-legend>
+        ${overall.length ? `<li class="flex items-center gap-1.5 font-bold">${swatch(OVERALL, true)} Overall</li>` : ''}
+        ${series.map((s) => `<li class="flex items-center gap-1.5">${swatch(s.colour, false, s.gone)} ${esc(pageName(s.url))}${s.gone ? ' <span class="text-gray-500">(no longer scored)</span>' : ''}</li>`).join('')}
+      </ul>` : '';
+    const what = series.length === 1 && !overall.length
+      ? `Every check of <span class="font-semibold text-gray-700">${esc(pageName(series[0].url))}</span>${series[0].gone ? ' (no longer scored)' : ''}`
+      : 'Every check of each page';
+    const first = events[0], lastEv = events[events.length - 1];
+    const label = `Website score over the last ${range[1].toLowerCase()}: ${events.length} check${events.length === 1 ? '' : 's'} of ${series.length} page${series.length === 1 ? '' : 's'}${overall.length ? `, overall from ${overall[0].overall} to ${overall[overall.length - 1].overall}` : first ? `, from ${first.score} to ${lastEv.score}` : ''}`;
     return `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-black text-gray-900">Website score over time</h3>
         <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-gray-100" role="group" aria-label="Time range">${RANGES.map(([k, l]) => `
           <button type="button" data-sa-range="${k}" aria-pressed="${state.range === k}" class="metrics-period-btn px-2.5 py-1 text-xs font-bold rounded-md transition ${state.range === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}">${l}</button>`).join('')}</div>
       </div>
-      <p class="text-xs text-gray-500 mt-1">Every check of <span class="font-semibold text-gray-700">${esc(pageName(shown))}</span>${isNow ? '' : ' (no longer scored)'} in the last ${esc(range[1].toLowerCase())}, out of 100. The line across is your target (${esc(audit.targetScore)}).${pages.length > 1 ? ' Each page has its own scores.' : ''}</p>
-      ${picker}
-      ${pts.length
-        ? `<div data-sa-chart class="relative mt-3" style="height:220px" tabindex="0" aria-label="Website score over the last ${esc(range[1].toLowerCase())}: ${pts.length} check${pts.length === 1 ? '' : 's'}, from ${esc(pts[0].score)} to ${esc(pts[pts.length - 1].score)}"></div>
-           ${pts.length === 1 ? '<p class="text-xs text-gray-500 mt-1">One check so far in this range — the line appears from the next one.</p>' : ''}
+      <p class="text-xs text-gray-500 mt-1">${what} in the last ${esc(range[1].toLowerCase())}, out of 100.${overall.length ? ' The bold line is the overall score: the average of each page’s latest score.' : ''} The line across is your target (${esc(audit.targetScore)}).</p>
+      ${legend}
+      ${events.length
+        ? `<div data-sa-chart class="relative mt-3" style="height:220px" tabindex="0" aria-label="${esc(label)}"></div>
+           ${events.length === 1 ? '<p class="text-xs text-gray-500 mt-1">One check so far in this range — the line appears from the next one.</p>' : ''}
            <details class="mt-2"><summary class="text-xs text-gray-500 cursor-pointer">Show as a table</summary>
-             <table class="mt-2 text-xs w-full"><thead><tr class="text-left text-gray-500"><th class="py-1 font-semibold">Check</th><th class="py-1 font-semibold">Score</th></tr></thead>
-             <tbody>${pts.slice().reverse().map((h) => `<tr class="border-t border-gray-100"><td class="py-1 text-gray-700">${esc(when(h.at))}</td><td class="py-1 text-gray-900 font-semibold">${esc(h.score)}</td></tr>`).join('')}</tbody></table></details>`
-        : `<p class="text-sm text-gray-500 mt-3">No checks of this page in the last ${esc(range[1].toLowerCase())}.${isNow ? " Run one from the Website tab's Checks." : ''}</p>`}`;
+             <table class="mt-2 text-xs w-full"><thead><tr class="text-left text-gray-500"><th class="py-1 font-semibold">Check</th>${series.length > 1 ? '<th class="py-1 font-semibold">Page</th>' : ''}<th class="py-1 font-semibold">Score</th>${multi ? '<th class="py-1 font-semibold">Overall after it</th>' : ''}</tr></thead>
+             <tbody>${events.slice().reverse().map((e) => `<tr class="border-t border-gray-100"><td class="py-1 text-gray-700">${esc(when(e.at))}</td>${series.length > 1 ? `<td class="py-1 text-gray-700 break-all">${esc(pageName(e.s.url))}${e.s.gone ? ' (no longer scored)' : ''}</td>` : ''}<td class="py-1 text-gray-900 font-semibold">${esc(e.score)}</td>${multi ? `<td class="py-1 text-gray-700">${e.overall === null ? '–' : esc(e.overall)}</td>` : ''}</tr>`).join('')}</tbody></table></details>`
+        : `<p class="text-sm text-gray-500 mt-3">No checks in the last ${esc(range[1].toLowerCase())}. Run one from the Website tab.</p>`}`;
   }
 
   let chartObserver = null;
   /** Draw into the chart box at its real width (it is 0 while the Results tab is hidden). */
   function drawChart(box) {
     const range = RANGES.find((r) => r[0] === state.range) || RANGES[0];
-    const pts = historyIn(range[2]);
+    const { series, overall, events } = chartData(range[2]);
     const W = box.clientWidth;
-    if (!W || !pts.length) return;
+    if (!W || !events.length) return;
     const H = 220, L = 30, R = 12, T = 12, B = 26;
     const t0 = Date.now() - range[2] * 864e5, t1 = Date.now();
     const x = (d) => L + ((new Date(d).getTime() - t0) / (t1 - t0)) * (W - L - R);
@@ -402,46 +459,57 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const target = state.data?.audit?.targetScore;
     const grid = [0, 25, 50, 75, 100].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#eceae4" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#787263">${v}</text>`).join('');
     const ticks = [t0, (t0 + t1) / 2, t1].map((t, i) => `<text x="${x(t)}" y="${H - 8}" text-anchor="${['start', 'middle', 'end'][i]}" font-size="10" fill="#787263">${esc(fmtDay(t))}</text>`).join('');
-    const tgt = Number.isFinite(target) ? `<line x1="${L}" x2="${W - R}" y1="${y(target)}" y2="${y(target)}" stroke="${LINE}" stroke-opacity="0.35" stroke-width="1"/><text x="${W - R}" y="${y(target) - 4}" text-anchor="end" font-size="10" fill="#5c564b">Target ${esc(target)}</text>` : '';
-    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)},${y(p.score).toFixed(1)}`).join(' ');
-    const dots = pts.map((p) => `<circle cx="${x(p.at)}" cy="${y(p.score)}" r="4" fill="${LINE}" stroke="#ffffff" stroke-width="2"/>`).join('');
-    const last = pts[pts.length - 1];
-    const endLabel = `<text x="${Math.min(x(last.at) + 8, W - R)}" y="${y(last.score) - 8}" text-anchor="${x(last.at) + 40 > W - R ? 'end' : 'start'}" font-size="11" font-weight="700" fill="#1f1e1b">${esc(last.score)}</text>`;
+    const tgt = Number.isFinite(target) ? `<line x1="${L}" x2="${W - R}" y1="${y(target)}" y2="${y(target)}" stroke="${LINE}" stroke-opacity="0.35" stroke-width="1"/><text x="${L + 4}" y="${y(target) - 4}" text-anchor="start" font-size="10" fill="#5c564b">Target ${esc(target)}</text>` : '';
+    const pathOf = (pts, val) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)},${y(val(p)).toFixed(1)}`).join(' ');
+    // Pages it no longer scores first (faded, dashed), so the pages it scores now sit on top.
+    const ordered = series.filter((s) => s.gone).concat(series.filter((s) => !s.gone));
+    const pageLines = ordered.map((s) => `<g opacity="${s.gone ? 0.45 : 1}">
+        ${s.pts.length > 1 ? `<path d="${pathOf(s.pts, (p) => p.score)}" fill="none" stroke="${s.colour}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${s.gone ? ' stroke-dasharray="4 3"' : ''}/>` : ''}
+        ${s.pts.map((p) => `<circle cx="${x(p.at)}" cy="${y(p.score)}" r="4" fill="${s.colour}" stroke="#ffffff" stroke-width="2"/>`).join('')}</g>`).join('');
+    const overallLine = overall.length > 1 ? `<path d="${pathOf(overall, (p) => p.overall)}" fill="none" stroke="${OVERALL}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` : '';
+    // One direct label: the newest value of the line that matters most (overall, or the one page).
+    const head = overall.length ? { at: overall[overall.length - 1].at, v: overall[overall.length - 1].overall } : series.length === 1 ? { at: events[events.length - 1].at, v: events[events.length - 1].score } : null;
+    const endLabel = head ? `<text x="${Math.min(x(head.at) + 8, W - R)}" y="${y(head.v) - 8}" text-anchor="${x(head.at) + 40 > W - R ? 'end' : 'start'}" font-size="11" font-weight="700" fill="#1f1e1b">${esc(head.v)}</text>` : '';
     box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-hidden="true" style="display:block;overflow:visible">${grid}${tgt}${ticks}
-        ${pts.length > 1 ? `<path d="${path}" fill="none" stroke="${LINE}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}${endLabel}
+        ${pageLines}${overallLine}${endLabel}
         <line data-x-hair x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#787263" stroke-width="1" visibility="hidden"/></svg>
       <div data-tip class="absolute pointer-events-none bg-white border border-gray-200 rounded-lg shadow-sm px-2 py-1 text-xs" style="display:none"></div>`;
     const hair = box.querySelector('[data-x-hair]');
     const tip = box.querySelector('[data-tip]');
     const show = (i) => {
-      const p = pts[i];
+      const p = events[i];
       const px = x(p.at);
       hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
       tip.textContent = '';
       const strong = document.createElement('strong'); strong.textContent = `${p.score}/100`;
-      tip.append(strong, document.createTextNode(` · ${when(p.at)}`));
+      tip.append(strong, document.createTextNode(`${series.length > 1 ? ` · ${pageName(p.s.url)}` : ''} · ${when(p.at)}`));
+      if (p.overall !== null) tip.append(document.createElement('br'), document.createTextNode(`Overall after it: ${p.overall}/100`));
       tip.style.display = '';
       tip.style.left = `${Math.max(0, Math.min(W - tip.offsetWidth, px - tip.offsetWidth / 2))}px`;
-      tip.style.top = `${Math.max(0, y(p.score) - 36)}px`;
+      tip.style.top = `${Math.max(0, y(p.score) - 44)}px`;
       box.dataset.at = String(i);
     };
-    const nearest = (cx) => pts.reduce((best, p, i) => (Math.abs(x(p.at) - cx) < Math.abs(x(pts[best].at) - cx) ? i : best), 0);
-    box.onpointermove = (e) => show(nearest(e.clientX - box.getBoundingClientRect().left));
+    // Nearest check to the pointer, across every line (y breaks ties between pages checked together).
+    const nearest = (cx, cy) => events.reduce((best, p, i) => {
+      const d = Math.hypot(x(p.at) - cx, (y(p.score) - cy) / 4);
+      return d < best[1] ? [i, d] : best;
+    }, [0, Infinity])[0];
+    box.onpointermove = (e) => { const r = box.getBoundingClientRect(); show(nearest(e.clientX - r.left, e.clientY - r.top)); };
     box.onpointerleave = () => { hair.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; };
-    // Keyboard: arrows step through the checks (the table view has them all too).
+    // Keyboard: arrows step through the checks in time order (the table view has them all too).
     box.onkeydown = (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      const cur = box.dataset.at ? Number(box.dataset.at) : pts.length - 1;
-      show(Math.max(0, Math.min(pts.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))));
+      const cur = box.dataset.at ? Number(box.dataset.at) : events.length - 1;
+      show(Math.max(0, Math.min(events.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))));
     };
     box.onblur = box.onpointerleave;
   }
 
   /**
-   * The Results tab's Mystery Shopper cards: the score and its three parts, then the score over time.
-   * They live in the main Results tab (owner, 2026-10-21) — the Website tab's Checks keeps "Check my
-   * site now" and Settings. The host is made at the top of the Results panel the first time.
+   * The Results tab's Mystery Shopper cards: the score (its three parts, or with several pages each page as a
+   * bar that opens it on the Website tab), then the score over time, a line per page. They live in the main
+   * Results tab (owner, 2026-10-21). The host is made at the top of the Results panel the first time.
    */
   function renderResults(audit, latest) {
     // Only on this assistant's own page: a poll that lands after navigating away must not paint
@@ -941,7 +1009,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multi ? ` per page — each of your ${pageScores().length} pages is checked in turn` : ''}. If nothing on ${multi ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${multi ? 'Check all pages now' : 'Check my site now'}</button>
+          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multi ? ` per page — each of your ${pageList().length} pages is checked in turn` : ''}. If nothing on ${multi ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${multi ? 'Check all pages now' : 'Check my site now'}</button>
           <button type="button" data-sa-settings-open aria-expanded="${state.settingsOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Settings</button>
           ${runs.length ? `<button type="button" data-sa-past-checks aria-expanded="${state.pastOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">${state.pastOpen ? 'Hide past checks' : 'View past checks'}</button>` : ''}
         </div>
@@ -1072,7 +1140,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const l = state.data?.latest || null;
     return {
       url, main: true, latestRunId: l?.id ?? null, at: l ? (l.finishedAt || l.createdAt) : null, score: audit.currentScore, previousScore: null,
-      lenses: l?.scores?.lenses || null, previousLenses: state.data?.previousLenses || null,
+      lenses: l?.scores?.lenses || null, previousLenses: null,
       failed: (l?.scores?.outcomes || []).filter((o) => o && o.result === 'fail').sort((a, b) => (b.weight || 0) - (a.weight || 0)),
       summary: l?.report?.summary || null, partialLenses: l?.report?.partialLenses || [], newestStatus: null,
     };
@@ -1229,7 +1297,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     try {
       const data = await post({ action: 'save', assistantId: state.assistantId, ...readSettings(form) });
       state.settingsOpen = false;
-      state.chartPage = null;      // the chart follows the page now scored (#110)
       form.reset();
       say(data.started ? 'Saved. Your first check has started.' : 'Saved.');
     } catch (err) {
@@ -1254,6 +1321,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
     const rng = t('[data-sa-range]');
     if (rng) { state.range = rng.dataset.saRange; renderResults(state.data?.audit, state.data?.latest); return; }
+    // Results tab: a page's bar opens that page on the Website tab (pages first, Slice 3).
+    const resPage = t('[data-sa-results-page]');
+    if (resPage) {
+      state.page = resPage.dataset.saResultsPage || 'all';
+      state.tab = 'review';
+      state.historyShown = HISTORY_PAGE;
+      render();
+      const btn = document.getElementById('maintab-btn-website');
+      if (btn) btn.click();
+      const hostEl = document.getElementById('site-audit-host');
+      if (hostEl && hostEl.scrollIntoView) hostEl.scrollIntoView({ block: 'start' });
+      return;
+    }
     const sub = t('[data-sa-subtab]');
     if (sub) { state.tab = sub.dataset.saSubtab; state.historyShown = HISTORY_PAGE; render(); return; }
     const pg = t('[data-sa-page]');
@@ -1510,14 +1590,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (label) label.textContent = d.open ? 'Hide' : 'Show';
   }, true);
 
-  // The chart's page picker (#110). A <select> says what it chose on `change`, not on click.
-  document.addEventListener('change', (e) => {
-    const pick = e.target.closest && e.target.closest('#site-audit-results-host select[data-sa-chart-page]');
-    if (!pick) return;
-    state.chartPage = pick.value || null;
-    renderResults(state.data?.audit, state.data?.latest);
-  });
-
   document.addEventListener('siteaudit:changed', (e) => {
     const id = e.detail && e.detail.assistantId;
     if (!state.assistantId || Number(id) !== Number(state.assistantId)) return;
@@ -1537,7 +1609,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.page = 'all';
       state.pollGrace = 0;
       state.historyShown = HISTORY_PAGE;
-      state.chartPage = null;
       state.note = null;
       // Eager: the count of undecided fixes drives the tab badge, visible from every tab.
       load();

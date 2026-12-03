@@ -170,10 +170,9 @@ check('each bar is green if it went up since the last check, red if down — wit
     assert.match(tab, /const TREND = \{ up: '#15803d', down: '#dc2626', flat: '#9ca3af' \};/);
     assert.match(tab, /`\$\{d > 0 \? '▲ \+' : '▼ '\}\$\{Math\.abs\(d\)\} since last check`/, 'never colour alone');
     const api = read('netlify/functions/site-audits.ts');
-    // Compared with the check before only when it scored the SAME page (#110): a new page's first check has nothing before it.
-    // FR#76: the check of the SAME page before it — other pages' checks sit in between.
-    assert.match(api, /\.find\(\(h\) => h\.id < latestScored\.id && samePage\(h\.page, latestScored\.page\)\)/);
-    assert.match(api, /const previousLenses = before \? before\.lenses : null;/);
+    // Compared with the check of the SAME page before it (#110, FR#76): site-audit-pages.ts pageViews, tested there.
+    assert.match(tab, /const prev = main\?\.previousLenses \|\| null;/);
+    assert.match(read('src/utils/site-audit-pages.ts'), /const before = row \? mine\.find\(\(h\) => h\.id < row\.id && h\.status === 'done' && h\.lenses\)/);
 });
 
 check('the score over time: month, quarter or year, one line against the target, hover and a table view', () => {
@@ -185,7 +184,7 @@ check('the score over time: month, quarter or year, one line against the target,
     assert.match(tab, /Show as a table/);
     const api = read('netlify/functions/site-audits.ts');
     assert.match(api, /inArray\(siteAuditRuns\.status, \['done', 'unchanged'\]\)[\s\S]{0,160}interval '366 days'/);
-    assert.match(api, /pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory, previousLenses,/);
+    assert.match(api, /pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory,/);
 });
 
 console.log('\nThe Website tab and My Assistants');
