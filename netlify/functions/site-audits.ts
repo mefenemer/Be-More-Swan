@@ -33,7 +33,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, keyHistoryPages, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -149,6 +149,11 @@ export default withLambda(async (event) => {
         const before = latestScored ? [...scored].reverse().find((h) => h.id < latestScored.id && samePage(h.page, latestScored.page)) ?? null : null;
         const previousLenses = before ? before.lenses : null;
         const scoreHistory = history.map((h) => ({ at: h.at, score: h.score, page: h.page ?? null }));
+        // Each page's newest scored check: their ideas wait on To review, older checks' ideas are Archived. The main
+        // page's is `latest` itself (same page filter); the others come from the history above, newest first.
+        const latestRunIds = latestRunPerPage(auditPageList(audit), [...scored].reverse().map((h) => ({ id: h.id, page: h.page ?? null })))
+            .filter((p) => p.url !== audit.url);
+        if (latest) latestRunIds.unshift({ url: audit.url, runId: latest.id });
         // FR#76: every page it scores now, main page first, with its latest score — for the overall score's breakdown.
         const pageScores = auditPageList(audit).map((url, i) => {
             const last = [...history].reverse().find((h) => samePage(h.page, url) || (i === 0 && !h.page));
@@ -208,6 +213,8 @@ export default withLambda(async (event) => {
         const pastIdeas = (await db.select({
             runId: siteAuditRuns.id, at: siteAuditRuns.createdAt,
             handoffs: sql<Handoff[] | null>`${siteAuditRuns.report} -> 'handoffs'`,
+            // The page the check read (FR#76), so an idea can say where it came from.
+            page: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
         }).from(siteAuditRuns).where(and(
             eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
             sql`jsonb_typeof(${siteAuditRuns.report} -> 'handoffs') = 'array'`,
@@ -256,7 +263,7 @@ export default withLambda(async (event) => {
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
-            pastIdeas, briefs, briefsAvailable, scoreHistory, previousLenses, pageScores,
+            pastIdeas, latestRunIds, briefs, briefsAvailable, scoreHistory, previousLenses, pageScores,
             checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
         });
     }
@@ -428,13 +435,22 @@ export default withLambda(async (event) => {
         if (!checkId) return json(400, { error: 'checkId required.' });
         if (!(CHECK_WORK_STATUSES as readonly string[]).includes(status)) return json(400, { error: 'Unknown status.' });
 
+        // The line's own page (FR#76): one of the pages it scores, the main page when none is given.
+        const pageUrl = body.pageUrl == null || body.pageUrl === '' ? audit.url : String(body.pageUrl);
+        if (!auditPageList(audit).includes(pageUrl)) return json(400, { error: 'That page isn\'t one of the pages it scores.' });
+        // That page's latest scored check. A week's check runs the main page and then each extra page, so the
+        // newest check of ANY page is usually an extra page's: a main-page line was then refused ("isn't on the
+        // list") or saved with the other page's wording. Same page filter as `get`'s `latest`.
         const [latest] = await db.select({ scores: siteAuditRuns.scores }).from(siteAuditRuns)
-            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
+            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+                pageUrl === audit.url
+                    ? sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${pageUrl})`
+                    : eq(siteAuditRuns.pageUrl, pageUrl)))
             .orderBy(desc(siteAuditRuns.id)).limit(1);
         const outcome = ((latest?.scores as { outcomes?: CheckOutcome[] } | null)?.outcomes ?? []).find((o) => o.id === checkId);
         const row = and(
             eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId),
-            eq(siteAuditCheckWork.pageUrl, audit.url), eq(siteAuditCheckWork.checkId, checkId),
+            eq(siteAuditCheckWork.pageUrl, pageUrl), eq(siteAuditCheckWork.checkId, checkId),
         );
         try {
             const [existing] = await db.select().from(siteAuditCheckWork).where(row).limit(1);
@@ -450,7 +466,7 @@ export default withLambda(async (event) => {
                     .set({ status: decision.status, verifiedRunId: null, updatedAt: new Date() })
                     .where(row).returning()
                 : await db.insert(siteAuditCheckWork).values({
-                    auditId: audit.id, organisationId: orgId, pageUrl: audit.url, checkId, lens: outcome!.lens,
+                    auditId: audit.id, organisationId: orgId, pageUrl, checkId, lens: outcome!.lens,
                     weight: outcome!.weight, label: outcome!.label, status: decision.status, createdBy: userId,
                 }).onConflictDoUpdate({
                     target: [siteAuditCheckWork.auditId, siteAuditCheckWork.pageUrl, siteAuditCheckWork.checkId],

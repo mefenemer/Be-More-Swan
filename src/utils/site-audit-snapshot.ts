@@ -75,11 +75,27 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     } catch { /* table not there yet */ }
 
     // The main page's latest scored check — an extra page's check (FR#76) follows it and has its own score, listed below.
-    const latestDone = runs.find((r) => r.status === 'done' && (!r.pageUrl || r.pageUrl === audit.url));
+    // Looked up on its own when it isn't among the 10 newest runs: with extra pages a week is up to five runs, so
+    // two unchanged weeks pushed it out and the chat said "No check has produced a score yet" (review of #1036).
+    const latestDone = runs.find((r) => r.status === 'done' && (!r.pageUrl || r.pageUrl === audit.url))
+        ?? (await db.select({
+            id: siteAuditRuns.id, kind: siteAuditRuns.kind, status: siteAuditRuns.status, overallScore: siteAuditRuns.overallScore,
+            error: siteAuditRuns.error, createdAt: siteAuditRuns.createdAt, scores: siteAuditRuns.scores, report: siteAuditRuns.report,
+            pageUrl: siteAuditRuns.pageUrl,
+        }).from(siteAuditRuns).where(and(
+            eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+            sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`,
+        )).orderBy(desc(siteAuditRuns.id)).limit(1))[0];
     const extras = auditPageList(audit).slice(1);
+    // Each extra page's newest scored check: its ideas wait on To review just like the main page's (FR#76).
+    const extraLatest: Array<{ page: string; id: number; handoffs: Handoff[] }> = [];
     if (extras.length) {
         const perPage: string[] = [];
         for (const page of extras) {
+            const [d] = await db.select({ id: siteAuditRuns.id, handoffs: sql<Handoff[] | null>`${siteAuditRuns.report} -> 'handoffs'` }).from(siteAuditRuns).where(and(
+                eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, page), eq(siteAuditRuns.status, 'done'),
+            )).orderBy(desc(siteAuditRuns.id)).limit(1);
+            if (d) extraLatest.push({ page, id: d.id, handoffs: Array.isArray(d.handoffs) ? d.handoffs : [] });
             const [r] = await db.select({ score: siteAuditRuns.overallScore, at: siteAuditRuns.createdAt }).from(siteAuditRuns).where(and(
                 eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, page),
                 inArray(siteAuditRuns.status, ['done', 'unchanged']), sql`${siteAuditRuns.overallScore} IS NOT NULL`,
@@ -88,6 +104,28 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         }
         lines.push(`Overall score (the average of every page's latest score; the target is for this): ${audit.overallScore ?? 'not scored yet'}${audit.overallScore !== null ? '/100' : ''}.`);
         lines.push(`Main page ${audit.url}: ${audit.currentScore ?? 'not scored yet'}${audit.currentScore !== null ? '/100' : ''}. Other pages — ${perPage.join('; ')}.`);
+    }
+    // Every page's newest check, main page first (FR#76). Briefed or rejected — either way no longer waiting:
+    // read for these checks alone, not from the 10 newest briefs above, so an older brief still counts.
+    const mainHandoffs = (latestDone?.report as { handoffs?: Handoff[] } | null)?.handoffs ?? [];
+    // Outside `if (latestDone)`: a main page that never scored (say it shows nothing without JavaScript) must not
+    // hide an extra page's ideas, which the Website tab shows (review of #1036).
+    const ideaRuns = [...(latestDone ? [{ page: audit.url, id: latestDone.id, handoffs: mainHandoffs }] : []), ...extraLatest].filter((r) => r.handoffs.length);
+    let ideasActioned: Array<{ runId: number | null; handoffIndex: number | null }> = [];
+    if (ideaRuns.length) {
+        try {
+            ideasActioned = await db.select({ runId: siteAuditBriefs.runId, handoffIndex: siteAuditBriefs.handoffIndex }).from(siteAuditBriefs).where(and(
+                eq(siteAuditBriefs.auditId, audit.id), eq(siteAuditBriefs.organisationId, orgId),
+                inArray(siteAuditBriefs.source, ['idea', 'rejected_idea']), inArray(siteAuditBriefs.runId, ideaRuns.map((r) => r.id)),
+            ));
+        } catch { /* table not there yet */ }
+    }
+    const waitingIdeas = ideaRuns.flatMap((r) => r.handoffs
+        .filter((_, i) => !ideasActioned.some((b) => b.runId === r.id && b.handoffIndex === i))
+        .map((h) => ({ h, page: r.page })));
+    if (waitingIdeas.length) {
+        lines.push('Ideas the latest checks had for other assistants, not yet briefed (the "Ideas for your other assistants" section of the Website tab):');
+        for (const { h, page } of waitingIdeas) lines.push(`- for the ${h.target}${extras.length ? ` (from ${page})` : ''}: ${clip(h.title, 80)} — ${clip(h.brief, 240)}`);
     }
     if (latestDone) {
         const lenses = ((latestDone.scores as { lenses?: Record<Lens, LensScore> } | null)?.lenses) ?? null;
@@ -98,12 +136,6 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
             + `${audit.baselineScore !== null ? ` (first check: ${audit.baselineScore})` : ''}; target ${audit.targetScore}.`
             + (lensText ? ` ${lensText}.` : ''));
         const report = latestDone.report as { summary?: string; competitorChanges?: Array<{ url: string; changes: string[] }>; handoffs?: Handoff[] } | null;
-        // Briefed or rejected — either way it is no longer waiting.
-        const waitingIdeas = (report?.handoffs ?? []).filter((_, i) => !briefed.some((b) => (b.source === 'idea' || b.source === 'rejected_idea') && b.runId === latestDone.id && b.handoffIndex === i));
-        if (waitingIdeas.length) {
-            lines.push('Ideas that check had for other assistants, not yet briefed (the "Ideas for your other assistants" section of the Website tab):');
-            for (const h of waitingIdeas) lines.push(`- for the ${h.target}: ${clip(h.title, 80)} — ${clip(h.brief, 240)}`);
-        }
         if (report?.summary) lines.push(`What that check said: ${clip(report.summary, 400)}`);
         const changes = (report?.competitorChanges ?? []).filter((c) => c.changes?.length);
         if (changes.length) {

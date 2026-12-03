@@ -176,14 +176,15 @@ check('a Brief click is recorded on BOTH surfaces through the one server action'
     assert.match(api, /if \(action === 'brief'\)/);
     assert.match(api, /if \(action === 'unbrief'\)/);
     assert.match(tab, /post\(\{ action: 'brief', assistantId: state\.assistantId, \.\.\.what \}\)/);
-    assert.match(tab, /briefAndOpen\(who, ideaDraft\(h\), \{ source: 'idea', runId, handoffIndex: i \}\)/);
+    assert.match(tab, /briefAndOpen\(who, ideaDraft\(h, run\.page\), \{ source: 'idea', runId, handoffIndex: i \}\)/);
     assert.match(tab, /briefAndOpen\(who, stalledFixBrief\(f\.afterText\), \{ source: 'stalled_fix', fixId: f\.id \}\)/);
     assert.match(session, /siteAuditPost\(\{ action: 'brief', assistantId, source: 'chat'/);
     assert.match(cards, /target, brief, title,/);
 });
 
 check('a briefed idea leaves the Ideas card and the chat snapshot', () => {
-    assert.match(tab, /filter\(\(\[, i\]\) => !ideaBrief\(latest\.id, i\)\)/);
+    // Every page's newest check (FR#76), not only the main page's.
+    assert.match(tab, /\.filter\(\(x\) => !ideaBrief\(x\.runId, x\.i\)\)/);
     assert.match(read('src/utils/site-audit-snapshot.ts'), /not yet briefed/);
 });
 

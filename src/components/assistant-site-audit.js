@@ -95,7 +95,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const fixBrief = (fixId) => briefs().find((b) => b.source === 'stalled_fix' && b.fixId === fixId) || null;
   /** Same words as src/utils/site-audit-briefs.ts stalledFixBrief — what History records as briefed. */
   const stalledFixBrief = (afterText) => `Please draft a post that leads with this message: "${afterText}". It is how we now describe what we do, and our website will say the same soon. Keep any [placeholders] for me to fill in.`;
-  const ideaDraft = (h) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${pageName(state.data.audit.url)}: ${h.brief}`;
+  const ideaDraft = (h, page) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${pageName(page || state.data.audit.url)}: ${h.brief}`;
+  /**
+   * The check behind an idea: its ideas and the page it read. Each page's newest check (`latestRunIds`, FR#76)
+   * has its ideas on To review — only the main page's did, so an extra page's went straight to Archived.
+   */
+  function ideaRun(runId) {
+    const latest = state.data?.latest;
+    if (latest && runId === latest.id) return { runId, handoffs: latest.report?.handoffs || [], page: state.data.audit.url };
+    const r = (state.data?.pastIdeas || []).find((x) => x.runId === runId);
+    return r ? { runId, handoffs: r.handoffs || [], page: r.page || null } : null;
+  }
+  const latestRunIdSet = () => new Set([...(state.data?.latestRunIds || []).map((x) => x.runId), ...(state.data?.latest ? [state.data.latest.id] : [])]);
 
   // ── Server ─────────────────────────────────────────────────────────────────
   async function post(payload) {
@@ -509,11 +520,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   /** One idea for another assistant, with its Brief button (or why there isn't one). */
-  function ideaCard(h, runId, i) {
+  function ideaCard(h, runId, i, page) {
     const who = teamFor(h.target);
     return `
       <div class="border border-gray-200 rounded-xl p-4">
-        <p class="text-xs font-bold text-gray-900">${esc(h.title)}</p>
+        <div class="flex flex-wrap items-center gap-2"><p class="text-xs font-bold text-gray-900">${esc(h.title)}</p>${page && multiPage() ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-idea-page>From ${esc(pageName(page))}</span>` : ''}</div>
         <p class="text-xs text-gray-700 mt-1">${esc(h.brief)}</p>
         ${who
           ? `<button type="button" data-sa-handoff="${i}" data-run="${esc(runId)}" class="mt-2 btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Brief ${esc(who.name)}</button>`
@@ -705,8 +716,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const settled = (b) => Date.now() - new Date(b.createdAt).getTime() > BRIEF_SETTLE_DAYS * 864e5;
     const newest = (state.data?.runs || [])[0];
     const pastIdeas = [];
+    const newestIds = latestRunIdSet();
     for (const r of state.data?.pastIdeas || []) {
-      if (r.runId === latest?.id) continue;
+      if (newestIds.has(r.runId)) continue;
       (r.handoffs || []).forEach((h, i) => { if (!ideaBrief(r.runId, i)) pastIdeas.push({ kind: 'idea', at: r.at, h, runId: r.runId, i }); });
     }
     const byNew = (a, b) => new Date(b.at) - new Date(a.at);
@@ -717,7 +729,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return {
       review: {
         fixes: fixes.filter((f) => f.status === 'open'),
-        ideas: (latest?.report?.handoffs || []).map((h, i) => [h, i]).filter(([, i]) => !ideaBrief(latest.id, i)),
+        // Every page's newest check, main page first (FR#76).
+        ideas: [...newestIds].map(ideaRun).filter(Boolean)
+          .flatMap((r) => r.handoffs.map((h, i) => ({ h, i, runId: r.runId, page: r.page })))
+          .filter((x) => !ideaBrief(x.runId, x.i)),
       },
       progress: {
         fixes: fixes.filter((f) => f.status === 'accepted' && !stalled.has(f.id)),
@@ -768,7 +783,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const list = (items) => `<ul class="space-y-3 mt-3">${items.map(historyItem).join('')}</ul>`;
 
   function reviewPanel(b) {
-    const latest = state.data?.latest;
+    const anyIdeas = [...latestRunIdSet()].some((id) => (ideaRun(id)?.handoffs || []).length);
     return `
       ${card(`
         <h3 class="text-sm font-black text-gray-900">Suggested fixes</h3>
@@ -778,8 +793,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
         <p class="text-xs text-gray-500 mt-1">While your website is being changed, these help in the meantime. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it. Once you've briefed one it moves to In progress.</p>
         <div class="space-y-3 mt-3">${b.review.ideas.length
-          ? b.review.ideas.map(([h, i]) => ideaCard(h, latest.id, i)).join('')
-          : empty(latest?.report?.handoffs?.length ? 'You’ve briefed every idea from the last check.' : 'No new ideas from the last check — what would help is already covered by your other assistants.')}</div>`)}`;
+          ? b.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('')
+          : empty(anyIdeas ? 'You’ve briefed every idea from the last check.' : 'No new ideas from the last check — what would help is already covered by your other assistants.')}</div>`)}`;
   }
 
   function progressPanel(b) {
@@ -1118,14 +1133,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (handoff) {
       const i = Number(handoff.dataset.saHandoff);
       const runId = Number(handoff.dataset.run);
-      const run = runId === state.data?.latest?.id
-        ? { handoffs: state.data.latest.report?.handoffs }
-        : (state.data?.pastIdeas || []).find((r) => r.runId === runId);
+      const run = ideaRun(runId);
       const h = (run?.handoffs || [])[i];
       const who = h && teamFor(h.target);
       if (who) {
         handoff.disabled = true;
-        await briefAndOpen(who, ideaDraft(h), { source: 'idea', runId, handoffIndex: i });
+        await briefAndOpen(who, ideaDraft(h, run.page), { source: 'idea', runId, handoffIndex: i });
       }
       return;
     }
