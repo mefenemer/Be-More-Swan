@@ -5899,8 +5899,8 @@ window._setNeedsYouCount = function(n) {
     window._renderStatusPill?.();
     window._renderNeedsYou();
 };
-// What is waiting, by name, for the compact header's Needs-you card: [{ id, label, sub }]. Only the
-// Brand Designer's Briefs feed it so far; with none, the card shows the count and the button alone.
+// What is waiting, by name, for the compact header's Needs-you card: [{ id, label, sub, open? }]. `open`, when
+// given, is what clicking the item does; with none, the card shows the count and the button alone.
 window._setNeedsYouItems = function(items) {
     window._detailNeedsYouItems = Array.isArray(items) ? items : [];
     window._renderNeedsYou();
@@ -5984,6 +5984,9 @@ window._renderNeedsYou = function() {
     // the card is the page's call to action; on the landing tab strip, only when the work is elsewhere.
     const showGo = n > 0 && (inHeader || targetTab !== landing);
     const openTarget = (id, tab) => {
+        // An item can open itself (the Mystery Shopper: its card in To review, on its page).
+        const item = id != null ? (window._detailNeedsYouItems || []).find((x) => x && String(x.id) === String(id)) : null;
+        if (item && typeof item.open === 'function') { item.open(); return; }
         // An item of a 'module' role can say which tab it is on (Website: Enquiries, Orders, Bookings).
         if (own) { window._activateMainTab(tab || targetTab); return; }
         if (source === 'briefs' && window.AssistantBriefs?.openReview) { window.AssistantBriefs.openReview(id); return; }

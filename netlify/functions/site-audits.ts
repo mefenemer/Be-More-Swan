@@ -19,7 +19,7 @@
 //              { assistantId, source: 'stalled_fix', fixId }            suggestion is actioned and moves
 //              { assistantId, source: 'chat', target, title?, brief }   to History (site_audit_briefs)
 //   unbrief    { briefId }                           → undo a brief that was clicked by mistake
-//   check_work { assistantId, checkId, status: 'accepted'|'done'|'open', pageUrl? } → "I'll work on this"
+//   check_work { assistantId, checkId, status: 'accepted'|'done'|'dismissed'|'open', pageUrl? } → "I'll work on this"
 //   check_item { assistantId, kind: 'fix'|'check', itemId } → "Check if this is done" (starts a check)
 //   ask_website { assistantId, kind, itemId }        → the brief for "Ask <Website Assistant> to make this change"
 //
@@ -491,6 +491,9 @@ export default withLambda(async (event) => {
                 }).returning();
             return json(200, { work: saved, label: saved.label });
         } catch (err) {
+            // Reject before db/z-mystery-shopper-check-reject.sql: the status CHECK still allows accepted/done only.
+            const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
+            if (status === 'dismissed' && code === '23514') return json(503, { error: 'Rejecting a score check isn\'t switched on yet — it needs a database update.', code: 'CHECK_WORK_UNAVAILABLE' });
             if (!isCheckWorkTableMissing(err)) throw err;
             return json(503, { error: 'This isn\'t switched on yet — it needs a database update.', code: 'CHECK_WORK_UNAVAILABLE' });
         }

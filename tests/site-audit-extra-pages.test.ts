@@ -50,14 +50,16 @@ check('the overall score is the average of the pages that have a score', () => {
 });
 
 console.log('\nSettings');
-check('other pages must be on the same site, at most 4, the main page and repeats drop out', () => {
+check('other pages must be on the same site, at most 8, the main page and repeats drop out', () => {
     const ok = validateSettings({ extraPages: [PRICING, 'mine.example/pricing', HOME, 'https://www.mine.example/about'] }, current);
     assert.ok(ok.ok);
     if (ok.ok) assert.deepStrictEqual(ok.settings.extraPages, [PRICING, 'https://www.mine.example/about']);
     const other = validateSettings({ extraPages: ['https://rival.example/pricing'] }, current);
     assert.ok(!other.ok && /isn't on your website/.test(other.error));
-    const five = validateSettings({ extraPages: ['a', 'b', 'c', 'd', 'e'].map((p) => `${HOME}${p}`) }, current);
-    assert.ok(!five.ok && /Up to 4 other pages/.test(five.error));
+    const nine = validateSettings({ extraPages: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((p) => `${HOME}${p}`) }, current);
+    assert.ok(!nine.ok && /Up to 8 other pages/.test(nine.error));
+    const eight = validateSettings({ extraPages: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((p) => `${HOME}${p}`) }, current);
+    assert.ok(eight.ok, 'eight other pages are allowed (owner, 2026-12-03)');
 });
 check('settings that leave the other pages out keep them; a different website drops them', () => {
     const same = validateSettings({ icp: 'Agency owners' }, current);
@@ -74,7 +76,7 @@ check('the set-up answers carry the other pages both ways (one per line)', () =>
     assert.ok(back.ok && back.settings.extraPages.join() === [HOW, PRICING].join());
 });
 check('the set-up wizard asks for them', () => {
-    assert.match(read('src/public/assistant-onboarding-schemas.js'), /key: 'extraPages',\s*\n\s*label: 'Other pages of your site to score \(up to 4\)'/);
+    assert.match(read('src/public/assistant-onboarding-schemas.js'), /key: 'extraPages',\s*\n\s*label: 'Other pages of your site to score \(up to 8\)'/);
 });
 
 console.log('\nOne check per page (source guards)');

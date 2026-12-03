@@ -115,7 +115,7 @@ check('the chat describes "Check this page now" as several pages only, and the p
 
 check('a score check names its page on "All pages"; "Not done after all" only for a page it still scores', () => {
     assert.match(tab, /const workPagePill = \(w\) => \(multiPage\(\) && !currentPage\(\)/);
-    assert.strictEqual((tab.match(/\$\{workPagePill\(w\)\}/g) || []).length, 2, 'In progress / Needs attention cards and Done items');
+    assert.strictEqual((tab.match(/\$\{workPagePill\(w\)\}/g) || []).length, 3, 'In progress / Needs attention cards, Done items and rejected score checks in Archived');
     assert.match(tab, /\$\{confirmed \|\| !pageView\(w\.pageUrl \|\| mainUrl\(\)\) \? '' : `<button type="button" data-sa-check/);
 });
 
@@ -126,13 +126,13 @@ check('a Results bar is named by its words (score, band, change), not replaced b
 
 // ── Help ───────────────────────────────────────────────────────────────────
 check('the help article: upserts by title, no semicolon in the body, names the real buttons', () => {
-    const sql = read('db/z-mystery-shopper-pages-help-2026-12-03.sql');
+    const sql = read('db/z-mystery-shopper-review-inline-help-2026-12-03.sql');   // the newest text of the article
     assert.match(sql, /ON CONFLICT \(title\) DO UPDATE SET/);
     const from = sql.indexOf('$$', sql.indexOf('INSERT INTO help_articles'));
     const body = sql.slice(from + 2, sql.lastIndexOf('$$'));
     assert.ok(from > -1 && body.length > 1000);
     assert.ok(!body.includes(';'), 'the Neon editor splits pasted scripts on semicolons');
-    for (const words of ['Check all pages now', 'Check my site now', 'Check this page now', 'All pages', 'Add a page', 'How your pages compare', 'Everything, all pages', "Each page's latest score", 'Show as a table', '(no longer scored)']) {
+    for (const words of ['Check all pages now', 'Check my site now', 'Check this page now', 'All pages', 'Add a page', 'How your pages compare', 'Everything, all pages', 'Your pages', 'Show as a table', '(no longer scored)']) {
         assert.ok(body.includes(words), `help names "${words}"`);
         assert.ok(tab.includes(words), `the tab says "${words}"`);
     }

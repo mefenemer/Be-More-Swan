@@ -32,6 +32,17 @@ check('a failing line can be taken on, and marked done straight away', () => {
     assert.deepStrictEqual(decideCheckWork(null, 'done', line('fail')), { op: 'upsert', status: 'done' });
 });
 
+check('Reject (2026-12-03): a failing line can be rejected; Bring back deletes the row; a rejected line is never confirmed', () => {
+    assert.deepStrictEqual(decideCheckWork(null, 'dismissed', line('fail')), { op: 'upsert', status: 'dismissed' });
+    assert.strictEqual(decideCheckWork(null, 'dismissed', line('pass')).op, 'refuse');
+    assert.deepStrictEqual(decideCheckWork({ status: 'dismissed', verifiedRunId: null }, 'open', line('fail')), { op: 'delete' });
+    const work = [
+        { id: 1, checkId: 'price', status: 'accepted', verifiedRunId: null },
+        { id: 2, checkId: 'cta', status: 'dismissed', verifiedRunId: null },
+    ];
+    assert.deepStrictEqual(checksNowPassing(work, [{ id: 'price', result: 'pass' }, { id: 'cta', result: 'pass' }]), [1]);
+});
+
 check('a line that is not failing cannot be newly taken on', () => {
     assert.strictEqual(decideCheckWork(null, 'accepted', line('pass')).op, 'refuse');
     assert.strictEqual(decideCheckWork(null, 'accepted', undefined).op, 'refuse');
@@ -94,7 +105,9 @@ check('the chat knows the ids and the card', () => {
     const chat = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(snapshot.includes("checkId — what is missing — what they said"));
     assert.ok(chat.includes('SCORE CHECKS.'));
-    assert.ok(chat.includes('"I\'ll work on this", plus "See the suggested fix"'));
+    // 2026-12-03: the suggested fix sits in the missed check's own card; Reject on a score check is "dismissed".
+    assert.ok(chat.includes('each missed check with its suggested fix in the same card'));
+    assert.ok(chat.includes('"dismissed" when they reject it'));
 });
 
 check('the verdict comes from the run, so a failed or swept check never strands an item', () => {
