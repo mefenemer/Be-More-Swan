@@ -18,8 +18,14 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export default withLambda(async (event: HandlerEvent) => {
-    const db = getDb();
+// The real modules; tests/blog-settings-handlers.test.ts passes stand-ins to drive this exact handler
+// without a database.
+const realDeps = { getDb, requireTenant, listBlogKeywords, renameBlogKeyword, removeBlogKeyword };
+export type BlogKeywordsDeps = typeof realDeps;
+
+export async function handleBlogKeywords(event: HandlerEvent, deps: BlogKeywordsDeps = realDeps) {
+    const { requireTenant, listBlogKeywords, renameBlogKeyword, removeBlogKeyword } = deps;
+    const db = deps.getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
 
@@ -40,4 +46,6 @@ export default withLambda(async (event: HandlerEvent) => {
             : { ok: false as const, error: 'Unknown action.' };
     if (!result.ok) return json(400, { error: result.error });
     return json(200, { ok: true, articles: result.articles, keywords: await listBlogKeywords(db, ctx.organisationId) });
-});
+}
+
+export default withLambda((event: HandlerEvent) => handleBlogKeywords(event));
