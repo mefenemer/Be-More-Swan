@@ -112,8 +112,10 @@ export default withLambda(async (event) => {
         if (!audit) return json(200, { audit: null, runs: [], latest: null, fixes: [], vocab });
 
         await sweepStuckAuditRuns(db, audit.id);
+        // Three rounds of every page (9 pages since 2026-12-03): a page's newest check must not fall out of this window
+        // after a few "Check this page now" clicks on another page (review of #1055) — the tab reads each page's from it.
         const runs = await db.select(RUN_SUMMARY).from(siteAuditRuns)
-            .where(eq(siteAuditRuns.auditId, audit.id)).orderBy(desc(siteAuditRuns.id)).limit(12);
+            .where(eq(siteAuditRuns.auditId, audit.id)).orderBy(desc(siteAuditRuns.id)).limit((MAX_EXTRA_PAGES + 1) * 3);
         // The latest scored check of the MAIN page: its summary, reasons and competitor changes lead the tab.
         // An extra page's check (FR#76) follows within minutes and would otherwise replace it.
         const [latest] = await db.select({ ...RUN_SUMMARY, scores: siteAuditRuns.scores, report: siteAuditRuns.report })
@@ -177,7 +179,7 @@ export default withLambda(async (event) => {
             problem: siteAuditFixes.problem, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
             whyItMatters: siteAuditFixes.whyItMatters, impact: siteAuditFixes.impact, status: siteAuditFixes.status,
             verifiedRunId: siteAuditFixes.verifiedRunId, createdAt: siteAuditFixes.createdAt, updatedAt: siteAuditFixes.updatedAt,
-            pageUrl: siteAuditFixes.pageUrl,
+            pageUrl: siteAuditFixes.pageUrl, checkId: siteAuditFixes.checkId,
         }).from(siteAuditFixes)
             .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
             .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))

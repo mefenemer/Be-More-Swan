@@ -198,7 +198,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     const fixes = await db.select({
         id: siteAuditFixes.id, location: siteAuditFixes.location, before: siteAuditFixes.beforeText, after: siteAuditFixes.afterText,
         status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId, updatedAt: siteAuditFixes.updatedAt,
-        pageUrl: siteAuditFixes.pageUrl,
+        pageUrl: siteAuditFixes.pageUrl, checkId: siteAuditFixes.checkId,
     }).from(siteAuditFixes)
         .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
         .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
@@ -212,7 +212,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         lines.push('Suggested fixes waiting (fixId — where — now → suggested — status):');
         for (const f of waiting) {
             const stalled = f.status === 'accepted' && Date.now() - new Date(f.updatedAt).getTime() > 7 * 86_400_000;
-            lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
+            lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)}${f.checkId ? ` (puts right score check ${f.checkId})` : ''} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
         }
     } else {
         lines.push('No suggested fixes are waiting.');

@@ -1,5 +1,5 @@
 -- db/z-mystery-shopper-review-inline-help-2026-12-03.sql — Help Centre: the Mystery Shopper after the owner's
--- 2026-12-03 changes: up to 8 other pages, each missed check and each suggested fix is one card with
+-- 2026-12-03 changes: up to 8 other pages, each missed check shows its own suggested fix in the same card with
 -- "I'll make this change" / "Reject" / "Copy", Reject on a score check (Archived, Bring back), Needs you items that
 -- open their card, and the Results tab's new layout (Overall website score, Your pages, chart lines you pick).
 -- Replaces the text of the article z-mystery-shopper-tab-tidy-help-2026-12-03.sql wrote (same title).
@@ -59,7 +59,7 @@ Under these are the page's findings in five filters, which follow each suggestio
 
 | Filter | What's in it |
 | --- | --- |
-| To review | **Why this page's score isn't higher** (the checks the page missed), suggested fixes for this page and ideas for your other assistants |
+| To review | **Why this page's score isn't higher** (the checks the page missed, each with its own suggested fix where there is one), other suggested fixes for this page and ideas for your other assistants |
 | In progress | Changes you said you'll make and score checks you're working on, for this page |
 | Done | Fixes a check confirmed and score checks the page now passes |
 | Needs attention | Changes still not on the page after a week, and a check that couldn't finish |
@@ -69,17 +69,15 @@ Under these are the page's findings in five filters, which follow each suggestio
 
 Each item is one card with everything you need to decide on it, so nothing sends you further down the page.
 
-Each missed check in **Why this page's score isn't higher** has:
+When your Mystery Shopper writes a suggested fix for a missed check, the fix is shown in that check's card: what the page says now (**On your site now**) beside the wording it suggests (**Suggested**). Under it:
 
-- **I'll work on this**, which moves it to **In progress**. The next check of that page confirms it once the page passes.
-- **Reject**, which moves it to **Archived**.
-- A button to ask your Mystery Shopper how to fix it.
+- **I'll make this change** moves it to **In progress**. Made the change? Say so there, or the next check will spot it.
+- **Reject** moves the check and its fix to **Archived**, and your Mystery Shopper won't suggest that change again. You can say why: the reason becomes one of its Rules.
+- **Copy** copies the suggested wording.
 
-Each suggested fix in **Suggested fixes** shows what the page says now (**On your site now**) beside the wording it suggests (**Suggested**), with:
+A missed check with no suggested fix of its own has **I'll work on this**, **Reject** and a button to ask your Mystery Shopper how to fix it.
 
-- **I'll make this change**, which moves it to **In progress**. Made the change? Say so there, or the next check will spot it.
-- **Reject**, which moves it to **Archived**, and your Mystery Shopper won't suggest it again. You can say why: the reason becomes one of its Rules.
-- **Copy**, which copies the suggested wording.
+Suggested fixes that aren't for a particular missed check are listed under **Other suggested fixes** (just **Suggested fixes** when no missed check has one of its own), each with the same three buttons. A fix written before 3 December 2026 starts there, and moves into its check's card when a later check suggests it again.
 
 **Bring back** in **Archived** returns anything you rejected to **To review**.
 

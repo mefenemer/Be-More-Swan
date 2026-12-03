@@ -187,7 +187,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     const where = (page) => (multiPage() && page ? `${pageName(page)} · ` : '');
     const items = !b ? [] : [
-      ...b.review.failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: clip(x.o.label, 80), sub: `${where(x.page)}missed check to decide on` })),
+      ...b.review.failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: clip(x.o.label, 80), sub: `${where(x.page)}${x.fx ? 'missed check with a suggested fix' : 'missed check to decide on'}` })),
       ...b.review.fixes.map((f) => ({ key: `fix:${f.id}`, page: fixPage(f), label: clip(f.whyItMatters || f.problem || f.location || 'Suggested change', 80), sub: `${where(fixPage(f))}suggested fix to decide on` })),
       ...b.review.ideas.map((x) => ({ key: `idea:${x.runId}:${x.i}`, page: x.page || mainUrl(), label: clip(x.h.title, 80), sub: `${where(x.page)}idea for another assistant` })),
     ].slice(0, 4).map((x) => ({ id: x.key, label: x.label, sub: x.sub, open: () => openReviewItem(x.key, x.page) }));
@@ -664,6 +664,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${impactCls}">${esc(impactLabel)}</span>
           <span class="text-[10px] text-gray-500">${esc(lens)}</span>
         </div>
+        ${linkedLabel(f) ? `<p class="text-[11px] text-gray-500 mt-2" data-sa-fix-for>Puts right: ${esc(linkedLabel(f))}</p>` : ''}
         <p class="text-xs text-gray-700 mt-2">${esc(f.whyItMatters || f.problem)}</p>
         <div class="grid gap-2 mt-3 md:grid-cols-2">
           <div class="bg-gray-50 rounded-lg p-3"><p class="text-[10px] font-bold text-gray-500 uppercase">On your site now</p><p class="text-sm text-gray-700 mt-1 break-words">${esc(f.beforeText)}</p></div>
@@ -818,18 +819,54 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   /**
-   * One failed check (a page's latest check) with what to do: "I'll work on this", "Reject" and "Ask". A suggested fix
-   * is its own card (fixCard, with its wording shown in it): nothing records which check a fix answers, so the two are
-   * never paired (review of #1055 — pairing by part of the score showed and rejected unrelated fixes).
+   * The score check a fix puts right (site_audit_fixes.check_id — the shopper names it and the server keeps it only
+   * when the page failed that check), on the same page. Never guessed from the part of the score: an unlinked fix is
+   * its own card (review of #1055).
    */
-  function failedItem(o, page, lastAt) {
+  const isLinked = (f, checkId, page) => !!f.checkId && f.checkId === checkId && sameUrl(fixPage(f), page || mainUrl());
+  /** The words of the check a fix puts right, from its page's latest check or the work saved on it. '' when unknown. */
+  function linkedLabel(f) {
+    if (!f.checkId) return '';
+    const o = (pageView(fixPage(f))?.failed || []).find((x) => x.id === f.checkId);
+    const w = (state.data?.checkWork || []).find((x) => x.checkId === f.checkId && sameUrl(x.pageUrl || mainUrl(), fixPage(f)));
+    return o?.label || w?.label || '';
+  }
+
+  /**
+   * One failed check (a page's latest check) with what to do. With its own suggested fix (`fx`, linked by check_id),
+   * the fix is shown right here — what the page says now and the suggested wording — with "I'll make this change"
+   * (the fix, which stands for the check while it's in progress), "Reject" (the fix and the check) and "Copy" (owner,
+   * 2026-12-03). Without one: "I'll work on this", "Reject" and "Ask".
+   */
+  function failedItem(o, page, lastAt, fx) {
     const pv = pageView(page);
     const [w, cls] = WEIGHT_WORDS[o.weight] || IMPACT.medium;
     const lens = (LENSES.find((l) => l[0] === o.lens) || [null, ''])[1];
     const pagePill = multiPage() && !currentPage() ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-work-page>${esc(pageName(page))}</span>` : '';
+    const head = `<div class="flex flex-wrap items-center gap-2">${pagePill}<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(w)}</span><span class="text-[10px] text-gray-500">${esc(lens)}</span></div>
+      <p class="text-sm font-semibold text-gray-900 mt-2">${esc(o.label)}</p>`;
+    if (fx) {
+      const btn = 'px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50';
+      return `<div class="border border-gray-200 rounded-xl p-4" data-sa-fix-card="${esc(fx.id)}" data-sa-linked>
+        ${head}
+        ${fx.whyItMatters ? `<p class="text-xs text-gray-600 mt-1">${esc(fx.whyItMatters)}</p>` : ''}
+        <p class="text-[11px] font-bold text-gray-700 mt-3">Suggested fix${fx.location ? ` · ${esc(fx.location)}` : ''}</p>
+        <div class="grid gap-2 mt-1.5 md:grid-cols-2">
+          <div class="bg-gray-50 rounded-lg p-3"><p class="text-[10px] font-bold text-gray-500 uppercase">On your site now</p><p class="text-sm text-gray-700 mt-1 break-words">${esc(fx.beforeText)}</p></div>
+          <div class="bg-emerald-50 rounded-lg p-3"><p class="text-[10px] font-bold text-emerald-800 uppercase">Suggested</p><p class="text-sm text-gray-900 mt-1 break-words">${esc(fx.afterText)}</p></div>
+        </div>
+        ${/\[[^\]]+\]/.test(fx.afterText || '') ? '<p class="text-xs text-amber-700 mt-2">Fill in the parts in [square brackets] with your own real details before you use it.</p>' : ''}
+        <div class="flex flex-wrap items-center gap-2 mt-3">
+          <button type="button" data-sa-fix="${esc(fx.id)}" data-status="accepted" class="btn-primary ${btn}">I'll make this change</button>
+          ${state.data?.checkWorkAvailable === false
+            ? `<button type="button" data-sa-reject-fix="${esc(fx.id)}" class="btn-secondary border ${btn}">Reject</button>`
+            : `<button type="button" data-sa-reject-linked="${esc(fx.id)}" data-check="${esc(o.id)}" data-page="${esc(page || mainUrl() || '')}" class="btn-secondary border ${btn}">Reject</button>`}
+          <button type="button" data-sa-copy="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy</button>
+        </div>
+      </div>`;
+    }
     return `<div class="border border-gray-200 rounded-xl p-4">
-      <div class="flex flex-wrap items-center gap-2">${pagePill}<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(w)}</span><span class="text-[10px] text-gray-500">${esc(lens)}</span></div>
-      <p class="text-sm font-semibold text-gray-900 mt-2">${esc(o.label)}</p>
+      ${head}
       <div class="flex flex-wrap items-center gap-2 mt-3">
         ${checkCommitment(o, page, pv?.at || lastAt)}
         ${askButton(o.id, page)}
@@ -854,11 +891,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       // Done by a check (verifiedRunId) or by the user's "I've made this change" — which the next
       // check that can see the change confirms.
       const confirmed = live && f.verifiedRunId != null;
+      const mate = rejectedMate(f);
       return `
         <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${confirmed ? pill('Live on your site', 'bg-green-50 text-green-700') : live ? pill('You marked this done', 'bg-green-50 text-green-700') : pill('Rejected', 'bg-gray-100 text-gray-600')}
-            <span class="text-xs font-bold text-gray-900">${esc(f.location || 'Page')}</span>
+            <span class="text-xs font-bold text-gray-900">${esc(mate ? mate.label : f.location || 'Page')}</span>
             <span class="text-[10px] text-gray-500">${confirmed ? `Confirmed by a check ${esc(when(f.updatedAt))}` : live ? `Marked done ${esc(when(f.updatedAt))}` : `Rejected ${esc(when(f.updatedAt))}`} · suggested ${esc(when(f.createdAt))}</span>
           </div>
           <div class="grid gap-2 mt-2 md:grid-cols-2">
@@ -867,7 +905,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           ${confirmed ? '' : live
             ? `<button type="button" data-sa-fix="${esc(f.id)}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`
-            : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="open" class="mt-2 text-xs text-gray-500 underline">Bring back</button>`}
+            : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="open"${mateToRestore(f) ? ` data-check="${esc(mate.checkId)}" data-page="${esc(mate.pageUrl || '')}"` : ''} class="mt-2 text-xs text-gray-500 underline">Bring back</button>`}
         </div>`;
     }
     if (e.kind === 'check' && e.w.status === 'dismissed') {
@@ -880,7 +918,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             <span class="text-[10px] text-gray-500">Score check · rejected ${esc(when(w.updatedAt))}</span>
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(w.label)}</p>
-          <button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="open" class="mt-2 text-xs text-gray-500 underline">Bring back</button>
+          ${pageView(w.pageUrl || mainUrl()) ? `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="open" class="mt-2 text-xs text-gray-500 underline">Bring back</button>` : '<p class="text-[11px] text-gray-500 mt-2">It no longer scores this page.</p>'}
         </div>`;
     }
     if (e.kind === 'check') {
@@ -948,6 +986,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
    * Every suggestion, sorted into the status it belongs in — for one page (`page`), or the whole site (null).
    * The page cards' counts come from here too, so a card's count and the list it opens always agree.
    */
+  /**
+   * The score check rejected WITH this rejected fix (Reject on a missed check with its own fix): linked by check_id and
+   * rejected within two minutes of it — a check rejected on its own another time stays its own entry (review of #1056).
+   */
+  function rejectedMate(f) {
+    if (!f || f.status !== 'dismissed' || !f.checkId) return null;
+    const t = new Date(f.updatedAt).getTime();
+    return (state.data?.checkWork || []).find((w) => w.status === 'dismissed' && isLinked(f, w.checkId, w.pageUrl)
+      && Math.abs(new Date(w.updatedAt).getTime() - t) < 120e3) || null;
+  }
+  /** Bring back on a fix returns its check too — only while that check's page is still scored (review of #1056). */
+  const mateToRestore = (f) => { const m = rejectedMate(f); return m && pageView(m.pageUrl || mainUrl()) ? m : null; };
+
   function buckets(page) {
     const on = (u) => !page || sameUrl(u, page);
     const fixes = (state.data?.fixes || []).filter((f) => on(fixPage(f)));
@@ -968,11 +1019,28 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // Accepted on a page it no longer scores: no check will ever look at it again.
     const onPage = (w) => w.status === 'accepted' && !!pageView(w.pageUrl);
     const myBriefs = briefs().filter((b) => on(briefPage(b)));
+    // Score checks the page failed that nobody has decided on yet ("Why your score isn't higher"), each with its own
+    // suggested fix when the shopper linked one. A check whose own fix you said you'll make is handled by that fix (it's
+    // in In progress); the fixes not shown inside a check are listed on their own.
+    // A fix marked done stands for its check only until the page's next check: if that check still failed it, the check
+    // is back in To review (review of #1056 — it would otherwise stay hidden while it kept failing).
+    const shown = new Set();
+    const handles = (f, page) => f.status === 'accepted' || (f.status === 'done' && f.verifiedRunId == null
+      && !(pageView(page)?.at && new Date(pageView(page).at) > new Date(f.updatedAt)));
+    const failedNow = pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ o, page: p.url })));
+    const review = {
+      failed: failedNow.filter((x) => !fixes.some((f) => isLinked(f, x.o.id, x.page) && handles(f, x.page)))
+        .map((x) => {
+          const fx = fixes.find((f) => f.status === 'open' && !shown.has(f.id) && isLinked(f, x.o.id, x.page)) || null;
+          if (fx) shown.add(fx.id);
+          return { ...x, fx };
+        }),
+    };
+    review.fixes = fixes.filter((f) => f.status === 'open' && !shown.has(f.id));
     return {
       review: {
-        fixes: fixes.filter((f) => f.status === 'open'),
-        // Score checks the page failed that nobody has decided on yet ("Why your score isn't higher").
-        failed: pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ o, page: p.url }))),
+        fixes: review.fixes,
+        failed: review.failed,
         // Every page's newest check, main page first (FR#76).
         ideas: [...newestIds].map(ideaRun).filter((r) => r && on(r.page || mainUrl()))
           .flatMap((r) => r.handoffs.map((h, i) => ({ h, i, runId: r.runId, page: r.page })))
@@ -997,7 +1065,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       },
       archived: [
         ...fixes.filter((f) => f.status === 'dismissed').map((f) => ({ kind: 'fix', at: f.updatedAt, f })),
-        ...work.filter((w) => w.status === 'dismissed').map((w) => ({ kind: 'check', at: w.updatedAt, w })),
+        ...work.filter((w) => w.status === 'dismissed' && !fixes.some((f) => rejectedMate(f) === w)).map((w) => ({ kind: 'check', at: w.updatedAt, w })),
         ...allBriefs().filter((x) => x.source === 'rejected_idea' && on(briefPage(x))).map((x) => ({ kind: 'rejected', at: x.createdAt, b: x })),
         ...pastIdeas,
       ].sort(byNew),
@@ -1046,13 +1114,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function historyEntry(e) {
     if (e.kind === 'fix') {
       const f = e.f;
-      const acts = f.status === 'dismissed' ? { back: fixAct(f, 'open') }
+      const mate = mateToRestore(f);
+      const acts = f.status === 'dismissed' ? { back: mate ? [fixAct(f, 'open'), checkAct(mate.checkId, mate.pageUrl, 'open')] : fixAct(f, 'open') }
         : f.verifiedRunId == null ? { notdone: fixAct(f, 'accepted') } : {};
       return { key: `fix:${f.id}`, page: fixPage(f), label: f.location || 'Suggested fix', html: historyItem(e), acts };
     }
     if (e.kind === 'check') {
       const w = e.w;
-      const acts = w.status === 'dismissed' ? { back: checkAct(w.checkId, w.pageUrl, 'open') }
+      const acts = w.status === 'dismissed' ? (pageView(w.pageUrl || mainUrl()) ? { back: checkAct(w.checkId, w.pageUrl, 'open') } : {})
         : w.verifiedRunId == null && pageView(w.pageUrl || mainUrl()) ? { notdone: checkAct(w.checkId, w.pageUrl, 'accepted') } : {};
       return { key: `check:${w.pageUrl || ''}|${w.checkId}`, page: w.pageUrl || mainUrl(), label: w.label, html: historyItem(e), acts };
     }
@@ -1118,17 +1187,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const anyIdeas = [...latestRunIdSet()].some((id) => (ideaRun(id)?.handoffs || []).length);
     // A server from before `pages` (Slice 1) sends no page list: the one page's missed checks come from its latest check.
     const failed = pv && !pageList().length ? (pv.failed || []).filter((o) => !takenOn(o.id, pv.url)).map((o) => ({ o, page: pv.url })) : (b.review.failed || []);
+    // A check with its own fix: accepting takes on the fix (it stands for the check); rejecting rejects both.
     const failedActs = (x) => {
-      if (state.data?.checkWorkAvailable === false) return {};
+      if (state.data?.checkWorkAvailable === false) return x.fx ? { accept: fixAct(x.fx, 'accepted'), reject: fixAct(x.fx, 'dismissed') } : {};
       const c = (st) => checkAct(x.o.id, x.page, st);
-      return { accept: c('accepted'), reject: c('dismissed') };
+      return x.fx ? { accept: fixAct(x.fx, 'accepted'), reject: [fixAct(x.fx, 'dismissed'), c('dismissed')] } : { accept: c('accepted'), reject: c('dismissed') };
     };
     return {
-      intro: `What a buyer's eye looked for and didn't find, most important first, then suggested fixes, each showing the wording on your page now beside the suggested wording (every "on your site now" quote was read from your page), and ideas for your other assistants. Say you'll make a change or work on one and it moves to In progress; "Reject" moves it to Archived; once a check finds it on your page, it moves to Done and the score goes up. An idea opens that assistant's chat with the brief typed in — nothing is sent until you send it.`,
+      intro: `What a buyer's eye looked for and didn't find, most important first — each with its own suggested fix where there is one — then other suggested fixes and ideas for your other assistants. A suggested fix shows the wording on your page now beside the suggested wording (every "on your site now" quote was read from your page). Say you'll make a change or work on one and it moves to In progress; "Reject" moves it to Archived; once a check finds it on your page, it moves to Done and the score goes up. An idea opens that assistant's chat with the brief typed in — nothing is sent until you send it.`,
       extra: pv && pv.latestRunId && !(pv.failed || []).length ? `<div data-no-fold>${card('<p class="text-xs text-gray-500">This page passed every check at the last look.</p>')}</div>` : '',
       sections: [
-        { title: multi ? 'Why this page’s score isn’t higher' : "Why your score isn't higher", items: failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: x.o.label, html: failedItem(x.o, x.page, pv?.at), acts: failedActs(x) })) },
-        { title: 'Suggested fixes', items: b.review.fixes.map((f) => fixItem(f, { accept: fixAct(f, 'accepted'), reject: fixAct(f, 'dismissed') })) },
+        { title: multi ? 'Why this page’s score isn’t higher' : "Why your score isn't higher", items: failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: x.o.label, html: failedItem(x.o, x.page, pv?.at, x.fx), acts: failedActs(x) })) },
+        { title: b.review.failed.some((x) => x.fx) ? 'Other suggested fixes' : 'Suggested fixes', items: b.review.fixes.map((f) => fixItem(f, { accept: fixAct(f, 'accepted'), reject: fixAct(f, 'dismissed') })) },
         { title: 'Ideas for your other assistants', items: b.review.ideas.map((x) => ({ key: `idea:${x.runId}:${x.i}`, page: x.page || mainUrl(), label: x.h.title, html: ideaCard(x.h, x.runId, x.i, x.page), acts: { reject: { action: 'brief', assistantId: state.assistantId, source: 'rejected_idea', runId: x.runId, handoffIndex: x.i } } })) },
       ],
       empty: anyIdeas ? 'Nothing to review — you’ve dealt with everything from the last check.' : 'Nothing to review — the next check will look again.',
@@ -1591,17 +1661,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       free?.focus({ preventScroll: true });
       return;
     }
-    const goFix = t('[data-sa-goto-fix]');
-    if (goFix) {
-      // The fix is in To review (undecided) or In progress / Needs attention (accepted).
-      const f = (state.data?.fixes || []).find((x) => x.id === Number(goFix.dataset.saGotoFix));
-      const stalled = (state.data?.stalled || []).includes(f?.id);
-      state.tab = !f || f.status === 'open' ? 'review' : stalled ? 'attention' : 'progress';
-      if (f && multiPage()) state.page = pageView(fixPage(f))?.url || 'all';
-      render();
-      document.querySelector(`[data-sa-fix-card="${CSS.escape(String(f?.id))}"]`)?.scrollIntoView({ block: 'center' });
-      return;
-    }
     const ask = t('[data-sa-ask]');
     if (ask) {
       const id = ask.dataset.saAsk;
@@ -1669,6 +1728,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       fix.disabled = true;
       try {
         await post({ action: 'fix', fixId: Number(fix.dataset.saFix), status: fix.dataset.status });
+        // "Bring back" on a fix rejected with its own score check (rejectedMate): the check comes back too.
+        if (fix.dataset.check) await post({ action: 'check_work', assistantId: state.assistantId, checkId: fix.dataset.check, status: 'open', ...(fix.dataset.page ? { pageUrl: fix.dataset.page } : {}) });
         say(null);
       } catch (err) { say(err.message, 'error'); }
       await load();
@@ -1703,6 +1764,25 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       try {
         await post({ action: 'check_work', assistantId: state.assistantId, checkId: chk.dataset.saCheck, status: chk.dataset.status, ...(chk.dataset.page ? { pageUrl: chk.dataset.page } : {}) });
         say({ accepted: "It's in In progress. The next check will see whether your page passes it.", done: 'Marked as done. The next check will confirm it.', dismissed: "Rejected — it's in Archived. \"Bring back\" there returns it.", open: null }[chk.dataset.status]);
+      } catch (err) { say(err.message, 'error'); }
+      await load();
+      return;
+    }
+
+    // A missed check with its own fix (failedItem): Reject rejects the fix (a reason becomes a Rule) and the check.
+    const rejectLinked = t('[data-sa-reject-linked]');
+    if (rejectLinked) {
+      const reason = typeof window.promptModal === 'function'
+        ? await window.promptModal(`${esc(state.assistantName || 'Your Mystery Shopper')} won't suggest this change again. If you say why, it keeps that in mind for every future check too (it's added to its Rules, where you can change it).`, { title: 'Reject this suggestion?', confirmLabel: 'Reject', cancelLabel: 'Keep it', multiline: true, placeholder: 'Why not? (optional) e.g. we never show prices on the homepage' })
+        : '';
+      if (reason === null) return;   // "Keep it"
+      rejectLinked.closest('[data-sa-linked]')?.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try {
+        const res = await post({ action: 'fix', fixId: Number(rejectLinked.dataset.saRejectLinked), status: 'dismissed', reason: String(reason || '').trim() });
+        // The fix is rejected either way; if the check's Reject fails, it stays in To review without its fix.
+        let note = '';
+        try { await post({ action: 'check_work', assistantId: state.assistantId, checkId: rejectLinked.dataset.check, status: 'dismissed', ...(rejectLinked.dataset.page ? { pageUrl: rejectLinked.dataset.page } : {}) }); } catch (err) { note = ` (${err.message})`; }
+        say(`${res.ruleId ? 'Rejected — it\'s in Archived, and your reason is now one of its Rules.' : 'Rejected — it\'s in Archived.'}${note}`, note ? 'error' : null);
       } catch (err) { say(err.message, 'error'); }
       await load();
       return;
