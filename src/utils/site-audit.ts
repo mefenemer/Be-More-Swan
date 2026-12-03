@@ -893,6 +893,22 @@ export function samePage(a: string | null | undefined, b: string | null | undefi
 }
 
 /**
+ * Each page's newest scored check, from runs listed NEWEST FIRST (`page` = page_url, or scores.url for older
+ * runs; null = recorded no page, which was the main page then). Pure. Main page first, in `pages` order; a page
+ * with no scored check is left out. Its ideas are the ones waiting on To review (FR#76 — only the main page's
+ * were, so an extra page's ideas went straight to Archived).
+ */
+export function latestRunPerPage(pages: readonly string[], runs: ReadonlyArray<{ id: number; page: string | null }>): Array<{ url: string; runId: number }> {
+    const out: Array<{ url: string; runId: number }> = [];
+    pages.forEach((url, i) => {
+        // samePage() treats a missing page as a match; only the main page may claim a run with none.
+        const r = runs.find((x) => (x.page ? samePage(x.page, url) : i === 0));
+        if (r) out.push({ url, runId: r.id });
+    });
+    return out;
+}
+
+/**
  * Give every check in a score history the page it scored, as the owner TYPED it (#110), oldest first. Pure;
  * fills `page` in place and returns the rows.
  *   • a scored check stores the typed address in scores.url → `page` already set;

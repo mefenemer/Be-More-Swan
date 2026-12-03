@@ -7,7 +7,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { auditPageList, MAX_EXTRA_PAGES, nextPageAfter, overallScoreOf } from '../src/utils/site-audit';
+import { auditPageList, latestRunPerPage, MAX_EXTRA_PAGES, nextPageAfter, overallScoreOf } from '../src/utils/site-audit';
 import { rawFromSetup, setupAnswersFor, validateSettings, type SiteAuditSettings } from '../src/utils/site-audit-setup';
 import { itemRunStatus } from '../src/utils/site-audit-check-work';
 
@@ -155,6 +155,58 @@ check('new pages go at the end, existing pages keep their place', () => {
 });
 check('the score history keeps the NEWEST 400 checks', () => {
     assert.match(read('netlify/functions/site-audits.ts'), /\)\)\.orderBy\(desc\(siteAuditRuns\.id\)\)\.limit\(400\)\)\.reverse\(\);/);
+});
+
+// ── Slice 0 of docs/mystery-shopper-pages-first-plan.md (2026-12-03) ──────────────────────────────────────
+
+check('"I\'ll work on this" reads the line from its OWN page\'s latest check, not the newest check of any page', () => {
+    const api = read('netlify/functions/site-audits.ts');
+    const body = api.slice(api.indexOf("if (action === 'check_work')"), api.indexOf("if (action === 'check_item'"));
+    assert.ok(body.length > 0, 'check_work handler found');
+    // The latest-run query is filtered to the page; the main page also owns runs that recorded no page.
+    assert.match(body, /pageUrl === audit\.url\s*\?\s*sql`\(\$\{siteAuditRuns\.pageUrl\} IS NULL OR \$\{siteAuditRuns\.pageUrl\} = \$\{pageUrl\}\)`\s*:\s*eq\(siteAuditRuns\.pageUrl, pageUrl\)/);
+    // The page must be one it scores; the row is keyed and saved on that page.
+    assert.match(body, /if \(!auditPageList\(audit\)\.includes\(pageUrl\)\) return json\(400/);
+    assert.match(body, /eq\(siteAuditCheckWork\.pageUrl, pageUrl\)/);
+    assert.match(body, /organisationId: orgId, pageUrl, checkId, lens:/);
+    assert.ok(!/pageUrl: audit\.url/.test(body), 'no row is pinned to the main page any more');
+});
+
+check('each page\'s newest scored check: main page may claim runs with no page, extra pages may not', () => {
+    const runs = [ // newest first
+        { id: 9, page: PRICING },
+        { id: 8, page: HOW },
+        { id: 7, page: HOME },
+        { id: 6, page: null },
+        { id: 5, page: 'https://www.mine.example/pricing/' },
+    ];
+    assert.deepStrictEqual(latestRunPerPage([HOME, HOW, PRICING], runs), [
+        { url: HOME, runId: 7 }, { url: HOW, runId: 8 }, { url: PRICING, runId: 9 },
+    ]);
+    // An old main-page run that recorded no page is the main page's, never an extra page's.
+    assert.deepStrictEqual(latestRunPerPage([HOME, HOW], [{ id: 3, page: null }]), [{ url: HOME, runId: 3 }]);
+    // A page with no scored check is left out.
+    assert.deepStrictEqual(latestRunPerPage([HOME, HOW], [{ id: 4, page: HOW }]), [{ url: HOW, runId: 4 }]);
+});
+
+check('every page\'s newest ideas wait on To review; only older checks\' ideas are Archived', () => {
+    const api = read('netlify/functions/site-audits.ts');
+    assert.match(api, /pastIdeas, latestRunIds, briefs,/);
+    assert.match(api, /page: sql<string \| null>`coalesce\(\$\{siteAuditRuns\.pageUrl\}, \$\{siteAuditRuns\.scores\} ->> 'url'\)`,\n\s*\}\)\.from\(siteAuditRuns\)\.where\(and\(\n\s*eq\(siteAuditRuns\.auditId, audit\.id\), eq\(siteAuditRuns\.status, 'done'\),\n\s*sql`jsonb_typeof/);
+    const tab = read('src/components/assistant-site-audit.js');
+    const buckets = tab.slice(tab.indexOf('function buckets()'), tab.indexOf('function counts('));
+    assert.ok(buckets.length > 0, 'buckets() found');
+    assert.match(buckets, /if \(newestIds\.has\(r\.runId\)\) continue;/);
+    assert.match(buckets, /ideas: \[\.\.\.newestIds\]\.map\(ideaRun\)/);
+    assert.ok(!/latest\?\.report\?\.handoffs/.test(buckets), 'To review no longer reads the main page\'s ideas alone');
+    // The brief names the page the idea came from.
+    assert.match(tab, /briefAndOpen\(who, ideaDraft\(h, run\.page\)/);
+});
+
+check('the chat is told about every page\'s waiting ideas, briefs read for those checks', () => {
+    const snap = read('src/utils/site-audit-snapshot.ts');
+    assert.match(snap, /const ideaRuns = \[\{ page: audit\.url, id: latestDone\.id, handoffs: report\?\.handoffs \?\? \[\] \}, \.\.\.extraLatest\]/);
+    assert.match(snap, /inArray\(siteAuditBriefs\.runId, ideaRuns\.map\(\(r\) => r\.id\)\)/);
 });
 
 console.log(`\n${passed}/${total} passed`);
