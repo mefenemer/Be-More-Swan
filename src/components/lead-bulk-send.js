@@ -13,7 +13,7 @@
 // up) must stop the run before it is repeated twenty times.
 //
 // ── What a bulk run never does ───────────────────────────────────────────────
-// It never confirms a named person's inbox and never overrules a do-not-contact flag. Both need a
+// It never confirms one person's work address and never overrules a do-not-contact flag. Both need a
 // per-lead decision — the single Approve button asks for it — so those leads are SKIPPED, left
 // exactly where they were, and listed back so the user can deal with each on its own.
 (function () {
@@ -29,7 +29,7 @@
         task_limit: 'Your monthly task allowance is used up. It resets on the 1st of the month.',
         suppression_check_failed: 'Your suppression list couldn’t be checked just now, and nothing is emailed without checking. Try again shortly.',
         draft_changed: 'its email was edited after you chose it',
-        personal_inbox_unconfirmed: 'the address looks like a named person’s own inbox — approve it on its own to confirm',
+        personal_inbox_unconfirmed: 'the address looks like one person’s work address — approve it on its own to confirm',
         do_not_contact: 'it’s flagged do-not-contact',
         no_recipient: 'there’s no email address on it',
         suppressed: 'the company is on your suppression list',

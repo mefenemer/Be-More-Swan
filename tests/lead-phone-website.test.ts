@@ -131,7 +131,7 @@ check('the Contact section still shows the email address and its inbox notices',
     assert.ok(start >= 0 && end > start, 'Contact section not found');
     const body = hub.slice(start, end);
     assert.ok(body.includes("contact.insertAdjacentHTML('beforeend', email"), 'the email address is no longer drawn in the Contact body');
-    assert.ok(body.includes('named person’s own inbox'), 'the personal-inbox notice is gone');
+    assert.ok(body.includes('one person’s work address'), 'the personal-inbox notice is gone');
     assert.ok(body.includes('A general company inbox'), 'the role-inbox line is gone');
     assert.ok(body.includes('No email address — we checked their website'), 'the no-address sentence is gone');
     assert.ok(body.indexOf("insertAdjacentHTML('beforeend', email") < body.indexOf("label('Phone')"), 'email must come before Phone/Website');

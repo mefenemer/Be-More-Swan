@@ -62,7 +62,7 @@ check('the leads snapshot quotes waiting AND sent emails and carries the rule', 
     assert.ok(ORCH.includes('const waitingQuoted = quoteLeadEmails(waitingLines, wordingBudget);'));
     assert.ok(ORCH.includes('FIRST EMAILS ALREADY SENT (newest ${sentLines.length}, exactly as sent)'));
     assert.ok(ORCH.includes("eq(assistantRecords.approvalStatus, 'scheduled'),"));
-    assert.ok(/\$\{outreachList\}\n\$\{sentList\}\n\n\$\{LEAD_EMAIL_WORDING_RULE\}/.test(ORCH));
+    assert.ok(/\$\{outreachList\}\n\$\{noReplyList\}\n\$\{sentList\}\n\n\$\{LEAD_EMAIL_WORDING_RULE\}/.test(ORCH));
 });
 
 console.log(`\n${passed}/${total} passed`);

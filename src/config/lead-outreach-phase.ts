@@ -105,6 +105,12 @@ export interface LeadOutreachPhaseInput {
     threadState?: string | null;
     /** The thread's sequence_enrolments row, or null when follow-ups never started. */
     enrolment?: LeadOutreachEnrolment | null;
+    /**
+     * When that thread was created (ISO string or Date). Only read for a second approach ("Try again
+     * later", data.outreachRound ≥ 2): a thread from BEFORE data.roundStartedAt is the first
+     * approach's, so it no longer says the lead was emailed in this round.
+     */
+    threadCreatedAt?: string | Date | null;
 }
 
 export interface LeadOutreachPhaseResult {
@@ -155,6 +161,17 @@ export function leadOutreachPhase(input: LeadOutreachPhaseInput): LeadOutreachPh
 
     // 4. They answered, or said yes through the offer link. Either way a person has to look.
     if (thread === 'replied' || halt === 'replied' || halt === 'signed_up') return { phase: 'replied', group: 'replied', needsAttention: false };
+
+    // 5. A second approach ("Try again later") not sent yet. The first approach's thread is history:
+    //    it does not make the lead "emailed" again, and its finished follow-ups say nothing about
+    //    this round. (A late reply to it still wins — step 4 runs first.) try_again moves the first
+    //    send's stamp into data.previousApproaches, so outreachSentAt is this round's only.
+    var round = typeof d.outreachRound === 'number' ? d.outreachRound : 0;
+    var roundStart = typeof d.roundStartedAt === 'string' ? new Date(d.roundStartedAt).getTime() : NaN;
+    if (round >= 2 && !isNaN(roundStart) && thread) {
+        var threadAt = i.threadCreatedAt ? new Date(i.threadCreatedAt as string).getTime() : NaN;
+        if (isNaN(threadAt) || threadAt < roundStart) { thread = null; e = null; attention = false; }
+    }
 
     var sentAt = d.outreachSentAt;
     var sent = !!thread || (typeof sentAt === 'string' && sentAt.trim() !== '');

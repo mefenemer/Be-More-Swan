@@ -1,7 +1,7 @@
 # "Try again later" for No reply leads — plan (2026-12-02)
 
-Feature request #82 follow-up (docs/lead-board-plan.md §4, owner decision 1). **Plan only — nothing
-built.** Decisions for the owner are in §6.
+Feature request #82 follow-up (docs/lead-board-plan.md §4, owner decision 1). **BUILT 2026-12-02 on
+`feat/lead-try-again`** (owner: "Yes, build it"). Owner decisions in §6. What changed from this design is in §7.
 
 ## 1. What it does
 
@@ -95,7 +95,7 @@ ordering; add one only if the volume test says so).
 
 ## 6. Decisions for the owner
 
-Recommended (2026-12-02, awaiting the owner's yes): **90 days**; **one second approach only**;
+**DECIDED by the owner 2026-12-02 (yes to all five):** **90 days**; **one second approach only**;
 **bulk yes, capped at 10 per click** (each drafts; sending then obeys the 50-a-day cap); **count the
 lead once** in the reply rate, plus a "Replied after trying again: N" line in Results; **mention the
 first email lightly** ("I got in touch in March about…").
@@ -107,3 +107,22 @@ first email lightly** ("I got in touch in March about…").
 4. **Metrics**: is a round-2 reply counted in the reply rate as a reply to that lead (once), or per round?
 5. **Wording**: should the second-approach email mention the first one ("I got in touch in March")
    or read as a fresh, unrelated note?
+
+## 7. As built (2026-12-02)
+
+- Rules in `src/config/lead-try-again.ts` (gap 90, max round 2, bulk 10, `tryAgainBlock`, `secondApproachBlock`).
+- **Simpler than §3 on one point:** `try_again` MOVES the first send's `outreachSentAt` / `outreachSentVia`
+  into `data.previousApproaches` (with the first email's subject and words) and keeps the start date in
+  `firstOutreachSentAt`. So every existing "has this lead been emailed?" check (improve, chat cards, the
+  next-step rule, the queue) reads this round without being taught about rounds. Only the places that
+  look at THREADS needed to know: the stage rule (step 5, new `threadCreatedAt` input; a late reply to
+  round 1 still wins), `openLeadThread` (`notBefore`), and the background sender / run API
+  (`roundStartSql`).
+- The draft is metered like a preview (`meterInteraction 'helpers'`), after the rules, do-not-contact
+  and suppression checks.
+- Board: Closed › No reply rows show "Try again later" (or "Try again from 3 Mar" / "No reply, tried
+  twice"); the panel's main button; bulk on a Closed selection, up to 10.
+- Chat: `try_again` lead action (one lead per card); the snapshot lists CLOSED › NO REPLY with when each
+  can be tried.
+- Results: the Reply Rate card's line adds "Replied after trying again: N" (still one lead in the rate).
+- No SQL.

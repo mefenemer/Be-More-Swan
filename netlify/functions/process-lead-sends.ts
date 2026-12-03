@@ -30,7 +30,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { leadGenerationAction } from './lead-generation';
-import { firstEmailCap, releaseQueuedLeads } from '../../src/utils/lead-send-queue';
+import { firstEmailCap, releaseQueuedLeads, roundStartSql } from '../../src/utils/lead-send-queue';
 import { nextWindowOpen, sendsThisTick } from '../../src/config/lead-send-schedule';
 import { requireOrgMembership } from '../../src/utils/tenant';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
@@ -88,7 +88,7 @@ export async function drainLeadSends(now: Date = new Date(), db: Db = getDb()): 
             SELECT q.id,
                    CASE WHEN NULLIF(r.data->>'outreachSentAt', '') IS NOT NULL THEN 'sent'
                         WHEN EXISTS (SELECT 1 FROM lead_threads t WHERE t.assistant_record_id = q.assistant_record_id
-                                      AND t.organisation_id = q.organisation_id) THEN 'skipped'
+                                      AND t.organisation_id = q.organisation_id AND t.created_at >= ${roundStartSql('r')}) THEN 'skipped'
                         ELSE 'queued' END AS next_status
               FROM lead_send_queue q
               LEFT JOIN assistant_records r ON r.id = q.assistant_record_id AND r.organisation_id = q.organisation_id
@@ -213,7 +213,7 @@ const SKIP_WORDS: Record<string, string> = {
     suppressed: 'the company is on your suppression list.',
     unsubscribed: 'they unsubscribed from your emails.',
     paused: 'they paused emails from you.',
-    personal_inbox_unconfirmed: 'the address looks like a named person’s own inbox. Approve it on its own to confirm.',
+    personal_inbox_unconfirmed: 'the address looks like one person’s work address. Approve it on its own to confirm.',
     no_recipient: 'there is no email address on it.',
     generator_declined: 'an email couldn’t honestly be written for it.',
     not_approved: 'it was no longer approved.',
@@ -248,7 +248,8 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
     const [rec] = await db.execute<{ approval_status: string; sent_at: string | null; has_thread: boolean; outcome: string | null; board_stage: string | null }>(sql`
         SELECT r.approval_status, NULLIF(r.data->>'outreachSentAt', '') AS sent_at,
                EXISTS (SELECT 1 FROM lead_threads t JOIN lead_messages m ON m.lead_thread_id = t.id AND m.direction = 'outbound'
-                        WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id) AS has_thread,
+                        WHERE t.assistant_record_id = r.id AND t.organisation_id = r.organisation_id
+                          AND t.created_at >= ${roundStartSql('r')}) AS has_thread,
                NULLIF(r.data->'dealOutcome'->>'outcome', '') AS outcome, r.board_stage
           FROM assistant_records r
          WHERE r.id = ${row.assistant_record_id} AND r.organisation_id = ${row.organisation_id} AND r.record_type = 'lead'`);
@@ -334,7 +335,9 @@ async function sendQueued(db: Db, row: ClaimedRow, now: Date): Promise<'sent' | 
     // board offers "send it yourself / I've sent it", and the approver is told to check Sent.
     if (status !== 200) {
         const [t] = await db.execute<{ n: number }>(sql`
-            SELECT count(*)::int AS n FROM lead_threads WHERE assistant_record_id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);
+            SELECT count(*)::int AS n FROM lead_threads t JOIN assistant_records r ON r.id = t.assistant_record_id
+             WHERE t.assistant_record_id = ${row.assistant_record_id} AND t.organisation_id = ${row.organisation_id}
+               AND t.created_at >= ${roundStartSql('r')}`);
         if (Number(t?.n ?? 0) > 0) {
             await skip(db, row, 'send_uncertain', null, false);
             await db.execute(sql`UPDATE assistant_records SET data = data - 'outreachQueuedAt' WHERE id = ${row.assistant_record_id} AND organisation_id = ${row.organisation_id}`);

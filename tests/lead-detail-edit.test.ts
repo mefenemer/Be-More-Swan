@@ -250,7 +250,7 @@ check('the click calls update_lead_details; the card shows the changes and sends
 check('the prompt offers edit_details and no longer says it cannot change an email address', () => {
     const o = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(o.includes('- "edit_details" — change a lead\'s details'));
-    assert.ok(o.includes('Eight actions:'));
+    assert.ok(o.includes('Nine actions:'));
     assert.ok(o.includes('| "edit_details",'));
     assert.ok(!o.includes('add or change an email address'), 'the old "cannot change an email address" line is still there');
 });

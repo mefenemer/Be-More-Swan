@@ -280,6 +280,13 @@
         return { label: 'Send back for enrichment', act: 'restore' };
       default:
         if (r.group === 'archived') return { label: 'Restore', act: 'unarchive' };
+        if (r.group === 'no_reply') {
+          // Try again later: 90 days after the last email, once (lead-try-again.ts).
+          if (Number(r.round || 1) >= 2) return { text: 'No reply, tried twice' };
+          const from = A?.tryAgainFrom ? A.tryAgainFrom(r) : null;
+          if (from && from.getTime() <= Date.now()) return { label: 'Try again later', act: 'tryagain' };
+          if (from) return { text: `Try again from ${from.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` };
+        }
         return { text: GROUP_LABEL[r.group] || 'Closed' };
     }
   }

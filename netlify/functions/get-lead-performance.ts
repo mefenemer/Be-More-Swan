@@ -77,20 +77,25 @@ export default withLambda(async (event) => {
         // exactly like one who used the old Reject button.
         const [row] = await db.execute<{
             discovered: number; approved: number; rejected: number;
-            contacted: number; replied: number; opted_out: number;
+            contacted: number; replied: number; opted_out: number; replied_after_try_again: number;
             won: number; lost: number; disqualified: number;
             won_value: string | null;
         }>(sql`
             WITH ev AS (
                 SELECT
-                    event_type,
-                    outcome,
-                    value_gbp,
-                    COALESCE(discovered_lead_id::text, 'r' || assistant_record_id::text) AS lead_key
-                  FROM revenue_events
-                 WHERE organisation_id = ${orgId}
-                   AND ai_assistant_id = ${aId}
-                   AND occurred_at >= now() - (${LEAD_PERFORMANCE_DAYS}::int * INTERVAL '1 day')
+                    e.event_type,
+                    e.outcome,
+                    e.value_gbp,
+                    COALESCE(e.discovered_lead_id::text, 'r' || e.assistant_record_id::text) AS lead_key,
+                    -- A reply on or after the lead's second approach began (Try again later).
+                    (e.event_type = 'reply_received' AND jsonb_typeof(r.data->'outreachRound') = 'number' AND (r.data->>'outreachRound')::int >= 2
+                       AND pg_input_is_valid(r.data->>'roundStartedAt', 'timestamptz')
+                       AND e.occurred_at >= ((r.data->>'roundStartedAt')::timestamptz AT TIME ZONE 'UTC')) AS after_try_again
+                  FROM revenue_events e
+                  LEFT JOIN assistant_records r ON r.id = e.assistant_record_id AND r.organisation_id = e.organisation_id
+                 WHERE e.organisation_id = ${orgId}
+                   AND e.ai_assistant_id = ${aId}
+                   AND e.occurred_at >= now() - (${LEAD_PERFORMANCE_DAYS}::int * INTERVAL '1 day')
             )
             SELECT
                 count(DISTINCT lead_key) FILTER (WHERE event_type = 'lead_discovered')::int    AS discovered,
@@ -99,6 +104,7 @@ export default withLambda(async (event) => {
                 count(DISTINCT lead_key) FILTER (WHERE event_type = 'outreach_sent')::int      AS contacted,
                 count(DISTINCT lead_key) FILTER (WHERE event_type = 'reply_received')::int     AS replied,
                 count(DISTINCT lead_key) FILTER (WHERE event_type = 'opt_out_received')::int   AS opted_out,
+                count(DISTINCT lead_key) FILTER (WHERE after_try_again)::int                   AS replied_after_try_again,
                 count(*) FILTER (WHERE outcome = 'won')::int                                   AS won,
                 count(*) FILTER (WHERE outcome = 'lost')::int                                  AS lost,
                 count(*) FILTER (WHERE outcome = 'disqualified')::int                          AS disqualified,
@@ -117,6 +123,7 @@ export default withLambda(async (event) => {
             contacted: Number(row.contacted) || 0,
             replied: Number(row.replied) || 0,
             optedOut: Number(row.opted_out) || 0,
+            repliedAfterTryAgain: Number(row.replied_after_try_again) || 0,
             won: Number(row.won) || 0,
             lost: Number(row.lost) || 0,
             disqualified: Number(row.disqualified) || 0,

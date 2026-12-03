@@ -72,7 +72,13 @@ export function emailSourceLabel(source: unknown): string {
  * warning shown before approval). They must agree, which is why this predicate exists rather
  * than the condition being written out twice.
  */
-export function needsPersonalInboxConfirmation(kind: unknown, source: unknown, email?: unknown): boolean {
+export function needsPersonalInboxConfirmation(kind: unknown, source: unknown, email?: unknown, markedShared?: unknown): boolean {
+    // The user looked at this address and said it is a shared inbox (`data.emailMarkedShared`, set
+    // from the lead panel). It counts only while the address is the same one they marked: a new
+    // address is a new question. Written inline, not as a helper, because this function is
+    // stringified into the browser mirror verbatim.
+    if (typeof email === 'string' && typeof markedShared === 'string'
+        && markedShared.trim().toLowerCase() === email.trim().toLowerCase()) return false;
     // The stored kind is a verdict from whenever the lead was found. Re-read the address itself, so
     // a role word added to ROLE_EMAIL_PREFIXES later also lifts the caution on leads already saved
     // as 'personal' (design@ was flagged as a named person, 2026-10-27). Only ever relaxes towards

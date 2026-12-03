@@ -70,13 +70,13 @@ export async function refreshLeadBoardStages(db: Db, scope: RefreshScope = {}): 
 
     // The NEWEST thread per lead is the live conversation — same choice as lead-threads.ts `board`.
     const threadRows = await db
-        .select({ id: leadThreads.id, recordId: leadThreads.assistantRecordId, state: leadThreads.state })
+        .select({ id: leadThreads.id, recordId: leadThreads.assistantRecordId, state: leadThreads.state, createdAt: leadThreads.createdAt })
         .from(leadThreads)
         .where(inArray(leadThreads.assistantRecordId, ids))
         .orderBy(desc(leadThreads.updatedAt), desc(leadThreads.id));
-    const threadByRecord = new Map<number, { id: number; state: string }>();
+    const threadByRecord = new Map<number, { id: number; state: string; createdAt: Date | null }>();
     for (const t of threadRows) {
-        if (t.recordId != null && !threadByRecord.has(t.recordId)) threadByRecord.set(t.recordId, { id: t.id, state: t.state });
+        if (t.recordId != null && !threadByRecord.has(t.recordId)) threadByRecord.set(t.recordId, { id: t.id, state: t.state, createdAt: t.createdAt ?? null });
     }
 
     const threadIds = [...threadByRecord.values()].map((t) => t.id);
@@ -100,6 +100,7 @@ export async function refreshLeadBoardStages(db: Db, scope: RefreshScope = {}): 
             data: m.data,
             threadState: thread?.state ?? null,
             enrolment: e ? { state: e.state, haltReason: e.haltReason, lastError: e.lastError } : null,
+            threadCreatedAt: thread?.createdAt ?? null,
         });
         if (r.stage !== m.boardStage || r.group !== m.boardGroup || r.needsAttention !== m.boardNeedsAttention) {
             updates.push(sql`(${m.id}::int, ${r.stage}::text, ${r.group}::text, ${r.needsAttention}::boolean)`);

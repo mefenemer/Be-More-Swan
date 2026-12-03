@@ -217,7 +217,8 @@ check('a failed re-score leaves the lead exactly as it was', () => {
 check('the record merge preserves everything the pass has no business rewriting', () => {
     // `data` also carries the contact address, emailKind provenance, the retention stamp and the
     // deal outcome.
-    assert.match(DEEP, /COALESCE\(\$\{assistantRecords\.data\}, '\{\}'::jsonb\) \|\|/,
+    // It may drop `scoringFailed` first (the card it writes IS a score) — that is still a merge.
+    assert.match(DEEP, /COALESCE\(\$\{assistantRecords\.data\}, '\{\}'::jsonb\)( - 'scoringFailed'\))? \|\|/,
         'the deep pass replaces `data` wholesale instead of merging into it');
     assert.match(DEEP, /\.\.\.\(next\.outreachDraft \? \{ outreachDraft: next\.outreachDraft \} : \{\}\)/,
         'a cold re-score returns a null draft, and nulling it would destroy a draft the user may '

@@ -51,6 +51,8 @@ export interface LeadBoardStageInput {
     data?: unknown;
     threadState?: string | null;
     enrolment?: LeadOutreachEnrolment | null;
+    /** The thread's created_at — a second approach ignores the first approach's thread (lead-outreach-phase.ts step 5). */
+    threadCreatedAt?: string | Date | null;
 }
 
 export interface LeadBoardStageResult {
@@ -80,6 +82,7 @@ export function leadBoardStage(input: LeadBoardStageInput): LeadBoardStageResult
         data: i.data,
         threadState: i.threadState ?? null,
         enrolment: i.enrolment ?? null,
+        threadCreatedAt: i.threadCreatedAt ?? null,
     });
 
     switch (p.phase) {

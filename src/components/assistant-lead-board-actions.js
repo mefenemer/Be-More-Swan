@@ -33,6 +33,23 @@
   const THREADS = '/.netlify/functions/lead-threads';
   const DISCOVERY = '/.netlify/functions/discovery-campaigns';
   const SEND_JOBS = '/.netlify/functions/lead-send-jobs';
+  /** Try again later (src/config/lead-try-again.ts — copied, pinned by tests/lead-try-again.test.ts). */
+  const TRY_AGAIN_GAP_DAYS = 90;
+  const TRY_AGAIN_BULK_MAX = 10;
+  /** When a No reply lead can be tried again, or null (never emailed / already tried twice). */
+  function tryAgainFrom(row) {
+    if (!row || row.group !== 'no_reply' || Number(row.round || 1) >= 2 || !row.lastEmailAt) return null;
+    const t = new Date(row.lastEmailAt).getTime();
+    return Number.isNaN(t) ? null : new Date(t + TRY_AGAIN_GAP_DAYS * 86400000);
+  }
+  const tryAgainOpen = (row) => { const f = tryAgainFrom(row); return !!f && f.getTime() <= Date.now(); };
+  async function tryAgainOne(assistantId, row) {
+    const ok = await window.confirmModal?.(`Try ${esc(row.title || 'this lead')} again? A fresh first email is written that mentions your earlier one, and the lead goes back to To approve. Nothing is sent until you approve it. Writing it counts towards your monthly usage.`,
+      { title: 'Try again later', confirmLabel: 'Write the new email', tone: 'primary' });
+    if (!ok) return { cancelled: true };
+    const d = await leadGen(assistantId, 'try_again', { recordId: row.id });
+    return { message: d.message || 'Back in To approve with a new email. Nothing was sent.' };
+  }
   /** Approve & send over this many runs in the background (lead-send-jobs.ts, plan Phase 1b, owner decision 6). */
   const SEND_MAX = 50;
   /** First emails per workspace per working day (MAX_FIRST_EMAILS_PER_ORG_PER_DAY). */
@@ -108,7 +125,7 @@
     // Turn down before anything is sent: kept under Closed, and it teaches the targeting.
     if (only === 'new' || only === 'to_approve') out.push({ key: 'archive', label: 'Turn down' });
     // Bring turned-down leads back (only those; a lost or no-reply lead keeps its outcome).
-    if (only === 'closed') out.push({ key: 'unarchive', label: 'Restore to To approve' });
+    if (only === 'closed') out.push({ key: 'unarchive', label: 'Restore to To approve' }, { key: 'tryagain', label: 'Try again later' });
     if (only === 'emailed') out.push({ key: 'stopfollowups', label: 'Stop follow-ups' });
     out.push({ key: 'rating', label: 'Set rating' });
     if (!(only === 'won')) out.push({ key: 'won', label: 'Mark as won' });
@@ -122,7 +139,7 @@
   /**
    * ONE lead, the Outreach tab's way (assistants.js _rqSendLeadOutreach): what a bulk run must skip,
    * a single send asks about — overrule a do-not-contact flag (confirm + a reason of 10+ characters,
-   * stored as the audit trail), confirm a named person's inbox, connect an inbox when none is set up.
+   * stored as the audit trail), confirm one person's work address, connect an inbox when none is set up.
    * Approves only once the server says the send is ready, then sends.
    */
   async function sendOne(assistantId, id, title) {
@@ -150,9 +167,9 @@
       }
       if (check.reason === 'personal_inbox_unconfirmed') {
         const yes = await window.confirmModal?.(
-          `This lead’s only contact address looks like a personal inbox:<br><br><strong>${esc(check.to || '')}</strong><br><br>`
-          + 'It was found on the company’s website, not supplied by them, and it appears to belong to a named individual rather than a general enquiries address.<br><br>Send the outreach email to this address?',
-          { title: 'Email a named individual?', confirmLabel: 'Yes, send it', cancelLabel: 'No, don’t send' });
+          `This lead’s only contact address looks like one person’s work address:<br><br><strong>${esc(check.to || '')}</strong><br><br>`
+          + 'It was found for this company, not supplied by them, and it looks like it belongs to one person rather than a shared inbox like info@.<br><br>Send the outreach email to this address?',
+          { title: 'Email one person’s address?', confirmLabel: 'Yes, send it', cancelLabel: 'No, don’t send' });
         if (!yes) return { cancelled: true };
         confirmPersonal = true;
         continue;
@@ -193,7 +210,7 @@
     if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
     if (ids.length > SEND_MAX) return backgroundSend(assistantId, ids, progress);
     const ok = await window.confirmModal?.(
-      `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped; open it to send it on its own.`,
+      `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (one person’s work address, a do-not-contact flag) is skipped; open it to send it on its own.`,
       { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };
@@ -230,7 +247,7 @@
       `Approve and send ${plural(ids.length, 'drafted email', 'drafted emails')} in the background?<br><br>`
       + `At most ${FIRST_EMAILS_PER_DAY} first emails go out each working day, spread between 9am and 5pm, so this takes about ${plural(days, 'working day', 'working days')}. `
       + 'Keep this page open for a moment while they’re approved; after that you can close it. You can stop sending at any time.<br><br>'
-      + 'Each email is checked just before it goes. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped and comes back to To approve.',
+      + 'Each email is checked just before it goes. A lead that needs a question answered (one person’s work address, a do-not-contact flag) is skipped and comes back to To approve.',
       { title: 'Send in the background', confirmLabel: 'Approve and send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };
@@ -428,6 +445,20 @@
         return { ok: true, message: `${plural(done, 'lead', 'leads')} turned down. They’re under Closed.`, skippedIds: [] };
       }
 
+      case 'tryagain': {
+        // Each one drafts an email: at most TRY_AGAIN_BULK_MAX per click (owner decision 3). The
+        // server checks every lead (No reply, 90 days, one second approach); a refusal skips it.
+        if (ids.length > TRY_AGAIN_BULK_MAX) {
+          await window.alertModal?.(`Try again later works on up to ${TRY_AGAIN_BULK_MAX} leads at a time, because each one gets a freshly written email. You picked ${fmt(ids.length)}.`, { title: 'Too many at once' });
+          return { cancelled: true };
+        }
+        const ok = await window.confirmModal?.(`Try ${plural(ids.length, 'lead', 'leads')} again? Each gets a fresh first email that mentions your earlier one, and goes back to To approve. Nothing is sent until you approve it. Only No reply leads whose last email was ${TRY_AGAIN_GAP_DAYS} or more days ago can be tried again; the rest are skipped. Writing each email counts towards your monthly usage.`,
+          { title: 'Try again later', confirmLabel: 'Write the new emails', tone: 'primary' });
+        if (!ok) return { cancelled: true };
+        const out = await eachLead(ids, (id) => leadGen(assistantId, 'try_again', { recordId: id }), progress);
+        return summary('Back in To approve with a new email:', out);
+      }
+
       case 'unarchive': {   // NOT 'restore' (Send back for enrichment, a paid lookup — never bulk)
         const { ids: due } = await send(BOARD, 'POST', { action: 'eligible', assistantId, ids, step: 'restore' });
         if (!due.length) {
@@ -496,6 +527,7 @@
       const data = await leadGen(assistantId, 'send_back_for_enrichment', { recordId: row.id });
       return { message: data.message || 'Back in your leads.' };
     }
+    if (act === 'tryagain') return tryAgainOne(assistantId, row);
     if (act === 'unarchive') {
       await restoreToApprove(assistantId, row.id);
       return { message: `${row.title} is back in To approve.` };
@@ -546,6 +578,7 @@
     else if (stage === 'to_approve' && row?.group === 'review') primary = btn('approve', 'Approve & send', true);
     else if (stage === 'to_approve' && row?.group === 'send_yourself') primary = btn('marksent', 'I’ve sent it: mark as sent', true);
     else if (stage === 'closed' && row?.group === 'archived') primary = btn('unarchive', 'Restore to To approve', true);
+    else if (stage === 'closed' && tryAgainOpen(row)) primary = btn('tryagain', 'Try again later', true);
     // Second-line actions for this lead's situation (the Outreach card's extras).
     const extras = [];
     if (stage === 'to_approve' && row?.group === 'send_yourself') {
@@ -871,6 +904,9 @@
         const d = await leadGen(ctx.assistantId, 'send_back_for_enrichment', { recordId: id });
         out = { message: d.message || 'Back in your leads.' };
       }
+      else if (key === 'tryagain') {
+        out = await tryAgainOne(ctx.assistantId, row);
+      }
       else if (key === 'unarchive') {
         await restoreToApprove(ctx.assistantId, id);
         out = { message: 'Back in To approve. Nothing was sent.' };
@@ -1004,5 +1040,5 @@
     li.open();
   }
 
-  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, chooseOffer, sendJobAction, SEND_MAX };
+  window.LeadBoardActions = { bulkActionsFor, runBulk, assistantStepFor, runRow, renderPanel, addLead, openLeadIdeas, chooseOffer, sendJobAction, tryAgainFrom, SEND_MAX };
 })();

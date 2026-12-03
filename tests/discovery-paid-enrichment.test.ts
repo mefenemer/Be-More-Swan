@@ -96,9 +96,9 @@ check('an unknown future source is gated by DEFAULT', () => {
 });
 
 check('both enforcement points use the shared predicate, not a literal', () => {
-    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, recipient\)/.test(SEND),
+    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, recipient, data\.emailMarkedShared\)/.test(SEND),
         'lead-generation.ts send gate no longer uses the shared predicate');
-    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, resolveLeadRecipient\(rec\)\)/.test(INBOX),
+    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, resolveLeadRecipient\(rec\), rec\.emailMarkedShared\)/.test(INBOX),
         'signal-inbox.ts no longer uses the shared predicate');
     assert.ok(!/emailSource === 'scrape'/.test(SEND) && !/emailSource === 'scrape'/.test(INBOX),
         "a literal 'scrape' comparison is back — a purchased address would bypass it");

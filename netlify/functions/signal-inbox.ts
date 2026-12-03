@@ -104,7 +104,7 @@ function classifySignal(row: LeadRow): { state: HandoffState; reviewReason: stri
     // Same predicate as the server-side send gate in lead-generation.ts — if these two ever
     // disagree, the inbox batch-approves a lead that the sender then refuses to send, or worse,
     // stays quiet about one it will happily send to a named individual.
-    if (needsPersonalInboxConfirmation(emailKind, emailSource, resolveLeadRecipient(rec))) {
+    if (needsPersonalInboxConfirmation(emailKind, emailSource, resolveLeadRecipient(rec), rec.emailMarkedShared)) {
         return {
             state: 'needs_review',
             // ⚠️ Worded to be true in BOTH places it surfaces: as a fact on a read-only results row,

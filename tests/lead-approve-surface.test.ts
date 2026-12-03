@@ -83,9 +83,9 @@ check('the Leads tab renders it with sending switched off', () => {
 check('the personal-inbox warning still warns, either way', () => {
     // The warning itself is load-bearing — a scraped address belonging to a named individual is the
     // weakest footing for cold B2B outreach. Only the CONSEQUENCE sentence changes.
-    const block = CARD.slice(landmark(CARD, 'Personal inbox — check before approving'));
+    const block = CARD.slice(landmark(CARD, 'One person’s address — check before approving'));
     const warning = block.slice(0, 700);
-    assert.match(warning, /named individual rather than a general contact address/,
+    assert.match(warning, /one person’s work address rather than a shared one like info@/,
         'the warning must survive on both surfaces');
     assert.match(warning, /Approving sends the outreach email automatically/,
         'the sending surface must still say it sends');

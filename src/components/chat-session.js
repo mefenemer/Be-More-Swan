@@ -1365,7 +1365,7 @@
       no_provider: 'No inbox is set up to send from. Open the lead on the Leads tab: Approve & send offers to connect Gmail or Outlook.',
       not_connected: 'Your sending inbox isn’t connected any more. Open the lead on the Leads tab: Approve & send offers to reconnect it.',
       draft_changed: 'The email was edited after this card was made, so it wasn’t sent. Ask me again to see the new version.',
-      personal_inbox_unconfirmed: 'This address looks like a named person’s own inbox. Ask me again and the card will show that before you decide.',
+      personal_inbox_unconfirmed: 'This address looks like one person’s work address. Ask me again and the card will show that before you decide.',
       no_recipient: 'There’s no email address on this lead.',
       suppressed: 'This company is on your suppression list.',
       unsubscribed: 'This person has unsubscribed from your emails.',
@@ -1713,6 +1713,10 @@
         } else if (d.action === 'reject') {
           await patchRecord({ id: d.recordId, approvalStatus: 'rejected' });
           respond({ ok: true, message: 'Turned down. Nothing was sent.' });
+        } else if (d.action === 'try_again') {
+          // lead-generation.ts try_again: a fresh first email mentioning the earlier one; nothing sent.
+          const r = await postActionCall('lead-generation', { action: 'try_again', assistantId: aid, recordId: d.recordId });
+          respond({ ok: true, message: `${r.message || 'Back in To approve with a new email. Nothing was sent.'} Read it on the Leads board under To approve, or ask me to send it.` });
         } else if (d.action === 'edit_details') {
           // Edit lead's fields, by Edit lead's rules, on the server (lead-generation.ts
           // update_lead_details → src/config/lead-detail-edit.ts). Nothing is sent to anyone.
