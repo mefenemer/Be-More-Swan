@@ -159,6 +159,9 @@ async function main() {
         assert.ok(del > 0);
         assert.ok(assetsFn.indexOf('refreshLivePostsShowingPicture(db, existing.organisationId, assetId)') > del, 'after the row is gone, so the rebuild falls back');
         assert.ok(publish.includes("(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}"));
+        assert.ok(/refreshLivePostsShowingPicture\(db: any, organisationId: number, assetId: number, budgetMs = 6_000\)/.test(publish), 'inside the DELETE\'s default 10 s');
+        assert.ok(assetsFn.includes('blogArticlesLeft'), 'reports what is left');
+        assert.ok(read('my-content.js').includes("body: JSON.stringify({ refreshOnly: true })"), 'My Content finishes the rest');
     });
     await check('the default picture is kept out of retention, and a purged one is never used', () => {
         assert.ok(defaultUtil.includes('library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL'));

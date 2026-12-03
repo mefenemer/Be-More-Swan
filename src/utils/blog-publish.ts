@@ -165,7 +165,10 @@ export async function refreshLivePostsWithoutOwnPicture(
 // own (the FK has just cleared feature_asset_id, so it falls back to the default) or the blog's default
 // (blog_settings has just cleared it, so it falls back to the placeholder). Without this they kept
 // pointing at a file that no longer exists and showed no banner at all.
-export async function refreshLivePostsShowingPicture(db: any, organisationId: number, assetId: number): Promise<{ refreshed: number; failed: number; left: number }> {
+// `budgetMs` is short: this runs inside content-assets' DELETE, which has the default 10 s. Articles past it
+// are `left`, and My Content finishes them with blog-default-picture { refreshOnly } — that query finds them
+// too, because their live banner is no longer the current default.
+export async function refreshLivePostsShowingPicture(db: any, organisationId: number, assetId: number, budgetMs = 6_000): Promise<{ refreshed: number; failed: number; left: number }> {
     const rows: Array<{ id: number }> = await db
         .select({ id: blogPosts.id })
         .from(blogPosts)
@@ -173,7 +176,7 @@ export async function refreshLivePostsShowingPicture(db: any, organisationId: nu
             eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'),
             sql`(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}`,
         ));
-    return refreshQueue(db, organisationId, rows.map((r) => r.id), 20_000);
+    return refreshQueue(db, organisationId, rows.map((r) => r.id), budgetMs);
 }
 
 // A few at a time (the DB pool is small), stopping new work once the budget is spent.

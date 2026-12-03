@@ -3856,7 +3856,7 @@
       return more(res, 0).then(function (last) {
       var b = Object.assign({}, res.body || {}, { refreshed: total, left: last.body ? last.body.left : 0 });
       var live = b.refreshed ? ' ' + b.refreshed + (b.refreshed === 1 ? ' live article' : ' live articles') + ' updated. ' + LIVE_DELAY : '';
-      if (b.left > 0) live += ' ' + b.left + ' more will update the next time you save here.';
+      if (b.left > 0) live += ' ' + b.left + (b.left === 1 ? ' article is' : ' articles are') + ' still on the old picture \u2014 save again to retry.';
       setStatus(statusId, (assetId ? 'Saved \u2014 articles without their own feature image now use this picture.' : 'Default removed \u2014 articles without their own feature image show a placeholder.') + live);
       renderDefaultPicture(b);
       document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: assetId, source: 'studio' } }));

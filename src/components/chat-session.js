@@ -1292,12 +1292,18 @@
         let r = await postActionCall('blog-default-picture', { assetId: d.op === 'clear' ? null : d.assetId });
         let n = Number(r.refreshed) || 0;
         // A big blog is rebuilt in batches: ask for the next one until none are left.
-        for (let i = 0; i < 30 && Number(r.left) > 0; i++) {
-          r = await postActionCall('blog-default-picture', { refreshOnly: true });
-          n += Number(r.refreshed) || 0;
-        }
+        // The setting is already saved: a failed follow-up batch only leaves some articles for later.
+        let left = Number(r.left) || 0;
+        try {
+          for (let i = 0; i < 30 && left > 0; i++) {
+            const next = await postActionCall('blog-default-picture', { refreshOnly: true });
+            n += Number(next.refreshed) || 0;
+            left = Number(next.left) || 0;
+          }
+        } catch { /* reported below as articles still to update */ }
         const live = n ? ` ${n} live article${n === 1 ? '' : 's'} updated — readers see it within about 5 minutes.` : '';
-        respond({ ok: true, message: (d.op === 'clear' ? 'Default feature image removed.' : 'Done — articles without their own feature image now use this picture.') + live });
+        const rest = left > 0 ? ` ${left} more article${left === 1 ? ' is' : 's are'} still on the old picture — open Blog setup ▸ Default feature image and save again to retry.` : '';
+        respond({ ok: true, message: (d.op === 'clear' ? 'Default feature image removed.' : 'Done — articles without their own feature image now use this picture.') + live + rest });
         document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: d.op === 'clear' ? null : d.assetId, source: 'chat' } }));
       } catch (err) {
         respond({ ok: false, error: err.message });
