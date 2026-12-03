@@ -6,7 +6,7 @@
 //
 // ── How ──────────────────────────────────────────────────────────────────────────────────────────
 // The model proposes { type: 'blog_default_picture_proposal', op: 'set', assetId } — a picture number
-// it can see (PICTURES IN YOUR ARTICLES, or one the user names from My Content) — or { op: 'clear' }.
+// it can see in PICTURES IN YOUR ARTICLES — or { op: 'clear' }.
 // This module rebuilds the card from the database: the picture's real name and thumbnail, the current
 // default, and how many articles (and live ones) have no feature image of their own. A picture that
 // isn't this workspace's, or isn't an image, is blocked. Nothing here writes; the click does.
@@ -66,7 +66,7 @@ export function blogDefaultPictureCardFrom(
     };
     if (req.op === 'set') {
         const problem = checkDefaultPictureAsset(asset);
-        if (problem) card.blocked = `${problem} Pick a picture by its number in My Content, or set it yourself in Blog setup ▸ Default feature image on the Blogs tab.`;
+        if (problem) card.blocked = `${problem} You can choose any picture yourself in Blog setup ▸ Default feature image on the Blogs tab.`;
         else if (current?.assetId === req.assetId) card.blocked = `Picture #${req.assetId} is already your blog’s default feature image.`;
     } else if (!current) {
         card.blocked = 'Your blog has no default feature image, so there is nothing to remove.';

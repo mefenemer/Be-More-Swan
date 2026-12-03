@@ -41,7 +41,7 @@ In **Blog setup** ▸ **Default feature image**, click **Remove the default**. A
 
 ## Asking in chat
 
-Ask your Blog Writing Assistant, for example "use picture 123 as the feature image on every article" or "remove the default feature image". It shows a card with the picture and how many articles it affects, and nothing changes until you click it. Picture numbers are shown in My Content.
+Ask your Blog Writing Assistant, for example "use the feature image from my article about spring gardening on every article" or "remove the default feature image". It shows a card with the picture and how many articles it affects, and nothing changes until you click it. It can only pick a picture that is already used in one of your articles. For any other picture, choose it yourself in **Blog setup** ▸ **Default feature image**.
 $$, TRUE)
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,

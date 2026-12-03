@@ -145,14 +145,20 @@ export async function refreshLivePostsWithoutOwnPicture(db: any, organisationId:
         .select({ id: blogPosts.id })
         .from(blogPosts)
         .where(and(eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'), isNull(blogPosts.featureAssetId)));
+    // A few at a time: a blog with hundreds of such articles must finish inside the request
+    // (netlify.toml gives blog-default-picture 26 s), and the DB pool is small.
     let refreshed = 0, failed = 0;
-    for (const r of rows) {
-        try { if (await refreshLiveSnapshot(db, organisationId, r.id)) refreshed++; }
-        catch (err) {
-            failed++;
-            console.warn(`[blog-publish] default picture: live copy of post ${r.id} not rebuilt:`, err instanceof Error ? err.message : err);
+    const queue = rows.map((r) => r.id);
+    const worker = async () => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+            try { if (await refreshLiveSnapshot(db, organisationId, id)) refreshed++; }
+            catch (err) {
+                failed++;
+                console.warn(`[blog-publish] default picture: live copy of post ${id} not rebuilt:`, err instanceof Error ? err.message : err);
+            }
         }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
     return { refreshed, failed };
 }
 
@@ -205,7 +211,9 @@ export async function publishBlogPost(db: any, post: BlogPostRow, organisationId
     // signing cert is provisioned, so this block is inert in production today. When enabled, embed a
     // signed manifest into the feature image bytes (in place) and stamp the summary onto provenance.
     let imageManifest: ManifestSummary | null = null;
-    if (featureImage && isC2paSigningEnabled()) {
+    // Never the blog's DEFAULT picture (FR#83): it is shared by many articles, and signing it in
+    // place would stamp this article's claims onto every one of them.
+    if (featureImage && !featureImage.isDefault && isC2paSigningEnabled()) {
         imageManifest = await signStoredImageAsset(db, {
             assetId: featureImage.assetId,
             organisationId,

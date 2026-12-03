@@ -95,7 +95,7 @@ export async function setBlogDefaultPicture(db: Db, organisationId: number, asse
         const rows = rowsOf<{ asset_type: string | null }>(await (db as any).execute(sql`
             SELECT asset_type FROM content_assets WHERE id = ${assetId} AND organisation_id = ${organisationId} LIMIT 1`));
         const problem = checkDefaultPictureAsset(rows[0] ? { assetType: rows[0].asset_type } : null);
-        if (problem) return { ok: false, status: rows[0] ? 422 : 404, error: problem };
+        if (problem) return { ok: false, status: rows[0] ? 400 : 404, error: problem };
     }
     try {
         await (db as any).execute(sql`
