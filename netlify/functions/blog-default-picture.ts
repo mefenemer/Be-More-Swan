@@ -24,8 +24,14 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export default withLambda(async (event: HandlerEvent) => {
-    const db = getDb();
+// The real modules; tests/blog-settings-handlers.test.ts passes stand-ins to drive this exact handler
+// without a database.
+const realDeps = { getDb, requireTenant, requireOrgMembership, loadBlogDefaultPicture, countArticlesWithoutOwnPicture, setBlogDefaultPicture, refreshLivePostsWithoutOwnPicture };
+export type BlogDefaultPictureDeps = typeof realDeps;
+
+export async function handleBlogDefaultPicture(event: HandlerEvent, deps: BlogDefaultPictureDeps = realDeps) {
+    const { requireTenant, requireOrgMembership, loadBlogDefaultPicture, countArticlesWithoutOwnPicture, setBlogDefaultPicture, refreshLivePostsWithoutOwnPicture } = deps;
+    const db = deps.getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
     let orgId = ctx.organisationId;
@@ -64,4 +70,6 @@ export default withLambda(async (event: HandlerEvent) => {
     if (otherWorkspace) return json(200, { ok: true, refreshed, failed, left });
     const [pic, counts] = await Promise.all([loadBlogDefaultPicture(db, orgId), countArticlesWithoutOwnPicture(db, orgId)]);
     return json(200, { ok: true, default: pic, refreshed, failed, left, ...counts, canManageBlogSettings: canManageBlogSettings(ctx.role) });
-});
+}
+
+export default withLambda((event: HandlerEvent) => handleBlogDefaultPicture(event));
