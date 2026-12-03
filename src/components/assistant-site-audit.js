@@ -413,7 +413,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">Overall website score</p>
             <p class="mt-0.5"><span class="text-4xl font-black text-gray-900" data-sa-headline-score>${score === null ? '—' : esc(score)}</span><span class="text-base font-bold text-gray-400">/100</span>
               ${score === null ? '' : `<span class="ml-2 align-middle text-[11px] font-bold px-2 py-0.5 rounded-full ${pillCls}">${esc(words)}</span>`}</p>
-            <p class="text-xs text-gray-600 mt-1">The average of your ${esc(pages.length)} pages' latest scores. ${gap === null ? '' : gap > 0 ? `${esc(gap)} below your target of ${esc(t)}.` : `At or above your target of ${esc(t)}.`}</p>
+            <p class="text-xs text-gray-600 mt-1">${scored.length === pages.length ? `The average of your ${esc(pages.length)} pages' latest scores.` : `The average of the ${esc(scored.length)} of your ${esc(pages.length)} pages scored so far.`} ${gap === null ? '' : gap > 0 ? `${esc(gap)} below your target of ${esc(t)}.` : `At or above your target of ${esc(t)}.`}</p>
           </div>
           <dl class="grid grid-cols-2 gap-3 text-center">
             <div class="rounded-xl bg-gray-50 px-4 py-2"><dt class="text-[11px] text-gray-500">Pages on target</dt><dd class="text-lg font-black text-gray-900">${esc(onTarget)}<span class="text-xs font-bold text-gray-400"> of ${esc(pages.length)}</span></dd></div>
