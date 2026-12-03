@@ -75,7 +75,17 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     } catch { /* table not there yet */ }
 
     // The main page's latest scored check — an extra page's check (FR#76) follows it and has its own score, listed below.
-    const latestDone = runs.find((r) => r.status === 'done' && (!r.pageUrl || r.pageUrl === audit.url));
+    // Looked up on its own when it isn't among the 10 newest runs: with extra pages a week is up to five runs, so
+    // two unchanged weeks pushed it out and the chat said "No check has produced a score yet" (review of #1036).
+    const latestDone = runs.find((r) => r.status === 'done' && (!r.pageUrl || r.pageUrl === audit.url))
+        ?? (await db.select({
+            id: siteAuditRuns.id, kind: siteAuditRuns.kind, status: siteAuditRuns.status, overallScore: siteAuditRuns.overallScore,
+            error: siteAuditRuns.error, createdAt: siteAuditRuns.createdAt, scores: siteAuditRuns.scores, report: siteAuditRuns.report,
+            pageUrl: siteAuditRuns.pageUrl,
+        }).from(siteAuditRuns).where(and(
+            eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+            sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`,
+        )).orderBy(desc(siteAuditRuns.id)).limit(1))[0];
     const extras = auditPageList(audit).slice(1);
     // Each extra page's newest scored check: its ideas wait on To review just like the main page's (FR#76).
     const extraLatest: Array<{ page: string; id: number; handoffs: Handoff[] }> = [];

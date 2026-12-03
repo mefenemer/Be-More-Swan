@@ -207,6 +207,8 @@ check('the chat is told about every page\'s waiting ideas, briefs read for those
     const snap = read('src/utils/site-audit-snapshot.ts');
     assert.match(snap, /const ideaRuns = \[\{ page: audit\.url, id: latestDone\.id, handoffs: report\?\.handoffs \?\? \[\] \}, \.\.\.extraLatest\]/);
     assert.match(snap, /inArray\(siteAuditBriefs\.runId, ideaRuns\.map\(\(r\) => r\.id\)\)/);
+    // The main page's check is found even when it is older than the 10 newest runs (review of #1036).
+    assert.match(snap, /r\.pageUrl === audit\.url\)\)\n\s*\?\? \(await db\.select\(/);
 });
 
 console.log(`\n${passed}/${total} passed`);
