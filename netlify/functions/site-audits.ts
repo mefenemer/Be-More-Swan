@@ -177,7 +177,7 @@ export default withLambda(async (event) => {
             problem: siteAuditFixes.problem, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
             whyItMatters: siteAuditFixes.whyItMatters, impact: siteAuditFixes.impact, status: siteAuditFixes.status,
             verifiedRunId: siteAuditFixes.verifiedRunId, createdAt: siteAuditFixes.createdAt, updatedAt: siteAuditFixes.updatedAt,
-            pageUrl: siteAuditFixes.pageUrl,
+            pageUrl: siteAuditFixes.pageUrl, checkId: siteAuditFixes.checkId,
         }).from(siteAuditFixes)
             .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
             .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))

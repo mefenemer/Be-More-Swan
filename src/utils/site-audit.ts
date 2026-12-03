@@ -42,7 +42,7 @@ import {
     describeChanges, diffSitePages, extractSitePage, pickSecondaryPages, siteContentHash, normaliseText, type SitePage,
 } from './site-extract';
 import {
-    groundFixes, isGrounded, sanitiseRubricAnswers, scoreAudit, suggestionIsLive, type AuditScore, type CheckOutcome, type Lens, type RubricAnswer, type SuggestedFix,
+    groundFixes, isGrounded, linkedCheckId, sanitiseRubricAnswers, scoreAudit, suggestionIsLive, type AuditScore, type CheckOutcome, type Lens, type RubricAnswer, type SuggestedFix,
 } from './site-score';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from './work-metering';
 import { recordPlatformIncident } from './platform-incident';
@@ -715,13 +715,15 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
             return pageRead;
         }
 
-        // Priorities become fix rows (the rest stay in the report for the record).
+        // Priorities become fix rows (the rest stay in the report for the record). A fix keeps the check it names only
+        // when this page failed that check this time, so a missed check shows its own fix (linkedCheckId).
+        const failedIds = new Set(outcome.score.outcomes.filter((x) => x.result === 'fail').map((x) => x.id));
         const rows = outcome.report.priorities.map((p) => {
             const f = outcome.fixes[p.fix];
             return {
                 auditId: audit.id, runId, organisationId: orgId, lens: f.lens, location: f.location || null,
                 problem: f.problem, beforeText: f.currentText, afterText: f.suggestedText,
-                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl,
+                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl, checkId: linkedCheckId(f, failedIds),
             };
         });
         // Don't re-raise a fix that is already on the list with the same old text — waiting, marked

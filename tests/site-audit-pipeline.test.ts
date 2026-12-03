@@ -347,7 +347,7 @@ async function firstRun() {
     console.log('\nSummary checks');
 
     const score = scoreAudit(weak, [], {});
-    const fixes = [{ lens: 'clarity' as Lens, location: 'Headline', problem: 'Generic.', currentText: 'x', suggestedText: 'y' }];
+    const fixes = [{ lens: 'clarity' as Lens, location: 'Headline', problem: 'Generic.', currentText: 'x', suggestedText: 'y', checkId: null }];
 
     await check('only scores we gave may appear as numbers', () => {
         const allowed = allowedSummaryNumbers(score, 40);

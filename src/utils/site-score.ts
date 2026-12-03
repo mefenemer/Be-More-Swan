@@ -334,6 +334,21 @@ export interface SuggestedFix {
     problem: string;
     currentText: string;
     suggestedText: string;
+    /**
+     * The score check this fix would put right, as the model named it: a rubric question or code check of the same
+     * lens. Not yet proof the page failed it — site-audit.ts keeps it only when it did (linkedCheckId).
+     */
+    checkId: string | null;
+}
+
+/** The ids a fix of this lens may name: its rubric questions and its code checks. */
+export function checkIdsFor(lens: Lens): Set<string> {
+    return new Set([...rubricFor(lens).map((q) => q.id), ...DETERMINISTIC_CHECKS.filter((c) => c.lens === lens).map((c) => c.id)]);
+}
+
+/** A fix's check, kept only when the page failed that check this time (`failedIds`). Pure. */
+export function linkedCheckId(fix: Pick<SuggestedFix, 'checkId'>, failedIds: ReadonlySet<string>): string | null {
+    return fix.checkId && failedIds.has(fix.checkId) ? fix.checkId : null;
 }
 
 // The names pageForPrompt (site-audit-prompts.ts) gives the page's parts. A model asked for "where
@@ -366,6 +381,7 @@ export function quotesOurShortenedText(fix: Pick<SuggestedFix, 'currentText'>): 
 export function groundFixes(raw: unknown, lens: Lens, page: SitePage): { fixes: SuggestedFix[]; dropped: number } {
     const list = Array.isArray(raw) ? raw : [];
     const fixes: SuggestedFix[] = [];
+    const ids = checkIdsFor(lens);
     let dropped = 0;
     for (const item of list) {
         const f = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
@@ -376,6 +392,7 @@ export function groundFixes(raw: unknown, lens: Lens, page: SitePage): { fixes: 
             problem: str('problem').slice(0, 400),
             currentText: str('currentText').slice(0, 400),
             suggestedText: str('suggestedText').slice(0, 600),
+            checkId: ids.has(str('checkId')) ? str('checkId') : null,
         };
         const ok = fix.problem && fix.suggestedText && fix.currentText &&
             isGrounded(fix.currentText, page) &&
