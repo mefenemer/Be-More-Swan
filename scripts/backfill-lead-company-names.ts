@@ -52,6 +52,11 @@ const fromFile = flag('from');
     try { host = new URL(raw).host; } catch { /* printed as unparseable */ }
     process.env.NETLIFY_DATABASE_URL = raw;
     console.log(`Target: ${host}  [${urlVar}]  ${apply ? 'APPLY' : 'dry run'}`);
+    // Outside staging, write only a list someone reviewed: home pages change between runs.
+    if (apply && !fromFile && urlVar !== 'NETLIFY_DATABASE_URL') {
+        console.error('Refusing --apply outside staging without --from=<reviewed --out file>.');
+        process.exit(1);
+    }
 
     // Imported after the env is set: db/client reads NETLIFY_DATABASE_URL on first use.
     const { getDb } = await import('../db/client');

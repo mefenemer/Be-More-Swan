@@ -93,6 +93,19 @@ check('a home page called "Home" or "Welcome" renames nothing', () => {
     assert.equal(betterLeadName('About Us | Welcome', 'xyz.com', { pageTitle: 'Welcome | Home', title: 'Welcome | Home' }), null);
 });
 
+check('a real name starting "Home" is not a page title and keeps its first word', () => {
+    assert.ok(!looksLikePageTitle('Home Counties Plumbing'));
+    assert.equal(betterLeadName('Home Counties Plumbing', 'hcplumbing.co.uk', { pageTitle: 'Home Counties Plumbing', title: 'Home Counties Plumbing' }), null);
+    assert.equal(
+        betterLeadName('Home Start Suffolk | Volunteering', 'hssuffolk.org.uk', { pageTitle: 'Home Start Suffolk | Families', title: '' })?.name,
+        'Home Start Suffolk',
+    );
+});
+
+check('a single shared word (a place, a page) is not a name', () => {
+    assert.equal(betterLeadName('Services | Leeds', 'jbplumbing.co.uk', { pageTitle: 'Plumbers | Leeds', title: 'Plumbers | Leeds' }), null);
+});
+
 check('a title cut off with "..." is never the new name', () => {
     assert.equal(
         betterLeadName('Term Dates | Thomas Mills High School & Sixth ...', 'thomasmills.suffolk.sch.uk',
@@ -149,6 +162,7 @@ check('it reads home pages with the same lookup discovery uses, and is a dry run
     assert.ok(src.includes("import('../src/lib/discovery-search')") && src.includes('fetchSiteIdentity('));
     assert.ok(src.includes("const apply = args.includes('--apply')"));
     assert.ok(src.includes('reviewed.target !== host'), '--from refuses a file made against another database');
+    assert.ok(src.includes("apply && !fromFile && urlVar !== 'NETLIFY_DATABASE_URL'"), 'prod --apply needs a reviewed --from file');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}\n`);

@@ -211,8 +211,10 @@ export function isDirectoryDomain(domain: string | null | undefined): boolean {
     return false;
 }
 
-/** Words a page title adds in front of the name: "Welcome to Abbeygate…", "Home - …". */
-const LEADING_NOISE = /^(?:welcome\s+to(?:\s+the)?|home(?:page)?)\s+/i;
+/** Words a page title adds in front of the name: "Welcome to Abbeygate…". */
+// Only "Welcome to": "Home - X" / "Home | X" are already split by SEPARATOR, and a bare leading "Home"
+// is part of real names ("Home Counties Plumbing", "Home-Start Suffolk").
+const LEADING_NOISE = /^welcome\s+to(?:\s+the)?\s+/i;
 
 /** Segments that name a page, never a business. */
 const GENERIC_SEGMENT = /^(?:home(?:\s*page)?|welcome|index|untitled|default|main|start|landing|about(?:\s+us)?|contact(?:\s+us)?|news|blog|events?|shop|store|services?|products?|gallery|faqs?|login|log in|sign in|privacy(?:\s+policy)?|terms(?:\s+(?:and|&)\s+conditions)?|term dates|vacancies|careers|jobs|search|menu|page not found|404|not found|error|official site|website|coming soon|under construction|wix\.com|squarespace|shopify|wordpress|godaddy|webflow|weebly)$/i;
@@ -329,7 +331,10 @@ export function betterLeadName(
 
     const key = (t: string) => tidySegment(t).toLowerCase();
     const homeKeys = new Set(homeSegments.map(key));
-    const shared = [...new Set(savedSegments.filter((s) => homeKeys.has(key(s))).map(tidySegment))];
+    // Two words or more: a single shared word is usually a place or a page ("Services | Leeds" on a
+    // site whose home page is "Plumbers | Leeds" must not become "Leeds").
+    const shared = [...new Set(savedSegments.filter((s) => homeKeys.has(key(s))).map(tidySegment))]
+        .filter((s) => s.split(' ').length >= 2);
     if (shared.length === 1) return pick(shared[0], 'repeats-on-home-page');
 
     // og:site_name is the site's own name, but sites get hacked ("DEWA222 Slot" on a school site)
