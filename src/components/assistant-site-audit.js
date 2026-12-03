@@ -905,7 +905,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           ${confirmed ? '' : live
             ? `<button type="button" data-sa-fix="${esc(f.id)}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`
-            : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="open"${mate ? ` data-check="${esc(mate.checkId)}" data-page="${esc(mate.pageUrl || '')}"` : ''} class="mt-2 text-xs text-gray-500 underline">Bring back</button>`}
+            : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="open"${mateToRestore(f) ? ` data-check="${esc(mate.checkId)}" data-page="${esc(mate.pageUrl || '')}"` : ''} class="mt-2 text-xs text-gray-500 underline">Bring back</button>`}
         </div>`;
     }
     if (e.kind === 'check' && e.w.status === 'dismissed') {
@@ -986,11 +986,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
    * Every suggestion, sorted into the status it belongs in — for one page (`page`), or the whole site (null).
    * The page cards' counts come from here too, so a card's count and the list it opens always agree.
    */
-  /** The score check rejected with this rejected fix (Reject on a missed check with its own fix): linked by check_id. */
+  /**
+   * The score check rejected WITH this rejected fix (Reject on a missed check with its own fix): linked by check_id and
+   * rejected within two minutes of it — a check rejected on its own another time stays its own entry (review of #1056).
+   */
   function rejectedMate(f) {
     if (!f || f.status !== 'dismissed' || !f.checkId) return null;
-    return (state.data?.checkWork || []).find((w) => w.status === 'dismissed' && isLinked(f, w.checkId, w.pageUrl)) || null;
+    const t = new Date(f.updatedAt).getTime();
+    return (state.data?.checkWork || []).find((w) => w.status === 'dismissed' && isLinked(f, w.checkId, w.pageUrl)
+      && Math.abs(new Date(w.updatedAt).getTime() - t) < 120e3) || null;
   }
+  /** Bring back on a fix returns its check too — only while that check's page is still scored (review of #1056). */
+  const mateToRestore = (f) => { const m = rejectedMate(f); return m && pageView(m.pageUrl || mainUrl()) ? m : null; };
 
   function buckets(page) {
     const on = (u) => !page || sameUrl(u, page);
@@ -1103,7 +1110,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function historyEntry(e) {
     if (e.kind === 'fix') {
       const f = e.f;
-      const mate = rejectedMate(f);
+      const mate = mateToRestore(f);
       const acts = f.status === 'dismissed' ? { back: mate ? [fixAct(f, 'open'), checkAct(mate.checkId, mate.pageUrl, 'open')] : fixAct(f, 'open') }
         : f.verifiedRunId == null ? { notdone: fixAct(f, 'accepted') } : {};
       return { key: `fix:${f.id}`, page: fixPage(f), label: f.location || 'Suggested fix', html: historyItem(e), acts };

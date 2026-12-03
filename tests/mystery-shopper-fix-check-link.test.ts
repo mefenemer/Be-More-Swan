@@ -78,4 +78,14 @@ check('the Website tab pairs a check with a fix by check_id only — never by th
     assert.ok(!tab.includes('data-sa-goto-fix'), 'dead jump-to-fix code is gone');
 });
 
+check('review of #1056: chat rejects the check with its fix; Archived pairs only a joint reject; Bring back skips unscored pages', () => {
+    assert.ok(read('netlify/functions/chat-orchestrator.ts').includes('A fix whose line says "puts right score check <checkId>" belongs to that missed check'));
+    const tab = read('src/components/assistant-site-audit.js');
+    const mate = tab.slice(tab.indexOf('function rejectedMate('), tab.indexOf('function buckets('));
+    assert.ok(mate.includes('< 120e3'), 'rejected together, not at different times');
+    assert.ok(mate.includes("const mateToRestore = (f) => { const m = rejectedMate(f); return m && pageView(m.pageUrl || mainUrl()) ? m : null; };"));
+    assert.ok(tab.includes('const mate = mateToRestore(f);\n      const acts'), 'bulk Bring back uses it');
+    assert.ok(tab.includes('data-status="open"${mateToRestore(f) ?'), 'the button uses it');
+});
+
 console.log(`\n${passed}/${total} passed`);
