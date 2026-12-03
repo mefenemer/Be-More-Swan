@@ -39,6 +39,14 @@ function stubShopper(api: ApiStub, opts: { extraPages: string[] }) {
             { url: HOME, main: true, score: 90, at: day(0) },
             ...opts.extraPages.map((u) => ({ url: u, main: false, score: u === HOW ? 55 : null, at: u === HOW ? day(0) : null })),
         ],
+        // Each page's latest check (site-audits.ts `pages`, pages-first Slice 1).
+        latestRunIds: [{ url: HOME, runId: 40 }, ...(opts.extraPages.includes(HOW) ? [{ url: HOW, runId: 41 }] : [])],
+        pages: [
+            { url: HOME, main: true, latestRunId: 40, at: day(0), score: 90, previousScore: null, lenses: { clarity: { score: 92 }, compete: { score: 88 }, ai: { score: 90 } }, previousLenses: null, failed: [], summary: 'Clear and specific.', partialLenses: [], handoffs: [], newestStatus: 'done' },
+            ...opts.extraPages.map((u) => (u === HOW
+                ? { url: u, main: false, latestRunId: 41, at: day(0), score: 55, previousScore: null, lenses: { clarity: { score: 50 }, compete: { score: 55 }, ai: { score: 60 } }, previousLenses: null, failed: [], summary: 'Vague headline.', partialLenses: [], handoffs: [], newestStatus: 'done' }
+                : { url: u, main: false, latestRunId: null, at: null, score: null, previousScore: null, lenses: null, previousLenses: null, failed: [], summary: null, partialLenses: [], handoffs: [], newestStatus: null })),
+        ],
     };
     api.set('get-assistant-context', { id: 9, name: 'Sherlock', role: 'Mystery Shopper', roleKey: 'mystery_shopper', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
     api.set('site-audits', (_route, body) => {
@@ -100,6 +108,8 @@ test('FR#76: a fix for another page says which page', async ({ page, api, signed
     stubShopper(api, { extraPages: [HOW] });
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
+    // Pages first (2026-12-03): the fix is on its own page's card.
+    await host.locator('[data-sa-pages] [data-sa-page="https://bemoreswan.com/how-it-works"]').click();
     await host.locator('[data-sa-subtab="review"]').click();
     const fix = host.locator('[data-sa-fix-card="7"]');
     if (!(await fix.isVisible())) await host.locator('summary').first().click();

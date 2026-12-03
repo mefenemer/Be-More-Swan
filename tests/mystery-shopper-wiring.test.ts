@@ -117,12 +117,13 @@ check('every tab and button the chat names is on the page', () => {
     for (const name of ['"Website" tab', '"Check my site now"', '"Settings"', '"I\'ll make this change"', '"Copy"', '"Reject"', '"I\'ve made this change"', '"Results" tab',
         '"Ideas for your other assistants"', '"Brief <name>"',
         // The six sub-tabs (2026-10-21) and the score explainer's buttons.
-        '"Checks"', '"To review"', '"In progress"', '"Done"', '"Needs attention"', '"Archived"',
+        '"Check all pages now"', '"All pages"', '"Check this page now"', '"Add a page"', '"To review"', '"In progress"', '"Done"', '"Needs attention"', '"Archived"',
         '"Why your score isn\'t higher"', '"See the suggested fix"', '"Edit competitors"', '"Bring back"', '"Undo"']) {
         assert.ok(surfaces.includes(name), `surfaces names ${name}`);
     }
     for (const label of ['Check my site now', 'Settings', "I'll make this change", '>Copy<', '>Reject<', "I've made this change", 'Ideas for your other assistants', '>Brief ${esc(who.name)}<',
-        "['checks', 'Checks'], ['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']",
+        "['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']",
+        'Check all pages now', 'All pages', 'Check this page now', 'Add a page',
         "Why your score isn't higher", 'See the suggested fix', 'how to fix this', 'Edit competitors']) {
         assert.ok(tab.includes(label), `tab has ${label}`);
     }
@@ -198,9 +199,11 @@ check('the tab types exactly the brief the server records for a stalled fix', ()
 // History was split into the sub-tabs it belongs to (2026-10-21): briefs In progress then Done, live
 // fixes Done, dismissed fixes and unactioned ideas Archived.
 check('what happened to each suggestion is on the tab, named to the chat, and degrades without its table', () => {
-    const b = tab.slice(tab.indexOf('function buckets()'), tab.indexOf('function counts('));
-    assert.match(b, /progress: \{[\s\S]*briefs: briefs\(\)\.filter\(\(b\) => !settled\(b\)\)/, 'recent briefs are In progress');
-    assert.match(b, /done: \[[\s\S]*f\.status === 'done'[\s\S]*briefs\(\)\.filter\(settled\)/, 'live fixes and older briefs are Done');
+    const b = tab.slice(tab.indexOf('function buckets('), tab.indexOf('function counts('));
+    // Per page since pages first (2026-12-03): myBriefs = the briefs from this page's checks and fixes.
+    assert.match(b, /const myBriefs = briefs\(\)\.filter\(\(b\) => on\(briefPage\(b\)\)\);/);
+    assert.match(b, /progress: \{[\s\S]*briefs: myBriefs\.filter\(\(b\) => !settled\(b\)\)/, 'recent briefs are In progress');
+    assert.match(b, /done: \[[\s\S]*f\.status === 'done'[\s\S]*myBriefs\.filter\(settled\)/, 'live fixes and older briefs are Done');
     assert.match(b, /archived: \[[\s\S]*f\.status === 'dismissed'[\s\S]*\.\.\.pastIdeas/, 'dismissed fixes and old ideas are Archived');
     assert.match(b, /attention: \{[\s\S]*stalled\.has\(f\.id\)[\s\S]*newest\.status === 'failed'[\s\S]*competitorsUnread/, 'stalled fixes, failed checks, unread competitors need attention');
     assert.ok(tab.includes('Undo — not briefed after all') && tab.includes('Bring back'));

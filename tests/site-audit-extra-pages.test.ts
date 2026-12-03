@@ -194,9 +194,9 @@ check('every page\'s newest ideas wait on To review; only older checks\' ideas a
     assert.match(api, /pastIdeas, latestRunIds, pages, briefs,/);
     assert.match(api, /page: sql<string \| null>`coalesce\(\$\{siteAuditRuns\.pageUrl\}, \$\{siteAuditRuns\.scores\} ->> 'url'\)`,\n\s*\}\)\.from\(siteAuditRuns\)\.where\(and\(\n\s*eq\(siteAuditRuns\.auditId, audit\.id\), eq\(siteAuditRuns\.status, 'done'\),\n\s*sql`jsonb_typeof/);
     const tab = read('src/components/assistant-site-audit.js');
-    const buckets = tab.slice(tab.indexOf('function buckets()'), tab.indexOf('function counts('));
+    const buckets = tab.slice(tab.indexOf('function buckets('), tab.indexOf('function counts('));
     assert.ok(buckets.length > 0, 'buckets() found');
-    assert.match(buckets, /if \(newestIds\.has\(r\.runId\)\) continue;/);
+    assert.match(buckets, /if \(newestIds\.has\(r\.runId\) \|\| !on\(r\.page \|\| mainUrl\(\)\)\) continue;/);
     assert.match(buckets, /ideas: \[\.\.\.newestIds\]\.map\(ideaRun\)/);
     assert.ok(!/latest\?\.report\?\.handoffs/.test(buckets), 'To review no longer reads the main page\'s ideas alone');
     // The brief names the page the idea came from.

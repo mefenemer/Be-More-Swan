@@ -117,6 +117,17 @@ check('"Check this page now": run takes one page it scores, checked alone', () =
     assert.match(body, /onePage === null\n\s*\? \{ auditId: audit\.id, organisationId: orgId, kind, userId \}/);
 });
 
+check('a malformed stored check never fails the page list (review of #1038)', () => {
+    const bad = pageViews({ pages: [HOME], mainScore: 50, history: [], runs: [], latest: [
+        { url: HOME, id: 1, at: '2026-12-01', scores: { lenses: 'x', outcomes: [null, 7, { id: 'a', result: 'fail' }, { id: 'b', result: 'fail', weight: 2 }] }, report: null },
+    ] });
+    assert.deepStrictEqual(bad[0].failed.map((o) => o.id), ['b', 'a']);
+    assert.strictEqual(bad[0].lenses, null);
+    const worse = pageViews({ pages: [HOME], mainScore: 50, history: [], runs: [], latest: [{ url: HOME, id: 1, at: 'x', scores: { outcomes: 'nope' }, report: 'nope' }] });
+    assert.deepStrictEqual(worse[0].failed, []);
+    assert.strictEqual(worse[0].summary, null);
+});
+
 check('a page is named loosely but must be one it scores; none = the main page', () => {
     const list = [HOME, PRICING];
     assert.strictEqual(listedPage(list, 'https://www.mine.example/pricing/'), PRICING);

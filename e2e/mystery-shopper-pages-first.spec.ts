@@ -1,0 +1,130 @@
+// Mystery Shopper "pages first" (owner, 2026-12-03; docs/mystery-shopper-pages-first-plan.md Slice 2): the
+// Website tab leads with a card per page, "All pages" compares them, and a page shows its own score, what the
+// shopper said about it and its findings under the status filters.
+
+import { test, expect, openWorkspace, type ApiStub } from './fixtures';
+import type { Page } from '@playwright/test';
+
+test.use({ viewport: { width: 1600, height: 1000 } });
+
+const HOME = 'https://bemoreswan.com/';
+const PRICING = 'https://bemoreswan.com/pricing';
+const CONTACT = 'https://bemoreswan.com/contact';
+const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
+const lenses = (a: number, b: number, c: number) => ({ clarity: { score: a }, compete: { score: b }, ai: { score: c } });
+const fail = (id: string, label: string, weight: number) => ({ id, lens: 'compete', weight, label, source: 'rubric', result: 'fail' });
+
+function stubShopper(api: ApiStub) {
+    const posts: Record<string, unknown>[] = [];
+    const data = {
+        audit: {
+            id: 1, url: HOME, icp: 'Founders', conversionGoal: '', competitorUrls: [], checkWeekday: 1, targetScore: 75, status: 'active',
+            currentScore: 82, baselineScore: 70, overallScore: 62, extraPages: [PRICING, CONTACT],
+        },
+        latest: {
+            id: 40, kind: 'weekly', status: 'done', overallScore: 82, createdAt: day(1), finishedAt: day(1), pageUrl: HOME,
+            scores: { lenses: lenses(88, 76, 81), outcomes: [fail('proof', 'No proof near the main button', 3)] },
+            report: { summary: 'Home is clear.', competitorChanges: [], competitorsUnread: [], handoffs: [] },
+        },
+        runs: [
+            { id: 42, kind: 'weekly', status: 'done', overallScore: 55, createdAt: day(1), finishedAt: day(1), pageUrl: PRICING },
+            { id: 40, kind: 'weekly', status: 'done', overallScore: 82, createdAt: day(1), finishedAt: day(1), pageUrl: HOME },
+        ],
+        fixes: [{
+            id: 7, runId: 42, lens: 'compete', location: 'Top of the page', problem: 'Buried', beforeText: 'Our pricing depends on your needs.', afterText: 'Three plans, one monthly price.',
+            whyItMatters: 'Buyers compare prices first.', impact: 'high', status: 'open', verifiedRunId: null, createdAt: day(1), updatedAt: day(1), pageUrl: PRICING,
+        }],
+        checkWork: [], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
+        pastIdeas: [{ runId: 42, at: day(1), page: PRICING, handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }] }],
+        latestRunIds: [{ url: HOME, runId: 40 }, { url: PRICING, runId: 42 }],
+        vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3, maxExtraPages: 4 },
+        scoreHistory: [{ at: day(1), score: 82, page: HOME }, { at: day(1), score: 55, page: PRICING }],
+        pageScores: [{ url: HOME, main: true, score: 82, at: day(1) }, { url: PRICING, main: false, score: 55, at: day(1) }, { url: CONTACT, main: false, score: null, at: null }],
+        pages: [
+            { url: HOME, main: true, latestRunId: 40, at: day(1), score: 82, previousScore: 79, lenses: lenses(88, 76, 81), previousLenses: lenses(85, 74, 79),
+                failed: [fail('proof', 'No proof near the main button', 3)], summary: 'Home is clear.', partialLenses: [], handoffs: [], newestStatus: 'done' },
+            { url: PRICING, main: false, latestRunId: 42, at: day(1), score: 55, previousScore: 58, lenses: lenses(61, 42, 63), previousLenses: lenses(62, 45, 63),
+                failed: [fail('table', 'No side-by-side plan table', 3), fail('vat', 'Prices do not say if VAT is included', 1)], summary: 'Prices are buried.', partialLenses: [],
+                handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }], newestStatus: 'done' },
+            { url: CONTACT, main: false, latestRunId: null, at: null, score: null, previousScore: null, lenses: null, previousLenses: null, failed: [], summary: null, partialLenses: [], handoffs: [], newestStatus: null },
+        ],
+    };
+    api.set('get-assistant-context', { id: 9, name: 'Sherlock', role: 'Mystery Shopper', roleKey: 'mystery_shopper', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
+    api.set('site-audits', (_route, body) => {
+        const b = (body || {}) as Record<string, unknown>;
+        if (b.action && b.action !== 'get' && b.action !== 'performance') posts.push(b);
+        if (b.action === 'performance') return { hasData: true, metrics: { score: 62, baseline: 70, target: 75, fixesDone: 0, fixesWaiting: 1, competitorChanges: 0, competitorCount: 0 } };
+        if (b.action === 'run') return { runId: 50, alreadyRunning: false };
+        if (b.action === 'check_work') return { work: null, label: null };
+        return data;
+    });
+    return { posts };
+}
+
+async function openWebsiteTab(page: Page) {
+    await openWorkspace(page);
+    await page.evaluate(() => (window as any).loadView('assistant-detail', 9));
+    await expect(page.locator('#maintab-btn-website')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#site-audit-host [data-sa-run]')).toBeVisible();
+}
+
+test('pages first: a card per page, "All pages" compares them and names the weakest', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await expect(host.locator('[data-sa-run]')).toHaveText('Check all pages now');
+    const cards = host.locator('[data-sa-pages] > button');
+    await expect(cards).toHaveCount(5);   // All pages, three pages, Add a page
+    await expect(cards.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await expect(cards.nth(1)).toContainText('Main page');
+    await expect(cards.nth(2)).toContainText('bemoreswan.com/pricing');
+    await expect(cards.nth(2)).toContainText('Needs work');
+    await expect(cards.nth(2)).toContainText('▼ 3');
+    await expect(cards.nth(2)).toContainText('4 to review');   // 2 failed checks, the open fix, the idea from its check
+    await expect(cards.nth(3)).toContainText('Not checked yet');
+    await expect(cards.nth(4)).toContainText('Add a page');
+    await expect(host.locator('[data-sa-overall-line]')).toContainText('Weakest: bemoreswan.com/pricing (55)');
+    // Weakest first; the page that has no score yet last.
+    const rows = host.locator('[data-sa-compare] tbody tr');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('pricing');
+    await expect(rows.nth(2)).toContainText('contact');
+    await expect(host.getByText('Waiting for you, page by page')).toBeVisible();
+    await expect(host.getByText('No side-by-side plan table')).toBeVisible();
+    await page.screenshot({ path: 'test-results/pages-first-all.png', fullPage: true });
+    expect(pageErrors).toEqual([]);
+});
+
+test('pages first: a page shows its own score, what the shopper said, and its findings', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    const { posts } = stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.locator('[data-sa-overall-line] [data-sa-page]').click();   // the weakest page, from the overall line
+    await expect(host.locator('[data-sa-page-score]')).toContainText('55');
+    await expect(host.getByText('Prices are buried.')).toBeVisible();
+    await expect(host.getByText('Why this page’s score isn’t higher')).toBeVisible();
+    await expect(host.getByText('No side-by-side plan table')).toBeVisible();
+    await expect(host.locator('[data-sa-fix-card="7"]')).toBeVisible();
+    await expect(host.getByText('No proof near the main button')).toHaveCount(0);   // the home page's, not this one's
+    await page.screenshot({ path: 'test-results/pages-first-page.png', fullPage: true });
+
+    // "I'll work on this" names the page the line is on.
+    await host.locator('[data-sa-check="table"][data-status="accepted"]').click();
+    await expect.poll(() => posts.find((p) => p.action === 'check_work')).toMatchObject({ checkId: 'table', status: 'accepted', pageUrl: PRICING });
+    // "Check this page now" checks that page alone.
+    await host.locator(`[data-sa-run-page="${PRICING}"]`).click();
+    await expect.poll(() => posts.find((p) => p.action === 'run')).toMatchObject({ pageUrl: PRICING });
+    expect(pageErrors).toEqual([]);
+});
+
+test('pages first: the status filters stay on the page; "All pages" goes back', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();
+    await host.locator('[data-sa-subtab="archived"]').click();
+    await expect(host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await host.locator('[data-sa-pages] [data-sa-page="all"]').click();
+    await expect(host.getByText('How your pages compare')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+});
