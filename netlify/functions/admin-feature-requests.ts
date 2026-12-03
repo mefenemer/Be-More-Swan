@@ -196,8 +196,9 @@ export default withLambda(async (event) => {
 
     // ── POST ?action=merge: fold source into target, combine votes (US04) ────────
     // ── POST ?action=approve-pr&id=N: the owner approves the PR Claude asked about ───
-    // Merges it on GitHub (src/utils/pr-approval.ts); a PR into main moves the request to Released WITHOUT
-    // the status broadcast (the owner tells submitters and voters). Needs deploy_code: it merges code.
+    // Merges it on GitHub (src/utils/pr-approval.ts). A PR into main moves the request to Released once the
+    // production deploy contains it (feature-proof.ts), and that live check tells its submitter and voters (bell +
+    // email, owner 2026-12-03). Needs deploy_code: it merges code.
     if (event.httpMethod === 'POST' && action === 'approve-pr' && id) {
         if (!hasPermission(admin.role, 'deploy_code')) return json(403, { error: 'Approving a pull request requires the deploy_code privilege.' });
         const r = await approveTicketPr(db, 'feature', id);

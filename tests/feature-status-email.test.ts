@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { mergeTemplateParts, EMAIL_VARIABLES } from '../src/utils/email-template';
-import { EMAIL_TRIGGER, MERGED_TRIGGER, SETTLE_MS, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor, startFeatureEmails } from '../src/utils/feature-status-email';
+import { EMAIL_TRIGGER, MERGED_TRIGGER, SETTLE_MS, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor, sendKey, startFeatureEmails } from '../src/utils/feature-status-email';
 import { FR_STATUS_LABEL, type FeatureStatus } from '../src/utils/feature-requests';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,10 +102,16 @@ check('each person is told each piece of news once: claim after the email settin
     const src = read('src/utils/feature-status-email.ts');
     const loop = src.slice(src.indexOf('for (let i = 0; i < recipients.length; i++)'));
     const pref = loop.indexOf('isEmailAllowedForUser(');
-    const claim = loop.indexOf('claimFeatureEmail(db, opts.feature.id, opts.kind, r.id)');
+    const claim = loop.indexOf('claimFeatureEmail(db, opts.feature.id, key, r.id)');
     const send = loop.indexOf('sendTemplatedEmail(');
     assert.ok(pref > 0 && claim > pref && send > claim, 'order must be setting → claim → send');
     assert.match(src, /ON CONFLICT DO NOTHING RETURNING user_id/);
+    // A failed send gives the claim back (returned false, or threw), so the person can still be told later.
+    const body = loop.slice(0, loop.indexOf('if (opts.gapMs)'));
+    assert.strictEqual((body.match(/if \(claimed\) await releaseFeatureEmail\(db, opts\.feature\.id, key, r\.id\)/g) || []).length, 2);
+    // The Merge email is once per request joined, so a later merge elsewhere is told too.
+    assert.strictEqual(sendKey('merged', 12), 'merged:12');
+    assert.strictEqual(sendKey('released', 12), 'released');
     const ddl = read('db/z-feature-status-email-sends.sql');
     assert.match(ddl, /CREATE TABLE IF NOT EXISTS feature_status_email_sends/);
     assert.match(ddl, /PRIMARY KEY \(feature_id, kind, user_id\)/);

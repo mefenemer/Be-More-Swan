@@ -108,12 +108,24 @@ export async function featureEmailSendsReady(db: Db): Promise<boolean> {
     } catch { return false; }
 }
 
+/** The once-each key: the status, or 'merged:<id>' so a card later merged somewhere else is told about that too. */
+export const sendKey = (kind: FeatureEmailKind, intoId?: number | null): string => kind === 'merged' ? `merged:${intoId ?? 0}` : kind;
+
 /** Claim this person's row for this news. false = they were already told, so send nothing. */
-export async function claimFeatureEmail(db: Db, featureId: number, kind: FeatureEmailKind, userId: number): Promise<boolean> {
+export async function claimFeatureEmail(db: Db, featureId: number, key: string, userId: number): Promise<boolean> {
     const rows = await db.execute(sql`
-        INSERT INTO feature_status_email_sends (feature_id, kind, user_id) VALUES (${featureId}, ${kind}, ${userId})
+        INSERT INTO feature_status_email_sends (feature_id, kind, user_id) VALUES (${featureId}, ${key}, ${userId})
         ON CONFLICT DO NOTHING RETURNING user_id`) as unknown as unknown[];
     return rows.length > 0;
+}
+
+/** Give a claim back when its email did not go, so a later move can still tell them. Never throws. */
+export async function releaseFeatureEmail(db: Db, featureId: number, key: string, userId: number): Promise<void> {
+    try {
+        await db.execute(sql`DELETE FROM feature_status_email_sends WHERE feature_id = ${featureId} AND kind = ${key} AND user_id = ${userId}`);
+    } catch (e: any) {
+        console.error(`[feature-status-email] could not release #${featureId} ${key} for user ${userId}:`, e?.message || e);
+    }
 }
 
 export interface SendFeatureEmailsResult { recipients: number; emailed: number; skipped: number; alreadyTold: number; failed: number; left: number }
@@ -121,7 +133,7 @@ export interface SendFeatureEmailsResult { recipients: number; emailed: number; 
 export async function sendFeatureStatusEmails(
     db: Db,
     opts: {
-        feature: { id: number; title: string; submittedBy: number | null; intoTitle?: string | null };
+        feature: { id: number; title: string; submittedBy: number | null; intoTitle?: string | null; intoId?: number | null };
         kind: FeatureEmailKind;
         base: string;
         /** A merged card's voters, read before they moved to the other request. Omit to read the card's own. */
@@ -141,16 +153,23 @@ export async function sendFeatureStatusEmails(
     const tpl = await renderTemplate(trigger, {});
     if (!tpl || !tpl.isActive) { result.skipped = recipients.length; return result; }
     const once = await featureEmailSendsReady(db);
+    const key = sendKey(opts.kind, opts.feature.intoId);
     for (let i = 0; i < recipients.length; i++) {
         if (opts.stopAfterMs != null && Date.now() - started > opts.stopAfterMs) { result.left = recipients.length - i; break; }
         const r = recipients[i];
+        let claimed = false;
         try {
             if (!(await isEmailAllowedForUser(r.id, prefTypeFor(opts.kind)))) { result.skipped++; continue; }
-            if (once && !(await claimFeatureEmail(db, opts.feature.id, opts.kind, r.id))) { result.alreadyTold++; continue; }
+            if (once) {
+                if (!(await claimFeatureEmail(db, opts.feature.id, key, r.id))) { result.alreadyTold++; continue; }
+                claimed = true;
+            }
             const sent = await sendTemplatedEmail({ triggerKey: trigger, to: r.email, vars: featureStatusVars(opts.feature, r, opts.base) });
-            if (sent) result.emailed++; else result.failed++;
+            if (sent) result.emailed++;
+            else { result.failed++; if (claimed) await releaseFeatureEmail(db, opts.feature.id, key, r.id); }
         } catch (e: any) {
             result.failed++;
+            if (claimed) await releaseFeatureEmail(db, opts.feature.id, key, r.id);
             console.error(`[feature-status-email] #${opts.feature.id} ${opts.kind} → user ${r.id} failed:`, e?.message || e);
         }
         if (opts.gapMs) await new Promise((res) => setTimeout(res, opts.gapMs));

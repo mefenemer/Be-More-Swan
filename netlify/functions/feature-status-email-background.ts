@@ -71,7 +71,7 @@ export default withLambda(async (event: HandlerEvent) => {
 
     const base = resolveBaseUrl(event.headers) || process.env.BASE_URL || 'https://bemoreswan.com';
     const result = await sendFeatureStatusEmails(db, {
-        feature: { id: feature.id, title: feature.title, submittedBy: feature.submittedBy, intoTitle },
+        feature: { id: feature.id, title: feature.title, submittedBy: feature.submittedBy, intoTitle, intoId: merged ? intoId : null },
         kind, base, voterIds: merged ? userIds : undefined,
         stopAfterMs: STOP_STARTING_AFTER_MS, gapMs: EMAIL_GAP_MS,
     });

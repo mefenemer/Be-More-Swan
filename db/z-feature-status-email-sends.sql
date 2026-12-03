@@ -3,10 +3,12 @@
 -- src/utils/feature-status-email.ts emails a request's submitter and voters when its card moves (Planned, In
 -- Progress, On Hold, Released, Declined) and when it is merged into another request. Without a record, a card
 -- moved away and back (Released → Open → Released) emailed everyone the same news again. Each send now claims
--- its row first (INSERT … ON CONFLICT DO NOTHING); no row claimed = already told = no email.
+-- its row first (INSERT … ON CONFLICT DO NOTHING); no row claimed = already told = no email. A send that
+-- fails gives its row back, so a later move can still tell them.
 --
 --   feature_id  feature_requests.id the email was about
---   kind        the status it announced ('planned', 'in_progress', 'on_hold', 'released', 'declined') or 'merged'
+--   kind        the status it announced ('planned', 'in_progress', 'on_hold', 'released', 'declined'), or
+--               'merged:<id>' for the Merge email (per request it joined)
 --   user_id     who it went to
 --   sent_at     when the row was claimed (just before the send)
 --
