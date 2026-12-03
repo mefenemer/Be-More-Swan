@@ -89,9 +89,12 @@ export function pageViews(input: {
             at: lastConfirmed?.at ?? row?.at ?? null,
             score: i === 0 ? input.mainScore : lastConfirmed?.score ?? null,
             previousScore: before?.score ?? null,
-            lenses: scores?.lenses ?? null,
+            lenses: scores?.lenses && typeof scores.lenses === 'object' ? scores.lenses : null,
             previousLenses: before?.lenses ?? null,
-            failed: (scores?.outcomes ?? []).filter((o) => o.result === 'fail').sort((a, b) => b.weight - a.weight),
+            // Guarded: one malformed stored row must not fail the whole Website tab (review of #1038).
+            failed: (Array.isArray(scores?.outcomes) ? scores.outcomes : [])
+                .filter((o) => !!o && typeof o === 'object' && o.result === 'fail')
+                .sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0)),
             summary: typeof report?.summary === 'string' ? report.summary : null,
             partialLenses: Array.isArray(report?.partialLenses) ? (report.partialLenses as Lens[]) : [],
             handoffs: Array.isArray(report?.handoffs) ? (report.handoffs as Handoff[]) : [],

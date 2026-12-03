@@ -125,7 +125,7 @@ check('an idea can be rejected: recorded as a rejected_idea, moved to Archived, 
     const tab = read('src/components/assistant-site-audit.js');
     assert.match(tab, /data-sa-reject-idea="\$\{i\}" data-run="\$\{esc\(runId\)\}"[^>]*>Reject</);
     assert.match(tab, /source: 'rejected_idea', runId:/);
-    assert.match(tab, /archived: \[[\s\S]*source === 'rejected_idea'\)\.map\(\(x\) => \(\{ kind: 'rejected'/);
+    assert.match(tab, /archived: \[[\s\S]*source === 'rejected_idea'[^\n]*\.map\(\(x\) => \(\{ kind: 'rejected'/);
     assert.match(tab, /const briefs = \(\) => allBriefs\(\)\.filter\(\(b\) => b\.source !== 'rejected_idea'\);/, 'a rejection is not a brief');
     const api = read('netlify/functions/site-audits.ts');
     assert.match(api, /const BRIEF_SOURCES = \['idea', 'stalled_fix', 'chat', 'rejected_idea'\] as const;/);
@@ -146,11 +146,12 @@ check('an unusable lens reply is tried once more, with more room, before it is s
 
 console.log('\nThe score on the Results tab (owner, 2026-10-21)');
 
-check('the score card lives in the Results tab; Checks keeps Check my site now and Settings', () => {
+check('the score card lives in the Results tab; the Website tab\'s header keeps Check my site now and Settings', () => {
     const tab = read('src/components/assistant-site-audit.js');
     assert.match(tab, /host\.id = 'site-audit-results-host';[\s\S]{0,120}panel\.prepend\(host\);/);
     assert.match(tab, /host\.innerHTML = card\(scoreBlock\(audit, latest\)\) \+ card\(trendCardHtml\(audit\)\);/);
-    const checks = tab.slice(tab.indexOf('function checksPanel('), tab.indexOf('function render()'));
+    // Pages first (2026-12-03): the old Checks sub-tab's buttons are the tab's header (headerBlock).
+    const checks = tab.slice(tab.indexOf('function headerBlock('), tab.indexOf('function render()'));
     assert.ok(!checks.includes('scoreBlock('), 'the score card is not on Checks any more');
     assert.ok(checks.includes('data-sa-run') && checks.includes('data-sa-settings-open'), 'the two buttons stay');
     // No card round them any more (owner, 2026-10-21): no site name, score line, last-scored line or task note.
@@ -158,8 +159,8 @@ check('the score card lives in the Results tab; Checks keeps Check my site now a
     assert.ok(!top.includes('card(') && !top.includes('Visitors should') && !top.includes('Score: '), 'the card is gone');
     assert.match(top, /data-sa-run[^>]*title="A check that re-scores uses \$\{window\.taskCost\('site_audit'\)\}/, 'the spend button still says what it costs');
     assert.match(top, /data-sa-past-checks[^>]*>\$\{state\.pastOpen \? 'Hide past checks' : 'View past checks'\}/, 'past checks behind a button beside Settings');
-    assert.match(checks, /What the last check said<\/h3>\$\{lastAt \? `<span class="text-xs text-gray-500">\$\{esc\(when\(lastAt\)\)\}/, 'the summary is dated');
-    assert.match(tab, /<details data-sa-why \$\{state\.whyOpen \? 'open' : ''\}>/, 'the score list folds');
+    // Each page says what the shopper said about it, dated (pages first, 2026-12-03).
+    assert.match(tab, /What the shopper said about this page<\/h3>\$\{pv\.at \? `<span class="text-xs text-gray-500">\$\{esc\(when\(pv\.at\)\)\}/, 'the summary is dated');
     assert.match(tab, /String\(window\._currentAssistantId\) !== String\(state\.assistantId\)\) return;/, 'never paints into another assistant');
     assert.match(tab, /e\.target\.closest\('#site-audit-host, #site-audit-results-host'\)/, 'its buttons are handled');
 });
@@ -193,7 +194,7 @@ check('competitors are edited in Settings, which Needs attention opens at them',
     const tab = read('src/components/assistant-site-audit.js');
     // 2026-10-21 the Competitors card left Checks; it took the only view of what competitors CHANGED with it.
     // #108 (owner, 2026-12-01) brought the changes back: a read-only card, still edited only in Settings.
-    const block = tab.slice(tab.indexOf('function competitorsBlock('), tab.indexOf('function checksPanel('));
+    const block = tab.slice(tab.indexOf('function competitorsBlock('), tab.indexOf('function headerBlock('));
     assert.ok(block.includes('What your competitors changed') && block.includes('competitorChanges'), 'the changes are shown on Checks (#108)');
     assert.ok(!/<input|<textarea|<select/.test(block), 'the card shows changes; the addresses are edited in Settings');
     assert.match(tab, /data-sa-edit-competitors[^>]*>Edit competitors</);
