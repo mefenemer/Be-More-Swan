@@ -213,7 +213,7 @@ const SKIP_WORDS: Record<string, string> = {
     suppressed: 'the company is on your suppression list.',
     unsubscribed: 'they unsubscribed from your emails.',
     paused: 'they paused emails from you.',
-    personal_inbox_unconfirmed: 'the address looks like a named person’s own inbox. Approve it on its own to confirm.',
+    personal_inbox_unconfirmed: 'the address looks like one person’s work address. Approve it on its own to confirm.',
     no_recipient: 'there is no email address on it.',
     generator_declined: 'an email couldn’t honestly be written for it.',
     not_approved: 'it was no longer approved.',

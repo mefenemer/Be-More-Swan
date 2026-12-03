@@ -177,7 +177,7 @@ export const NAMED_CONTACT_RECORD_KEYS = [
  */
 export const SCORING_CARD_KEYS = [
     'type', 'leadName', 'score', 'rating', 'reasons', 'suggestedNextStep', 'outreachDraft',
-    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed',
+    'excludedBy', 'doNotContact', 'doNotContactReason', 'prospectType', 'outsideArea', 'scoringFailed', 'tooBig',
 ] as const;
 
 /**
@@ -696,7 +696,13 @@ export async function deepEnrichLead(
 
     const data = (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data))
         ? rec.data as Record<string, unknown> : {};
-    const current: LeadScoringCard = normaliseLeadCard(data, rec.title || 'Unnamed lead');
+    const current: LeadScoringCard = {
+        ...normaliseLeadCard(data, rec.title || 'Unnamed lead'),
+        // normaliseLeadCard drops this flag, and the re-scorer needs it: a lead that was never
+        // scored (or has no stored score at all) gets its FIRST score here, which must not be held
+        // at 0 (holdRiseWithoutDatedEvidence).
+        ...(data.scoringFailed === true || typeof data.score !== 'number' ? { scoringFailed: true } : {}),
+    };
 
     const intel = await gatherLeadIntel(opts.domain, rec.title || opts.domain, {
         maxSearches: opts.maxSearches ?? DEEP_SEARCHES_PER_LEAD,
@@ -765,11 +771,16 @@ export async function deepEnrichLead(
     // The card fields are updated; everything else on the object survives untouched.
     await db.update(assistantRecords)
         .set({
-            data: sql`COALESCE(${assistantRecords.data}, '{}'::jsonb) || ${JSON.stringify({
+            // `- 'scoringFailed'`: this card IS a score, so the lead is no longer unscored. Left in
+            // place, every later research run would treat it as never scored and skip the
+            // dated-evidence hold (holdRiseWithoutDatedEvidence).
+            data: sql`(COALESCE(${assistantRecords.data}, '{}'::jsonb) - 'scoringFailed') || ${JSON.stringify({
                 score: next.score,
                 rating: next.rating,
                 reasons: next.reasons,
                 suggestedNextStep: next.suggestedNextStep,
+                // Written every time (null when absent) so a later re-score clears an old verdict.
+                tooBig: next.tooBig ?? null,
                 // The refreshed draft only replaces the old one when the model wrote one. A cold
                 // re-score returns null, and nulling a draft a human may have edited would destroy
                 // their work to record a downgrade.

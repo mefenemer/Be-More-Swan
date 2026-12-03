@@ -350,7 +350,7 @@ check('the "Found on <provider>" line is gone', () => {
 
 check('the personal-inbox warning stays — it is a different question', () => {
     const card = CARD.slice(landmark(CARD, 'function renderLeadScoringCard'), landmark(CARD, "register('lead_scoring_card'"));
-    assert.ok(/isPersonalInbox/.test(card) && /Personal inbox/.test(card),
+    assert.ok(/isPersonalInbox/.test(card) && /One person’s address/.test(card),
         'the warning that this is a named individual is the one provenance fact the reader acts on');
 });
 
@@ -359,7 +359,7 @@ check('the provenance itself is still recorded, and still gates the send', () =>
     assert.ok(/emailSource = 'manual'/.test(HUB) && /LeadEmailKind\.classify/.test(HUB),
         'the Edit form must still stamp where a typed address came from');
     const send = read('netlify/functions/lead-generation.ts');
-    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, recipient\)/.test(send),
+    assert.ok(/needsPersonalInboxConfirmation\(emailKind, emailSource, recipient, data\.emailMarkedShared\)/.test(send),
         'the send seam must still read the provenance — that is the gate the card never was');
 });
 

@@ -105,7 +105,9 @@
   // into a next action.
   const CONTACT_CHIP = {
     role: { short: 'Role inbox', cls: 'bg-green-50 text-green-700 border-green-100' },
-    personal: { short: 'Named person', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+    // "Individual", not "Named person": it is one person's WORK address, and the panel may also
+    // say no contact name was found — the old chip contradicted that line.
+    personal: { short: 'Individual', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
     none: { short: 'None found', cls: 'bg-red-50 text-red-700 border-red-200',
       why: 'We read this company’s website and it publishes no contact address. Add one by hand to email them.' },
     checking: { short: 'Checking…', cls: 'bg-blue-50 text-blue-800 border-blue-200',
@@ -214,9 +216,22 @@
    * surface that does not supply the flag should understate what the pipeline is doing rather than
    * promise work; "Checking…" is the claim that needs evidence.
    */
+  /**
+   * The user looked at this lead's address and said it is a shared inbox, not one person's
+   * (`data.emailMarkedShared`, the address they marked). Counts only while it is still the address:
+   * a changed address is a new question. The send gate reads the same field
+   * (needsPersonalInboxConfirmation in src/config/lead-email-kind.ts).
+   */
+  function isMarkedShared(record) {
+    const d = record.data || {};
+    const email = contactEmailOf(record);
+    return typeof d.emailMarkedShared === 'string' && !!email
+      && d.emailMarkedShared.trim().toLowerCase() === String(email).trim().toLowerCase();
+  }
+
   function contactState(record) {
     const d = record.data || {};
-    if (contactEmailOf(record)) return d.emailKind === 'personal' ? 'personal' : 'role';
+    if (contactEmailOf(record)) return d.emailKind === 'personal' && !isMarkedShared(record) ? 'personal' : 'role';
     if (d.enrichAttemptedAt) return 'none';
     // Mirrors isEnrichEligible(). `data` on a promoted lead IS the scoring card, so prospectType
     // sits at its top level (promoteOne, process-discovery-jobs.ts).
@@ -1298,6 +1313,14 @@
       action: { key, label: `Ask ${assistantLabel()} to ${verb}` }, note };
   }
 
+  /** The lead's rating as the panel shows it: the record's own first, then the scoring card's. */
+  function leadRating(record) {
+    const own = String(record.status || '').toLowerCase();
+    if (['hot', 'warm', 'cold'].includes(own)) return own;
+    const d = record.data || {};
+    return typeof d.rating === 'string' ? d.rating.toLowerCase() : '';
+  }
+
   function nextStepGuidance(record) {
     if (state.hub.recordType !== 'lead') return null;
     const d = record.data || {};
@@ -1388,6 +1411,16 @@
       const canOpenReview = typeof window._activateMainTab === 'function';
       return { owner: 'you', action: canOpenReview ? { key: 'open-review', label: `Open ${reviewTabLabel()}` } : null,
         note: `This lead is waiting in the ${reviewTabLabel()} tab, in the ${reviewColumnLabel()} column. Nothing is sent until you approve it there.` };
+    }
+
+    // Researched and still cold: the suggestion is almost always to park it, so offer that, not a
+    // move to Outreach the card itself advises against (smythson.com, 2026-12-02: "Suggested: Park
+    // this one" above an "Ask Zaphod to move it to Outreach" button). Delete is this tab's turn-down —
+    // it asks why, files the lead under Deleted and teaches later searches. Move to Outreach stays
+    // on the bar for a user who wants to pursue it anyway.
+    if (leadRating(record) === 'cold') {
+      return { owner: 'you', action: { key: 'delete', label: 'Park it (delete)' },
+        note: `Research scored this lead cold. Deleting it sends nothing, asks why, keeps it under Deleted and teaches later searches to skip companies like it. To pursue it anyway, use Move to ${reviewTabLabel()} below.` };
     }
 
     // ⚠️ This moves the lead ONE step — into the review column, not past it. It used to approve,
@@ -2470,18 +2503,38 @@
       ? `<p class="text-sm font-semibold text-gray-900">${esc(who)}</p>
          ${src ? `<p class="text-xs text-gray-500 mt-0.5">${srcUrl ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener noreferrer" class="underline">${esc(src)}</a>` : esc(src)}</p>` : ''}
          ${ownEmail ? `<p class="text-xs text-gray-700 mt-1">Their own address: <span class="font-semibold break-all">${esc(ownEmail)}</span>${d.contactPersonEmailSource === 'provider' ? ' (from Hunter)' : ' (on their website)'} — use Edit lead to send to it instead.</p>` : ''}`
-      : (d.enrichAttemptedAt ? `<p class="text-xs text-gray-500">No named person found on their website${ch ? ' or on Companies House' : ''}.</p>` : '');
+      : (d.enrichAttemptedAt ? `<p class="text-xs text-gray-500">No contact name found on their website${ch ? ' or on Companies House' : ''}${email && cs === 'personal' ? ', so it isn’t known who the address below belongs to' : ''}.</p>` : '');
     if (personHtml) {
       const p = document.createElement('div');
       p.className = 'mb-3';
       p.innerHTML = personHtml;
       contact.appendChild(p);
     }
+    contact.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-lead-mark-shared]');
+      if (!btn) return;
+      const status = contact.querySelector('[data-lead-mark-shared-status]');
+      btn.disabled = true;
+      try {
+        await patchRecord(record.id, { dataMerge: { emailMarkedShared: String(email).trim() } });
+        record.data = { ...(record.data || {}), emailMarkedShared: String(email).trim() };
+        const box = btn.closest('div');
+        if (box) box.outerHTML = '<p class="text-xs text-gray-500 mt-1">You marked this as a shared inbox. It won’t ask you to confirm before sending to it.</p>';
+        refreshRow(record);
+      } catch (err) {
+        btn.disabled = false;
+        if (status) status.textContent = err.message || 'Could not save that.';
+      }
+    });
     contact.insertAdjacentHTML('beforeend', email
       ? `<p class="text-sm font-semibold text-gray-900 break-all">${esc(email)}</p>
-         ${d.emailKind === 'personal'
-           ? '<p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">This looks like a named person’s own inbox rather than a general one like info@. You’ll be asked to confirm before anything is sent to it.</p>'
-           : '<p class="text-xs text-gray-500 mt-1">A general company inbox — the usual place to send a first email.</p>'}`
+         ${cs === 'personal'
+           ? `<div class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+                <p>This looks like one person’s work address rather than a shared inbox like info@. You’ll be asked to confirm before anything is sent to it.</p>
+                <button type="button" data-lead-mark-shared class="mt-1.5 font-semibold underline">It’s a shared inbox</button>
+                <span data-lead-mark-shared-status class="ml-2"></span>
+              </div>`
+           : `<p class="text-xs text-gray-500 mt-1">${isMarkedShared(record) ? 'You marked this as a shared inbox.' : 'A general company inbox — the usual place to send a first email.'}</p>`}`
       : `<p class="text-sm text-gray-700">${siteRemoved
            ? 'No email address — you removed this lead’s website, so there was no site to check.'
            : d.enrichAttemptedAt
@@ -2562,7 +2615,7 @@
     // Ranked by what still wants the user: a drafted email is theirs to send, a sent one is not.
     approvalStatus: ['Awaiting you', 'Approved', 'Email Drafted', 'Email Sent', 'Chase set', 'Rejected'],
     // Contact: most reachable first — that is what the column is asked.
-    contact: ['Role inbox', 'Named person', 'Checking…', 'Not attempted', 'Not checked', 'None found'],
+    contact: ['Role inbox', 'Individual', 'Checking…', 'Not attempted', 'Not checked', 'None found'],
   };
 
   /** A comparable for one cell: number where the column is numeric, rank where it is a vocabulary. */

@@ -139,7 +139,7 @@
   /**
    * ONE lead, the Outreach tab's way (assistants.js _rqSendLeadOutreach): what a bulk run must skip,
    * a single send asks about — overrule a do-not-contact flag (confirm + a reason of 10+ characters,
-   * stored as the audit trail), confirm a named person's inbox, connect an inbox when none is set up.
+   * stored as the audit trail), confirm one person's work address, connect an inbox when none is set up.
    * Approves only once the server says the send is ready, then sends.
    */
   async function sendOne(assistantId, id, title) {
@@ -167,9 +167,9 @@
       }
       if (check.reason === 'personal_inbox_unconfirmed') {
         const yes = await window.confirmModal?.(
-          `This lead’s only contact address looks like a personal inbox:<br><br><strong>${esc(check.to || '')}</strong><br><br>`
-          + 'It was found on the company’s website, not supplied by them, and it appears to belong to a named individual rather than a general enquiries address.<br><br>Send the outreach email to this address?',
-          { title: 'Email a named individual?', confirmLabel: 'Yes, send it', cancelLabel: 'No, don’t send' });
+          `This lead’s only contact address looks like one person’s work address:<br><br><strong>${esc(check.to || '')}</strong><br><br>`
+          + 'It was found for this company, not supplied by them, and it looks like it belongs to one person rather than a shared inbox like info@.<br><br>Send the outreach email to this address?',
+          { title: 'Email one person’s address?', confirmLabel: 'Yes, send it', cancelLabel: 'No, don’t send' });
         if (!yes) return { cancelled: true };
         confirmPersonal = true;
         continue;
@@ -210,7 +210,7 @@
     if (!window.LeadBulkSend) throw new Error('Sending isn’t available on this page. Reload and try again.');
     if (ids.length > SEND_MAX) return backgroundSend(assistantId, ids, progress);
     const ok = await window.confirmModal?.(
-      `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped; open it to send it on its own.`,
+      `Send ${plural(ids.length, 'drafted email', 'drafted emails')} from your connected inbox? Each one is checked first. A lead that needs a question answered (one person’s work address, a do-not-contact flag) is skipped; open it to send it on its own.`,
       { title: 'Approve & send', confirmLabel: 'Send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };
@@ -247,7 +247,7 @@
       `Approve and send ${plural(ids.length, 'drafted email', 'drafted emails')} in the background?<br><br>`
       + `At most ${FIRST_EMAILS_PER_DAY} first emails go out each working day, spread between 9am and 5pm, so this takes about ${plural(days, 'working day', 'working days')}. `
       + 'Keep this page open for a moment while they’re approved; after that you can close it. You can stop sending at any time.<br><br>'
-      + 'Each email is checked just before it goes. A lead that needs a question answered (a named person’s inbox, a do-not-contact flag) is skipped and comes back to To approve.',
+      + 'Each email is checked just before it goes. A lead that needs a question answered (one person’s work address, a do-not-contact flag) is skipped and comes back to To approve.',
       { title: 'Send in the background', confirmLabel: 'Approve and send', tone: 'primary' },
     );
     if (!ok) return { cancelled: true };

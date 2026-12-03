@@ -197,7 +197,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // needsPersonalInboxConfirmation at the send seam (src/config/lead-email-kind.ts), which is
     // the gate that actually has to know.
     const contactEmail = typeof ui.contactEmail === 'string' && ui.contactEmail.trim() ? ui.contactEmail.trim() : null;
-    const isPersonalInbox = contactEmail && ui.emailKind === 'personal';
+    // A user who marked this address as a shared inbox has answered the question (emailMarkedShared).
+    const markedShared = typeof ui.emailMarkedShared === 'string' && contactEmail
+      && ui.emailMarkedShared.trim().toLowerCase() === contactEmail.toLowerCase();
+    const isPersonalInbox = contactEmail && ui.emailKind === 'personal' && !markedShared;
 
     const el = document.createElement('div');
     el.className = 'bg-white border border-gray-200 rounded-xl shadow-sm p-5 max-w-md';
@@ -249,8 +252,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <p class="text-sm font-semibold text-gray-900 break-all">${esc(contactEmail)}</p>
           ${isPersonalInbox ? `
             <div class="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
-              <p class="text-xs font-bold text-amber-900">Personal inbox — check before approving</p>
-              <p class="text-xs text-amber-800 mt-0.5">This looks like a named individual rather than a general contact address. ${sendsOnApproval
+              <p class="text-xs font-bold text-amber-900">One person’s address — check before approving</p>
+              <p class="text-xs text-amber-800 mt-0.5">This looks like one person’s work address rather than a shared one like info@. ${sendsOnApproval
                 ? 'Approving sends the outreach email automatically.'
                 : 'Moving it to To approve records your decision only — the email goes out when you approve it there.'}</p>
             </div>` : ''}
@@ -6818,7 +6821,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <div class="flex gap-2"><dt class="font-bold text-gray-700 shrink-0">To:</dt><dd class="text-gray-900 break-all">${esc(ui.to || 'no address')}</dd></div>
         <div class="flex gap-2"><dt class="font-bold text-gray-700 shrink-0">Subject:</dt><dd class="text-gray-900 break-words">${esc(ui.subject || '')}</dd></div>
       </dl>
-      ${ui.personalInbox && !blocked ? `<p class="mt-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">This address looks like a named person’s own inbox — it was found for this company, not given to you by them. Pressing the button below confirms you’re happy to email this person.</p>` : ''}
+      ${ui.personalInbox && !blocked ? `<p class="mt-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">This address looks like one person’s work address rather than a shared one like info@ — it was found for this company, not given to you by them. Pressing the button below confirms you’re happy to email this person.</p>` : ''}
       <div class="mt-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 max-h-72 overflow-y-auto" tabindex="0" aria-label="The email that will be sent">
         <p class="text-sm text-gray-900 whitespace-pre-wrap break-words">${esc(ui.body)}</p>
         ${ui.signature ? `<p class="text-sm text-gray-700 whitespace-pre-wrap break-words mt-3">${esc(ui.signature)}</p>` : ''}
