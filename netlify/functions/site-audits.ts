@@ -4,20 +4,22 @@
 // surface saves settings, starts a check (which can spend a task) or changes a fix.
 //
 // POST { action, … }
-//   get        { assistantId }                       → the audit, recent runs, the latest report, fixes
+//   get        { assistantId }                       → the audit, recent runs, the latest report, fixes, and
+//                                                      `pages`: each page's latest check (site-audit-pages.ts)
 //   save       { assistantId, url?, icp?, conversionGoal?, competitorUrls?, checkWeekday?, extraPages? }
 //                                                    → fields not sent keep their value; writes the
 //                                                      set-up answers too (site-audit-setup.ts)
 //   performance { assistantId }                      → the four KPI cards
 //   calendar   { assistantId, from, to }             → checks that ran in the window (calendar.js)
-//   run        { assistantId }                       → queue a check (baseline the first time); returns runId
+//   run        { assistantId, pageUrl? }             → queue a check (baseline the first time); returns runId.
+//                                                      With pageUrl: that page only ("Check this page now")
 //   run_status { runId }                             → poll a check
 //   fix        { fixId, status: 'accepted'|'dismissed'|'open'|'done' }
 //   brief      { assistantId, source: 'idea', runId, handoffIndex }   → a "Brief <name>" click: the
 //              { assistantId, source: 'stalled_fix', fixId }            suggestion is actioned and moves
 //              { assistantId, source: 'chat', target, title?, brief }   to History (site_audit_briefs)
 //   unbrief    { briefId }                           → undo a brief that was clicked by mistake
-//   check_work { assistantId, checkId, status: 'accepted'|'done'|'open' } → "I'll work on this"
+//   check_work { assistantId, checkId, status: 'accepted'|'done'|'open', pageUrl? } → "I'll work on this"
 //   check_item { assistantId, kind: 'fix'|'check', itemId } → "Check if this is done" (starts a check)
 //   ask_website { assistantId, kind, itemId }        → the brief for "Ask <Website Assistant> to make this change"
 //
@@ -33,13 +35,14 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, keyHistoryPages, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
 import { plainLocation, type CheckOutcome } from '../../src/utils/site-score';
 import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, loadItemChecks, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
 import { websiteHelperFor } from '../../src/utils/site-audit-recheck';
+import { listedPage, pageViews } from '../../src/utils/site-audit-pages';
 import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract';
 
 /** A fix the user said they'd make that a check has not found on the site for this long. */
@@ -143,16 +146,28 @@ export default withLambda(async (event) => {
         )).orderBy(desc(siteAuditRuns.id)).limit(400)).reverse();
         keyHistoryPages(history);
         const scored = history.filter((h) => h.status === 'done' && h.lenses);
-        // Up / down on each part compares the same page only: a first check of a new page has nothing before it.
-        const latestScored = latest ? scored.find((h) => h.id === latest.id) ?? null : null;
-        // The check of the same page before it (extra pages' checks sit in between since FR#76).
-        const before = latestScored ? [...scored].reverse().find((h) => h.id < latestScored.id && samePage(h.page, latestScored.page)) ?? null : null;
-        const previousLenses = before ? before.lenses : null;
         const scoreHistory = history.map((h) => ({ at: h.at, score: h.score, page: h.page ?? null }));
-        // FR#76: every page it scores now, main page first, with its latest score — for the overall score's breakdown.
-        const pageScores = auditPageList(audit).map((url, i) => {
-            const last = [...history].reverse().find((h) => samePage(h.page, url) || (i === 0 && !h.page));
-            return { url, main: i === 0, score: i === 0 ? audit.currentScore : last?.score ?? null, at: last?.at ?? null };
+        // Each page's newest scored check: their ideas wait on To review, older checks' ideas are Archived. The main
+        // page's is `latest` itself (same page filter); the others come from the history above, newest first.
+        const latestRunIds = latestRunPerPage(auditPageList(audit), [...scored].reverse().map((h) => ({ id: h.id, page: h.page ?? null })))
+            .filter((p) => p.url !== audit.url);
+        if (latest) latestRunIds.unshift({ url: audit.url, runId: latest.id });
+        // Each page's latest check in full — summary, three parts, failed checks, ideas — for the pages-first
+        // Website tab (docs/mystery-shopper-pages-first-plan.md). At most one row per page; never `pages`.
+        const extraIds = latestRunIds.filter((p) => p.url !== audit.url).map((p) => p.runId);
+        const extraRows = extraIds.length
+            ? await db.select({ id: siteAuditRuns.id, at: sql<Date>`coalesce(${siteAuditRuns.finishedAt}, ${siteAuditRuns.createdAt})`, scores: siteAuditRuns.scores, report: siteAuditRuns.report })
+                .from(siteAuditRuns).where(and(eq(siteAuditRuns.auditId, audit.id), inArray(siteAuditRuns.id, extraIds)))
+            : [];
+        const pages = pageViews({
+            pages: auditPageList(audit),
+            mainScore: audit.currentScore,
+            latest: [
+                ...(latest ? [{ url: audit.url, id: latest.id, at: latest.finishedAt ?? latest.createdAt, scores: latest.scores, report: latest.report }] : []),
+                ...extraRows.map((r) => ({ ...r, url: latestRunIds.find((p) => p.runId === r.id)!.url })),
+            ],
+            history,
+            runs,
         });
         // Fixes from runs that finished. A run swept as stuck after writing its fixes never showed
         // its report, so its fixes must not appear either.
@@ -208,6 +223,8 @@ export default withLambda(async (event) => {
         const pastIdeas = (await db.select({
             runId: siteAuditRuns.id, at: siteAuditRuns.createdAt,
             handoffs: sql<Handoff[] | null>`${siteAuditRuns.report} -> 'handoffs'`,
+            // The page the check read (FR#76), so an idea can say where it came from.
+            page: sql<string | null>`coalesce(${siteAuditRuns.pageUrl}, ${siteAuditRuns.scores} ->> 'url')`,
         }).from(siteAuditRuns).where(and(
             eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
             sql`jsonb_typeof(${siteAuditRuns.report} -> 'handoffs') = 'array'`,
@@ -256,7 +273,7 @@ export default withLambda(async (event) => {
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
-            pastIdeas, briefs, briefsAvailable, scoreHistory, previousLenses, pageScores,
+            pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory,
             checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
         });
     }
@@ -290,9 +307,16 @@ export default withLambda(async (event) => {
         const audit = await auditFor(shopper.id);
         if (!audit) return json(400, { error: 'Add your website first.' });
 
+        // "Check this page now" (pages-first plan, Slice 1): one page only, same cost and free-if-unchanged rule
+        // as "Check if this is done". Without a page, every page in turn, as before.
+        const onePage = body.pageUrl == null || body.pageUrl === '' ? null : listedPage(auditPageList(audit), body.pageUrl);
+        if (onePage === null && !(body.pageUrl == null || body.pageUrl === '')) return json(400, { error: 'That page isn\'t one of the pages it scores.' });
         await sweepStuckAuditRuns(db, audit.id);
         const kind = audit.currentScore === null && audit.lastRunId === null ? 'baseline' : 'manual';
-        const { runId, alreadyRunning } = await requestAuditRun(db, { auditId: audit.id, organisationId: orgId, kind, userId });
+        const { runId, alreadyRunning } = await requestAuditRun(db, onePage === null
+            ? { auditId: audit.id, organisationId: orgId, kind, userId }
+            // The main page keeps pageUrl null, as check_item does: its runs have always recorded none.
+            : { auditId: audit.id, organisationId: orgId, kind: 'manual', userId, pageUrl: onePage === audit.url ? null : onePage, singlePage: true });
         if (!alreadyRunning && !(await triggerSiteAudit(runId))) {
             await failAuditRun(db, runId, 'The check couldn\'t be started. Nothing was charged — try again.');
             return json(503, { error: 'The check couldn\'t be started. Nothing was charged — try again.', runId });
@@ -428,13 +452,22 @@ export default withLambda(async (event) => {
         if (!checkId) return json(400, { error: 'checkId required.' });
         if (!(CHECK_WORK_STATUSES as readonly string[]).includes(status)) return json(400, { error: 'Unknown status.' });
 
+        // The line's own page (FR#76): one of the pages it scores, the main page when none is given.
+        const pageUrl = listedPage(auditPageList(audit), body.pageUrl);
+        if (pageUrl === null) return json(400, { error: 'That page isn\'t one of the pages it scores.' });
+        // That page's latest scored check. A week's check runs the main page and then each extra page, so the
+        // newest check of ANY page is usually an extra page's: a main-page line was then refused ("isn't on the
+        // list") or saved with the other page's wording. Same page filter as `get`'s `latest`.
         const [latest] = await db.select({ scores: siteAuditRuns.scores }).from(siteAuditRuns)
-            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
+            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+                pageUrl === audit.url
+                    ? sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${pageUrl})`
+                    : eq(siteAuditRuns.pageUrl, pageUrl)))
             .orderBy(desc(siteAuditRuns.id)).limit(1);
         const outcome = ((latest?.scores as { outcomes?: CheckOutcome[] } | null)?.outcomes ?? []).find((o) => o.id === checkId);
         const row = and(
             eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId),
-            eq(siteAuditCheckWork.pageUrl, audit.url), eq(siteAuditCheckWork.checkId, checkId),
+            eq(siteAuditCheckWork.pageUrl, pageUrl), eq(siteAuditCheckWork.checkId, checkId),
         );
         try {
             const [existing] = await db.select().from(siteAuditCheckWork).where(row).limit(1);
@@ -450,7 +483,7 @@ export default withLambda(async (event) => {
                     .set({ status: decision.status, verifiedRunId: null, updatedAt: new Date() })
                     .where(row).returning()
                 : await db.insert(siteAuditCheckWork).values({
-                    auditId: audit.id, organisationId: orgId, pageUrl: audit.url, checkId, lens: outcome!.lens,
+                    auditId: audit.id, organisationId: orgId, pageUrl, checkId, lens: outcome!.lens,
                     weight: outcome!.weight, label: outcome!.label, status: decision.status, createdBy: userId,
                 }).onConflictDoUpdate({
                     target: [siteAuditCheckWork.auditId, siteAuditCheckWork.pageUrl, siteAuditCheckWork.checkId],

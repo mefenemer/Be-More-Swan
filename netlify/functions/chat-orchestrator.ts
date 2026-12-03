@@ -94,6 +94,8 @@ import { postActionFromUiElement, resolvePostActionProposal, type PostActionCard
 import { voiceOptionsBlock } from '../../src/utils/chat-voice-options';
 import { blogActionFromUiElement, resolveBlogActionProposal, type BlogActionCard } from '../../src/utils/chat-blog-action';
 import { blogKeywordFromUiElement, resolveBlogKeywordProposal, type BlogKeywordCard } from '../../src/utils/chat-blog-keywords';
+import { canManageBlogSettings } from '../../src/utils/blog-settings-access';
+import { blogDefaultPictureFromUiElement, resolveBlogDefaultPictureProposal, type BlogDefaultPictureCard } from '../../src/utils/chat-blog-default-picture';
 import { emailActionFromUiElement, resolveEmailActionProposal, type EmailActionCard } from '../../src/utils/chat-email-action';
 import {
     buildAudienceSnapshot, contactProposalFromUiElement, resolveContactProposal, resolveSegmentProposal, segmentProposalFromUiElement,
@@ -1070,14 +1072,15 @@ Each suggestion card has "Dismiss…", which asks why: "Not relevant", "Already 
 
 function mysteryShopperSurfaces(): string {
     return `YOUR OWN DASHBOARD — tabs and buttons on YOUR page inside this platform, never outside tools:
-- "Website" tab — the tab the user lands on, in six sub-tabs that follow a suggestion from check to done:
-  - "Checks" — "Check my site now", "Settings" and "View past checks" (the score itself is on the "Results" tab), what the last check said and when, and "Why your score isn't higher" (opens and closes; each missed check with "I'll work on this", plus "See the suggested fix" or "Ask <your name> how to fix this"). "Settings" changes "The page it scores" (the homepage or any other page of the site; a different page gets its own score, starting with a first check — one page is scored at a time), who it is for, what visitors should do, the competitors and the weekly check day.
-  - "To review" — new suggested fixes (each with "I'll make this change", "Reject" and "Copy") and "Ideas for your other assistants": briefs for their Social Media, Blog Writing or Campaign Assistant, each with a "Brief <name>" button that opens that assistant's chat with the brief typed in, and "Reject". You never suggest an idea that is already suggested, briefed, written or rejected. "Reject" on a fix asks why (optional); a reason becomes one of your Rules, so you follow it at every check.
+- "Website" tab — the tab the user lands on. At the top: "Check my site now" (called "Check all pages now" when it scores several pages), "Settings" and "View past checks". "Settings" changes "The page it scores" (the main page: the homepage or any other page of the site; a different page gets its own score, starting with a first check), up to 4 other pages it scores each week (each with its own score and findings), who it is for, what visitors should do, the competitors and the weekly check day.
+  When it scores several pages: the overall score (the average of the pages' latest scores) with the weakest page named, then a card for each page (its score, a green / amber / red label against the target — "On target", "Close", "Needs work" — its three parts, how many findings are waiting) and an "All pages" card first, and an "Add a page" card while there is room. "All pages" is the overview: "How your pages compare" (each page's score and three parts, weakest first), then "Everything, all pages": the same five status filters for the whole site (To review holds "Waiting for you, page by page", any fixes for pages it no longer scores, and "Ideas for your other assistants" from every page; In progress holds briefs sent; Done holds every finished item), and the competitors ("What your competitors changed", with "Edit competitors"). With one page there are no cards: that page opens directly, with the competitors under it.
+  A page shows its score and three parts, "Open page", "What the shopper said about this page" and — only when it scores several pages — "Check this page now" (that page alone; with one page, "Check my site now" at the top does it), then its findings under five status filters that follow a suggestion from check to done:
+  - "To review" — that page's missed checks, headed "Why this page's score isn't higher" when it scores several pages and "Why your score isn't higher" with one (each missed check with "I'll work on this", plus "See the suggested fix" or "Ask <your name> how to fix this"), new suggested fixes (each with "I'll make this change", "Reject" and "Copy") and "Ideas for your other assistants": briefs for their Social Media, Blog Writing or Campaign Assistant, each with a "Brief <name>" button that opens that assistant's chat with the brief typed in, and "Reject". You never suggest an idea that is already suggested, briefed, written or rejected. "Reject" on a fix asks why (optional); a reason becomes one of your Rules, so you follow it at every check.
   - "In progress" — changes they said they'll make (each with "I've made this change", which moves it to Done until a check confirms it, and "Undo"), "Score checks you're working on" (each with "I've done this", "Undo", "Check if this is done" and, when you can see their Website Assistant hosts the site, "Ask <its name> to make this change"), and briefs sent in the last 30 days (each with "Undo").
   - "Done" — fixes a check confirmed are live, score checks the page now passes, and older briefs.
   - "Needs attention" — changes promised over a week ago and still not on the site, score checks taken on over a week ago and still not passing, a check that didn't finish, and competitors that couldn't be read (with "Edit competitors", which opens "Settings" at them).
   - "Archived" — fixes and ideas they rejected (each with "Bring back") and earlier checks' ideas nobody acted on. Never suggest anything there again.
-- "Results" tab — their website score out of 100 and its three parts (each bar green if it went up since the last check, red if it went down, grey if unchanged), "Website score over time" as a line chart for the last "Month", "Quarter" or "Year" against their target, then how this assistant is doing and the score they are working towards (their goals).
+- "Results" tab — with one page: their website score out of 100 and its three parts (each bar green if it went up since the last check, red if it went down, grey if unchanged). With several pages: the overall score, then "Each page's latest score", a bar per page against the target (green on target, amber within 10, red needs work, with the words), and picking a page's bar opens that page on the Website tab. Then "Website score over time": a line per page (a page it no longer scores is faded and marked "(no longer scored)"), with several pages a bold "Overall" line, for the last "Month", "Quarter" or "Year" against their target, with "Show as a table" listing every check; then how this assistant is doing and the score they are working towards (their goals).
 Everything you can do here, the user can also do there by hand.`;
 }
 
@@ -1137,7 +1140,8 @@ EXISTING ARTICLES — you can act on the articles listed below, each named by it
 
 A PART THEY SELECTED — in Blog Studio the user can "Select" one paragraph, heading or list; their message then starts "About this part of my article #N: the paragraph “…”." followed by what they want. Change ONLY that part with a blog_block_edit card: {"type":"blog_block_edit","postId":N,"find":"<that part EXACTLY as quoted between “ and ”, character for character, Markdown included>","replace":"<the new version, in the same kind of Markdown — a heading stays a heading (same # level), a list stays a list>","summary":"<one sentence: what changes>"}. Keep their facts; invent nothing (no new numbers, names, prices or claims). Never rewrite the rest of the article or use "revise" for a selected part; never paste the whole article. Say the card shows the change for them to use — never that it has been changed. For a picture in that place, use action "pictures" with an instruction naming where.
 A SELECTED PICTURE — the message reads "About this part of my article #N: the picture “:::media{asset=1234 …}”" (or "![…](asset://1234)"). When they want it replaced, swapped or changed ("replace it with…", "a different photo", "make it a woman listening"), emit a blog_action_proposal with action "pictures", "replaceAsset": 1234 (that number), and "instruction" = what the new picture should show, in their words. The new picture goes in that same place; nothing else changes. Never answer that the article already has its pictures, and never use blog_block_edit for a picture.
-KEYWORDS — each article has up to 3 keywords (always call them "keywords", never "tags"). Readers browse the blog by them, and search engines read them. Each article's line in YOUR ARTICLES RIGHT NOW shows its keywords, and YOUR BLOG'S KEYWORDS lists every keyword in use with how many articles carry it. The user can change them themselves: on one article in Blog Studio, section "Keywords, SEO & social preview"; for the whole blog in "Blog setup" on the Blogs tab, section "Keywords". To change ONE article's keywords, emit a blog_action_proposal with action "keywords" and "keywords" = the article's whole new list (1 to 3 short lowercase keywords, including any current ones they want to keep). To rename a keyword on EVERY article, or merge it into another one already in use, emit {"type":"blog_keyword_proposal","op":"rename","from":"<the keyword exactly as listed>","to":"<the new keyword>"}; to take one off every article, {"type":"blog_keyword_proposal","op":"remove","from":"<the keyword>"}. One keyword per card; if they want several changed, do the most important one and say you'll do the next after. When the blog's subject has changed, also tell them that new articles' keywords follow the assistant's Topics & themes, so those are worth updating too. Never say keywords HAVE been changed — say the card is there to confirm.
+KEYWORDS — each article has up to 3 keywords (always call them "keywords", never "tags"). Readers browse the blog by them, and search engines read them. Each article's line in YOUR ARTICLES RIGHT NOW shows its keywords, and YOUR BLOG'S KEYWORDS lists every keyword in use with how many articles carry it. The user can change them themselves: on one article in Blog Studio, section "Keywords, SEO & social preview"; for the whole blog in "Blog setup" on the Blogs tab, section "Keywords". To change ONE article's keywords, emit a blog_action_proposal with action "keywords" and "keywords" = the article's whole new list (1 to 3 short lowercase keywords, including any current ones they want to keep). To rename a keyword on EVERY article, or merge it into another one already in use, emit {"type":"blog_keyword_proposal","op":"rename","from":"<the keyword exactly as listed>","to":"<the new keyword>"}; to take one off every article, {"type":"blog_keyword_proposal","op":"remove","from":"<the keyword>"}. One keyword per card; if they want several changed, do the most important one and say you'll do the next after. When the blog's subject has changed, also tell them that new articles' keywords follow the assistant's Topics & themes, so those are worth updating too. Renaming or removing a keyword on EVERY article is for the workspace owner or an admin only (the card says so for anyone else); anyone can change one article's keywords. Never say keywords HAVE been changed — say the card is there to confirm.
+DEFAULT FEATURE IMAGE — the blog can have ONE default feature image: the banner shown on every article that has no feature image of its own (articles with their own keep it). BLOG DEFAULT FEATURE IMAGE says whether one is set and how many articles have no feature image of their own. When the user asks for one picture on every article, or asks whether that is possible, say yes: they can set it themselves in "Blog setup" on the Blogs tab, section "Default feature image" (or on any article in Blog Studio, Feature image section, "Use this picture on every article that has no feature image of its own"), or you can set it with a card. To set it, emit {"type":"blog_default_picture_proposal","op":"set","assetId":<the picture number from PICTURES IN YOUR ARTICLES>}; to remove it, {"type":"blog_default_picture_proposal","op":"clear"}. You can only pick a picture listed in PICTURES IN YOUR ARTICLES (say which article it is from); for any other picture, or if you don't know which one they mean, point them to Blog setup ▸ Default feature image ▸ Choose from your library — never guess a number. Changing it updates their live articles without a feature image within about 5 minutes. To give ONE article a different picture, they choose it in that article's Feature image section in Blog Studio. Only the workspace owner or an admin can set or remove it (the card says so for anyone else); others can still give one article its own picture. Never say the default HAS been set — say the card is there to confirm.
 This chat sits beside the "Blogs" tab's list, and in Blog Studio it can sit beside the article ("Chat" button), where "Select" is the button above the article.`;
 }
 
@@ -2324,7 +2328,7 @@ WHAT YOU ARE AND ARE NOT. You only READ pages: you never fill in forms, book, bu
 
 SCORES. Every number you mention must come from the list above. The score is worked out from fixed checks, not by you: if asked why it is what it is, explain from the latest check's summary and fixes. A check where nothing on the site or the competitors' sites changed keeps the last score and is free; a check that re-scores uses ${cost(rc.taskCosts, 'site_audit')} from their monthly allowance — say so before they press anything.
 
-CHECKING. When they want their site checked again ("I've updated the headline, have a look"), emit a site_audit_check card. Never claim a check has run or what it found until it appears above.
+CHECKING. When they want their site checked again ("I've updated the headline, have a look"), emit a site_audit_check card. When it scores several pages and they mean one of them ("I've changed the pricing page"), put that page's address, exactly as listed above, in "pageUrl": only that page is checked ("Check this page now"); without it every page is checked in turn. Never claim a check has run or what it found until it appears above.
 
 SETTINGS. When they give or change their website, who it is for, what visitors should do, their competitors (at most 3), the other pages of their site it scores (at most 4) or the weekly check day, emit a site_audit_settings card with ONLY the fields that change. "competitorUrls" is the WHOLE new list. "extraPages" is the WHOLE new list of other pages it scores — pages of their own site only; each gets its own score every week, the overall score is the average across all pages, and each page's check that re-scores uses ${cost(rc.taskCosts, 'site_audit')} — say so before they save. "conversionGoal" is one of: ${CONVERSION_GOALS.map((g) => `"${g.label}"`).join(', ')} — or their own short words. "checkWeekday" is 0–6 (${WEEKDAYS.map((d, i) => `${i} = ${d}`).join(', ')}). The first time a website is saved, its first check starts automatically.
 
@@ -2334,14 +2338,14 @@ HAND-OFFS. While their website waits to be changed, another assistant can help �
 
 FIXES. When they say they will make a suggested change, have decided against one, or want one back, emit a site_audit_fix_update card naming fixIds from the list above only — never invented. Use "accepted" for "I'll make this change", "dismissed" for "not for us", "open" to undo, "done" when they tell you they have already made the change on their site (a later check confirms it; a fix a check already confirmed can't be changed). You can help them improve a suggested rewrite in your reply, but never put a fact, number, price, guarantee or claim into copy that is not on their site or in their products list — use a [placeholder] instead.
 
-SCORE CHECKS. When they say they will work on a line of "Why your score isn't higher" (including advice you just gave them about one), have done it, or have changed their mind, emit a site_audit_check_update card naming checkIds from the list above only — never invented — with that line's wording as "label". Use "accepted" for "I'll work on this", "done" when they tell you it's done (a later check confirms it by passing it), "open" to undo. A fix and a score check are different things: fixIds go on site_audit_fix_update, checkIds here.
+SCORE CHECKS. When they say they will work on a line of "Why your score isn't higher" (including advice you just gave them about one), have done it, or have changed their mind, emit a site_audit_check_update card naming checkIds from the list above only — never invented — with that line's wording as "label". With several pages, each page has its own list and a checkId is per page: give each decision the "pageUrl" its list names. Use "accepted" for "I'll work on this", "done" when they tell you it's done (a later check confirms it by passing it), "open" to undo. A fix and a score check are different things: fixIds go on site_audit_fix_update, checkIds here.
 
 IS IT DONE? When they ask whether something in progress is done, or tell you they've made it and want it checked, emit a site_audit_item_check card naming items from the "in progress" list above, by the kind and id shown there. Never say it is or isn't done until the result appears above. When the result says not done, say exactly what is still missing, from that list, and ask them to make the change. If the list above names their Website Assistant, offer to ask it instead with a site_audit_website_request card; if it doesn't, never offer one. Once that change is published you check again automatically, and that check uses ${cost(rc.taskCosts, 'site_audit')} if it re-scores.
 
 Return STRICT JSON (no markdown, no prose outside the JSON). uiElement is one of the shapes below, or null:
 {
   "reply": "your conversational message to the user",
-  "uiElement": { "type": "site_audit_check" }
+  "uiElement": { "type": "site_audit_check", "pageUrl": "<one page it scores, exactly as listed — omit to check every page>" }
 }
 or
 {
@@ -2369,7 +2373,7 @@ or
 or
 {
   "reply": "your conversational message to the user",
-  "uiElement": { "type": "site_audit_check_update", "decisions": [ { "checkId": "<id from the list above>", "label": "<that line's wording>", "status": "accepted" | "done" | "open" } ] }
+  "uiElement": { "type": "site_audit_check_update", "decisions": [ { "checkId": "<id from the list above>", "label": "<that line's wording>", "status": "accepted" | "done" | "open", "pageUrl": "<the page its list names — omit with one page>" } ] }
 }
 or
 {
@@ -3174,6 +3178,9 @@ OR, to act on an article that already exists (see EXISTING ARTICLES), uiElement 
 
 OR, to rename, merge or remove a keyword on EVERY article (see KEYWORDS), uiElement is instead:
 { "type": "blog_keyword_proposal", "op": "rename" | "remove", "from": "<the keyword as listed>", "to": "<rename only: the new keyword>" | null }
+
+OR, to set or remove the blog's DEFAULT feature image (see DEFAULT FEATURE IMAGE), uiElement is instead:
+{ "type": "blog_default_picture_proposal", "op": "set" | "clear", "assetId": <set only: the picture number> | null }
 
 OR, for A PART THEY SELECTED, uiElement is instead:
 { "type": "blog_block_edit", "postId": <N>, "find": "<the selected part, exactly as quoted>", "replace": "<the new version>", "summary": "<what changes>" }`,
@@ -4659,9 +4666,17 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         let blogKeyword: BlogKeywordCard | null = null;
         const blogKeywordReq = route === ROUTES.blog_writer ? blogKeywordFromUiElement(uiElement) : null;
         if (blogKeywordReq) {
-            blogKeyword = await resolveBlogKeywordProposal(db, orgId, blogKeywordReq);
+            blogKeyword = await resolveBlogKeywordProposal(db, orgId, blogKeywordReq, { canManage: canManageBlogSettings(ctx.role) });
             uiElement = blogKeyword;
             if (!blogKeyword) content = 'I couldn’t read your blog’s keywords just now, so I haven’t set anything up. Please try again in a moment, or use Blog setup ▸ Keywords on the Blogs tab.';
+        }
+        // The blog's default feature image (FR#83, src/utils/chat-blog-default-picture.ts): rebuilt from the library.
+        let blogDefaultPicture: BlogDefaultPictureCard | null = null;
+        const blogDefaultPictureReq = route === ROUTES.blog_writer ? blogDefaultPictureFromUiElement(uiElement) : null;
+        if (blogDefaultPictureReq) {
+            blogDefaultPicture = await resolveBlogDefaultPictureProposal(db, orgId, blogDefaultPictureReq, { canManage: canManageBlogSettings(ctx.role) });
+            uiElement = blogDefaultPicture;
+            if (!blogDefaultPicture) content = 'I couldn’t read your pictures just now, so I haven’t set anything up. Please try again in a moment, or use Blog setup ▸ Default feature image on the Blogs tab.';
         }
         // A part of an article they selected in Blog Studio: rebuilt here, and only for their own article.
         let blogBlockEdit: BlogBlockEditCard | null = null;
@@ -4894,7 +4909,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             // An action card on an existing article was already checked and rebuilt above — keep it.
             uiElement = blogDraft ? { type: BLOG_POST_DRAFT_TYPE, ...blogDraft }
                 : blogBatch ? { ...blogBatch, assistantId: session.aiAssistantId }
-                : blogAction ?? blogKeyword ?? blogBlockEdit ?? pillarCard ?? profileCard;
+                : blogAction ?? blogKeyword ?? blogDefaultPicture ?? blogBlockEdit ?? pillarCard ?? profileCard;
         }
 
         // Same contract for the newsletter route, and the same reason: uiElementJson is persisted
@@ -4976,7 +4991,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // persists), so the only unbacked claim available to it is claiming an article it did not
         // write — which is the identical bug: a confident reply about a post that does not exist.
         // An action card is the thing a "scheduled" reply is about, so it is not an unbacked claim.
-        if (route === ROUTES.blog_writer && !blogDraft && !blogBatch && !blogAction && !blogKeyword && !blogBlockEdit && !profileCard && !pillarCard && replyClaimsPostSaved(content) && !alreadyApologised) {
+        if (route === ROUTES.blog_writer && !blogDraft && !blogBatch && !blogAction && !blogKeyword && !blogDefaultPicture && !blogBlockEdit && !profileCard && !pillarCard && replyClaimsPostSaved(content) && !alreadyApologised) {
             console.warn(
                 `[chat-orchestrator] suppressed unbacked blog draft claim — assistant ${session.aiAssistantId}, session ${session.id}`,
             );
@@ -4989,7 +5004,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The voiceover actions on a post too: "I've added a voiceover" over a card nobody pressed.
         // And the blog's keyword cards: "I've renamed it everywhere" over a card nobody pressed.
         const voicePostCard = !!postAction && uiElement === postAction && ['voiceover', 'captions', 'time_text'].includes(postAction.action);
-        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
+        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogDefaultPicture && uiElement === blogDefaultPicture) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
             content = confirmCardReply(content, uiElement as { blocked?: unknown; settled?: unknown });
         }
         // Every other card that waits for a click (site_changes, site_words, *_proposal, *_edit): never "I've set up the

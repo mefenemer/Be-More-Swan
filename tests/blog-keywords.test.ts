@@ -76,7 +76,7 @@ test('Blog setup has a Keywords section that renames, merges and removes on ever
     assert.ok(studio.includes('data-bs-sec="keywords"'));
     assert.ok(studio.includes(':not([data-bs-sec=keywords])'), 'shown in Blog setup');
     assert.ok(studio.includes('#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=keywords]{display:none;}'), 'hidden in an article');
-    assert.ok(studio.includes('setupTab.sections = [keywords, search, widget];'), 'moved into the Blogs tab\'s Blog setup');
+    assert.ok(studio.includes('setupTab.sections = [defaultPicture, keywords, search, widget];'), 'moved into the Blogs tab\'s Blog setup');
     assert.ok(studio.includes("btn.textContent = target ? 'Merge' : 'Save';"), 'says Merge before the click');
     assert.ok(studio.includes("{ action: 'remove', keyword: row.keyword }"));
     assert.ok(studio.includes("{ action: 'rename', from: row.keyword, to: to }"));

@@ -137,6 +137,10 @@ export async function search(
 export interface SiteIdentity {
     title: string;
     description: string;
+    /** og:site_name alone, when the page has one — the site's own name for itself. */
+    siteName?: string;
+    /** The page's <title> alone. `title` above prefers og:site_name / og:title over it. */
+    pageTitle?: string;
 }
 
 /**
@@ -178,7 +182,12 @@ export async function fetchSiteIdentity(
             || ''
         ).replace(/\s+/g, ' ').trim().slice(0, 500);
         if (!title && !description) return null;
-        return { title, description };
+        const tidy = (v: string | undefined) => (v || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        return {
+            title, description,
+            siteName: tidy($('meta[property="og:site_name"]').attr('content')),
+            pageTitle: tidy($('title').first().text()),
+        };
     } catch {
         return null;
     }

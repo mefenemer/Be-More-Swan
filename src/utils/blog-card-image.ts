@@ -9,7 +9,7 @@
 //
 // ── The ladder ─────────────────────────────────────────────────────────────────────────────────
 //   1. the feature image, if the author set one — their explicit choice, and the only tier that IS
-//      a choice;
+//      a choice (the blog's DEFAULT feature image, FR#83, drops below tier 2 — see pickCardImage);
 //   2. otherwise the FIRST image in the body — a decent proxy for what the piece is about, and the
 //      reason most posts can have a thumbnail at all: hardly any set a feature image;
 //   3. otherwise nothing, and the caller draws its own placeholder.
@@ -89,6 +89,14 @@ export function firstBodyImage(html: unknown): CardImageRef {
  */
 export function pickCardImage(payload: unknown): CardImageRef {
     const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, any>;
+
+    // The blog's DEFAULT feature image (FR#83, blog-default-picture.ts) is not the author's choice for
+    // THIS article, and a list of identical thumbnails reads as one article repeated — so the article's
+    // own first picture comes first, and the default only fills an otherwise empty card.
+    if (p.featureImage?.isDefault) {
+        const own = firstBodyImage(p.html);
+        if (own) return own;
+    }
 
     const featureId = Number(p.featureImage?.assetId);
     if (Number.isInteger(featureId) && featureId > 0) {

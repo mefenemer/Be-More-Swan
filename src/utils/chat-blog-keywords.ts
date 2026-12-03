@@ -20,6 +20,7 @@
 
 import type { getDb } from '../../db/client';
 import { cleanKeyword, listBlogKeywords, type BlogKeywordRow } from './blog-keywords';
+import { BLOG_SETTINGS_FORBIDDEN } from './blog-settings-access';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -64,13 +65,15 @@ function inUse(rows: BlogKeywordRow[]): string {
 }
 
 /** Build the card from the blog's real keywords. Pure given the rows (tests call it directly). */
-export function blogKeywordCardFrom(req: BlogKeywordRequest, rows: BlogKeywordRow[]): BlogKeywordCard {
+export function blogKeywordCardFrom(req: BlogKeywordRequest, rows: BlogKeywordRow[], canManage?: boolean): BlogKeywordCard {
     const row = rows.find((r) => r.keyword === req.from);
     const merge = req.op === 'rename' && rows.some((r) => r.keyword === req.to);
     const card: BlogKeywordCard = {
         type: BLOG_KEYWORD_PROPOSAL_TYPE, op: req.op, from: req.from, to: req.to, merge,
         articles: row?.articles ?? 0, published: row?.published ?? 0, blocked: null,
     };
+    // Every article changes: owners' and admins' only (blog-settings-access.ts). undefined = not known.
+    if (canManage === false) { card.blocked = BLOG_SETTINGS_FORBIDDEN; return card; }
     if (!row) {
         card.blocked = rows.length
             ? `No article uses the keyword “${req.from}”. The keywords your blog uses are ${inUse(rows)}.`
@@ -79,9 +82,9 @@ export function blogKeywordCardFrom(req: BlogKeywordRequest, rows: BlogKeywordRo
     return card;
 }
 
-export async function resolveBlogKeywordProposal(db: Db, organisationId: number, req: BlogKeywordRequest): Promise<BlogKeywordCard | null> {
+export async function resolveBlogKeywordProposal(db: Db, organisationId: number, req: BlogKeywordRequest, opts: { canManage?: boolean } = {}): Promise<BlogKeywordCard | null> {
     try {
-        return blogKeywordCardFrom(req, await listBlogKeywords(db, organisationId));
+        return blogKeywordCardFrom(req, await listBlogKeywords(db, organisationId), opts.canManage);
     } catch (err) {
         console.error('[chat-blog-keywords] could not read the keywords (non-fatal)', err);
         return null;

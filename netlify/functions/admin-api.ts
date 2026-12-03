@@ -42,6 +42,7 @@ import {
 import { createNotification, ADMIN_MESSAGE_TYPE } from '../../src/utils/notify';
 import { insertAdminAuditLog, getAdminIp } from '../../src/utils/admin-audit';
 import { loadInbox, ticketToIssue, issueToTicket, ticketToFeature, inboxDismissalsReady, setDismissed, DISMISSAL_KINDS, type InboxKind } from '../../src/utils/support-inbox';
+import { sendSupportAcknowledgement } from '../../src/utils/support-acknowledgement';
 import { resolveEnvironment, runWithEnvironment } from '../../src/utils/env-context';
 import { sendMagicLinkEmail } from '../../src/utils/email';
 import { loginLinkParams } from '../../src/utils/login-link';
@@ -501,6 +502,14 @@ export default withLambda(async (event) => {
             try {
                 await createNotification(db, 'ticket_reply', { userId: r.userId, context: { ticket: { id: ticketId, subject: r.subject } }, metadata: { ticketId } });
             } catch { /* non-blocking */ }
+            // A request moved to the Fix pipeline or Feature requests also gets its own email saying so
+            // (support-acknowledgement.ts). A problem moved back to a question is answered in the ticket.
+            if (r.from.kind === 'ticket' && (r.to.kind === 'issue' || r.to.kind === 'feature')) {
+                await sendSupportAcknowledgement(db, {
+                    userId: r.userId, kind: r.to.kind === 'issue' ? 'bug_moved' : 'idea_moved',
+                    refId: r.to.id, ticketId: r.from.id, headers: event.headers,
+                });
+            }
             await insertAdminAuditLog({
                 adminId, action: 'support_request_reroute', targetType: r.from.kind, targetId: r.from.id,
                 previousState: { kind: r.from.kind, id: r.from.id }, newState: { kind: r.to.kind, id: r.to.id },

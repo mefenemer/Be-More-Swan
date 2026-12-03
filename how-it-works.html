@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>How It Works | Be More Swan</title>
     <!-- SEO: canonical + social share metadata -->
-    <meta name="description" content="How Be More Swan works: a team of digital assistants, each hired for one job, working together on the work you do yourself or can't afford to hire for — and nothing goes out without your approval.">
+    <meta name="description" content="How Be More Swan works: digital assistants for your social media, blog, email and leads, each hired for one job. Nothing goes out without your approval.">
     <link rel="canonical" href="https://bemoreswan.com/how-it-works">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Be More Swan">
     <meta property="og:title" content="How It Works | Be More Swan">
-    <meta property="og:description" content="You set the direction. Your team of digital assistants does the work. You approve what goes out.">
+    <meta property="og:description" content="Your social posts, blog, emails and leads, drafted for you by digital assistants. You approve what goes out.">
     <meta property="og:url" content="https://bemoreswan.com/how-it-works">
     <meta property="og:image" content="https://bemoreswan.com/images/og-default.png">
     <meta property="og:image:width" content="1200">
@@ -18,7 +18,7 @@
     <meta property="og:image:alt" content="Be More Swan — your digital workforce">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="How It Works | Be More Swan">
-    <meta name="twitter:description" content="You set the direction. Your team of digital assistants does the work. You approve what goes out.">
+    <meta name="twitter:description" content="Your social posts, blog, emails and leads, drafted for you by digital assistants. You approve what goes out.">
     <meta name="twitter:image" content="https://bemoreswan.com/images/og-default.png">
     <meta name="twitter:image:alt" content="Be More Swan — your digital workforce">
     <!-- /SEO -->
@@ -70,6 +70,8 @@
         @media (min-width: 768px) { .hw-two { grid-template-columns:1fr 1fr; } }
         .hw-card { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.75rem; box-shadow:0 1px 2px rgba(0,0,0,.04); }
         .hw-card h3 { font-size:1.2rem; font-weight:800; color:#111827; margin:0 0 .6rem; }
+        .hw-faq { display:grid; gap:1rem; margin:1.5rem 0; }
+        .hw-faq .hw-card p { margin:0; color:#4b5563; line-height:1.6; }
         .hw-card ul { margin:.75rem 0 0; padding:0; list-style:none; }
         .hw-card li { position:relative; padding-left:1.4rem; margin:.45rem 0; color:#4b5563; line-height:1.55; }
         .hw-card li::before { content:''; position:absolute; left:0; top:.6em; width:.55rem; height:.55rem; border-radius:9999px; background:var(--color-emerald-700); opacity:.75; }
@@ -128,8 +130,8 @@
         <div class="hw-wrap hw-center">
             <div class="hw-narrow">
                 <span class="hw-eyebrow">How it works</span>
-                <h1 class="hw-h1">You set the direction.<br><em>Your team does the work.</em></h1>
-                <p class="hw-lead">Be More Swan gives you a team of digital assistants. Each one is hired for a single job, they all work together, and none of them sends anything out until you say so. It isn&rsquo;t another app to learn. It&rsquo;s the help you&rsquo;ve been doing without.</p>
+                <h1 class="hw-h1">Your social posts, blog, emails and leads, <br><em>drafted for you. You just say yes.</em></h1>
+                <p class="hw-lead">For founders and small businesses still doing their own marketing. Be More Swan gives you a team of digital assistants for your social media, blog, email and leads: the work you&rsquo;d hire a marketer, a copywriter and someone for sales to do. Each one is hired for a single job, and none of them sends anything out until you say so. It isn&rsquo;t another app to learn.</p>
                 <div class="hw-ctas">
                     <a href="register.html" data-waitlist-label="Join the waitlist" class="btn-primary inline-block px-8 py-4 text-lg font-bold rounded-lg shadow-lg hover:shadow-xl transition">Start your free trial</a>
                     <a href="assistants.html" class="btn-secondary inline-block px-8 py-4 text-lg font-bold rounded-lg border transition">Meet the assistants</a>
@@ -158,7 +160,7 @@
                 </div>
                 <div class="hw-card">
                     <h3>The work you&rsquo;d hire for, if you could</h3>
-                    <p class="hw-p">A marketer, a copywriter, someone for sales. Each one a salary you can&rsquo;t justify yet.</p>
+                    <p class="hw-p">A marketer, a copywriter, someone for sales. Each one a salary you can&rsquo;t justify yet.<span data-plan-prices-ready hidden> The Busywork Buster puts every assistant on that work for <span data-plan-price="buster"></span> a month, or start with one assistant on The Workflow Saver for <span data-plan-price="saver"></span> a month.</span></p>
                     <ul>
                         <li>Finding new customers and writing to them</li>
                         <li>Keeping in touch with the ones you have</li>
@@ -297,6 +299,41 @@
         </div>
     </section>
 
+    <!-- Questions -->
+    <!-- Questions people ask. Shortened from faq.html: keep the facts in step with it when either
+         changes. scripts/build-seo-html.mjs builds this page's FAQPage JSON-LD from #page-faq
+         (each h3 = a question, the next <p> = its answer), so edit here, never the generated block. -->
+    <section class="hw-section">
+        <div class="hw-wrap">
+            <div class="hw-narrow">
+                <h2 class="hw-h2 hw-center">Questions people ask</h2>
+                <div id="page-faq" class="hw-faq">
+                    <div class="hw-card">
+                        <h3>How quickly can I get started?</h3>
+                        <p>Minutes, not weeks. A setup guide walks you through choosing a plan, telling us about your business and what you sell, then hiring an assistant and answering its setup questions: typically 10&ndash;15 minutes in all.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Do I need to know anything about coding?</h3>
+                        <p>No. There are no automation builders and nothing to configure. You pick an assistant, answer a short set of plain-English questions about your business and how you want it to sound, connect the apps you already use, and it starts working.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Does my assistant work in the background?</h3>
+                        <p>Yes, if you want it to. For recurring work, such as three social posts a week, you set the schedule once and your assistant drafts to it on its own, without you logged in. For one-off jobs, open a chat and brief it whenever you like.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Can my assistant publish without my approval?</h3>
+                        <p>Only if you set it up that way. By default every draft waits in your review queue until you approve it. Once you&rsquo;re confident, you can let specific work publish automatically, and turn that off again at any time.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>What if it writes something I don&rsquo;t like?</h3>
+                        <p>Turn it down and say why. Your assistant turns that into a rule it follows next time, so it gets closer to how you want things with every round.</p>
+                    </div>
+                </div>
+                <p class="hw-p hw-center">More answers on our <a href="faq.html" class="underline font-semibold">FAQ page</a>.</p>
+            </div>
+        </div>
+    </section>
+
     <!-- Become more -->
     <section class="hw-section">
         <div class="hw-wrap">
@@ -318,6 +355,7 @@
 <div id="footer-placeholder"></div>
 
 <script src="./mobileMenu.js"></script>
+<script src="./plan-prices.js"></script>
 <script>
     async function loadComponent(id, path) {
         try {

@@ -4,10 +4,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
  * src/components/assistant-site-audit.js
  * The Mystery Shopper's Website tab — docs/mystery-shopper-plan.md §4.
  *
- * Six sub-tabs, following a suggestion from check to done (owner, 2026-10-21): Checks (score and its
- * three parts, what the last check said, why the score isn't higher, competitors, past checks,
- * settings) · To review · In progress · Done · Needs attention · Archived. "Check my site
- * now" queues a check; checks run in the background (site-audit.ts) and this tab polls until one ends.
+ * Pages first (owner, 2026-12-03; docs/mystery-shopper-pages-first-plan.md, mock-up
+ * docs/mockups/mystery-shopper-pages-mockup.html): a card per page it scores, plus "All pages" (compare them,
+ * what's waiting on each, ideas, competitors). A page shows its score, three parts, what the shopper said and its
+ * findings under five status filters, the old sub-tabs: To review · In progress · Done · Needs attention ·
+ * Archived. With one page there are no cards: that page opens directly. "Check my site now" (several pages:
+ * "Check all pages now") queues a check; checks run in the background (site-audit.ts) and this tab polls until
+ * one ends.
  *
  * Backed by netlify/functions/site-audits.ts — the SAME actions the chat cards call
  * (chat-session.js → siteaudit:check / siteaudit:save / siteaudit:fix), so the two surfaces can never
@@ -63,11 +66,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     rendered: false,
     settingsOpen: false,
     range: 'month',        // the Results tab's score chart: month | quarter | year
-    chartPage: null,       // the page the chart shows (#110); null = the page being scored now
     pastOpen: false,       // "View past checks"
     whyOpen: false,        // "Why your score isn't higher" expanded
     watching: new Set(),   // "kind:id" of items a "Check if this is done" click is waiting on
-    tab: 'checks',         // the sub-tab: checks | review | progress | done | attention | archived
+    tab: 'review',         // the status filter inside a page: review | progress | done | attention | archived
+    page: 'all',           // pages first (2026-12-03): 'all' (the overview) or one page's URL; one page = that page
+    pollGrace: 0,          // polls left after a check ends: an extra page's check starts a moment later (FR#76 gap)
     historyShown: 20,      // client-paged: "Show more" adds HISTORY_PAGE
     note: null,          // { text, tone }
     pollTimer: null,
@@ -95,7 +99,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const fixBrief = (fixId) => briefs().find((b) => b.source === 'stalled_fix' && b.fixId === fixId) || null;
   /** Same words as src/utils/site-audit-briefs.ts stalledFixBrief — what History records as briefed. */
   const stalledFixBrief = (afterText) => `Please draft a post that leads with this message: "${afterText}". It is how we now describe what we do, and our website will say the same soon. Keep any [placeholders] for me to fill in.`;
-  const ideaDraft = (h) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${pageName(state.data.audit.url)}: ${h.brief}`;
+  const ideaDraft = (h, page) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${pageName(page || state.data.audit.url)}: ${h.brief}`;
+  /**
+   * The check behind an idea: its ideas and the page it read. Each page's newest check (`latestRunIds`, FR#76)
+   * has its ideas on To review — only the main page's did, so an extra page's went straight to Archived.
+   */
+  function ideaRun(runId) {
+    const latest = state.data?.latest;
+    if (latest && runId === latest.id) return { runId, handoffs: latest.report?.handoffs || [], page: state.data.audit.url };
+    const r = (state.data?.pastIdeas || []).find((x) => x.runId === runId);
+    return r ? { runId, handoffs: r.handoffs || [], page: r.page || null } : null;
+  }
+  const latestRunIdSet = () => new Set([...(state.data?.latestRunIds || []).map((x) => x.runId), ...(state.data?.latest ? [state.data.latest.id] : [])]);
 
   // ── Server ─────────────────────────────────────────────────────────────────
   async function post(payload) {
@@ -141,10 +156,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     else if (open.length) state.note = { text: "Not done yet. The card in In progress says what's still missing.", tone: 'error' };
   }
 
-  /** Poll only while a check is in flight. The server ends a stuck one, so this always stops. */
+  /**
+   * Poll only while a check is in flight. The server ends a stuck one, so this always stops. With several pages
+   * the next page's check is queued a moment after one ends (FR#76), so a couple more polls follow the end.
+   */
   function schedulePoll() {
     clearTimeout(state.pollTimer);
-    if (inFlight()) state.pollTimer = setTimeout(load, POLL_MS);
+    if (inFlight()) { state.pollGrace = multiPage() ? 2 : 0; state.pollTimer = setTimeout(load, POLL_MS); return; }
+    if (state.pollGrace > 0) { state.pollGrace -= 1; state.pollTimer = setTimeout(load, POLL_MS); }
   }
 
   // ── Tab badge: suggested fixes nobody has decided on ───────────────────────
@@ -230,24 +249,80 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // only cue: each bar also says ▲/▼ and by how much, in text.
   const TREND = { up: '#15803d', down: '#dc2626', flat: '#9ca3af' };
 
-  /** FR#76: every page it scores now, main page first, with its latest score (site-audits.ts pageScores). */
-  const pageScores = () => state.data?.pageScores || [];
-  const multiPage = () => pageScores().length > 1;
+  // ── Pages first (2026-12-03) ───────────────────────────────────────────────
+  /** Each page's latest check (site-audits.ts `pages`, site-audit-pages.ts), main page first. */
+  const pageList = () => state.data?.pages || [];
+  /** FR#76: it scores several pages — the main page and up to four more. */
+  const multiPage = () => pageList().length > 1;
+  const mainUrl = () => state.data?.audit?.url || null;
+  const sameUrl = (a, b) => !!a && !!b && pageKey(a) === pageKey(b);
+  const pageView = (u) => pageList().find((p) => sameUrl(p.url, u)) || null;
+  /** The page shown now: one of its pages, or null for "All pages". One page only: always that page. */
+  function currentPage() {
+    if (!multiPage()) return mainUrl();
+    if (state.page === 'all') return null;
+    return pageView(state.page)?.url || null;
+  }
+  /** Which page an item belongs to (null: the whole site, e.g. a brief written in chat). */
+  const fixPage = (f) => (f && f.pageUrl) || mainUrl();
+  const runPage = (r) => (r && r.pageUrl) || mainUrl();
+  function briefPage(b) {
+    if (b.source === 'stalled_fix') return fixPage((state.data?.fixes || []).find((f) => f.id === b.fixId));
+    if (b.runId) return ideaRun(b.runId)?.page || null;
+    return null;
+  }
+  /** Score colours against the TARGET (owner, 2026-12-03), always with the words beside them. */
+  function band(score) {
+    const t = state.data?.audit?.targetScore ?? 75;
+    if (score === null || score === undefined) return ['Not scored yet', 'bg-gray-100 text-gray-600', '#9ca3af'];
+    if (score >= t) return ['On target', 'bg-green-50 text-green-700', '#15803d'];
+    if (score >= t - 10) return ['Close', 'bg-amber-50 text-amber-800', '#b45309'];
+    return ['Needs work', 'bg-red-50 text-red-700', '#dc2626'];
+  }
+  const changeWords = (now, before) => (now === null || now === undefined ? '' : before === null || before === undefined ? 'first check'
+    : now === before ? 'no change' : `${now > before ? '▲ +' : '▼ '}${Math.abs(now - before)}`);
+  const changeColour = (now, before) => (now === null || now === undefined || before === null || before === undefined || now === before ? TREND.flat : now > before ? TREND.up : TREND.down);
+  function ring(score, size) {
+    const r = 18, c = 2 * Math.PI * r, col = band(score)[2], v = score === null || score === undefined ? 0 : Math.max(0, Math.min(100, score));
+    return `<svg width="${size}" height="${size}" viewBox="0 0 46 46" aria-hidden="true" class="shrink-0"><circle cx="23" cy="23" r="${r}" fill="none" stroke="#f3f4f6" stroke-width="5"/><circle cx="23" cy="23" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${((v / 100) * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 23 23)"/></svg>`;
+  }
+  /**
+   * Results tab, several pages (Slice 3): each page as a bar against the target, coloured by the target band
+   * and named in words. A bar opens that page on the Website tab.
+   */
   function pagesBlock() {
-    const rows = pageScores().map((p) => `
-      <li class="flex items-baseline justify-between gap-3 text-xs">
-        <span class="text-gray-700 truncate">${esc(pageName(p.url))}${p.main ? ' <span class="text-gray-500">(main page)</span>' : ''}</span>
-        <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${p.score === null || p.score === undefined ? 'not scored yet' : `${esc(p.score)}/100`}</span>${p.at ? ` <span class="text-gray-500">· ${esc(fmtDay(p.at))}</span>` : ''}</span>
-      </li>`).join('');
-    return `<div class="mt-4 border-t border-gray-100 pt-3"><p class="text-xs font-bold text-gray-700">Each page's latest score</p><ul class="mt-2 space-y-1.5" data-sa-page-scores>${rows}</ul></div>`;
+    const t = state.data?.audit?.targetScore ?? 75;
+    const rows = pageList().map((p) => {
+      const has = p.score !== null && p.score !== undefined;
+      const [words, , col] = band(p.score);
+      const change = changeWords(p.score, p.previousScore);
+      return `
+      <li><button type="button" data-sa-results-page="${esc(p.url)}" class="w-full text-left rounded-lg px-2 py-1.5 -mx-2 hover:bg-gray-50 transition">
+        <span class="flex flex-wrap items-baseline justify-between text-xs" style="column-gap:12px">
+          <span class="text-gray-800 font-semibold break-all">${esc(pageName(p.url))}${p.main ? ' <span class="font-normal text-gray-500">(main page)</span>' : ''}</span>
+          <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${has ? `${esc(p.score)}/100` : 'not scored yet'}</span>${has ? ` <span class="text-gray-600">· ${esc(words)}</span>` : ''}${has && change ? ` <span style="color:${changeColour(p.score, p.previousScore)}">· ${esc(change)}</span>` : ''}</span>
+          <span class="sr-only"> — open it on the Website tab</span>
+        </span>
+        <span class="relative block h-2 bg-gray-100 rounded-full mt-1.5">
+          <span class="absolute left-0 top-0 h-2 rounded-full" style="background:${col};width:${has ? Math.max(2, Math.min(100, p.score)) : 0}%"></span>
+          <span class="absolute" style="background:#374151;left:${Math.max(0, Math.min(100, t))}%;top:-3px;width:2px;height:14px;border-radius:1px" aria-hidden="true"></span>
+        </span>
+      </button></li>`;
+    }).join('');
+    return `<div class="mt-4 border-t border-gray-100 pt-3">
+      <div class="flex flex-wrap items-baseline justify-between gap-2"><p class="text-xs font-bold text-gray-700">Each page's latest score</p><p class="text-[11px] text-gray-500">Pick a page to see what the shopper found on it</p></div>
+      <ul class="mt-2 space-y-1" data-sa-page-scores>${rows}</ul>
+      <p class="text-[11px] text-gray-500 mt-2">The dark mark is your target (${esc(t)}). Green: on target · amber: within 10 · red: needs work.</p>
+    </div>`;
   }
   function scoreBlock(audit, latest) {
     // Several pages (FR#76): the headline is the overall score — the average of each page's latest score,
-    // the number the target is set against. The three bars stay the main page's own.
+    // the number the target is set against — then each page as a bar. One page: its three parts.
     const multi = multiPage();
     const score = multi ? (audit.overallScore ?? null) : audit.currentScore;
-    const lenses = latest?.scores?.lenses || {};
-    const prev = state.data?.previousLenses || null;
+    const main = pageList()[0] || null;
+    const lenses = main?.lenses || latest?.scores?.lenses || {};
+    const prev = main?.previousLenses || null;
     const delta = (!multi && score !== null && audit.baselineScore !== null && score !== audit.baselineScore)
       ? `${score > audit.baselineScore ? '+' : ''}${score - audit.baselineScore} since your first check` : '';
     const bars = LENSES.map(([k, label, help]) => {
@@ -264,81 +339,120 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div class="h-2 bg-gray-100 rounded-full mt-1"><div class="h-2 rounded-full" style="background:${TREND[dir]};width:${v === null ? 0 : Math.max(2, Math.min(100, v))}%"></div></div>
         </div>`;
     }).join('');
-    return `
-      <div class="flex flex-wrap items-end gap-6">
+    const head = `
         <div>
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">${multi ? 'Overall website score' : 'Website score'}</p>
           <p class="text-4xl font-black text-gray-900 mt-1" data-sa-headline-score>${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
-          <p class="text-xs text-gray-500 mt-1">${multi ? `Average of ${esc(pageScores().length)} pages · ` : ''}Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
-        </div>
-        <div class="flex-1 min-w-[200px] space-y-3">${multi ? `<p class="text-xs font-bold text-gray-700">${esc(pageName(audit.url))} — main page</p>` : ''}${bars}</div>
+          <p class="text-xs text-gray-500 mt-1">${multi ? `Average of ${esc(pageList().length)} pages · ` : ''}Target ${esc(audit.targetScore)}${delta ? ` · ${esc(delta)}` : ''}</p>
+        </div>`;
+    if (multi) return `${head}${pagesBlock()}`;
+    return `
+      <div class="flex flex-wrap items-end gap-6">${head}
+        <div class="flex-1 min-w-[200px] space-y-3">${bars}</div>
       </div>
-      ${multi ? pagesBlock() : ''}
       <p class="text-[11px] text-gray-500 mt-3"><span style="color:${TREND.up}">▲</span> green: up since the last check · <span style="color:${TREND.down}">▼</span> red: down · grey: no change</p>`;
   }
 
   // ── Score over time (the Results tab) ──────────────────────────────────────
-  // One series, so no legend: the card's title names it. Line 2px, points r=4 with a 2px surface
-  // ring, hairline grid, the target as a reference line; a crosshair snaps to the nearest check and
-  // a tooltip reads it. A table view carries every value for anyone who can't use the chart.
+  // One line per page (Slice 3, 2026-12-03), never one line joining pages (#110: a home page at 90 and a new
+  // page's first 55 read as a drop). Several pages: a bold overall line too. Lines 2px, points r=4 with a 2px
+  // surface ring, hairline grid, the target as a reference line; a crosshair snaps to the nearest check and a
+  // tooltip reads it. A legend names every line (two or more); a table view carries every value.
   const RANGES = [['month', 'Month', 31], ['quarter', 'Quarter', 92], ['year', 'Year', 366]];
-  const LINE = '#d6006b';
+  const LINE = '#d6006b';   // one line only: the brand colour, as before
+  // Categorical slots in fixed order, by page (dataviz palette; validate_palette light: all checks pass, contrast
+  // WARN → the legend and the table view carry identity and values). A page keeps its colour across ranges.
+  const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+  const OVERALL = '#1f1e1b';
   const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  // One page's history at a time (#110): "The page it scores" can change, and its old scores stay. Joined into
-  // one line, a home page at 90 and a new page's first 55 read as a drop. Same normalising as site-audit.ts samePage.
+  // Same normalising as site-audit.ts samePage.
   const pageKey = (u) => String(u || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
-  const chartPage = () => state.chartPage || state.data?.audit?.url || null;
-  /** Pages with scores, the one being scored now first. A check that didn't record its page counts as the current one. */
-  function chartPages() {
-    const now = state.data?.audit?.url || null;
-    const seen = new Map(now ? [[pageKey(now), now]] : []);
-    // Every page it scores now (FR#76), then pages it used to score.
-    for (const p of pageScores()) if (!seen.has(pageKey(p.url))) seen.set(pageKey(p.url), p.url);
-    for (const h of state.data?.scoreHistory || []) if (h.page && !seen.has(pageKey(h.page))) seen.set(pageKey(h.page), h.page);
-    return [...seen.values()];
-  }
-  function historyIn(days) {
+
+  /**
+   * The chart's lines for the last `days`: every page it scores now (list order), then pages it used to score
+   * (faded, "no longer scored"), at most eight; and, with several pages, the overall score after each check —
+   * the average of each listed page's latest score up to then, worked out the way site-audit.ts overallScoreOf is.
+   * A check that recorded no page is the main page's.
+   */
+  function chartData(days) {
+    const now = mainUrl();
+    const listed = (pageList().length ? pageList().map((p) => p.url) : now ? [now] : []);
+    const listedKeys = listed.map(pageKey);
+    const keyOf = (h) => pageKey(h.page || now);
+    const hist = (state.data?.scoreHistory || []).filter((h) => h.score !== null && h.score !== undefined);
+    const urls = new Map(listed.map((u) => [pageKey(u), u]));
+    for (const h of hist) if (h.page && !urls.has(pageKey(h.page))) urls.set(pageKey(h.page), h.page);
+    const one = urls.size === 1;
+    const series = [...urls.entries()].slice(0, SERIES.length).map(([key, url], i) => ({
+      key, url, colour: one ? LINE : SERIES[i], gone: !listedKeys.includes(key), pts: [],
+    }));
+    const byKey = new Map(series.map((s) => [s.key, s]));
+    const multi = listed.length > 1;
     const from = Date.now() - days * 864e5;
-    const want = pageKey(chartPage());
-    const now = pageKey(state.data?.audit?.url);
-    return (state.data?.scoreHistory || []).filter((h) => h.score !== null && new Date(h.at).getTime() >= from
-      && (h.page ? pageKey(h.page) === want : want === now));
+    const last = new Map();
+    const events = [];
+    for (const h of hist) {
+      const k = keyOf(h);
+      const isListed = listedKeys.includes(k);
+      if (isListed) last.set(k, h.score);
+      if (new Date(h.at).getTime() < from) continue;
+      const s = byKey.get(k);
+      if (!s) continue;
+      const vals = [...last.values()];
+      const ev = { at: h.at, score: h.score, s, overall: multi && isListed ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null };
+      events.push(ev);
+      s.pts.push(ev);
+    }
+    // The overall line takes one point per round of checks: a week's pages are checked minutes apart, and a point
+    // after each would draw a staircase. The table keeps the overall after every check.
+    const overall = [];
+    for (const e of events) {
+      if (e.overall === null) continue;
+      const prev = overall[overall.length - 1];
+      if (prev && new Date(e.at).getTime() - new Date(prev.at).getTime() < 3 * 3600e3) overall[overall.length - 1] = e;
+      else overall.push(e);
+    }
+    return { series: series.filter((s) => s.pts.length), overall, events, multi };
   }
+
   function trendCardHtml(audit) {
     const range = RANGES.find((r) => r[0] === state.range) || RANGES[0];
-    const pts = historyIn(range[2]);
-    const pages = chartPages();
-    const shown = chartPage();
-    // Still scored: the main page or one of the other pages it scores (FR#76).
-    const listed = (u) => pageKey(u) === pageKey(audit.url) || pageScores().some((p) => pageKey(p.url) === pageKey(u));
-    const isNow = listed(shown);
-    const picker = pages.length > 1 ? `<label class="flex items-center gap-2 text-xs text-gray-600 mt-2">Page
-        <select data-sa-chart-page class="border border-gray-300 rounded-lg px-2 py-1 text-xs">${pages.map((u) => `
-          <option value="${esc(u)}" ${pageKey(u) === pageKey(shown) ? 'selected' : ''}>${esc(pageName(u))}${pageKey(u) === pageKey(audit.url) ? (multiPage() ? ' (main page)' : ' (scored now)') : listed(u) ? '' : ' (no longer scored)'}</option>`).join('')}</select></label>` : '';
+    const { series, overall, events, multi } = chartData(range[2]);
+    const lines = series.length + (overall.length ? 1 : 0);
+    const swatch = (colour, bold, gone) => `<span aria-hidden="true" style="display:inline-block;width:16px;height:0;border-top:${bold ? 3 : 2}px ${gone ? 'dashed' : 'solid'} ${colour};opacity:${gone ? 0.5 : 1};vertical-align:middle"></span>`;
+    const legend = lines > 1 ? `<ul class="flex flex-wrap mt-2 text-xs text-gray-700" style="column-gap:16px;row-gap:4px" data-sa-chart-legend>
+        ${overall.length ? `<li class="flex items-center gap-1.5 font-bold">${swatch(OVERALL, true)} Overall</li>` : ''}
+        ${series.map((s) => `<li class="flex items-center gap-1.5">${swatch(s.colour, false, s.gone)} ${esc(pageName(s.url))}${s.gone ? ' <span class="text-gray-500">(no longer scored)</span>' : ''}</li>`).join('')}
+      </ul>` : '';
+    const what = series.length === 1 && !overall.length
+      ? `Every check of <span class="font-semibold text-gray-700">${esc(pageName(series[0].url))}</span>${series[0].gone ? ' (no longer scored)' : ''}`
+      : 'Every check of each page';
+    const first = events[0], lastEv = events[events.length - 1];
+    const label = `Website score over the last ${range[1].toLowerCase()}: ${events.length} check${events.length === 1 ? '' : 's'} of ${series.length} page${series.length === 1 ? '' : 's'}${overall.length ? `, overall from ${overall[0].overall} to ${overall[overall.length - 1].overall}` : first ? `, from ${first.score} to ${lastEv.score}` : ''}`;
     return `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-black text-gray-900">Website score over time</h3>
         <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-gray-100" role="group" aria-label="Time range">${RANGES.map(([k, l]) => `
           <button type="button" data-sa-range="${k}" aria-pressed="${state.range === k}" class="metrics-period-btn px-2.5 py-1 text-xs font-bold rounded-md transition ${state.range === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}">${l}</button>`).join('')}</div>
       </div>
-      <p class="text-xs text-gray-500 mt-1">Every check of <span class="font-semibold text-gray-700">${esc(pageName(shown))}</span>${isNow ? '' : ' (no longer scored)'} in the last ${esc(range[1].toLowerCase())}, out of 100. The line across is your target (${esc(audit.targetScore)}).${pages.length > 1 ? ' Each page has its own scores.' : ''}</p>
-      ${picker}
-      ${pts.length
-        ? `<div data-sa-chart class="relative mt-3" style="height:220px" tabindex="0" aria-label="Website score over the last ${esc(range[1].toLowerCase())}: ${pts.length} check${pts.length === 1 ? '' : 's'}, from ${esc(pts[0].score)} to ${esc(pts[pts.length - 1].score)}"></div>
-           ${pts.length === 1 ? '<p class="text-xs text-gray-500 mt-1">One check so far in this range — the line appears from the next one.</p>' : ''}
+      <p class="text-xs text-gray-500 mt-1">${what} in the last ${esc(range[1].toLowerCase())}, out of 100.${overall.length ? ' The bold line is the overall score: the average of each page’s latest score.' : ''} The line across is your target (${esc(audit.targetScore)}).</p>
+      ${legend}
+      ${events.length
+        ? `<div data-sa-chart class="relative mt-3" style="height:220px" tabindex="0" aria-label="${esc(label)}"></div>
+           ${events.length === 1 ? '<p class="text-xs text-gray-500 mt-1">One check so far in this range — the line appears from the next one.</p>' : ''}
            <details class="mt-2"><summary class="text-xs text-gray-500 cursor-pointer">Show as a table</summary>
-             <table class="mt-2 text-xs w-full"><thead><tr class="text-left text-gray-500"><th class="py-1 font-semibold">Check</th><th class="py-1 font-semibold">Score</th></tr></thead>
-             <tbody>${pts.slice().reverse().map((h) => `<tr class="border-t border-gray-100"><td class="py-1 text-gray-700">${esc(when(h.at))}</td><td class="py-1 text-gray-900 font-semibold">${esc(h.score)}</td></tr>`).join('')}</tbody></table></details>`
-        : `<p class="text-sm text-gray-500 mt-3">No checks of this page in the last ${esc(range[1].toLowerCase())}.${isNow ? " Run one from the Website tab's Checks." : ''}</p>`}`;
+             <table class="mt-2 text-xs w-full"><thead><tr class="text-left text-gray-500"><th class="py-1 font-semibold">Check</th>${series.length > 1 ? '<th class="py-1 font-semibold">Page</th>' : ''}<th class="py-1 font-semibold">Score</th>${multi ? '<th class="py-1 font-semibold">Overall after it</th>' : ''}</tr></thead>
+             <tbody>${events.slice().reverse().map((e) => `<tr class="border-t border-gray-100"><td class="py-1 text-gray-700">${esc(when(e.at))}</td>${series.length > 1 ? `<td class="py-1 text-gray-700 break-all">${esc(pageName(e.s.url))}${e.s.gone ? ' (no longer scored)' : ''}</td>` : ''}<td class="py-1 text-gray-900 font-semibold">${esc(e.score)}</td>${multi ? `<td class="py-1 text-gray-700">${e.overall === null ? '–' : esc(e.overall)}</td>` : ''}</tr>`).join('')}</tbody></table></details>`
+        : `<p class="text-sm text-gray-500 mt-3">No checks in the last ${esc(range[1].toLowerCase())}. Run one from the Website tab.</p>`}`;
   }
 
   let chartObserver = null;
   /** Draw into the chart box at its real width (it is 0 while the Results tab is hidden). */
   function drawChart(box) {
     const range = RANGES.find((r) => r[0] === state.range) || RANGES[0];
-    const pts = historyIn(range[2]);
+    const { series, overall, events } = chartData(range[2]);
     const W = box.clientWidth;
-    if (!W || !pts.length) return;
+    if (!W || !events.length) return;
     const H = 220, L = 30, R = 12, T = 12, B = 26;
     const t0 = Date.now() - range[2] * 864e5, t1 = Date.now();
     const x = (d) => L + ((new Date(d).getTime() - t0) / (t1 - t0)) * (W - L - R);
@@ -346,46 +460,60 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const target = state.data?.audit?.targetScore;
     const grid = [0, 25, 50, 75, 100].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#eceae4" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#787263">${v}</text>`).join('');
     const ticks = [t0, (t0 + t1) / 2, t1].map((t, i) => `<text x="${x(t)}" y="${H - 8}" text-anchor="${['start', 'middle', 'end'][i]}" font-size="10" fill="#787263">${esc(fmtDay(t))}</text>`).join('');
-    const tgt = Number.isFinite(target) ? `<line x1="${L}" x2="${W - R}" y1="${y(target)}" y2="${y(target)}" stroke="${LINE}" stroke-opacity="0.35" stroke-width="1"/><text x="${W - R}" y="${y(target) - 4}" text-anchor="end" font-size="10" fill="#5c564b">Target ${esc(target)}</text>` : '';
-    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)},${y(p.score).toFixed(1)}`).join(' ');
-    const dots = pts.map((p) => `<circle cx="${x(p.at)}" cy="${y(p.score)}" r="4" fill="${LINE}" stroke="#ffffff" stroke-width="2"/>`).join('');
-    const last = pts[pts.length - 1];
-    const endLabel = `<text x="${Math.min(x(last.at) + 8, W - R)}" y="${y(last.score) - 8}" text-anchor="${x(last.at) + 40 > W - R ? 'end' : 'start'}" font-size="11" font-weight="700" fill="#1f1e1b">${esc(last.score)}</text>`;
+    const tgt = Number.isFinite(target) ? `<line x1="${L}" x2="${W - R}" y1="${y(target)}" y2="${y(target)}" stroke="${LINE}" stroke-opacity="0.35" stroke-width="1"/><text x="${L + 4}" y="${y(target) - 4}" text-anchor="start" font-size="10" fill="#5c564b">Target ${esc(target)}</text>` : '';
+    const pathOf = (pts, val) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(1)},${y(val(p)).toFixed(1)}`).join(' ');
+    // Pages it no longer scores first (faded, dashed), so the pages it scores now sit on top.
+    const ordered = series.filter((s) => s.gone).concat(series.filter((s) => !s.gone));
+    const pageLines = ordered.map((s) => `<g opacity="${s.gone ? 0.45 : 1}">
+        ${s.pts.length > 1 ? `<path d="${pathOf(s.pts, (p) => p.score)}" fill="none" stroke="${s.colour}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${s.gone ? ' stroke-dasharray="4 3"' : ''}/>` : ''}
+        ${s.pts.map((p) => `<circle cx="${x(p.at)}" cy="${y(p.score)}" r="4" fill="${s.colour}" stroke="#ffffff" stroke-width="2"/>`).join('')}</g>`).join('');
+    // One round of checks so far: a point, so the legend's "Overall" and its number mark something (review of #1043).
+    const overallLine = overall.length > 1
+      ? `<path d="${pathOf(overall, (p) => p.overall)}" fill="none" stroke="${OVERALL}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`
+      : overall.length === 1 ? `<circle data-sa-overall-point cx="${x(overall[0].at)}" cy="${y(overall[0].overall)}" r="5" fill="${OVERALL}" stroke="#ffffff" stroke-width="2"/>` : '';
+    // One direct label: the newest value of the line that matters most (overall, or the one page).
+    const head = overall.length ? { at: overall[overall.length - 1].at, v: overall[overall.length - 1].overall } : series.length === 1 ? { at: events[events.length - 1].at, v: events[events.length - 1].score } : null;
+    const endLabel = head ? `<text x="${Math.min(x(head.at) + 8, W - R)}" y="${y(head.v) - 8}" text-anchor="${x(head.at) + 40 > W - R ? 'end' : 'start'}" font-size="11" font-weight="700" fill="#1f1e1b">${esc(head.v)}</text>` : '';
     box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-hidden="true" style="display:block;overflow:visible">${grid}${tgt}${ticks}
-        ${pts.length > 1 ? `<path d="${path}" fill="none" stroke="${LINE}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}${endLabel}
+        ${pageLines}${overallLine}${endLabel}
         <line data-x-hair x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#787263" stroke-width="1" visibility="hidden"/></svg>
       <div data-tip class="absolute pointer-events-none bg-white border border-gray-200 rounded-lg shadow-sm px-2 py-1 text-xs" style="display:none"></div>`;
     const hair = box.querySelector('[data-x-hair]');
     const tip = box.querySelector('[data-tip]');
     const show = (i) => {
-      const p = pts[i];
+      const p = events[i];
       const px = x(p.at);
       hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
       tip.textContent = '';
       const strong = document.createElement('strong'); strong.textContent = `${p.score}/100`;
-      tip.append(strong, document.createTextNode(` · ${when(p.at)}`));
+      tip.append(strong, document.createTextNode(`${series.length > 1 ? ` · ${pageName(p.s.url)}` : ''} · ${when(p.at)}`));
+      if (p.overall !== null) tip.append(document.createElement('br'), document.createTextNode(`Overall after it: ${p.overall}/100`));
       tip.style.display = '';
       tip.style.left = `${Math.max(0, Math.min(W - tip.offsetWidth, px - tip.offsetWidth / 2))}px`;
-      tip.style.top = `${Math.max(0, y(p.score) - 36)}px`;
+      tip.style.top = `${Math.max(0, y(p.score) - 44)}px`;
       box.dataset.at = String(i);
     };
-    const nearest = (cx) => pts.reduce((best, p, i) => (Math.abs(x(p.at) - cx) < Math.abs(x(pts[best].at) - cx) ? i : best), 0);
-    box.onpointermove = (e) => show(nearest(e.clientX - box.getBoundingClientRect().left));
+    // Nearest check to the pointer, across every line (y breaks ties between pages checked together).
+    const nearest = (cx, cy) => events.reduce((best, p, i) => {
+      const d = Math.hypot(x(p.at) - cx, (y(p.score) - cy) / 4);
+      return d < best[1] ? [i, d] : best;
+    }, [0, Infinity])[0];
+    box.onpointermove = (e) => { const r = box.getBoundingClientRect(); show(nearest(e.clientX - r.left, e.clientY - r.top)); };
     box.onpointerleave = () => { hair.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; };
-    // Keyboard: arrows step through the checks (the table view has them all too).
+    // Keyboard: arrows step through the checks in time order (the table view has them all too).
     box.onkeydown = (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      const cur = box.dataset.at ? Number(box.dataset.at) : pts.length - 1;
-      show(Math.max(0, Math.min(pts.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))));
+      const cur = box.dataset.at ? Number(box.dataset.at) : events.length - 1;
+      show(Math.max(0, Math.min(events.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))));
     };
     box.onblur = box.onpointerleave;
   }
 
   /**
-   * The Results tab's Mystery Shopper cards: the score and its three parts, then the score over time.
-   * They live in the main Results tab (owner, 2026-10-21) — the Website tab's Checks keeps "Check my
-   * site now" and Settings. The host is made at the top of the Results panel the first time.
+   * The Results tab's Mystery Shopper cards: the score (its three parts, or with several pages each page as a
+   * bar that opens it on the Website tab), then the score over time, a line per page. They live in the main
+   * Results tab (owner, 2026-10-21). The host is made at the top of the Results panel the first time.
    */
   function renderResults(audit, latest) {
     // Only on this assistant's own page: a poll that lands after navigating away must not paint
@@ -509,11 +637,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   /** One idea for another assistant, with its Brief button (or why there isn't one). */
-  function ideaCard(h, runId, i) {
+  function ideaCard(h, runId, i, page) {
     const who = teamFor(h.target);
     return `
       <div class="border border-gray-200 rounded-xl p-4">
-        <p class="text-xs font-bold text-gray-900">${esc(h.title)}</p>
+        <div class="flex flex-wrap items-center gap-2"><p class="text-xs font-bold text-gray-900">${esc(h.title)}</p>${page && multiPage() && !currentPage() ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-idea-page>From ${esc(pageName(page))}</span>` : ''}</div>
         <p class="text-xs text-gray-700 mt-1">${esc(h.brief)}</p>
         ${who
           ? `<button type="button" data-sa-handoff="${i}" data-run="${esc(runId)}" class="mt-2 btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Brief ${esc(who.name)}</button>`
@@ -543,59 +671,67 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
    * with the question typed in.
    */
   const WEIGHT_WORDS = { 3: IMPACT.high, 2: IMPACT.medium, 1: IMPACT.low };
-  /** What they've said about this line, on the page being checked now. */
-  const workFor = (checkId) => (state.data?.checkWork || []).find((w) => w.checkId === checkId && w.pageUrl === state.data?.audit?.url) || null;
-  const askButton = (checkId) => `<button type="button" data-sa-ask="${esc(checkId)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Ask ${esc(state.assistantName || 'your Mystery Shopper')} how to fix this</button>`;
+  /** What they've said about this line, on its own page (the main page when none is named). */
+  const workFor = (checkId, page) => (state.data?.checkWork || []).find((w) => w.checkId === checkId && sameUrl(w.pageUrl, page || mainUrl())) || null;
+  const askButton = (checkId, page) => `<button type="button" data-sa-ask="${esc(checkId)}" data-page="${esc(page || mainUrl() || '')}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Ask ${esc(state.assistantName || 'your Mystery Shopper')} how to fix this</button>`;
 
+  /** Someone has taken this check on and it isn't settled: said they'll work on it, or marked it done and no check has
+   *  confirmed it yet. A line a check once confirmed and the latest check found failing again is waiting again. */
+  function takenOn(id, page) {
+    const w = workFor(id, page);
+    return !!w && (w.status === 'accepted' || (w.status === 'done' && w.verifiedRunId == null));
+  }
   /** The commitment part of a line: the button, or where it has got to. */
-  function checkCommitment(o, latest) {
+  function checkCommitment(o, page, lastAt) {
     if (state.data?.checkWorkAvailable === false) return '';
-    const btn = (status, label, primary) => `<button type="button" data-sa-check="${esc(o.id)}" data-status="${status}" class="${primary ? 'btn-primary' : 'btn-secondary border'} px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">${label}</button>`;
-    const undo = (status, label) => `<button type="button" data-sa-check="${esc(o.id)}" data-status="${status}" class="text-xs text-gray-500 underline">${label}</button>`;
-    const w = workFor(o.id);
+    const pg = esc(page || mainUrl() || '');
+    const btn = (status, label, primary) => `<button type="button" data-sa-check="${esc(o.id)}" data-page="${pg}" data-status="${status}" class="${primary ? 'btn-primary' : 'btn-secondary border'} px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">${label}</button>`;
+    const undo = (status, label) => `<button type="button" data-sa-check="${esc(o.id)}" data-page="${pg}" data-status="${status}" class="text-xs text-gray-500 underline">${label}</button>`;
+    const w = workFor(o.id, page);
     if (w?.status === 'accepted') {
       return `<span class="text-xs font-semibold text-green-700">You said you'll work on this. It's in In progress.</span>${btn('done', "I've done this", true)}${undo('open', 'Undo')}`;
     }
     if (w?.status === 'done' && w.verifiedRunId == null) {
-      const seenSince = new Date(latest.finishedAt || latest.createdAt) > new Date(w.updatedAt);
+      const seenSince = !!lastAt && new Date(lastAt) > new Date(w.updatedAt);
       return `<span class="text-xs font-semibold ${seenSince ? 'text-amber-700' : 'text-green-700'}">${seenSince ? 'You marked this done, but the last check still found it.' : 'You marked this done. The next check will look for it.'}</span>${undo('accepted', 'Not done after all')}`;
     }
     return `${w ? '<span class="text-xs text-amber-700">This passed a check before, and the last check found it again.</span>' : ''}${btn('accepted', "I'll work on this", true)}`;
   }
 
   /** A line they took on, for In progress and Needs attention. */
+  /** On "All pages" a score check names its page: the same check can be taken on for two pages (review of #1039). */
+  const workPagePill = (w) => (multiPage() && !currentPage()
+    ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-work-page>${esc(pageName(w.pageUrl || mainUrl()))}</span>` : '');
   function checkWorkCard(w) {
     const [impactLabel, impactCls] = WEIGHT_WORDS[w.weight] || IMPACT.medium;
     const lens = (LENSES.find((l) => l[0] === w.lens) || [null, ''])[1];
     return `
       <div class="border border-gray-200 rounded-xl p-4">
         <div class="flex flex-wrap items-center gap-2">
+          ${workPagePill(w)}
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${impactCls}">${esc(impactLabel)}</span>
           <span class="text-[10px] text-gray-500">${esc(lens)}</span>
         </div>
         <p class="text-sm text-gray-800 mt-2">${esc(w.label)}</p>
         <div class="flex flex-wrap items-center gap-2 mt-3">
-          <button type="button" data-sa-check="${esc(w.checkId)}" data-status="done" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">I've done this</button>
-          ${askButton(w.checkId)}
-          <button type="button" data-sa-check="${esc(w.checkId)}" data-status="open" class="text-xs text-gray-500 underline">Undo</button>
+          <button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="done" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">I've done this</button>
+          ${askButton(w.checkId, w.pageUrl)}
+          <button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="open" class="text-xs text-gray-500 underline">Undo</button>
         </div>
         ${completionBlock('check', w.id, `The last check still found this: ${w.label}`)}
       </div>`;
   }
 
-  function missingBlock(latest) {
-    const failed = (latest?.scores?.outcomes || []).filter((o) => o.result === 'fail').sort((a, b) => b.weight - a.weight);
+  /** One page's failed checks (its latest check), most important first, each with what to do. */
+  function missingBlock(pv) {
+    const failed = pv?.failed || [];
     if (!failed.length) return '';
-    const fixes = state.data?.fixes || [];
+    const fixes = (state.data?.fixes || []).filter((f) => sameUrl(fixPage(f), pv.url));
     const fixFor = (lens) => fixes.find((f) => f.lens === lens && (f.status === 'open' || f.status === 'accepted'));
-    // Collapsible (owner, 2026-10-21); closed by default, its open state kept across re-renders.
-    return `<details data-sa-why ${state.whyOpen ? 'open' : ''}>
-      <summary class="cursor-pointer list-none flex items-center justify-between gap-2">
-        <h3 class="text-sm font-black text-gray-900">Why your score isn't higher <span class="text-xs font-semibold text-gray-500">(${failed.length})</span></h3>
-        <span class="text-xs font-semibold text-gray-500" aria-hidden="true">${state.whyOpen ? 'Hide' : 'Show'}</span>
-      </summary>
-      <p class="text-xs text-gray-500 mt-2">What a buyer's eye looks for and didn't find, most important first. Say you'll work on one and it moves to In progress. Once your page passes it, the next check moves it to Done and your score goes up.</p>
-      <ul class="mt-3 space-y-2">${failed.slice(0, 10).map((o) => {
+    return `
+      <h3 class="text-sm font-black text-gray-900">${multiPage() ? 'Why this page’s score isn’t higher' : "Why your score isn't higher"} <span class="text-xs font-semibold text-gray-500">(${failed.length})</span></h3>
+      <p class="text-xs text-gray-500 mt-1">What a buyer's eye looks for and didn't find, most important first. Say you'll work on one and it moves to In progress. Once the page passes it, the next check moves it to Done and the score goes up.</p>
+      <ul class="mt-3 space-y-2">${failed.map((o) => {
         const [w, cls] = WEIGHT_WORDS[o.weight] || IMPACT.medium;
         const lens = (LENSES.find((l) => l[0] === o.lens) || [null, ''])[1];
         const fx = fixFor(o.lens);
@@ -603,13 +739,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div class="flex flex-wrap items-center gap-2"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(w)}</span><span class="text-[10px] text-gray-500">${esc(lens)}</span></div>
           <p class="text-xs text-gray-800 mt-1">${esc(o.label)}</p>
           <div class="flex flex-wrap items-center gap-2 mt-2">
-            ${checkCommitment(o, latest)}
+            ${checkCommitment(o, pv.url, pv.at)}
             ${fx
               ? `<button type="button" data-sa-goto-fix="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">See the suggested fix</button>`
-              : askButton(o.id)}
+              : askButton(o.id, pv.url)}
           </div>
         </li>`;
-      }).join('')}</ul></details>`;
+      }).join('')}</ul>`;
   }
 
   const SOURCE_WORDS = { idea: 'An idea from a check', stalled_fix: 'To post the new wording while your website change waits', chat: 'From your chat' };
@@ -645,10 +781,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <li class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${pill(confirmed ? 'Passed a check' : 'You marked this done', 'bg-green-50 text-green-700')}
+            ${workPagePill(w)}
             <span class="text-[10px] text-gray-500">${confirmed ? `Confirmed by a check ${esc(when(w.updatedAt))}` : `Marked done ${esc(when(w.updatedAt))}`}</span>
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(w.label)}</p>
-          ${confirmed ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
+          ${confirmed || !pageView(w.pageUrl || mainUrl()) ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
         </li>`;
     }
     if (e.kind === 'rejected') {
@@ -690,54 +827,67 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       </li>`;
   }
 
-  // ── Sub-tabs (owner, 2026-10-21) ─────────────────────────────────────────────
-  // The tab was one long stack: score, summary, fixes, ideas, what's missing, competitors, History,
-  // past checks. Now six sub-tabs that follow a suggestion from check to done, left to right, and
-  // History is split into the tabs it belongs to. Arrow keys move between them (assistants.js).
-  const SUBTABS = [['checks', 'Checks'], ['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']];
+  // ── Status filters (were the sub-tabs, owner 2026-10-21) ──────────────────────
+  // They follow a suggestion from check to done, left to right. Since pages first (2026-12-03) they sit inside a
+  // page, so you never lose which page you're on; "Checks" went — its buttons are the tab's header now. Arrow keys
+  // move between them (assistants.js, .site-subtab).
+  const SUBTABS = [['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']];
   const BRIEF_SETTLE_DAYS = 30;   // a brief is "in progress" while the other assistant works on it
 
-  /** Every suggestion, sorted into the sub-tab it belongs in. */
-  function buckets() {
-    const fixes = state.data?.fixes || [];
+  /**
+   * Every suggestion, sorted into the status it belongs in — for one page (`page`), or the whole site (null).
+   * The page cards' counts come from here too, so a card's count and the list it opens always agree.
+   */
+  function buckets(page) {
+    const on = (u) => !page || sameUrl(u, page);
+    const fixes = (state.data?.fixes || []).filter((f) => on(fixPage(f)));
     const stalled = new Set(state.data?.stalled || []);
     const latest = state.data?.latest;
     const settled = (b) => Date.now() - new Date(b.createdAt).getTime() > BRIEF_SETTLE_DAYS * 864e5;
-    const newest = (state.data?.runs || [])[0];
+    // The page's newest check (the whole site's when no page): a failed or unreadable one needs attention.
+    const newest = (state.data?.runs || []).find((r) => on(runPage(r)));
     const pastIdeas = [];
+    const newestIds = latestRunIdSet();
     for (const r of state.data?.pastIdeas || []) {
-      if (r.runId === latest?.id) continue;
+      if (newestIds.has(r.runId) || !on(r.page || mainUrl())) continue;
       (r.handoffs || []).forEach((h, i) => { if (!ideaBrief(r.runId, i)) pastIdeas.push({ kind: 'idea', at: r.at, h, runId: r.runId, i }); });
     }
     const byNew = (a, b) => new Date(b.at) - new Date(a.at);
-    const work = state.data?.checkWork || [];
+    const work = (state.data?.checkWork || []).filter((w) => on(w.pageUrl));
     const stalledChecks = new Set(state.data?.stalledChecks || []);
-    // Accepted on a page they've since moved away from: no check will ever look at it again.
-    const onPage = (w) => w.status === 'accepted' && w.pageUrl === state.data?.audit?.url;
+    // Accepted on a page it no longer scores: no check will ever look at it again.
+    const onPage = (w) => w.status === 'accepted' && !!pageView(w.pageUrl);
+    const myBriefs = briefs().filter((b) => on(briefPage(b)));
     return {
       review: {
         fixes: fixes.filter((f) => f.status === 'open'),
-        ideas: (latest?.report?.handoffs || []).map((h, i) => [h, i]).filter(([, i]) => !ideaBrief(latest.id, i)),
+        // Score checks the page failed that nobody has taken on yet ("Why your score isn't higher").
+        failed: pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ o, page: p.url }))),
+        // Every page's newest check, main page first (FR#76).
+        ideas: [...newestIds].map(ideaRun).filter((r) => r && on(r.page || mainUrl()))
+          .flatMap((r) => r.handoffs.map((h, i) => ({ h, i, runId: r.runId, page: r.page })))
+          .filter((x) => !ideaBrief(x.runId, x.i)),
       },
       progress: {
         fixes: fixes.filter((f) => f.status === 'accepted' && !stalled.has(f.id)),
         checks: work.filter((w) => onPage(w) && !stalledChecks.has(w.id)),
-        briefs: briefs().filter((b) => !settled(b)).map((b) => ({ kind: 'brief', at: b.createdAt, b })).sort(byNew),
+        briefs: myBriefs.filter((b) => !settled(b)).map((b) => ({ kind: 'brief', at: b.createdAt, b })).sort(byNew),
       },
       done: [
         ...fixes.filter((f) => f.status === 'done').map((f) => ({ kind: 'fix', at: f.updatedAt, f })),
         ...work.filter((w) => w.status === 'done').map((w) => ({ kind: 'check', at: w.updatedAt, w })),
-        ...briefs().filter(settled).map((b) => ({ kind: 'brief', at: b.createdAt, b })),
+        ...myBriefs.filter(settled).map((b) => ({ kind: 'brief', at: b.createdAt, b })),
       ].sort(byNew),
       attention: {
         fixes: fixes.filter((f) => f.status === 'accepted' && stalled.has(f.id)),
         checks: work.filter((w) => onPage(w) && stalledChecks.has(w.id)),
         run: newest && (newest.status === 'failed' || newest.status === 'unreadable') ? newest : null,
-        comps: latest?.report?.competitorsUnread || [],
+        // Competitors belong to the whole site: on "All pages", or the one page when there is only one.
+        comps: page && multiPage() ? [] : latest?.report?.competitorsUnread || [],
       },
       archived: [
         ...fixes.filter((f) => f.status === 'dismissed').map((f) => ({ kind: 'fix', at: f.updatedAt, f })),
-        ...allBriefs().filter((x) => x.source === 'rejected_idea').map((x) => ({ kind: 'rejected', at: x.createdAt, b: x })),
+        ...allBriefs().filter((x) => x.source === 'rejected_idea' && on(briefPage(x))).map((x) => ({ kind: 'rejected', at: x.createdAt, b: x })),
         ...pastIdeas,
       ].sort(byNew),
     };
@@ -745,7 +895,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   function counts(b) {
     return {
-      review: b.review.fixes.length + b.review.ideas.length,
+      review: b.review.fixes.length + b.review.ideas.length + (b.review.failed || []).length,
       progress: b.progress.fixes.length + b.progress.checks.length + b.progress.briefs.length,
       done: b.done.length,
       attention: b.attention.fixes.length + b.attention.checks.length + (b.attention.run ? 1 : 0) + b.attention.comps.length,
@@ -756,7 +906,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function subtabsHtml(n) {
     const tone = { review: 'bg-amber-100 text-amber-800', attention: 'bg-red-100 text-red-700' };
     return `<div class="tab-scroller border-b border-gray-200 overflow-x-auto overflow-y-hidden">
-      <div class="flex gap-1" role="tablist" aria-label="Your website check">${SUBTABS.map(([k, l]) => {
+      <div class="flex gap-1" role="tablist" aria-label="Findings by status">${SUBTABS.map(([k, l]) => {
         const on = state.tab === k;
         const c = n[k] || 0;
         return `<button type="button" role="tab" id="sa-subtab-${k}" data-sa-subtab="${k}" aria-selected="${on}" tabindex="${on ? 0 : -1}"
@@ -767,19 +917,21 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const empty = (text) => `<p class="text-sm text-gray-500">${text}</p>`;
   const list = (items) => `<ul class="space-y-3 mt-3">${items.map(historyItem).join('')}</ul>`;
 
-  function reviewPanel(b) {
-    const latest = state.data?.latest;
+  function reviewPanel(b, pv) {
+    const anyIdeas = [...latestRunIdSet()].some((id) => (ideaRun(id)?.handoffs || []).length);
+    const why = pv ? missingBlock(pv) : '';
     return `
-      ${card(`
+      ${pv && pv.latestRunId ? `<div data-no-fold>${card(why || '<p class="text-xs text-gray-500">This page passed every check at the last look.</p>')}</div>` : ''}
+      <div data-no-fold>${card(`
         <h3 class="text-sm font-black text-gray-900">Suggested fixes</h3>
         <p class="text-xs text-gray-500 mt-1">Every "on your site now" quote was read from your page. Say you'll make the change and it moves to In progress; a later check confirms it and it moves to Done.</p>
-        <div class="space-y-3 mt-3">${b.review.fixes.length ? b.review.fixes.map(fixCard).join('') : empty('Nothing waiting — the next check will look again.')}</div>`)}
+        <div class="space-y-3 mt-3">${b.review.fixes.length ? b.review.fixes.map(fixCard).join('') : empty('Nothing waiting — the next check will look again.')}</div>`)}</div>
       ${card(`
         <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
         <p class="text-xs text-gray-500 mt-1">While your website is being changed, these help in the meantime. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it. Once you've briefed one it moves to In progress.</p>
         <div class="space-y-3 mt-3">${b.review.ideas.length
-          ? b.review.ideas.map(([h, i]) => ideaCard(h, latest.id, i)).join('')
-          : empty(latest?.report?.handoffs?.length ? 'You’ve briefed every idea from the last check.' : 'No new ideas from the last check — what would help is already covered by your other assistants.')}</div>`)}`;
+          ? b.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('')
+          : empty(anyIdeas ? 'You’ve briefed every idea from the last check.' : 'No new ideas from the last check — what would help is already covered by your other assistants.')}</div>`)}`;
   }
 
   function progressPanel(b) {
@@ -813,7 +965,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ? 'Your page shows almost no text until JavaScript runs, so there was nothing to read — and many AI crawlers see the same blank page. Ask whoever built the site about server-side rendering.'
       : (a.run.error || 'The check did not complete.'));
     const parts = [
-      a.run ? card(`<h3 class="text-sm font-black text-gray-900">The last check didn't finish</h3><p class="text-xs text-gray-700 mt-1">${esc(when(a.run.createdAt))}: ${esc(why)}</p><p class="text-xs text-gray-500 mt-1">Nothing was charged. Try again from Checks.</p>`) : '',
+      a.run ? card(`<h3 class="text-sm font-black text-gray-900">The last check${multiPage() ? ` of ${esc(pageName(runPage(a.run)))}` : ''} didn't finish</h3><p class="text-xs text-gray-700 mt-1">${esc(when(a.run.createdAt))}: ${esc(why)}</p><p class="text-xs text-gray-500 mt-1">Nothing was charged. Try again with "${multiPage() ? 'Check this page now' : 'Check my site now'}".</p>`) : '',
       a.fixes.length ? card(`<h3 class="text-sm font-black text-gray-900">Promised, but not on your site yet</h3><p class="text-xs text-gray-500 mt-1">Over a week since you said you'd make these changes, and the last check didn't find them.</p><div class="space-y-3 mt-3">${a.fixes.map(fixCard).join('')}</div>`) : '',
       a.checks.length ? card(`<h3 class="text-sm font-black text-gray-900">Score checks still not passing</h3><p class="text-xs text-gray-500 mt-1">Over a week since you said you'd work on these, and your page hasn't passed them yet.</p><div class="space-y-3 mt-3">${a.checks.map(checkWorkCard).join('')}</div>`) : '',
       a.comps.length ? card(`<h3 class="text-sm font-black text-gray-900">Competitors that couldn't be read</h3><ul class="mt-2 space-y-1">${a.comps.map((c) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span> — ${esc(c.message)}</li>`).join('')}</ul><div class="mt-3"><button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Edit competitors</button></div>`) : '',
@@ -858,31 +1010,210 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       }).join('')}</ul>`;
   }
 
-  function checksPanel(audit, latest) {
+  /** The tab's header: run, Settings, past checks — and the open Settings / past checks cards (was "Checks"). */
+  function headerBlock(audit) {
     const run = inFlight();
     const runs = state.data?.runs || [];
-    const lastAt = latest ? (latest.finishedAt || latest.createdAt) : null;
+    const multi = multiPage();
     return `
-      <!-- Buttons only, no card (owner, 2026-10-21): the score is on the Results tab, competitors are
-           in Settings. The run button's title keeps the one thing a spend button must say — what it
-           costs. While a check runs, the line under the buttons says so. -->
       <div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multiPage() ? ` per page — each of your ${pageScores().length} pages is checked in turn` : ''}. If nothing on ${multiPage() ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Check my site now</button>
+          <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multi ? ` per page — each of your ${pageList().length} pages is checked in turn` : ''}. If nothing on ${multi ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${multi ? 'Check all pages now' : 'Check my site now'}</button>
           <button type="button" data-sa-settings-open aria-expanded="${state.settingsOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Settings</button>
           ${runs.length ? `<button type="button" data-sa-past-checks aria-expanded="${state.pastOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">${state.pastOpen ? 'Hide past checks' : 'View past checks'}</button>` : ''}
         </div>
-        ${run ? `<div class="mt-2">${statusLine(audit, latest)}</div>` : ''}
+        ${run ? `<div class="mt-2">${statusLine(audit, state.data?.latest)}</div>` : ''}
       </div>
       ${goalBlock(audit)}
-      ${state.settingsOpen ? card(`<h3 class="text-sm font-black text-gray-900 mb-3">Settings</h3>${settingsForm(audit)}`) : ''}
+      ${state.settingsOpen ? `<div data-fold-open>${card(`<h3 class="text-sm font-black text-gray-900 mb-3">Settings</h3>${settingsForm(audit)}`)}</div>` : ''}
       ${state.pastOpen && runs.length ? card(`<h3 class="text-sm font-black text-gray-900">Past checks</h3><ul class="mt-2 space-y-1 list-disc pl-5">${runs.map((r) => `
-        <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multiPage() && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}
-      ${latest?.report?.summary ? card(`
-        <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What the last check said</h3>${lastAt ? `<span class="text-xs text-gray-500">${esc(when(lastAt))}</span>` : ''}</div>
-        <p class="text-sm text-gray-700 mt-2">${esc(latest.report.summary)}</p>
-        ${(latest.report.partialLenses || []).length ? `<p class="text-xs text-amber-700 mt-2">The ${esc(latest.report.partialLenses.map((k) => (LENSES.find((l) => l[0] === k) || [k, k])[1]).join(' and '))} part didn't come back from the AI in a usable form this time, so it was scored on the automatic checks alone (the ones that don't need AI) and may read lower than it should. Nothing extra was charged, and the next check tries it again.</p>` : ''}`) : ''}
-      ${latest ? card(missingBlock(latest) || '<p class="text-xs text-gray-500">Every check passed at the last look.</p>') : ''}
+        <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multi && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}`;
+  }
+
+  /** Several pages: the overall score, and which page is holding it back. */
+  function overallBlock(audit) {
+    const pages = pageList();
+    const scored = pages.filter((p) => p.score !== null && p.score !== undefined);
+    const below = scored.filter((p) => p.score < audit.targetScore);
+    const worst = scored.slice().sort((a, b) => a.score - b.score)[0];
+    const score = audit.overallScore ?? null;
+    return `<div data-no-fold>${card(`
+      <div class="flex flex-wrap items-center gap-6">
+        <div>
+          <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">Overall website score</p>
+          <p class="text-4xl font-black text-gray-900 mt-1">${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
+          <p class="text-xs text-gray-500 mt-1">Average of ${esc(scored.length)} page${scored.length === 1 ? '' : 's'} · Target ${esc(audit.targetScore)}</p>
+        </div>
+        <p class="flex-1 min-w-[200px] text-sm text-gray-700" data-sa-overall-line>${!scored.length ? 'No page has a score yet.'
+          : !below.length ? `Every scored page is on target.`
+          : `<span class="font-bold">${esc(below.length)} of ${esc(pages.length)} pages</span> ${below.length === 1 ? 'is' : 'are'} below your target. Weakest: <button type="button" data-sa-page="${esc(worst.url)}" class="font-bold text-gray-900 underline">${esc(pageName(worst.url))} (${esc(worst.score)})</button>.`}</p>
+      </div>`)}</div>`;
+  }
+
+  /** One small bar per part of the score (the page cards and the compare table). */
+  function miniBars(lenses) {
+    return `<div class="space-y-0.5">${LENSES.map(([k, label]) => {
+      const v = lenses?.[k]?.score;
+      const has = v !== null && v !== undefined;
+      return `<div class="grid items-center gap-1.5 text-[10px] text-gray-500" style="grid-template-columns:1fr 2.5fr 1.5rem" title="${esc(label)}"><span class="truncate">${esc(label.split(' ')[0])}</span><span class="h-1.5 rounded-full bg-gray-100 overflow-hidden"><span class="block h-full rounded-full" style="width:${has ? Math.max(2, Math.min(100, v)) : 0}%;background:${band(has ? v : null)[2]}"></span></span><span class="text-right">${has ? esc(v) : '–'}</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  /** The row of page cards: "All pages", one per page, then "Add a page" while there is room. */
+  function pageStrip(audit) {
+    const sel = currentPage();
+    const all = buckets(null);
+    const allN = counts(all);
+    const maxExtra = state.data?.vocab?.maxExtraPages || 4;
+    const room = (audit.extraPages || []).length < maxExtra;
+    const pill = (text, cls) => `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(text)}</span>`;
+    const cardCls = (on) => `text-left bg-white rounded-2xl border-2 p-3 flex flex-col gap-1.5 transition ${on ? '' : 'border-gray-200 hover:border-gray-400'}`;
+    const onStyle = (on) => (on ? ' style="border-color:#ff007f;box-shadow:0 0 0 3px #fff0f5"' : '');
+    const pages = pageList().map((p) => {
+      const n = counts(buckets(p.url));
+      const running = p.newestStatus === 'queued' || p.newestStatus === 'running';
+      return `<button type="button" data-sa-page="${esc(p.url)}" aria-pressed="${sameUrl(sel, p.url)}" class="${cardCls(sameUrl(sel, p.url))}"${onStyle(sameUrl(sel, p.url))}>
+        <span class="text-sm font-black text-gray-900 break-words">${esc(pageName(p.url))}</span>${p.main ? `<span>${pill('Main page', 'bg-gray-100 text-gray-600')}</span>` : ''}
+        <span class="flex items-center gap-2">${ring(p.score, 40)}<span><span class="text-2xl font-black text-gray-900">${p.score === null || p.score === undefined ? '—' : esc(p.score)}</span><span class="text-xs text-gray-400">/100</span>
+          <span class="block text-[11px] font-bold" style="color:${changeColour(p.score, p.previousScore)}">${esc(changeWords(p.score, p.previousScore))}</span></span></span>
+        ${pill(band(p.score)[0], band(p.score)[1])}
+        ${miniBars(p.lenses)}
+        <span class="flex flex-wrap gap-1">${n.review ? pill(`${n.review} to review`, 'bg-amber-100 text-amber-800') : pill('Nothing to review', 'bg-green-50 text-green-700')}${n.attention ? pill(`${n.attention} needs attention`, 'bg-red-100 text-red-700') : ''}</span>
+        <span class="text-[11px] text-gray-500">${running ? 'Checking now…' : p.at ? `Checked ${esc(fmtDay(p.at))}` : 'Not checked yet'}</span>
+      </button>`;
+    }).join('');
+    return `<div data-no-fold>
+      <div class="flex items-baseline justify-between gap-2 mb-2"><h3 class="text-sm font-black text-gray-900">Your pages</h3><span class="text-xs text-gray-500">Pick a page to see what the shopper found on it</span></div>
+      <div class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))" role="group" aria-label="Pages" data-sa-pages>
+        <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="${cardCls(sel === null)}"${onStyle(sel === null)}>
+          <span class="text-sm font-black text-gray-900">All pages</span>
+          <span class="text-xs text-gray-500">Compare your pages and see everything waiting for you</span>
+          <span class="flex flex-wrap gap-1 mt-auto">${allN.review ? pill(`${allN.review} to review`, 'bg-amber-100 text-amber-800') : ''}${allN.attention ? pill(`${allN.attention} needs attention`, 'bg-red-100 text-red-700') : ''}</span>
+        </button>
+        ${pages}
+        ${room ? `<button type="button" data-sa-add-page class="${cardCls(false)} border-dashed items-center justify-center text-gray-500" style="min-height:140px"><span class="text-xl">＋</span><span class="text-sm font-bold">Add a page</span><span class="text-[11px]">${esc(maxExtra - (audit.extraPages || []).length)} more allowed</span></button>` : ''}
+      </div></div>`;
+  }
+
+  /** One page: its score and three parts, what the shopper said, then its findings by status. */
+  function pagePanel(audit, url) {
+    const pv = pageView(url) || mainFromLatest(audit, url);
+    const multi = multiPage();
+    const b = buckets(multi ? pv.url : null);
+    const [bl, bc] = band(pv.score);
+    const bars = LENSES.map(([k, label, help]) => {
+      const v = pv.lenses?.[k]?.score;
+      const p = pv.previousLenses?.[k]?.score;
+      const has = v !== null && v !== undefined;
+      const words = has ? band(v)[0] : 'not scored';
+      return `<div title="${esc(help)}">
+        <div class="flex justify-between gap-2 text-xs"><span class="font-bold text-gray-700">${esc(label)}</span><span class="text-gray-600 whitespace-nowrap">${has ? esc(v) : '—'} · ${esc(words)}${pv.lenses?.[k]?.partial ? ' · partly checked' : ''}${has ? ` <span style="color:${changeColour(v, p)}">· ${esc(changeWords(v, p))}</span>` : ''}</span></div>
+        <div class="h-2 bg-gray-100 rounded-full mt-1"><div class="h-2 rounded-full" style="background:${band(has ? v : null)[2]};width:${has ? Math.max(2, Math.min(100, v)) : 0}%"></div></div>
+      </div>`;
+    }).join('');
+    const partial = (pv.partialLenses || []).length ? `<p class="text-xs text-amber-700 mt-2">The ${esc(pv.partialLenses.map((k) => (LENSES.find((l) => l[0] === k) || [k, k])[1]).join(' and '))} part didn't come back from the AI in a usable form this time, so it was scored on the automatic checks alone (the ones that don't need AI) and may read lower than it should. Nothing extra was charged, and the next check tries it again.</p>` : '';
+    const running = pv.newestStatus === 'queued' || pv.newestStatus === 'running';
+    const head = card(`
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>${multi ? `<p class="text-xs text-gray-500"><button type="button" data-sa-page="all" class="underline">All pages</button> › <span class="font-bold text-gray-900">${esc(pageName(pv.url))}</span>${pv.main ? ' · main page' : ''}</p>` : ''}
+          <h3 class="text-base font-black text-gray-900 mt-0.5 break-all">${esc(pageName(pv.url))}</h3></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="${esc(pv.url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Open page ↗</a>
+          ${multi ? `<button type="button" data-sa-run-page="${esc(pv.url)}" ${inFlight() ? 'disabled' : ''} title="Checks this page only. A check that re-scores uses ${window.taskCost('site_audit')}; if nothing on the page or your competitors' sites has changed, it's free." class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${running ? 'Checking now…' : 'Check this page now'}</button>` : ''}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-start gap-6 mt-4">
+        <div class="flex items-center gap-3">${ring(pv.score, 60)}<div>
+          <p class="text-4xl font-black text-gray-900" data-sa-page-score>${pv.score === null || pv.score === undefined ? '—' : esc(pv.score)}<span class="text-base font-bold text-gray-400">/100</span></p>
+          <p class="flex flex-wrap items-center gap-1.5 mt-1"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bc}">${esc(bl)}</span><span class="text-xs font-bold" style="color:${changeColour(pv.score, pv.previousScore)}">${esc(changeWords(pv.score, pv.previousScore))}${pv.previousScore !== null && pv.previousScore !== undefined && pv.score !== null ? ' since the check before' : ''}</span></p>
+          <p class="text-xs text-gray-500 mt-1">Target ${esc(audit.targetScore)}</p>
+        </div></div>
+        <div class="flex-1 min-w-[200px] space-y-3">${bars}</div>
+      </div>
+      <div class="mt-4 pt-3 border-t border-gray-100">
+        <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What the shopper said about this page</h3>${pv.at ? `<span class="text-xs text-gray-500">${esc(when(pv.at))}</span>` : ''}</div>
+        <p class="text-sm text-gray-700 mt-2">${pv.summary ? esc(pv.summary) : running ? 'Its first check is running now.' : 'No check of this page has finished yet.'}</p>
+        ${partial}
+      </div>`);
+    const n = counts(b);
+    const panel = { review: () => reviewPanel(b, pv), progress: () => progressPanel(b), done: () => donePanel(b), attention: () => attentionPanel(b), archived: () => archivedPanel(b) }[state.tab] || (() => reviewPanel(b, pv));
+    return `
+      <div data-no-fold>${head}</div>
+      <div data-no-fold>${subtabsHtml(n)}</div>
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
+      ${multi ? '' : `${latestCompetitors(audit)}${room(audit) ? `<p class="text-xs text-gray-500"><button type="button" data-sa-add-page class="underline font-semibold">Add a page</button> — score up to ${esc(state.data?.vocab?.maxExtraPages || 4)} more pages of your site each week, each with its own findings.</p>` : ''}`}`;
+  }
+  const room = (audit) => (audit.extraPages || []).length < (state.data?.vocab?.maxExtraPages || 4);
+  /** The main page from `latest`, for a server from before `pages` (Slice 1) — the same facts the tab showed then. */
+  function mainFromLatest(audit, url) {
+    const l = state.data?.latest || null;
+    return {
+      url, main: true, latestRunId: l?.id ?? null, at: l ? (l.finishedAt || l.createdAt) : null, score: audit.currentScore, previousScore: null,
+      lenses: l?.scores?.lenses || null, previousLenses: null,
+      failed: (l?.scores?.outcomes || []).filter((o) => o && o.result === 'fail').sort((a, b) => (b.weight || 0) - (a.weight || 0)),
+      summary: l?.report?.summary || null, partialLenses: l?.report?.partialLenses || [], newestStatus: null,
+    };
+  }
+  const latestCompetitors = (audit) => (state.data?.latest ? card(competitorsBlock(audit, state.data.latest)) : '');
+
+  /** Several pages, the overview: compare them, what's waiting on each, then what belongs to the whole site. */
+  function allPanel(audit) {
+    const pages = pageList();
+    const whole = buckets(null);
+    const order = pages.slice().sort((a, b) => (a.score ?? 101) - (b.score ?? 101));
+    const cell = (v) => (v === null || v === undefined ? '<span class="text-gray-400">–</span>' : `<span class="inline-block min-w-[2.25rem] text-center rounded-md px-1.5 py-0.5 text-xs font-black ${band(v)[1]}">${esc(v)}</span>`);
+    const rows = order.map((p) => {
+      const n = counts(buckets(p.url));
+      return `<tr class="border-t border-gray-100 hover:bg-gray-50 cursor-pointer" data-sa-page="${esc(p.url)}">
+        <td class="py-2 pr-2"><button type="button" data-sa-page="${esc(p.url)}" class="text-sm font-bold text-gray-900 text-left break-all">${esc(pageName(p.url))}</button>${p.main ? ' <span class="text-[11px] text-gray-500">main</span>' : ''}</td>
+        <td class="py-2 text-center">${cell(p.score)}</td>
+        ${LENSES.map(([k]) => `<td class="py-2 text-center">${cell(p.lenses?.[k]?.score)}</td>`).join('')}
+        <td class="py-2 text-center text-xs font-bold" style="color:${changeColour(p.score, p.previousScore)}">${esc(changeWords(p.score, p.previousScore)) || '–'}</td>
+        <td class="py-2 text-center text-sm font-bold">${n.review || '–'}</td>
+      </tr>`;
+    }).join('');
+    const compare = `<div data-no-fold>${card(`
+      <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-black text-gray-900">How your pages compare</h3><span class="text-xs text-gray-500">Weakest first · pick a row to open it</span></div>
+      <div class="overflow-x-auto mt-2"><table class="w-full text-sm" data-sa-compare>
+        <thead><tr class="text-[11px] uppercase tracking-wider text-gray-500"><th class="py-1 text-left font-bold">Page</th><th class="py-1 font-bold">Score</th>${LENSES.map(([, l]) => `<th class="py-1 font-bold">${esc(l)}</th>`).join('')}<th class="py-1 font-bold">Change</th><th class="py-1 font-bold">To review</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`)}</div>`;
+    // The two most important things waiting on each page: failed checks first (by weight), then fixes (by impact).
+    const IMPACT_RANK = { high: 3, medium: 2, low: 1 };
+    const waiting = order.map((p) => {
+      const b = buckets(p.url);
+      const items = [
+        ...(p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ rank: o.weight, impact: (WEIGHT_WORDS[o.weight] || IMPACT.medium), lens: o.lens, text: o.label })),
+        ...b.review.fixes.map((f) => ({ rank: IMPACT_RANK[f.impact] || 2, impact: IMPACT[f.impact] || IMPACT.medium, lens: f.lens, text: `${f.location ? `${f.location}: ` : ''}${f.whyItMatters || f.problem || ''}` })),
+      ].sort((x, y) => y.rank - x.rank);
+      if (!items.length) return '';
+      return `<div class="pt-3 first:pt-0">
+        <div class="flex flex-wrap items-baseline justify-between gap-2"><span class="text-sm font-bold text-gray-900">${esc(pageName(p.url))} <span class="font-normal text-gray-500">· ${p.score === null || p.score === undefined ? 'not scored yet' : `${esc(p.score)}/100`}</span></span><button type="button" data-sa-page="${esc(p.url)}" class="text-xs text-gray-600 underline">Open this page →</button></div>
+        <ul class="mt-2 space-y-2">${items.slice(0, 2).map((x) => `<li class="border border-gray-200 rounded-xl p-3"><div class="flex flex-wrap items-center gap-2"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${x.impact[1]}">${esc(x.impact[0])}</span><span class="text-[10px] text-gray-500">${esc((LENSES.find((l) => l[0] === x.lens) || [null, ''])[1])}</span></div><p class="text-xs text-gray-800 mt-1">${esc(x.text)}</p></li>`).join('')}</ul>
+        ${items.length > 2 ? `<button type="button" data-sa-page="${esc(p.url)}" class="mt-2 text-xs text-gray-600 underline">+ ${esc(items.length - 2)} more on ${esc(pageName(p.url))}</button>` : ''}
+      </div>`;
+    }).filter(Boolean).join('');
+    const latest = state.data?.latest;
+    // The status filters for the whole site, so nothing is only reachable from a page: briefs from chat or older
+    // than 30 days (Done), and fixes from a page it no longer scores (review of #1039).
+    const n = counts(whole);
+    const gone = (f) => !pageView(fixPage(f));
+    const goneFixes = whole.review.fixes.filter(gone);
+    const reviewAll = () => `
+      <div data-no-fold>${card(`<h3 class="text-sm font-black text-gray-900">Waiting for you, page by page</h3><p class="text-xs text-gray-500 mt-1">The two most important things on each page, weakest page first. Open a page to act on them.</p><div class="mt-3 divide-y divide-gray-100">${waiting || empty('Nothing waiting on any page.')}</div>`)}</div>
+      ${goneFixes.length ? `<div data-no-fold>${card(`
+        <h3 class="text-sm font-black text-gray-900">Fixes for pages it no longer scores</h3>
+        <p class="text-xs text-gray-500 mt-1">Suggested before the page was taken off the list. You can still make or reject them.</p>
+        <div class="space-y-3 mt-3">${goneFixes.map(fixCard).join('')}</div>`)}</div>` : ''}
+      ${card(`
+        <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
+        <p class="text-xs text-gray-500 mt-1">From the latest check of each page; each says which page it came from. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it.</p>
+        <div class="space-y-3 mt-3">${whole.review.ideas.length ? whole.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('') : empty('No ideas waiting.')}</div>`)}`;
+    const panel = { review: reviewAll, progress: () => progressPanel(whole), done: () => donePanel(whole), attention: () => attentionPanel(whole), archived: () => archivedPanel(whole) }[state.tab] || reviewAll;
+    return `
+      ${state.tab !== 'attention' && (whole.attention.run || whole.attention.comps.length) ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
+      ${compare}
+      <div data-no-fold data-sa-all-filters><h3 class="text-sm font-black text-gray-900 mb-1">Everything, all pages</h3>${subtabsHtml(n)}</div>
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
       ${latest ? card(competitorsBlock(audit, latest)) : ''}`;
   }
 
@@ -922,15 +1253,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return;
     }
 
-    const latest = state.data.latest;
-    const b = buckets();
-    const panel = { checks: () => checksPanel(audit, latest), review: () => reviewPanel(b), progress: () => progressPanel(b), done: () => donePanel(b), attention: () => attentionPanel(b), archived: () => archivedPanel(b) }[state.tab] || (() => checksPanel(audit, latest));
+    // Pages first (2026-12-03): several pages → the overall score, a card per page, then "All pages" or one page.
+    const multi = multiPage();
+    const page = currentPage();
     el.innerHTML = `
       <div class="space-y-4">
         <div class="flex items-center justify-between gap-3"><h2 class="text-base font-bold text-gray-900 shrink-0">Website</h2><div class="flex flex-wrap items-center justify-end gap-2">${window._tabFullBtn?.('website') || ''}</div></div>
-        ${subtabsHtml(counts(b))}
+        ${headerBlock(audit)}
         ${noteHtml()}
-        <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
+        ${multi ? overallBlock(audit) + pageStrip(audit) : ''}
+        ${multi && !page ? allPanel(audit) : pagePanel(audit, page || audit.url)}
       </div>`;
     restoreTyped(el, typed);
   }
@@ -974,7 +1306,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     try {
       const data = await post({ action: 'save', assistantId: state.assistantId, ...readSettings(form) });
       state.settingsOpen = false;
-      state.chartPage = null;      // the chart follows the page now scored (#110)
       form.reset();
       say(data.started ? 'Saved. Your first check has started.' : 'Saved.');
     } catch (err) {
@@ -999,14 +1330,46 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
     const rng = t('[data-sa-range]');
     if (rng) { state.range = rng.dataset.saRange; renderResults(state.data?.audit, state.data?.latest); return; }
+    // Results tab: a page's bar opens that page on the Website tab (pages first, Slice 3).
+    const resPage = t('[data-sa-results-page]');
+    if (resPage) {
+      state.page = resPage.dataset.saResultsPage || 'all';
+      state.tab = 'review';
+      state.historyShown = HISTORY_PAGE;
+      render();
+      const btn = document.getElementById('maintab-btn-website');
+      if (btn) btn.click();
+      const hostEl = document.getElementById('site-audit-host');
+      if (hostEl && hostEl.scrollIntoView) hostEl.scrollIntoView({ block: 'start' });
+      return;
+    }
     const sub = t('[data-sa-subtab]');
     if (sub) { state.tab = sub.dataset.saSubtab; state.historyShown = HISTORY_PAGE; render(); return; }
+    const pg = t('[data-sa-page]');
+    if (pg) {
+      state.page = pg.dataset.saPage || 'all';
+      state.tab = 'review';
+      state.historyShown = HISTORY_PAGE;
+      render();
+      // From further down (the overview, the overall line): bring the page cards into view.
+      if (!pg.closest('[data-sa-pages]')) document.querySelector('#site-audit-host [data-sa-pages]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return;
+    }
+    if (t('[data-sa-add-page]')) {
+      state.settingsOpen = true;
+      render();
+      const free = [...document.querySelectorAll('[data-sa-settings] input[name="extraPage"]')].find((i) => !i.value);
+      free?.scrollIntoView({ block: 'center' });
+      free?.focus({ preventScroll: true });
+      return;
+    }
     const goFix = t('[data-sa-goto-fix]');
     if (goFix) {
       // The fix is in To review (undecided) or In progress / Needs attention (accepted).
       const f = (state.data?.fixes || []).find((x) => x.id === Number(goFix.dataset.saGotoFix));
       const stalled = (state.data?.stalled || []).includes(f?.id);
       state.tab = !f || f.status === 'open' ? 'review' : stalled ? 'attention' : 'progress';
+      if (f && multiPage()) state.page = pageView(fixPage(f))?.url || 'all';
       render();
       document.querySelector(`[data-sa-fix-card="${CSS.escape(String(f?.id))}"]`)?.scrollIntoView({ block: 'center' });
       return;
@@ -1014,15 +1377,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const ask = t('[data-sa-ask]');
     if (ask) {
       const id = ask.dataset.saAsk;
-      const o = (state.data?.latest?.scores?.outcomes || []).find((x) => x.id === id) || workFor(id);
-      if (o) openChatWithBrief({ id: state.assistantId }, `My last website check says: "${o.label}". How do I fix that on my site?`);
+      const page = ask.dataset.page || mainUrl();
+      const o = (pageView(page)?.failed || []).find((x) => x.id === id) || workFor(id, page)
+        || (state.data?.latest?.scores?.outcomes || []).find((x) => x.id === id);
+      if (o) openChatWithBrief({ id: state.assistantId }, `My last website check${multiPage() ? ` of ${pageName(page)}` : ''} says: "${o.label}". How do I fix that on my site?`);
       return;
     }
     if (t('[data-sa-past-checks]')) { state.pastOpen = !state.pastOpen; render(); return; }
-    if (t('[data-sa-settings-open]')) { state.settingsOpen = !state.settingsOpen; if (state.settingsOpen) state.tab = 'checks'; render(); return; }
+    if (t('[data-sa-settings-open]')) { state.settingsOpen = !state.settingsOpen; render(); return; }
     if (t('[data-sa-edit-competitors]')) {
       state.settingsOpen = true;
-      state.tab = 'checks';
       render();
       const first = document.querySelector('[data-sa-settings] input[name="competitor"]');
       first?.scrollIntoView({ block: 'center' });
@@ -1031,6 +1395,24 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     if (t('[data-sa-settings-close]')) { state.settingsOpen = false; render(); return; }
     if (t('[data-sa-history-more]')) { state.historyShown += HISTORY_PAGE; render(); return; }
+
+    // "Check this page now": that page alone (site-audits.ts run { pageUrl }). A check already running is
+    // said for what it is — which page it is reading — never passed off as this page's (review of #1038).
+    const runPage1 = t('[data-sa-run-page]');
+    if (runPage1) {
+      runPage1.disabled = true;
+      const want = runPage1.dataset.saRunPage;
+      try {
+        const data = await post({ action: 'run', assistantId: state.assistantId, pageUrl: want });
+        if (data.alreadyRunning) {
+          const busy = (state.data?.runs || []).find((r) => r.id === data.runId);
+          const which = busy && busy.pageUrl ? pageName(busy.pageUrl) : null;
+          say(`A check is already running${which ? ` (${which})` : ''}. Try this page again when it ends.`, 'error');
+        } else say(`Checking ${pageName(want)}…`, null, true);
+      } catch (err) { say(err.message, 'error'); }
+      await load();
+      return;
+    }
 
     const run = t('[data-sa-run]');
     if (run) {
@@ -1080,7 +1462,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (chk) {
       chk.disabled = true;
       try {
-        await post({ action: 'check_work', assistantId: state.assistantId, checkId: chk.dataset.saCheck, status: chk.dataset.status });
+        await post({ action: 'check_work', assistantId: state.assistantId, checkId: chk.dataset.saCheck, status: chk.dataset.status, ...(chk.dataset.page ? { pageUrl: chk.dataset.page } : {}) });
         say({ accepted: "It's in In progress. The next check will see whether your page passes it.", done: 'Marked as done. The next check will confirm it.', open: null }[chk.dataset.status]);
       } catch (err) { say(err.message, 'error'); }
       await load();
@@ -1118,14 +1500,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (handoff) {
       const i = Number(handoff.dataset.saHandoff);
       const runId = Number(handoff.dataset.run);
-      const run = runId === state.data?.latest?.id
-        ? { handoffs: state.data.latest.report?.handoffs }
-        : (state.data?.pastIdeas || []).find((r) => r.runId === runId);
+      const run = ideaRun(runId);
       const h = (run?.handoffs || [])[i];
       const who = h && teamFor(h.target);
       if (who) {
         handoff.disabled = true;
-        await briefAndOpen(who, ideaDraft(h), { source: 'idea', runId, handoffIndex: i });
+        await briefAndOpen(who, ideaDraft(h, run.page), { source: 'idea', runId, handoffIndex: i });
       }
       return;
     }
@@ -1219,14 +1599,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (label) label.textContent = d.open ? 'Hide' : 'Show';
   }, true);
 
-  // The chart's page picker (#110). A <select> says what it chose on `change`, not on click.
-  document.addEventListener('change', (e) => {
-    const pick = e.target.closest && e.target.closest('#site-audit-results-host select[data-sa-chart-page]');
-    if (!pick) return;
-    state.chartPage = pick.value || null;
-    renderResults(state.data?.audit, state.data?.latest);
-  });
-
   document.addEventListener('siteaudit:changed', (e) => {
     const id = e.detail && e.detail.assistantId;
     if (!state.assistantId || Number(id) !== Number(state.assistantId)) return;
@@ -1242,9 +1614,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.loaded = false;
       state.rendered = false;
       state.settingsOpen = false;
-      state.tab = 'checks';
+      state.tab = 'review';
+      state.page = 'all';
+      state.pollGrace = 0;
       state.historyShown = HISTORY_PAGE;
-      state.chartPage = null;
       state.note = null;
       // Eager: the count of undecided fixes drives the tab badge, visible from every tab.
       load();

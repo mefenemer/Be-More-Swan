@@ -92,7 +92,12 @@ export default withLambda(async (event: HandlerEvent) => {
         if (!Number.isFinite(blogPostId)) return { statusCode: 400, body: JSON.stringify({ error: 'blogPostId is required.' }) };
         const post = await getPost(blogPostId);
         if (!post) return { statusCode: 404, body: JSON.stringify({ error: 'Blog post not found.' }) };
-        return { statusCode: 200, body: JSON.stringify(await loadMedia(db, orgId, blogPostId, post.featureAssetId)) };
+        // The blog's default feature image (FR#83): Blog Studio shows it in the Feature image card when the
+        // article has no picture of its own, and skips the "no feature image" question before publishing.
+        const { loadBlogDefaultPicture } = await import('../../src/utils/blog-default-picture');
+        const defaultFeature = post.featureAssetId ? null : await loadBlogDefaultPicture(db, orgId);
+        const { canManageBlogSettings } = await import('../../src/utils/blog-settings-access');
+        return { statusCode: 200, body: JSON.stringify({ ...await loadMedia(db, orgId, blogPostId, post.featureAssetId), defaultFeature, canManageBlogSettings: canManageBlogSettings(ctx.role) }) };
     }
 
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -120,7 +125,10 @@ export default withLambda(async (event: HandlerEvent) => {
                 .where(and(eq(blogPostAssets.blogPostId, blogPostId), eq(blogPostAssets.contentAssetId, assetId)));
         }
         const live = role === 'feature' ? await refreshLive(db, orgId, blogPostId) : false;
-        return { statusCode: 200, body: JSON.stringify({ ...await loadMedia(db, orgId, blogPostId, role === 'feature' ? null : post.featureAssetId), live }) };
+        // Removing the article's own picture puts the blog's default (FR#83) back in its place.
+        const defaultFeature = role === 'feature' || !post.featureAssetId
+            ? await (await import('../../src/utils/blog-default-picture')).loadBlogDefaultPicture(db, orgId) : null;
+        return { statusCode: 200, body: JSON.stringify({ ...await loadMedia(db, orgId, blogPostId, role === 'feature' ? null : post.featureAssetId), defaultFeature, live }) };
     }
 
     // action === 'attach'. Either an existing library asset (assetId) or a Pexels candidate to mint.
