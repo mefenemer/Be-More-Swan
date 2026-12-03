@@ -105,8 +105,11 @@ check('the chat knows the ids and the card', () => {
     const chat = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(snapshot.includes("checkId — what is missing — what they said"));
     assert.ok(chat.includes('SCORE CHECKS.'));
-    // 2026-12-03: the suggested fix sits in the missed check's own card; Reject on a score check is "dismissed".
-    assert.ok(chat.includes('each missed check with its suggested fix in the same card'));
+    // 2026-12-03: a missed check has Reject ("dismissed"); a suggested fix is its own card with its wording (review of
+    // #1055: nothing links a fix to a check, so they are never paired).
+    assert.ok(chat.includes('each missed check with "I\'ll work on this", "Reject"'));
+    const tab = read('src/components/assistant-site-audit.js');
+    assert.ok(!tab.includes('pairFixes') && !tab.includes('data-sa-pair') && !tab.includes('rejectedCompanion'), 'no fix is paired with a check');
     assert.ok(chat.includes('"dismissed" when they reject it'));
 });
 

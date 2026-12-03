@@ -4971,7 +4971,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const p = clean(ui.photoStyle, 500); if (p !== undefined) changes.photoStyle = p || null;
     const i = clean(ui.mustInclude, 300); if (i !== undefined) changes.mustInclude = i || null;
     const a = clean(ui.mustAvoid, 300); if (a !== undefined) changes.mustAvoid = a || null;
-    if (Array.isArray(ui.secondaryColors)) changes.secondaryColors = ui.secondaryColors.map((c) => String(c).trim()).filter(Boolean).slice(0, 8);
+    if (Array.isArray(ui.secondaryColors)) changes.secondaryColors = ui.secondaryColors.map((c) => String(c).trim()).filter(Boolean).slice(0, 4);
     const LABEL = { photoStyle: 'Photo style', mustInclude: 'Include where it fits', mustAvoid: 'Never show', secondaryColors: 'Extra colours' };
     const keys = Object.keys(changes);
     const el = document.createElement('div');

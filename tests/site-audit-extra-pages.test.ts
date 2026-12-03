@@ -217,4 +217,10 @@ check('the chat is told about every page\'s waiting ideas, briefs read for those
     assert.match(snap, /r\.pageUrl === audit\.url\)\)\n\s*\?\? \(await db\.select\(/);
 });
 
+check('chat card keeps up to MAX_EXTRA_PAGES pages, and the brand card still caps extra colours at 4 (review of #1055)', () => {
+    const reg = read('src/components/disruptive-ui-registry.js');
+    assert.ok(reg.includes(`change.extraPages = ui.extraPages.map((x) => clean(x, 500)).filter(Boolean).slice(0, ${MAX_EXTRA_PAGES});`), 'site_audit_settings card keeps 8 pages');
+    assert.ok(reg.includes('changes.secondaryColors = ui.secondaryColors.map((c) => String(c).trim()).filter(Boolean).slice(0, 4);'), 'brand card still keeps 4 colours (server cap)');
+});
+
 console.log(`\n${passed}/${total} passed`);
