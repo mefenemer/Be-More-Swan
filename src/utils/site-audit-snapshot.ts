@@ -105,6 +105,28 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         lines.push(`Overall score (the average of every page's latest score; the target is for this): ${audit.overallScore ?? 'not scored yet'}${audit.overallScore !== null ? '/100' : ''}.`);
         lines.push(`Main page ${audit.url}: ${audit.currentScore ?? 'not scored yet'}${audit.currentScore !== null ? '/100' : ''}. Other pages — ${perPage.join('; ')}.`);
     }
+    // Every page's newest check, main page first (FR#76). Briefed or rejected — either way no longer waiting:
+    // read for these checks alone, not from the 10 newest briefs above, so an older brief still counts.
+    const mainHandoffs = (latestDone?.report as { handoffs?: Handoff[] } | null)?.handoffs ?? [];
+    // Outside `if (latestDone)`: a main page that never scored (say it shows nothing without JavaScript) must not
+    // hide an extra page's ideas, which the Website tab shows (review of #1036).
+    const ideaRuns = [...(latestDone ? [{ page: audit.url, id: latestDone.id, handoffs: mainHandoffs }] : []), ...extraLatest].filter((r) => r.handoffs.length);
+    let ideasActioned: Array<{ runId: number | null; handoffIndex: number | null }> = [];
+    if (ideaRuns.length) {
+        try {
+            ideasActioned = await db.select({ runId: siteAuditBriefs.runId, handoffIndex: siteAuditBriefs.handoffIndex }).from(siteAuditBriefs).where(and(
+                eq(siteAuditBriefs.auditId, audit.id), eq(siteAuditBriefs.organisationId, orgId),
+                inArray(siteAuditBriefs.source, ['idea', 'rejected_idea']), inArray(siteAuditBriefs.runId, ideaRuns.map((r) => r.id)),
+            ));
+        } catch { /* table not there yet */ }
+    }
+    const waitingIdeas = ideaRuns.flatMap((r) => r.handoffs
+        .filter((_, i) => !ideasActioned.some((b) => b.runId === r.id && b.handoffIndex === i))
+        .map((h) => ({ h, page: r.page })));
+    if (waitingIdeas.length) {
+        lines.push('Ideas the latest checks had for other assistants, not yet briefed (the "Ideas for your other assistants" section of the Website tab):');
+        for (const { h, page } of waitingIdeas) lines.push(`- for the ${h.target}${extras.length ? ` (from ${page})` : ''}: ${clip(h.title, 80)} — ${clip(h.brief, 240)}`);
+    }
     if (latestDone) {
         const lenses = ((latestDone.scores as { lenses?: Record<Lens, LensScore> } | null)?.lenses) ?? null;
         const lensText = lenses
@@ -114,25 +136,6 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
             + `${audit.baselineScore !== null ? ` (first check: ${audit.baselineScore})` : ''}; target ${audit.targetScore}.`
             + (lensText ? ` ${lensText}.` : ''));
         const report = latestDone.report as { summary?: string; competitorChanges?: Array<{ url: string; changes: string[] }>; handoffs?: Handoff[] } | null;
-        // Every page's newest check, main page first (FR#76). Briefed or rejected — either way no longer waiting:
-        // read for these checks alone, not from the 10 newest briefs above, so an older brief still counts.
-        const ideaRuns = [{ page: audit.url, id: latestDone.id, handoffs: report?.handoffs ?? [] }, ...extraLatest].filter((r) => r.handoffs.length);
-        let done: Array<{ runId: number | null; handoffIndex: number | null }> = [];
-        if (ideaRuns.length) {
-            try {
-                done = await db.select({ runId: siteAuditBriefs.runId, handoffIndex: siteAuditBriefs.handoffIndex }).from(siteAuditBriefs).where(and(
-                    eq(siteAuditBriefs.auditId, audit.id), eq(siteAuditBriefs.organisationId, orgId),
-                    inArray(siteAuditBriefs.source, ['idea', 'rejected_idea']), inArray(siteAuditBriefs.runId, ideaRuns.map((r) => r.id)),
-                ));
-            } catch { /* table not there yet */ }
-        }
-        const waitingIdeas = ideaRuns.flatMap((r) => r.handoffs
-            .filter((_, i) => !done.some((b) => b.runId === r.id && b.handoffIndex === i))
-            .map((h) => ({ h, page: r.page })));
-        if (waitingIdeas.length) {
-            lines.push('Ideas the latest checks had for other assistants, not yet briefed (the "Ideas for your other assistants" section of the Website tab):');
-            for (const { h, page } of waitingIdeas) lines.push(`- for the ${h.target}${extras.length ? ` (from ${page})` : ''}: ${clip(h.title, 80)} — ${clip(h.brief, 240)}`);
-        }
         if (report?.summary) lines.push(`What that check said: ${clip(report.summary, 400)}`);
         const changes = (report?.competitorChanges ?? []).filter((c) => c.changes?.length);
         if (changes.length) {
