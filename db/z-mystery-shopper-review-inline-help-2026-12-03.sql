@@ -77,7 +77,7 @@ When your Mystery Shopper writes a suggested fix for a missed check, the fix is 
 
 A missed check with no suggested fix of its own has **I'll work on this**, **Reject** and a button to ask your Mystery Shopper how to fix it.
 
-Suggested fixes that aren't for a particular missed check are listed under **Other suggested fixes** (just **Suggested fixes** when no missed check has one of its own), each with the same three buttons. Fixes written before 3 December 2026 are all listed there.
+Suggested fixes that aren't for a particular missed check are listed under **Other suggested fixes** (just **Suggested fixes** when no missed check has one of its own), each with the same three buttons. A fix written before 3 December 2026 starts there, and moves into its check's card when a later check suggests it again.
 
 **Bring back** in **Archived** returns anything you rejected to **To review**.
 
