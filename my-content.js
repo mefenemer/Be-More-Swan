@@ -1736,6 +1736,17 @@ async function _doDelete() {
             document.getElementById('modal-delete-asset').classList.add('hidden');
             _assetToDelete = null;
             await _loadAssets();
+            // A picture shown on many live blog articles: the delete rebuilt what it could in time, and
+            // blog-default-picture finishes the rest in batches (FR#83). Quietly, in the background.
+            if (d.blogArticlesLeft > 0) {
+                (async () => {
+                    for (let i = 0; i < 30; i++) {
+                        const r = await fetch('/.netlify/functions/blog-default-picture', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshOnly: true }) }).catch(() => null);
+                        const j = r && r.ok ? await r.json().catch(() => null) : null;
+                        if (!j || !(j.left > 0)) break;
+                    }
+                })();
+            }
             const affected = d.affectedPosts?.length || 0;
             if (affected > 0) {
                 const msg = `Deleted. ${affected} ${affected === 1 ? 'post has' : 'posts have'} been flagged in Review for new media.`;

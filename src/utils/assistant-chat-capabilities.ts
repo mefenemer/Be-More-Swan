@@ -180,6 +180,7 @@ export const CARD_LABELS: Record<string, string> = {
     blog_batch_proposal: 'Write one or more articles in the background',
     blog_block_edit: 'Change one part of an article',
     blog_keyword_proposal: 'Set target keywords for articles',
+    blog_default_picture_proposal: 'Set one default feature image for every article',
     blog_post_draft: 'Show a whole article draft (legacy)',
     booking_setup: 'Set up bookings on the website',
     brand_guideline_proposal: 'Change the picture guidelines every AI image follows',

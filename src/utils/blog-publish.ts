@@ -7,7 +7,7 @@
 // The caller has already loaded the post row and confirmed it belongs to `organisationId`.
 
 import { createHash, createHmac, randomUUID } from 'crypto';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 // NOTE: `marked` is NOT imported at module scope. It is ESM-only, and a static import compiles to
 // `require("marked")` in the CJS function bundle — which throws ERR_REQUIRE_ESM at MODULE LOAD on
 // the deploy runtime, killing every function that transitively imports this file before its handler
@@ -21,6 +21,7 @@ import { resolveCanonical } from './blog-seo';
 import { isAiAssisted } from './blog-ai-assisted';
 import { fireOrchestrations } from './orchestration';
 import { pickCardImage, cardImageColumns } from './blog-card-image';
+import { getBlogDefaultPictureId } from './blog-default-picture';
 
 const jwtSecret = process.env.JWT_SECRET || 'fallback';
 const C2PA_SCHEMA_VERSION = '1.0';
@@ -77,14 +78,20 @@ type PayloadSource = Pick<BlogPostRow, 'title' | 'bodyMarkdown' | 'metaTitle' | 
 export async function buildPublishedPayload(db: any, post: PayloadSource, organisationId: number) {
     // Snapshot the hero/feature graphic as a STABLE reference (assetId, not a URL): presigned R2
     // URLs expire, so widget-api resolves a fresh URL from this assetId at read time (US 2.1).
-    let featureImage: { assetId: number; alt: string; attribution: string | null } | null = null;
-    if (post.featureAssetId) {
+    // No picture of its own → the blog's default feature image (FR#83, blog-default-picture.ts), marked
+    // `isDefault` so the list thumbnail can prefer the article's own first picture (blog-card-image.ts).
+    let featureImage: { assetId: number; alt: string; attribution: string | null; isDefault?: true } | null = null;
+    const featureId = post.featureAssetId || await getBlogDefaultPictureId(db, organisationId);
+    if (featureId) {
         const [asset] = await db
             .select({ id: contentAssets.id, name: contentAssets.name, attributionName: contentAssets.attributionName })
             .from(contentAssets)
-            .where(and(eq(contentAssets.id, post.featureAssetId), eq(contentAssets.organisationId, organisationId)))
+            .where(and(eq(contentAssets.id, featureId), eq(contentAssets.organisationId, organisationId)))
             .limit(1);
-        if (asset) featureImage = { assetId: asset.id, alt: asset.name || post.title, attribution: asset.attributionName };
+        if (asset) {
+            featureImage = { assetId: asset.id, alt: asset.name || post.title, attribution: asset.attributionName };
+            if (!post.featureAssetId) featureImage.isDefault = true;
+        }
     }
 
     // Render the embed-safe snapshot.
@@ -128,6 +135,69 @@ export async function refreshLiveSnapshot(db: any, organisationId: number, postI
         .where(live)
         .returning({ id: blogPosts.id });
     return rows.length > 0;
+}
+
+// The blog's default feature image changed (FR#83, blog-default-picture.ts): rebuild the live copy of
+// every published article without a picture of its own, so the blog shows the new default (or the
+// placeholder, when it was cleared) at once. One article failing never stops the rest.
+//
+// `budgetMs`: stop STARTING rebuilds after this long and report how many are `left`, so a big blog never
+// runs past the function's 26 s (netlify.toml). The caller asks again with { refreshOnly: true } until
+// none are left — already-rebuilt articles are skipped (their live copy already shows the current default).
+export async function refreshLivePostsWithoutOwnPicture(
+    db: any, organisationId: number, opts: { budgetMs?: number } = {},
+): Promise<{ refreshed: number; failed: number; left: number }> {
+    const { getBlogDefaultPictureId } = await import('./blog-default-picture');
+    const current = await getBlogDefaultPictureId(db, organisationId);
+    // Only the articles whose live banner is not already the current default (or, with none, still shows one).
+    const shown = sql`(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId')`;
+    const rows: Array<{ id: number }> = await db
+        .select({ id: blogPosts.id })
+        .from(blogPosts)
+        .where(and(
+            eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'), isNull(blogPosts.featureAssetId),
+            current ? sql`${shown} IS DISTINCT FROM ${String(current)}` : sql`${shown} IS NOT NULL`,
+        ));
+    return refreshQueue(db, organisationId, rows.map((r) => r.id), opts.budgetMs);
+}
+
+// A picture was deleted from My Content: rebuild every live article whose banner was that picture — its
+// own (the FK has just cleared feature_asset_id, so it falls back to the default) or the blog's default
+// (blog_settings has just cleared it, so it falls back to the placeholder). Without this they kept
+// pointing at a file that no longer exists and showed no banner at all.
+// `budgetMs` is short: this runs inside content-assets' DELETE, which has the default 10 s. Articles past it
+// are `left`, and My Content finishes them with blog-default-picture { refreshOnly } — that query finds them
+// too, because their live banner is no longer the current default.
+export async function refreshLivePostsShowingPicture(db: any, organisationId: number, assetId: number, budgetMs = 6_000): Promise<{ refreshed: number; failed: number; left: number }> {
+    const rows: Array<{ id: number }> = await db
+        .select({ id: blogPosts.id })
+        .from(blogPosts)
+        .where(and(
+            eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'),
+            sql`(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}`,
+        ));
+    return refreshQueue(db, organisationId, rows.map((r) => r.id), budgetMs);
+}
+
+// A few at a time (the DB pool is small), stopping new work once the budget is spent.
+export async function refreshQueue(
+    db: any, organisationId: number, ids: number[], budgetMs = 20_000,
+    refresh: (db: any, organisationId: number, id: number) => Promise<boolean> = refreshLiveSnapshot,
+): Promise<{ refreshed: number; failed: number; left: number }> {
+    const until = Date.now() + budgetMs;
+    let refreshed = 0, failed = 0;
+    const queue = [...ids];
+    const worker = async () => {
+        for (let id = Date.now() < until ? queue.shift() : undefined; id !== undefined; id = Date.now() < until ? queue.shift() : undefined) {
+            try { if (await refresh(db, organisationId, id)) refreshed++; }
+            catch (err) {
+                failed++;
+                console.warn(`[blog-publish] default picture: live copy of post ${id} not rebuilt:`, err instanceof Error ? err.message : err);
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+    return { refreshed, failed, left: queue.length };
 }
 
 export async function publishBlogPost(db: any, post: BlogPostRow, organisationId: number, baseUrl?: string | null): Promise<BlogPostRow> {
@@ -179,7 +249,9 @@ export async function publishBlogPost(db: any, post: BlogPostRow, organisationId
     // signing cert is provisioned, so this block is inert in production today. When enabled, embed a
     // signed manifest into the feature image bytes (in place) and stamp the summary onto provenance.
     let imageManifest: ManifestSummary | null = null;
-    if (featureImage && isC2paSigningEnabled()) {
+    // Never the blog's DEFAULT picture (FR#83): it is shared by many articles, and signing it in
+    // place would stamp this article's claims onto every one of them.
+    if (featureImage && !featureImage.isDefault && isC2paSigningEnabled()) {
         imageManifest = await signStoredImageAsset(db, {
             assetId: featureImage.assetId,
             organisationId,
