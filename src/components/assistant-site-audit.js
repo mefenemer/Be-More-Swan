@@ -297,10 +297,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       const [words, , col] = band(p.score);
       const change = changeWords(p.score, p.previousScore);
       return `
-      <li><button type="button" data-sa-results-page="${esc(p.url)}" class="w-full text-left rounded-lg px-2 py-1.5 -mx-2 hover:bg-gray-50 transition" aria-label="Open ${esc(pageName(p.url))} on the Website tab">
+      <li><button type="button" data-sa-results-page="${esc(p.url)}" class="w-full text-left rounded-lg px-2 py-1.5 -mx-2 hover:bg-gray-50 transition">
         <span class="flex flex-wrap items-baseline justify-between text-xs" style="column-gap:12px">
           <span class="text-gray-800 font-semibold break-all">${esc(pageName(p.url))}${p.main ? ' <span class="font-normal text-gray-500">(main page)</span>' : ''}</span>
           <span class="whitespace-nowrap"><span class="font-bold text-gray-900">${has ? `${esc(p.score)}/100` : 'not scored yet'}</span>${has ? ` <span class="text-gray-600">· ${esc(words)}</span>` : ''}${has && change ? ` <span style="color:${changeColour(p.score, p.previousScore)}">· ${esc(change)}</span>` : ''}</span>
+          <span class="sr-only"> — open it on the Website tab</span>
         </span>
         <span class="relative block h-2 bg-gray-100 rounded-full mt-1.5">
           <span class="absolute left-0 top-0 h-2 rounded-full" style="background:${col};width:${has ? Math.max(2, Math.min(100, p.score)) : 0}%"></span>
@@ -698,12 +699,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   /** A line they took on, for In progress and Needs attention. */
+  /** On "All pages" a score check names its page: the same check can be taken on for two pages (review of #1039). */
+  const workPagePill = (w) => (multiPage() && !currentPage()
+    ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700" data-sa-work-page>${esc(pageName(w.pageUrl || mainUrl()))}</span>` : '');
   function checkWorkCard(w) {
     const [impactLabel, impactCls] = WEIGHT_WORDS[w.weight] || IMPACT.medium;
     const lens = (LENSES.find((l) => l[0] === w.lens) || [null, ''])[1];
     return `
       <div class="border border-gray-200 rounded-xl p-4">
         <div class="flex flex-wrap items-center gap-2">
+          ${workPagePill(w)}
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${impactCls}">${esc(impactLabel)}</span>
           <span class="text-[10px] text-gray-500">${esc(lens)}</span>
         </div>
@@ -776,10 +781,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <li class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${pill(confirmed ? 'Passed a check' : 'You marked this done', 'bg-green-50 text-green-700')}
+            ${workPagePill(w)}
             <span class="text-[10px] text-gray-500">${confirmed ? `Confirmed by a check ${esc(when(w.updatedAt))}` : `Marked done ${esc(when(w.updatedAt))}`}</span>
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(w.label)}</p>
-          ${confirmed ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
+          ${confirmed || !pageView(w.pageUrl || mainUrl()) ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
         </li>`;
     }
     if (e.kind === 'rejected') {

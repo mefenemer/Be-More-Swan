@@ -2165,16 +2165,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // chat-session.js. Each writes only on the user's click; a check that re-scores spends a task and
   // the card says so before it is pressed.
 
-  // { type: 'site_audit_check' }
+  // { type: 'site_audit_check', pageUrl? } — pageUrl: one of the pages it scores, checked alone ("Check this page
+  // now", pages first Slice 4); without it every page is checked in turn. The server checks the page is one it scores.
   function renderSiteAuditCheckCard(ui, esc) {
+    const pageUrl = typeof ui.pageUrl === 'string' && ui.pageUrl.trim() ? ui.pageUrl.trim() : null;
+    const pageWords = pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') : '';
     const el = document.createElement('div');
     el.className = 'bg-indigo-50/60 border-2 border-indigo-200 rounded-xl shadow-sm p-5 max-w-md';
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Website check</p>
-      <p class="text-sm text-gray-800 mt-2">Read your website again now and re-score it.</p>
+      <p class="text-sm text-gray-800 mt-2">${pageUrl ? `Read ${esc(pageWords)} again now and re-score it.` : 'Read your website again now and re-score it.'}</p>
       <p class="text-xs text-gray-600 mt-2">If nothing on your site or your competitors' sites has changed, the last score stands and nothing is used. A check that re-scores uses ${window.taskCost('site_audit')} from your monthly allowance.</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">
-        <button type="button" data-sac-run class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Check my site now</button>
+        <button type="button" data-sac-run class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${pageUrl ? 'Check this page now' : 'Check my site now'}</button>
         <button type="button" data-sac-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>
       </div>
       <p class="hidden mt-2 text-xs font-semibold text-indigo-700" data-sac-status></p>`;
@@ -2189,6 +2192,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       el.dispatchEvent(new CustomEvent('siteaudit:check', {
         bubbles: true,
         detail: {
+          pageUrl,
           respond({ ok, error, alreadyRunning }) {
             if (!ok) { setBusy(false); say(error || 'Could not start the check — please try again.', 'error'); return; }
             say(alreadyRunning ? 'A check is already running — the result appears on the Website tab.' : 'Checking your site — the result appears on the Website tab in a minute or two.');
@@ -2303,13 +2307,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
   register('site_audit_fix_update', renderSiteAuditFixUpdateCard);
 
-  // { type: 'site_audit_check_update', decisions: [{ checkId, label, status: 'accepted'|'done'|'open' }] }
+  // { type: 'site_audit_check_update', decisions: [{ checkId, label, status: 'accepted'|'done'|'open', pageUrl? }] }
+  // pageUrl: the page the line is on (a checkId is per page; none = the main page) — pages first, Slice 4.
   // "I'll work on this" on a line of "Why your score isn't higher". `label` is only what this card
   // shows; the server saves the line's wording from its own latest check (site-audits.ts `check_work`).
   function renderSiteAuditCheckUpdateCard(ui, esc) {
     const WORDS = { accepted: "I'll work on this", done: "I've done this", open: 'Not working on this' };
     const decisions = (Array.isArray(ui.decisions) ? ui.decisions : [])
-      .map((d) => ({ checkId: String((d && d.checkId) || ''), label: String((d && d.label) || ''), status: d && d.status }))
+      .map((d) => ({ checkId: String((d && d.checkId) || ''), label: String((d && d.label) || ''), status: d && d.status, pageUrl: d && typeof d.pageUrl === 'string' && d.pageUrl.trim() ? d.pageUrl.trim() : null }))
       .filter((d) => d.checkId && Object.prototype.hasOwnProperty.call(WORDS, d.status))
       .slice(0, 10);
     const el = document.createElement('div');
@@ -2317,7 +2322,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Why your score isn't higher · Approval needed</p>
       ${decisions.length
-        ? `<ul class="mt-2 space-y-1">${decisions.map((d) => `<li class="text-xs text-gray-800">${esc(d.label || 'This check')}: <span class="font-bold">${esc(WORDS[d.status])}</span></li>`).join('')}</ul>`
+        ? `<ul class="mt-2 space-y-1">${decisions.map((d) => `<li class="text-xs text-gray-800">${esc(d.label || 'This check')}${d.pageUrl ? ` <span class="text-gray-500">(${esc(d.pageUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))})</span>` : ''}: <span class="font-bold">${esc(WORDS[d.status])}</span></li>`).join('')}</ul>`
         : '<p class="text-xs text-amber-700 mt-2">No checks were named.</p>'}
       <p class="text-xs text-gray-600 mt-2">The next check confirms each one once your page passes it.</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">

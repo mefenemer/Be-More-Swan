@@ -1936,7 +1936,8 @@
 
     function onSiteAuditCheck(e) {
       const respond = typeof (e.detail || {}).respond === 'function' ? e.detail.respond : () => {};
-      siteAuditPost({ action: 'run', assistantId })
+      const pageUrl = (e.detail || {}).pageUrl;
+      siteAuditPost({ action: 'run', assistantId, ...(pageUrl ? { pageUrl } : {}) })
         .then((data) => { respond({ ok: true, alreadyRunning: data.alreadyRunning === true }); siteAuditChanged(); })
         .catch((err) => respond({ ok: false, error: err.message }));
     }
@@ -1971,7 +1972,7 @@
       const results = [];
       for (const x of Array.isArray(d.decisions) ? d.decisions : []) {
         try {
-          await siteAuditPost({ action: 'check_work', assistantId, checkId: x.checkId, status: x.status });
+          await siteAuditPost({ action: 'check_work', assistantId, checkId: x.checkId, status: x.status, ...(x.pageUrl ? { pageUrl: x.pageUrl } : {}) });
           results.push({ checkId: x.checkId, ok: true });
         } catch (err) {
           results.push({ checkId: x.checkId, ok: false, error: err.message });

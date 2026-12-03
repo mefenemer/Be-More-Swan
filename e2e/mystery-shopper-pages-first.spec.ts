@@ -38,7 +38,12 @@ function stubShopper(api: ApiStub) {
             whyItMatters: 'Says what you do.', impact: 'medium', status: 'open', verifiedRunId: null, createdAt: day(20), updatedAt: day(20), pageUrl: 'https://bemoreswan.com/old-page',
         }],
         // Passed a check once (confirmed), and the latest check found it failing again: waiting again (review of #1039).
-        checkWork: [{ id: 3, checkId: 'vat', pageUrl: PRICING, status: 'done', verifiedRunId: 30, updatedAt: day(10) }], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
+        checkWork: [
+            { id: 3, checkId: 'vat', pageUrl: PRICING, status: 'done', verifiedRunId: 30, updatedAt: day(10) },
+            // Taken on for the home page; and marked done on a page it no longer scores (Slice 4 review notes).
+            { id: 4, checkId: 'proof', pageUrl: HOME, status: 'accepted', verifiedRunId: null, updatedAt: day(2), label: 'No proof near the main button', lens: 'compete', weight: 3 },
+            { id: 5, checkId: 'faq', pageUrl: 'https://bemoreswan.com/old', status: 'done', verifiedRunId: null, updatedAt: day(3), label: 'No answers to common questions', lens: 'ai', weight: 2 },
+        ], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
         pastIdeas: [{ runId: 42, at: day(1), page: PRICING, handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }] }],
         latestRunIds: [{ url: HOME, runId: 40 }, { url: PRICING, runId: 42 }],
         vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3, maxExtraPages: 4 },
@@ -145,6 +150,18 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     await expect(host.locator('[data-sa-fix-card="8"]')).toBeVisible();
     await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
     await expect(host.locator('[data-sa-subtab="done"]')).toHaveAttribute('aria-selected', 'true');
+    // Done on "All pages": each score check names its page, and one for a page it no longer scores has no
+    // "Not done after all" (the server would refuse it).
+    const doneCard = host.locator('[role="tabpanel"]');
+    if (!(await doneCard.getByText('No answers to common questions').isVisible())) await doneCard.locator('summary').first().click();
+    const old = doneCard.locator('li', { hasText: 'No answers to common questions' });
+    await expect(old.locator('[data-sa-work-page]')).toHaveText('bemoreswan.com/old');
+    await expect(old.getByText('Not done after all')).toHaveCount(0);
+    // In progress on "All pages": the home page's score check says it is the home page's.
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="progress"]').click();
+    const prog = host.locator('[role="tabpanel"]');
+    if (!(await prog.getByText('No proof near the main button').isVisible())) await prog.locator('summary').first().click();
+    await expect(prog.locator('[data-sa-work-page]').first()).toHaveText('bemoreswan.com');
     expect(pageErrors).toEqual([]);
 });
 

@@ -82,15 +82,18 @@ export function pageViews(input: {
         const mine = newestFirst.filter((h) => isPage(h.page, url, i));
         const before = row ? mine.find((h) => h.id < row.id && h.status === 'done' && h.lenses) ?? null : null;
         const lastConfirmed = mine.find((h) => h.score !== null) ?? null;
+        // A check newer than the latest scored one that found nothing had changed: since the last check, no change.
+        const unchangedSince = !!row && !!lastConfirmed && lastConfirmed.id > row.id && lastConfirmed.status === 'unchanged';
+        const lenses = scores?.lenses && typeof scores.lenses === 'object' ? scores.lenses : null;
         return {
             url,
             main: i === 0,
             latestRunId: row?.id ?? null,
             at: lastConfirmed?.at ?? row?.at ?? null,
             score: i === 0 ? input.mainScore : lastConfirmed?.score ?? null,
-            previousScore: before?.score ?? null,
-            lenses: scores?.lenses && typeof scores.lenses === 'object' ? scores.lenses : null,
-            previousLenses: before?.lenses ?? null,
+            previousScore: unchangedSince ? (i === 0 ? input.mainScore : lastConfirmed!.score) : before?.score ?? null,
+            lenses,
+            previousLenses: unchangedSince ? lenses : before?.lenses ?? null,
             // Guarded: one malformed stored row must not fail the whole Website tab (review of #1038).
             failed: (Array.isArray(scores?.outcomes) ? scores.outcomes : [])
                 .filter((o) => !!o && typeof o === 'object' && o.result === 'fail')
