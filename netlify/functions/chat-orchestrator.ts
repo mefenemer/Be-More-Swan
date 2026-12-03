@@ -94,6 +94,7 @@ import { postActionFromUiElement, resolvePostActionProposal, type PostActionCard
 import { voiceOptionsBlock } from '../../src/utils/chat-voice-options';
 import { blogActionFromUiElement, resolveBlogActionProposal, type BlogActionCard } from '../../src/utils/chat-blog-action';
 import { blogKeywordFromUiElement, resolveBlogKeywordProposal, type BlogKeywordCard } from '../../src/utils/chat-blog-keywords';
+import { blogDefaultPictureFromUiElement, resolveBlogDefaultPictureProposal, type BlogDefaultPictureCard } from '../../src/utils/chat-blog-default-picture';
 import { emailActionFromUiElement, resolveEmailActionProposal, type EmailActionCard } from '../../src/utils/chat-email-action';
 import {
     buildAudienceSnapshot, contactProposalFromUiElement, resolveContactProposal, resolveSegmentProposal, segmentProposalFromUiElement,
@@ -1138,6 +1139,7 @@ EXISTING ARTICLES — you can act on the articles listed below, each named by it
 A PART THEY SELECTED — in Blog Studio the user can "Select" one paragraph, heading or list; their message then starts "About this part of my article #N: the paragraph “…”." followed by what they want. Change ONLY that part with a blog_block_edit card: {"type":"blog_block_edit","postId":N,"find":"<that part EXACTLY as quoted between “ and ”, character for character, Markdown included>","replace":"<the new version, in the same kind of Markdown — a heading stays a heading (same # level), a list stays a list>","summary":"<one sentence: what changes>"}. Keep their facts; invent nothing (no new numbers, names, prices or claims). Never rewrite the rest of the article or use "revise" for a selected part; never paste the whole article. Say the card shows the change for them to use — never that it has been changed. For a picture in that place, use action "pictures" with an instruction naming where.
 A SELECTED PICTURE — the message reads "About this part of my article #N: the picture “:::media{asset=1234 …}”" (or "![…](asset://1234)"). When they want it replaced, swapped or changed ("replace it with…", "a different photo", "make it a woman listening"), emit a blog_action_proposal with action "pictures", "replaceAsset": 1234 (that number), and "instruction" = what the new picture should show, in their words. The new picture goes in that same place; nothing else changes. Never answer that the article already has its pictures, and never use blog_block_edit for a picture.
 KEYWORDS — each article has up to 3 keywords (always call them "keywords", never "tags"). Readers browse the blog by them, and search engines read them. Each article's line in YOUR ARTICLES RIGHT NOW shows its keywords, and YOUR BLOG'S KEYWORDS lists every keyword in use with how many articles carry it. The user can change them themselves: on one article in Blog Studio, section "Keywords, SEO & social preview"; for the whole blog in "Blog setup" on the Blogs tab, section "Keywords". To change ONE article's keywords, emit a blog_action_proposal with action "keywords" and "keywords" = the article's whole new list (1 to 3 short lowercase keywords, including any current ones they want to keep). To rename a keyword on EVERY article, or merge it into another one already in use, emit {"type":"blog_keyword_proposal","op":"rename","from":"<the keyword exactly as listed>","to":"<the new keyword>"}; to take one off every article, {"type":"blog_keyword_proposal","op":"remove","from":"<the keyword>"}. One keyword per card; if they want several changed, do the most important one and say you'll do the next after. When the blog's subject has changed, also tell them that new articles' keywords follow the assistant's Topics & themes, so those are worth updating too. Never say keywords HAVE been changed — say the card is there to confirm.
+DEFAULT FEATURE IMAGE — the blog can have ONE default feature image: the banner shown on every article that has no feature image of its own (articles with their own keep it). BLOG DEFAULT FEATURE IMAGE says whether one is set and how many articles have no feature image of their own. When the user asks for one picture on every article, or asks whether that is possible, say yes: they can set it themselves in "Blog setup" on the Blogs tab, section "Default feature image" (or on any article in Blog Studio, Feature image section, "Use this picture on every article that has no feature image of its own"), or you can set it with a card. To set it, emit {"type":"blog_default_picture_proposal","op":"set","assetId":<the picture number, from PICTURES IN YOUR ARTICLES or a number the user gives from My Content>}; to remove it, {"type":"blog_default_picture_proposal","op":"clear"}. If you don't know which picture they mean, ask for its number in My Content or point them to Blog setup — never guess a number. Changing it updates their live articles without a feature image within about 5 minutes. To give ONE article a different picture, they choose it in that article's Feature image section in Blog Studio. Never say the default HAS been set — say the card is there to confirm.
 This chat sits beside the "Blogs" tab's list, and in Blog Studio it can sit beside the article ("Chat" button), where "Select" is the button above the article.`;
 }
 
@@ -3175,6 +3177,9 @@ OR, to act on an article that already exists (see EXISTING ARTICLES), uiElement 
 OR, to rename, merge or remove a keyword on EVERY article (see KEYWORDS), uiElement is instead:
 { "type": "blog_keyword_proposal", "op": "rename" | "remove", "from": "<the keyword as listed>", "to": "<rename only: the new keyword>" | null }
 
+OR, to set or remove the blog's DEFAULT feature image (see DEFAULT FEATURE IMAGE), uiElement is instead:
+{ "type": "blog_default_picture_proposal", "op": "set" | "clear", "assetId": <set only: the picture number> | null }
+
 OR, for A PART THEY SELECTED, uiElement is instead:
 { "type": "blog_block_edit", "postId": <N>, "find": "<the selected part, exactly as quoted>", "replace": "<the new version>", "summary": "<what changes>" }`,
         ].filter(Boolean).join('\n\n'),
@@ -4663,6 +4668,14 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             uiElement = blogKeyword;
             if (!blogKeyword) content = 'I couldn’t read your blog’s keywords just now, so I haven’t set anything up. Please try again in a moment, or use Blog setup ▸ Keywords on the Blogs tab.';
         }
+        // The blog's default feature image (FR#83, src/utils/chat-blog-default-picture.ts): rebuilt from the library.
+        let blogDefaultPicture: BlogDefaultPictureCard | null = null;
+        const blogDefaultPictureReq = route === ROUTES.blog_writer ? blogDefaultPictureFromUiElement(uiElement) : null;
+        if (blogDefaultPictureReq) {
+            blogDefaultPicture = await resolveBlogDefaultPictureProposal(db, orgId, blogDefaultPictureReq);
+            uiElement = blogDefaultPicture;
+            if (!blogDefaultPicture) content = 'I couldn’t read your pictures just now, so I haven’t set anything up. Please try again in a moment, or use Blog setup ▸ Default feature image on the Blogs tab.';
+        }
         // A part of an article they selected in Blog Studio: rebuilt here, and only for their own article.
         let blogBlockEdit: BlogBlockEditCard | null = null;
         const blogBlockReq = route === ROUTES.blog_writer ? blogBlockEditFromUiElement(uiElement) : null;
@@ -4894,7 +4907,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             // An action card on an existing article was already checked and rebuilt above — keep it.
             uiElement = blogDraft ? { type: BLOG_POST_DRAFT_TYPE, ...blogDraft }
                 : blogBatch ? { ...blogBatch, assistantId: session.aiAssistantId }
-                : blogAction ?? blogKeyword ?? blogBlockEdit ?? pillarCard ?? profileCard;
+                : blogAction ?? blogKeyword ?? blogDefaultPicture ?? blogBlockEdit ?? pillarCard ?? profileCard;
         }
 
         // Same contract for the newsletter route, and the same reason: uiElementJson is persisted
@@ -4976,7 +4989,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // persists), so the only unbacked claim available to it is claiming an article it did not
         // write — which is the identical bug: a confident reply about a post that does not exist.
         // An action card is the thing a "scheduled" reply is about, so it is not an unbacked claim.
-        if (route === ROUTES.blog_writer && !blogDraft && !blogBatch && !blogAction && !blogKeyword && !blogBlockEdit && !profileCard && !pillarCard && replyClaimsPostSaved(content) && !alreadyApologised) {
+        if (route === ROUTES.blog_writer && !blogDraft && !blogBatch && !blogAction && !blogKeyword && !blogDefaultPicture && !blogBlockEdit && !profileCard && !pillarCard && replyClaimsPostSaved(content) && !alreadyApologised) {
             console.warn(
                 `[chat-orchestrator] suppressed unbacked blog draft claim — assistant ${session.aiAssistantId}, session ${session.id}`,
             );
@@ -4989,7 +5002,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The voiceover actions on a post too: "I've added a voiceover" over a card nobody pressed.
         // And the blog's keyword cards: "I've renamed it everywhere" over a card nobody pressed.
         const voicePostCard = !!postAction && uiElement === postAction && ['voiceover', 'captions', 'time_text'].includes(postAction.action);
-        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
+        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogDefaultPicture && uiElement === blogDefaultPicture) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
             content = confirmCardReply(content, uiElement as { blocked?: unknown; settled?: unknown });
         }
         // Every other card that waits for a click (site_changes, site_words, *_proposal, *_edit): never "I've set up the

@@ -32,6 +32,7 @@ import { openWarnings, readCachedReview } from './post-quality-review';
 import { loadBlogReaders, renderReadersForChat } from './blog-readers';
 import { listBlogKeywords } from './blog-keywords';
 import { renderBlogKeywordsForChat } from './chat-blog-keywords';
+import { countArticlesWithoutOwnPicture, loadBlogDefaultPicture, renderBlogDefaultPictureForChat } from './blog-default-picture';
 import { loadBlogPictureUse, renderPictureUseForChat } from './blog-picture-use';
 
 type Db = ReturnType<typeof getDb>;
@@ -283,7 +284,10 @@ export async function buildBlogSnapshot(db: Db, organisationId: number, aiAssist
         const pictures = await loadBlogPictureUse(db, organisationId, aiAssistantId)
             .then(renderPictureUseForChat)
             .catch((err) => { console.error('[content-snapshot] blog picture use read failed (non-fatal)', err); return 'PICTURES IN YOUR ARTICLES: could not be read this turn — say so; never guess whether a picture was used.'; });
-        return `${renderContentSnapshot({ noun: 'articles', tab: 'Blogs', sections, stateWords: BLOG_WORDS, timezone })}\n\n${readers}\n\n${keywords}\n\n${pictures}`;
+        // The blog's default feature image (FR#83, blog-default-picture.ts). Both reads never throw.
+        const [defaultPic, withoutOwn] = await Promise.all([loadBlogDefaultPicture(db, organisationId), countArticlesWithoutOwnPicture(db, organisationId)]);
+        const defaultPicture = renderBlogDefaultPictureForChat(defaultPic, withoutOwn);
+        return `${renderContentSnapshot({ noun: 'articles', tab: 'Blogs', sections, stateWords: BLOG_WORDS, timezone })}\n\n${readers}\n\n${keywords}\n\n${pictures}\n\n${defaultPicture}`;
     } catch (err) {
         console.error('[content-snapshot] blog read failed (non-fatal)', err);
         return null;

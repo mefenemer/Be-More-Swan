@@ -1284,6 +1284,21 @@
       }
     }
 
+    // The blog's default feature image card (FR#83) → blog-default-picture, the endpoint Blog setup uses.
+    async function onBlogDefaultPicture(e) {
+      const d = e.detail || {};
+      const respond = typeof d.respond === 'function' ? d.respond : () => {};
+      try {
+        const r = await postActionCall('blog-default-picture', { assetId: d.op === 'clear' ? null : d.assetId });
+        const n = Number(r.refreshed) || 0;
+        const live = n ? ` ${n} live article${n === 1 ? '' : 's'} updated — readers see it within about 5 minutes.` : '';
+        respond({ ok: true, message: (d.op === 'clear' ? 'Default feature image removed.' : 'Done — articles without their own feature image now use this picture.') + live });
+        document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: d.op === 'clear' ? null : d.assetId, source: 'chat' } }));
+      } catch (err) {
+        respond({ ok: false, error: err.message });
+      }
+    }
+
     // Email action cards → newsletter-issues, the Email Studio's own endpoint (approve, reject), so its
     // owner/admin rule and empty-email check apply here too. Never `send`.
     async function onEmailAction(e) {
@@ -2949,6 +2964,7 @@
     container.addEventListener('post:action', onPostAction);
     container.addEventListener('blog:action', onBlogAction);
     container.addEventListener('blog:keywords', onBlogKeywords);
+    container.addEventListener('blog:defaultPicture', onBlogDefaultPicture);
     container.addEventListener('email:action', onEmailAction);
     container.addEventListener('audience:action', onAudienceAction);
     container.addEventListener('lead:action', onLeadAction);
@@ -3087,6 +3103,7 @@
         container.removeEventListener('post:action', onPostAction);
         container.removeEventListener('blog:action', onBlogAction);
         container.removeEventListener('blog:keywords', onBlogKeywords);
+        container.removeEventListener('blog:defaultPicture', onBlogDefaultPicture);
         container.removeEventListener('email:action', onEmailAction);
         container.removeEventListener('audience:action', onAudienceAction);
         container.removeEventListener('lead:action', onLeadAction);

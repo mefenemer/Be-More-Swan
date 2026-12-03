@@ -7,7 +7,7 @@
 // The caller has already loaded the post row and confirmed it belongs to `organisationId`.
 
 import { createHash, createHmac, randomUUID } from 'crypto';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 // NOTE: `marked` is NOT imported at module scope. It is ESM-only, and a static import compiles to
 // `require("marked")` in the CJS function bundle — which throws ERR_REQUIRE_ESM at MODULE LOAD on
 // the deploy runtime, killing every function that transitively imports this file before its handler
@@ -21,6 +21,7 @@ import { resolveCanonical } from './blog-seo';
 import { isAiAssisted } from './blog-ai-assisted';
 import { fireOrchestrations } from './orchestration';
 import { pickCardImage, cardImageColumns } from './blog-card-image';
+import { getBlogDefaultPictureId } from './blog-default-picture';
 
 const jwtSecret = process.env.JWT_SECRET || 'fallback';
 const C2PA_SCHEMA_VERSION = '1.0';
@@ -77,14 +78,20 @@ type PayloadSource = Pick<BlogPostRow, 'title' | 'bodyMarkdown' | 'metaTitle' | 
 export async function buildPublishedPayload(db: any, post: PayloadSource, organisationId: number) {
     // Snapshot the hero/feature graphic as a STABLE reference (assetId, not a URL): presigned R2
     // URLs expire, so widget-api resolves a fresh URL from this assetId at read time (US 2.1).
-    let featureImage: { assetId: number; alt: string; attribution: string | null } | null = null;
-    if (post.featureAssetId) {
+    // No picture of its own → the blog's default feature image (FR#83, blog-default-picture.ts), marked
+    // `isDefault` so the list thumbnail can prefer the article's own first picture (blog-card-image.ts).
+    let featureImage: { assetId: number; alt: string; attribution: string | null; isDefault?: true } | null = null;
+    const featureId = post.featureAssetId || await getBlogDefaultPictureId(db, organisationId);
+    if (featureId) {
         const [asset] = await db
             .select({ id: contentAssets.id, name: contentAssets.name, attributionName: contentAssets.attributionName })
             .from(contentAssets)
-            .where(and(eq(contentAssets.id, post.featureAssetId), eq(contentAssets.organisationId, organisationId)))
+            .where(and(eq(contentAssets.id, featureId), eq(contentAssets.organisationId, organisationId)))
             .limit(1);
-        if (asset) featureImage = { assetId: asset.id, alt: asset.name || post.title, attribution: asset.attributionName };
+        if (asset) {
+            featureImage = { assetId: asset.id, alt: asset.name || post.title, attribution: asset.attributionName };
+            if (!post.featureAssetId) featureImage.isDefault = true;
+        }
     }
 
     // Render the embed-safe snapshot.
@@ -128,6 +135,25 @@ export async function refreshLiveSnapshot(db: any, organisationId: number, postI
         .where(live)
         .returning({ id: blogPosts.id });
     return rows.length > 0;
+}
+
+// The blog's default feature image changed (FR#83, blog-default-picture.ts): rebuild the live copy of
+// every published article without a picture of its own, so the blog shows the new default (or the
+// placeholder, when it was cleared) at once. One article failing never stops the rest.
+export async function refreshLivePostsWithoutOwnPicture(db: any, organisationId: number): Promise<{ refreshed: number; failed: number }> {
+    const rows: Array<{ id: number }> = await db
+        .select({ id: blogPosts.id })
+        .from(blogPosts)
+        .where(and(eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'), isNull(blogPosts.featureAssetId)));
+    let refreshed = 0, failed = 0;
+    for (const r of rows) {
+        try { if (await refreshLiveSnapshot(db, organisationId, r.id)) refreshed++; }
+        catch (err) {
+            failed++;
+            console.warn(`[blog-publish] default picture: live copy of post ${r.id} not rebuilt:`, err instanceof Error ? err.message : err);
+        }
+    }
+    return { refreshed, failed };
 }
 
 export async function publishBlogPost(db: any, post: BlogPostRow, organisationId: number, baseUrl?: string | null): Promise<BlogPostRow> {
