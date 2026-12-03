@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
-import { mergeTemplateParts } from '../src/utils/email-template';
+import { mergeTemplateParts, EMAIL_VARIABLES } from '../src/utils/email-template';
 import { SUPPORT_ACK_TRIGGER, supportAckLink, supportAckVars, type SupportAckKind } from '../src/utils/support-acknowledgement';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,6 +48,16 @@ for (const kind of Object.keys(SUPPORT_ACK_TRIGGER) as SupportAckKind[]) {
         assert.ok(out.body.includes(supportAckLink(BASE, kind, SAMPLE[kind].refId)), 'button link missing');
     });
 }
+
+check('every support.* tag is on the Manage Emails allow-list, so admins can edit these emails', () => {
+    const allowed = new Set(EMAIL_VARIABLES.map((v) => v.key));
+    for (const key of Object.values(SUPPORT_ACK_TRIGGER)) {
+        const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === key)!;
+        for (const m of `${t.subject} ${t.bodyHtml} ${t.preheader || ''}`.matchAll(/\{\{\s*([a-z_]+\.[a-z_]+)/g)) {
+            assert.ok(allowed.has(m[1]), `${key} uses ${m[1]}, which Manage Emails would refuse`);
+        }
+    }
+});
 
 check('no first name falls back to "there"', () => {
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'issue_report_received')!;

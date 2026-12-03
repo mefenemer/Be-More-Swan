@@ -173,7 +173,7 @@ export interface EmailVariable {
     key: string;
     /** Human label for the dropdown. */
     label: string;
-    group: 'User' | 'Workspace' | 'Assistant' | 'Billing' | 'Digest' | 'System';
+    group: 'User' | 'Workspace' | 'Assistant' | 'Billing' | 'Digest' | 'Support' | 'System';
     /** Dummy value used when rendering a test send / preview. */
     sample: string;
 }
@@ -214,6 +214,10 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     { key: 'plan_move.discount_line', label: 'What happens to their discount', group: 'Billing', sample: 'Your FOUNDER30 discount (30% off) carries on until July 2027, so you will pay (the discounted price) a month while it lasts.' },
     { key: 'plan_move.current_price', label: 'Price they keep paying', group: 'Billing', sample: '(their current price) a month' },
     { key: 'plan_move.assistants_line', label: 'Assistants that will pause (blank when none)', group: 'Billing', sample: '' },
+    // Support thank-you emails (src/utils/support-acknowledgement.ts) — the report / idea / ticket it is about.
+    { key: 'support.ref', label: 'Issue or feature request number', group: 'Support', sample: '482' },
+    { key: 'support.title', label: 'Idea title', group: 'Support', sample: 'Bulk post scheduling' },
+    { key: 'support.ticket_ref', label: 'Support request number it came from', group: 'Support', sample: '1207' },
     { key: 'link.action_url', label: 'Primary action URL', group: 'System', sample: `${BASE_URL}/dashboard.html` },
     { key: 'system.app_url', label: 'App URL', group: 'System', sample: BASE_URL },
 ];
