@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { extractSitePage } from '../src/utils/site-extract';
 import { checkIdsFor, groundFixes, linkedCheckId } from '../src/utils/site-score';
 import { buildLensPrompt, failedChecksBlock } from '../src/utils/site-audit-prompts';
+import { linksForWaitingFixes } from '../src/utils/site-audit';
 
 let passed = 0;
 let total = 0;
@@ -93,6 +94,25 @@ check('review of #1056: chat rejects the check with its fix; Archived pairs only
 
 check('review of #1055: the tab loads three rounds of every page, not 12 checks', () => {
     assert.ok(read('netlify/functions/site-audits.ts').includes('.orderBy(desc(siteAuditRuns.id)).limit((MAX_EXTRA_PAGES + 1) * 3);'));
+});
+
+check('review of #1056: a fix raised again with a link gives that link to the copy already waiting', () => {
+    const known = [
+        { id: 1, beforeText: 'Contact us for a quote', status: 'open', checkId: null },
+        { id: 2, beforeText: 'Learn more', status: 'dismissed', checkId: null },
+        { id: 3, beforeText: 'We are the best', status: 'accepted', checkId: 'old' },
+        { id: 4, beforeText: 'Tier A', status: 'accepted', checkId: null },
+    ];
+    const rows = [
+        { beforeText: 'Contact  us for a quote', checkId: 'price' },   // whitespace forgiven
+        { beforeText: 'Learn more', checkId: 'cta' },                  // rejected: left alone
+        { beforeText: 'We are the best', checkId: 'claim' },           // already linked: kept
+        { beforeText: 'Tier A', checkId: null },                       // no link to give
+    ];
+    assert.deepStrictEqual(linksForWaitingFixes(known, rows), [{ id: 1, checkId: 'price' }]);
+    const worker = read('src/utils/site-audit.ts');
+    assert.ok(worker.includes('for (const l of linksForWaitingFixes(known, rows))'));
+    assert.ok(worker.includes('.where(and(eq(siteAuditFixes.id, l.id), sql`${siteAuditFixes.checkId} IS NULL`));'));
 });
 
 console.log(`\n${passed}/${total} passed`);

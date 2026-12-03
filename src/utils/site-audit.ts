@@ -687,7 +687,7 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
         // Every fix for this page — the user decided on each, so none is raised again with the same old text.
         const known = await db.select({
             id: siteAuditFixes.id, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
-            status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId,
+            status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId, checkId: siteAuditFixes.checkId,
         }).from(siteAuditFixes)
             .where(and(
                 eq(siteAuditFixes.auditId, audit.id),
@@ -733,6 +733,12 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
             .map((o) => normaliseText(o.beforeText)));
         const fresh = rows.filter((r) => !decided.has(normaliseText(r.beforeText)));
         if (fresh.length) await db.insert(siteAuditFixes).values(fresh);
+        // The same fix raised again, now naming the check it puts right: the one already waiting takes the link, so a
+        // fix suggested before links existed (or unlinked last time) can show inside its check (review of #1056).
+        for (const l of linksForWaitingFixes(known, rows)) {
+            await db.update(siteAuditFixes).set({ checkId: l.checkId })
+                .where(and(eq(siteAuditFixes.id, l.id), sql`${siteAuditFixes.checkId} IS NULL`));
+        }
 
         // The success latch: done + charged in ONE update, only from 'running'.
         const [latched] = await db.update(siteAuditRuns).set({
@@ -926,4 +932,22 @@ export function keyHistoryPages<T extends { status: string; page: string | null;
         carried = h.page;
     }
     return rows;
+}
+
+/**
+ * A fix raised again (same old text) that now names the check it puts right: the waiting copy (undecided or accepted,
+ * with no link yet) takes that link. One link per waiting fix; rejected and done fixes are left alone. Pure.
+ */
+export function linksForWaitingFixes(
+    known: Array<{ id: number; beforeText: string; status: string; checkId: string | null }>,
+    rows: Array<{ beforeText: string; checkId: string | null }>,
+): Array<{ id: number; checkId: string }> {
+    const out: Array<{ id: number; checkId: string }> = [];
+    for (const r of rows) {
+        if (!r.checkId) continue;
+        const k = known.find((f) => (f.status === 'open' || f.status === 'accepted') && !f.checkId
+            && !out.some((o) => o.id === f.id) && normaliseText(f.beforeText) === normaliseText(r.beforeText));
+        if (k) out.push({ id: k.id, checkId: r.checkId });
+    }
+    return out;
 }
