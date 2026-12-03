@@ -2047,7 +2047,8 @@
       note.classList.toggle('bs-hidden', !dflt);
       note.innerHTML = dflt ? 'This is your blog\u2019s <strong>default feature image</strong> (Blog setup). Upload or choose a picture here to use a different one on this article.' : '';
     }
-    if (makeDefault) makeDefault.classList.toggle('bs-hidden', !own);
+    // Changing the whole blog's default is owners' and admins' only (blog-settings-access.ts).
+    if (makeDefault) makeDefault.classList.toggle('bs-hidden', !own || state.canManageBlogSettings === false);
     if (dflt) {
       mediaEls.preview.className = 'bs-feature-preview bs-feature-default';
       mediaEls.preview.innerHTML = '<img src="' + esc(defaultFeature.url) + '" alt="">';
@@ -2068,6 +2069,7 @@
     if (!state.postId) return;
     api('blog-media?blogPostId=' + state.postId, { method: 'GET' }).then(function (res) {
       if (!res.ok) return;
+      state.canManageBlogSettings = res.body.canManageBlogSettings !== false;
       renderFeature(res.body.feature, res.body.defaultFeature);
       var map = {};
       (res.body.inline || []).forEach(function (m) { if (m.url) map[m.assetId] = m.url; });
@@ -3829,8 +3831,13 @@
     box.innerHTML = d && d.url
       ? '<div class="bs-feature-preview"><img src="' + esc(d.url) + '" alt="' + esc(d.name || '') + '"></div>'
       : '<div class="bs-feature-empty">' + (d ? esc(d.name || 'Picture') : 'No default yet \u2014 articles without a feature image show a plain placeholder.') + '</div>';
-    el('bs-dfp-clear').classList.toggle('bs-hidden', !d);
-    setStatus('bs-dfp-count', defaultCountText(b));
+    // Owners and admins only (src/utils/blog-settings-access.ts): everyone else sees it, not the controls.
+    var canManage = !(b && b.canManageBlogSettings === false);
+    el('bs-dfp-clear').classList.toggle('bs-hidden', !d || !canManage);
+    el('bs-dfp-upload').classList.toggle('bs-hidden', !canManage);
+    el('bs-dfp-choose').classList.toggle('bs-hidden', !canManage);
+    if (!canManage) el('bs-dfp-picker').classList.add('bs-hidden');
+    setStatus('bs-dfp-count', defaultCountText(b) + (canManage ? '' : (defaultCountText(b) ? ' ' : '') + 'Only the workspace owner or an admin can change it.'));
   }
   function loadDefaultPicture() {
     if (!el('bs-dfp-current')) return;
@@ -3901,6 +3908,8 @@
     api('blog-keywords', { method: 'GET' }).then(function (res) {
       if (!res.ok) { body.textContent = 'Couldn\u2019t load your keywords \u2014 try again in a moment.'; return; }
       kwm.rows = (res.body && res.body.keywords) || [];
+      // Rename / remove change every article: owners' and admins' only (blog-settings-access.ts).
+      kwm.canManage = !(res.body && res.body.canManageBlogSettings === false);
       renderKeywordManager();
     }).catch(function () { body.textContent = 'Couldn\u2019t load your keywords \u2014 try again in a moment.'; });
   }
@@ -3929,10 +3938,12 @@
           + '<button type="button" class="bs-btn bs-btn-danger bs-btn-sm" data-kwm="confirm-remove" data-i="' + i + '">Remove keyword</button> '
           + '<button type="button" class="bs-linkbtn" data-kwm="cancel">Cancel</button></td></tr>';
       }
+      if (kwm.canManage === false) return '<tr><td>' + k + '</td><td class="bs-kw-n">' + articlesText(r) + '</td><td></td></tr>';
       return '<tr><td>' + k + '</td><td class="bs-kw-n">' + articlesText(r) + '</td>'
         + '<td class="bs-kw-act"><button type="button" class="bs-linkbtn" data-kwm="rename" data-i="' + i + '" aria-label="Rename ' + k + '">Rename</button>'
         + ' \u00B7 <button type="button" class="bs-linkbtn" data-kwm="remove" data-i="' + i + '" aria-label="Remove ' + k + '">Remove</button></td></tr>';
     }).join('') + '</tbody></table>'
+      + (kwm.canManage === false ? '<div class="bs-status" style="font-size:11px;margin-top:6px;">Only the workspace owner or an admin can rename or remove a keyword on every article. You can still change one article\u2019s keywords in Blog Studio.</div>' : '')
       + '<datalist id="bs-kwm-suggest">' + kwm.rows.map(function (r) { return '<option value="' + esc(r.keyword) + '"></option>'; }).join('') + '</datalist>';
     var input = el('bs-kwm-input');
     if (input) {

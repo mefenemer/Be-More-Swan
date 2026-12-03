@@ -1737,11 +1737,12 @@ async function _doDelete() {
             _assetToDelete = null;
             await _loadAssets();
             // A picture shown on many live blog articles: the delete rebuilt what it could in time, and
-            // blog-default-picture finishes the rest in batches (FR#83). Quietly, in the background.
+            // blog-default-picture finishes the rest in batches (FR#83). Quietly, in the background. It names
+            // the picture's own workspace, which may not be the one open now.
             if (d.blogArticlesLeft > 0) {
                 (async () => {
                     for (let i = 0; i < 30; i++) {
-                        const r = await fetch('/.netlify/functions/blog-default-picture', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshOnly: true }) }).catch(() => null);
+                        const r = await fetch('/.netlify/functions/blog-default-picture', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshOnly: true, organisationId: d.blogOrganisationId }) }).catch(() => null);
                         const j = r && r.ok ? await r.json().catch(() => null) : null;
                         if (!j || !(j.left > 0)) break;
                     }
