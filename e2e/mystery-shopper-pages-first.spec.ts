@@ -33,6 +33,9 @@ function stubShopper(api: ApiStub) {
         fixes: [{
             id: 7, runId: 42, lens: 'compete', location: 'Top of the page', problem: 'Buried', beforeText: 'Our pricing depends on your needs.', afterText: 'Three plans, one monthly price.',
             whyItMatters: 'Buyers compare prices first.', impact: 'high', status: 'open', verifiedRunId: null, createdAt: day(1), updatedAt: day(1), pageUrl: PRICING,
+        }, {
+            id: 8, runId: 30, lens: 'clarity', location: 'Heading', problem: 'Vague', beforeText: 'Welcome.', afterText: 'IT support for small firms.',
+            whyItMatters: 'Says what you do.', impact: 'medium', status: 'open', verifiedRunId: null, createdAt: day(20), updatedAt: day(20), pageUrl: 'https://bemoreswan.com/old-page',
         }],
         checkWork: [], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
         pastIdeas: [{ runId: 42, at: day(1), page: PRICING, handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }] }],
@@ -123,8 +126,16 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     const host = page.locator('#site-audit-host');
     await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();
     await host.locator('[data-sa-subtab="archived"]').click();
+    // An empty filter still opens, with its own words (review of #1039).
+    await expect(host.locator('[data-sa-subtab="archived"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(host.locator('[role="tabpanel"] h3', { hasText: 'Archived' })).toBeVisible();
     await expect(host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
     await host.locator('[data-sa-pages] [data-sa-page="all"]').click();
     await expect(host.getByText('How your pages compare')).toBeVisible();
+    // "All pages" has the whole site's filters: a fix for a page it no longer scores, and Done.
+    await expect(host.getByText('Fixes for pages it no longer scores')).toBeVisible();
+    await expect(host.locator('[data-sa-fix-card="8"]')).toBeVisible();
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
+    await expect(host.locator('[data-sa-subtab="done"]')).toHaveAttribute('aria-selected', 'true');
     expect(pageErrors).toEqual([]);
 });

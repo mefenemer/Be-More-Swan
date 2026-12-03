@@ -1053,7 +1053,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${partial}
       </div>`);
     const n = counts(b);
-    if (!n[state.tab] && state.tab !== 'review') state.tab = 'review';
     const panel = { review: () => reviewPanel(b, pv), progress: () => progressPanel(b), done: () => donePanel(b), attention: () => attentionPanel(b), archived: () => archivedPanel(b) }[state.tab] || (() => reviewPanel(b, pv));
     return `
       <div data-no-fold>${head}</div>
@@ -1111,18 +1110,27 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       </div>`;
     }).filter(Boolean).join('');
     const latest = state.data?.latest;
-    return `
-      ${whole.attention.run || whole.attention.comps.length ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
-      ${compare}
+    // The status filters for the whole site, so nothing is only reachable from a page: briefs from chat or older
+    // than 30 days (Done), and fixes from a page it no longer scores (review of #1039).
+    const n = counts(whole);
+    const gone = (f) => !pageView(fixPage(f));
+    const goneFixes = whole.review.fixes.filter(gone);
+    const reviewAll = () => `
       <div data-no-fold>${card(`<h3 class="text-sm font-black text-gray-900">Waiting for you, page by page</h3><p class="text-xs text-gray-500 mt-1">The two most important things on each page, weakest page first. Open a page to act on them.</p><div class="mt-3 divide-y divide-gray-100">${waiting || empty('Nothing waiting on any page.')}</div>`)}</div>
+      ${goneFixes.length ? `<div data-no-fold>${card(`
+        <h3 class="text-sm font-black text-gray-900">Fixes for pages it no longer scores</h3>
+        <p class="text-xs text-gray-500 mt-1">Suggested before the page was taken off the list. You can still make or reject them.</p>
+        <div class="space-y-3 mt-3">${goneFixes.map(fixCard).join('')}</div>`)}</div>` : ''}
       ${card(`
         <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
         <p class="text-xs text-gray-500 mt-1">From the latest check of each page; each says which page it came from. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it.</p>
-        <div class="space-y-3 mt-3">${whole.review.ideas.length ? whole.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('') : empty('No ideas waiting.')}</div>`)}
-      ${card(`
-        <h3 class="text-sm font-black text-gray-900">Briefs with your other assistants</h3>
-        <p class="text-xs text-gray-500 mt-1">Sent in the last ${BRIEF_SETTLE_DAYS} days, from any page or from your chat.</p>
-        ${whole.progress.briefs.length ? list(whole.progress.briefs) : `<div class="mt-3">${empty('None yet.')}</div>`}`)}
+        <div class="space-y-3 mt-3">${whole.review.ideas.length ? whole.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('') : empty('No ideas waiting.')}</div>`)}`;
+    const panel = { review: reviewAll, progress: () => progressPanel(whole), done: () => donePanel(whole), attention: () => attentionPanel(whole), archived: () => archivedPanel(whole) }[state.tab] || reviewAll;
+    return `
+      ${whole.attention.run || whole.attention.comps.length ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
+      ${compare}
+      <div data-no-fold data-sa-all-filters><h3 class="text-sm font-black text-gray-900 mb-1">Everything, all pages</h3>${subtabsHtml(n)}</div>
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
       ${latest ? card(competitorsBlock(audit, latest)) : ''}`;
   }
 
