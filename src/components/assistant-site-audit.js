@@ -466,7 +466,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const pageLines = ordered.map((s) => `<g opacity="${s.gone ? 0.45 : 1}">
         ${s.pts.length > 1 ? `<path d="${pathOf(s.pts, (p) => p.score)}" fill="none" stroke="${s.colour}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${s.gone ? ' stroke-dasharray="4 3"' : ''}/>` : ''}
         ${s.pts.map((p) => `<circle cx="${x(p.at)}" cy="${y(p.score)}" r="4" fill="${s.colour}" stroke="#ffffff" stroke-width="2"/>`).join('')}</g>`).join('');
-    const overallLine = overall.length > 1 ? `<path d="${pathOf(overall, (p) => p.overall)}" fill="none" stroke="${OVERALL}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` : '';
+    // One round of checks so far: a point, so the legend's "Overall" and its number mark something (review of #1043).
+    const overallLine = overall.length > 1
+      ? `<path d="${pathOf(overall, (p) => p.overall)}" fill="none" stroke="${OVERALL}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`
+      : overall.length === 1 ? `<circle data-sa-overall-point cx="${x(overall[0].at)}" cy="${y(overall[0].overall)}" r="5" fill="${OVERALL}" stroke="#ffffff" stroke-width="2"/>` : '';
     // One direct label: the newest value of the line that matters most (overall, or the one page).
     const head = overall.length ? { at: overall[overall.length - 1].at, v: overall[overall.length - 1].overall } : series.length === 1 ? { at: events[events.length - 1].at, v: events[events.length - 1].score } : null;
     const endLabel = head ? `<text x="${Math.min(x(head.at) + 8, W - R)}" y="${y(head.v) - 8}" text-anchor="${x(head.at) + 40 > W - R ? 'end' : 'start'}" font-size="11" font-weight="700" fill="#1f1e1b">${esc(head.v)}</text>` : '';

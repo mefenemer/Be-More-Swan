@@ -102,6 +102,8 @@ test('FR#76: the Results tab leads with the overall score and lists each page', 
     if (!(await legend.isVisible())) await results.getByText('Website score over time').click();   // cards start closed (fold.js)
     await expect(legend).toContainText('Overall');
     await expect(legend).toContainText('how-it-works');
+    // One round of checks so far: the overall is a point, not a number floating by a page's dot.
+    await expect(results.locator('[data-sa-chart] [data-sa-overall-point]')).toHaveCount(1);
     await results.getByText('Show as a table').click();
     await expect(results.locator('details table thead')).toContainText('Overall after it');
     // The overall after each check: the average of each page's latest score up to then (90, then (90 + 55) / 2 → 73).
