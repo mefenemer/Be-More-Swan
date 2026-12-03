@@ -7,10 +7,14 @@
 // POST { assetId: null }     → clear it } a picture of its own → { ok, default, refreshed, failed, left, articles, published }
 // POST { refreshOnly: true } → no change; rebuilds the next batch → same shape. Callers repeat while left > 0
 //                              (a big blog can't be rebuilt inside one 26 s request).
+//   + organisationId: N       → that workspace instead of the active one, only if the caller is a member of it.
+//                              My Content sends it after deleting a picture that belongs to a workspace the
+//                              person isn't working in right now (content-assets checks the owner, not the
+//                              active workspace). Rebuild only — never a change to anyone's setting.
 
 import { HandlerEvent } from '@netlify/functions';
 import { getDb } from '../../db/client';
-import { requireTenant } from '../../src/utils/tenant';
+import { requireOrgMembership, requireTenant } from '../../src/utils/tenant';
 import { countArticlesWithoutOwnPicture, loadBlogDefaultPicture, setBlogDefaultPicture } from '../../src/utils/blog-default-picture';
 import { refreshLivePostsWithoutOwnPicture } from '../../src/utils/blog-publish';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -21,7 +25,7 @@ export default withLambda(async (event: HandlerEvent) => {
     const db = getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
-    const orgId = ctx.organisationId;
+    let orgId = ctx.organisationId;
 
     if (event.httpMethod === 'GET') {
         const [pic, counts] = await Promise.all([loadBlogDefaultPicture(db, orgId), countArticlesWithoutOwnPicture(db, orgId)]);
@@ -32,6 +36,11 @@ export default withLambda(async (event: HandlerEvent) => {
     let body: any;
     try { body = JSON.parse(event.body || '{}'); }
     catch { return json(400, { error: 'Invalid JSON body.' }); }
+    if (body.refreshOnly === true && body.organisationId != null && Number(body.organisationId) !== orgId) {
+        const other = Number(body.organisationId);
+        if (!Number.isInteger(other) || other <= 0 || !(await requireOrgMembership(db, ctx.userId, other))) return json(403, { error: 'Not a member of that workspace.' });
+        orgId = other;
+    }
     if (body.refreshOnly !== true) {
         if (!('assetId' in body)) return json(400, { error: 'assetId is required (null clears the default).' });
         const assetId = body.assetId === null ? null : Number(body.assetId);

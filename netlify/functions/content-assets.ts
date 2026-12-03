@@ -624,7 +624,7 @@ export default withLambda(async (event) => {
                     console.warn(`[content-assets] live blog articles not rebuilt after deleting asset ${assetId}:`, err instanceof Error ? err.message : err);
                 }
             }
-            return { statusCode: 200, body: JSON.stringify({ success: true, affectedPosts, blogArticlesUpdated, blogArticlesLeft }) };
+            return { statusCode: 200, body: JSON.stringify({ success: true, affectedPosts, blogArticlesUpdated, blogArticlesLeft, blogOrganisationId: existing.organisationId ?? null }) };
         }
 
         return { statusCode: 405, body: 'Method Not Allowed' };
