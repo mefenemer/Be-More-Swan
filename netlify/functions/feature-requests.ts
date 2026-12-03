@@ -37,6 +37,7 @@ import {
 } from '../../src/utils/feature-requests';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { sendEmail } from '../../src/utils/email';
+import { sendSupportAcknowledgement } from '../../src/utils/support-acknowledgement';
 import { adminInbox } from '../../src/utils/admin-inbox';
 
 const json = (statusCode: number, body: unknown) => ({
@@ -289,6 +290,8 @@ export default withLambda(async (event) => {
                    <p><a href="${process.env.BASE_URL || 'https://bemoreswan.com'}/admin.html?view=feature-roadmap">Review it in the admin portal →</a></p>`,
         }).catch((e: unknown) => console.warn('[feature-requests] inbox alert failed:', e));
     }
+    // …and thank the person who sent it (support-acknowledgement.ts). Never throws.
+    await sendSupportAcknowledgement(db, { userId, kind: 'idea_received', refId: created.id, title: String(title), headers: event.headers });
 
     return json(201, { ok: true, id: created.id });
 });

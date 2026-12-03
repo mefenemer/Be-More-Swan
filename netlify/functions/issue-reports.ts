@@ -29,6 +29,7 @@ import {
 } from '../../src/utils/issue-reports';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { linkUserReportToNotes } from '../../src/utils/assistant-notes';
+import { sendSupportAcknowledgement } from '../../src/utils/support-acknowledgement';
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode,
@@ -198,6 +199,8 @@ export default withLambda(async (event) => {
     // Notify the admin owner(s) — non-blocking; never fail the user's submission over email.
     notifyAdmins(db, created.id, userId, description, sourceLocation, sourceUrl, !!imageData, event.headers, { severity, organisationId: organisationId ?? null })
         .catch((e) => console.error('[issue-reports] admin notify failed:', e?.message || e));
+    // …and thank the reporter (support-acknowledgement.ts). Never throws.
+    await sendSupportAcknowledgement(db, { userId, kind: 'bug_received', refId: created.id, headers: event.headers });
 
     return json(201, { ok: true, id: created.id });
 });
