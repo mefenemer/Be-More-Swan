@@ -603,6 +603,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const workFor = (checkId, page) => (state.data?.checkWork || []).find((w) => w.checkId === checkId && sameUrl(w.pageUrl, page || mainUrl())) || null;
   const askButton = (checkId, page) => `<button type="button" data-sa-ask="${esc(checkId)}" data-page="${esc(page || mainUrl() || '')}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Ask ${esc(state.assistantName || 'your Mystery Shopper')} how to fix this</button>`;
 
+  /** Someone has taken this check on and it isn't settled: said they'll work on it, or marked it done and no check has
+   *  confirmed it yet. A line a check once confirmed and the latest check found failing again is waiting again. */
+  function takenOn(id, page) {
+    const w = workFor(id, page);
+    return !!w && (w.status === 'accepted' || (w.status === 'done' && w.verifiedRunId == null));
+  }
   /** The commitment part of a line: the button, or where it has got to. */
   function checkCommitment(o, page, lastAt) {
     if (state.data?.checkWorkAvailable === false) return '';
@@ -649,7 +655,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <h3 class="text-sm font-black text-gray-900">${multiPage() ? 'Why this page’s score isn’t higher' : "Why your score isn't higher"} <span class="text-xs font-semibold text-gray-500">(${failed.length})</span></h3>
       <p class="text-xs text-gray-500 mt-1">What a buyer's eye looks for and didn't find, most important first. Say you'll work on one and it moves to In progress. Once the page passes it, the next check moves it to Done and the score goes up.</p>
-      <ul class="mt-3 space-y-2">${failed.slice(0, 10).map((o) => {
+      <ul class="mt-3 space-y-2">${failed.map((o) => {
         const [w, cls] = WEIGHT_WORDS[o.weight] || IMPACT.medium;
         const lens = (LENSES.find((l) => l[0] === o.lens) || [null, ''])[1];
         const fx = fixFor(o.lens);
@@ -779,7 +785,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       review: {
         fixes: fixes.filter((f) => f.status === 'open'),
         // Score checks the page failed that nobody has taken on yet ("Why your score isn't higher").
-        failed: pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !workFor(o.id, p.url)).map((o) => ({ o, page: p.url }))),
+        failed: pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ o, page: p.url }))),
         // Every page's newest check, main page first (FR#76).
         ideas: [...newestIds].map(ideaRun).filter((r) => r && on(r.page || mainUrl()))
           .flatMap((r) => r.handoffs.map((h, i) => ({ h, i, runId: r.runId, page: r.page })))
@@ -1099,7 +1105,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const waiting = order.map((p) => {
       const b = buckets(p.url);
       const items = [
-        ...(p.failed || []).filter((o) => !workFor(o.id, p.url)).map((o) => ({ rank: o.weight, impact: (WEIGHT_WORDS[o.weight] || IMPACT.medium), lens: o.lens, text: o.label })),
+        ...(p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ rank: o.weight, impact: (WEIGHT_WORDS[o.weight] || IMPACT.medium), lens: o.lens, text: o.label })),
         ...b.review.fixes.map((f) => ({ rank: IMPACT_RANK[f.impact] || 2, impact: IMPACT[f.impact] || IMPACT.medium, lens: f.lens, text: `${f.location ? `${f.location}: ` : ''}${f.whyItMatters || f.problem || ''}` })),
       ].sort((x, y) => y.rank - x.rank);
       if (!items.length) return '';
@@ -1127,7 +1133,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <div class="space-y-3 mt-3">${whole.review.ideas.length ? whole.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('') : empty('No ideas waiting.')}</div>`)}`;
     const panel = { review: reviewAll, progress: () => progressPanel(whole), done: () => donePanel(whole), attention: () => attentionPanel(whole), archived: () => archivedPanel(whole) }[state.tab] || reviewAll;
     return `
-      ${whole.attention.run || whole.attention.comps.length ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
+      ${state.tab !== 'attention' && (whole.attention.run || whole.attention.comps.length) ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
       ${compare}
       <div data-no-fold data-sa-all-filters><h3 class="text-sm font-black text-gray-900 mb-1">Everything, all pages</h3>${subtabsHtml(n)}</div>
       <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>

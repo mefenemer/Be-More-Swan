@@ -37,7 +37,8 @@ function stubShopper(api: ApiStub) {
             id: 8, runId: 30, lens: 'clarity', location: 'Heading', problem: 'Vague', beforeText: 'Welcome.', afterText: 'IT support for small firms.',
             whyItMatters: 'Says what you do.', impact: 'medium', status: 'open', verifiedRunId: null, createdAt: day(20), updatedAt: day(20), pageUrl: 'https://bemoreswan.com/old-page',
         }],
-        checkWork: [], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
+        // Passed a check once (confirmed), and the latest check found it failing again: waiting again (review of #1039).
+        checkWork: [{ id: 3, checkId: 'vat', pageUrl: PRICING, status: 'done', verifiedRunId: 30, updatedAt: day(10) }], checkWorkAvailable: true, briefs: [], team: [], stalled: [], stalledChecks: [], itemChecks: [],
         pastIdeas: [{ runId: 42, at: day(1), page: PRICING, handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }] }],
         latestRunIds: [{ url: HOME, runId: 40 }, { url: PRICING, runId: 42 }],
         vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3, maxExtraPages: 4 },
