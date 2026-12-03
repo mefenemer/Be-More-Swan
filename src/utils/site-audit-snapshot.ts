@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, siteAuditBriefs, siteAuditCheckWork, siteAuditFixes, siteAuditItemChecks, siteAuditRuns, siteAudits } from '../../db/schema';
 import { itemVerdict, loadItemChecks } from './site-audit-check-work';
-import { auditPageList } from './site-audit';
+import { auditPageList, samePage } from './site-audit';
 import { websiteHelperFor } from './site-audit-recheck';
 import { WEEKDAYS } from './site-audit-setup';
 import { asUtcDate, nextCheckDate } from './site-audit-schedule';
@@ -88,14 +88,18 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         )).orderBy(desc(siteAuditRuns.id)).limit(1))[0];
     const extras = auditPageList(audit).slice(1);
     // Each extra page's newest scored check: its ideas wait on To review just like the main page's (FR#76).
-    const extraLatest: Array<{ page: string; id: number; handoffs: Handoff[] }> = [];
+    // Its three parts, failed checks and summary too (pages first, Slice 4): the chat answers about any page.
+    const extraLatest: Array<{ page: string; id: number; handoffs: Handoff[]; scores: unknown; summary: string | null; at: Date }> = [];
     if (extras.length) {
         const perPage: string[] = [];
         for (const page of extras) {
-            const [d] = await db.select({ id: siteAuditRuns.id, handoffs: sql<Handoff[] | null>`${siteAuditRuns.report} -> 'handoffs'` }).from(siteAuditRuns).where(and(
+            const [d] = await db.select({
+                id: siteAuditRuns.id, handoffs: sql<Handoff[] | null>`${siteAuditRuns.report} -> 'handoffs'`,
+                scores: siteAuditRuns.scores, summary: sql<string | null>`${siteAuditRuns.report} ->> 'summary'`, at: siteAuditRuns.createdAt,
+            }).from(siteAuditRuns).where(and(
                 eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, page), eq(siteAuditRuns.status, 'done'),
             )).orderBy(desc(siteAuditRuns.id)).limit(1);
-            if (d) extraLatest.push({ page, id: d.id, handoffs: Array.isArray(d.handoffs) ? d.handoffs : [] });
+            if (d) extraLatest.push({ page, id: d.id, handoffs: Array.isArray(d.handoffs) ? d.handoffs : [], scores: d.scores, summary: d.summary, at: d.at });
             const [r] = await db.select({ score: siteAuditRuns.overallScore, at: siteAuditRuns.createdAt }).from(siteAuditRuns).where(and(
                 eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.pageUrl, page),
                 inArray(siteAuditRuns.status, ['done', 'unchanged']), sql`${siteAuditRuns.overallScore} IS NOT NULL`,
@@ -145,6 +149,12 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     } else {
         lines.push('No check has produced a score yet.');
     }
+    // Each other page's latest check: its three parts and what it said (the page's view on the Website tab).
+    for (const x of extraLatest) {
+        const lenses = ((x.scores as { lenses?: Record<Lens, LensScore> } | null)?.lenses) ?? null;
+        const lensText = lenses ? (Object.keys(LENS_LABEL) as Lens[]).map((l) => `${LENS_LABEL[l]} ${lenses[l]?.score ?? 'not scored'}`).join(' · ') : '';
+        lines.push(`Latest check of ${x.page} (${day(x.at)})${lensText ? `: ${lensText}` : ''}.${x.summary ? ` What it said: ${clip(x.summary, 300)}` : ''}`);
+    }
 
     // "Why your score isn't higher" and what they've said about each line, with the ids a
     // site_audit_check_update card names. Read apart: before db/z-mystery-shopper-check-work.sql the
@@ -152,43 +162,57 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     try {
         const work = await db.select({
             checkId: siteAuditCheckWork.checkId, label: siteAuditCheckWork.label, status: siteAuditCheckWork.status,
-            verifiedRunId: siteAuditCheckWork.verifiedRunId, updatedAt: siteAuditCheckWork.updatedAt,
+            verifiedRunId: siteAuditCheckWork.verifiedRunId, updatedAt: siteAuditCheckWork.updatedAt, pageUrl: siteAuditCheckWork.pageUrl,
         }).from(siteAuditCheckWork).where(and(
-            eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId), eq(siteAuditCheckWork.pageUrl, audit.url),
-        )).limit(100);
-        const failed = (((latestDone?.scores as { outcomes?: CheckOutcome[] } | null)?.outcomes) ?? [])
+            eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId),
+        )).limit(200);
+        // Every page's own failed checks, from its own latest check (pages first, Slice 4). A checkId is per page:
+        // the same check can fail on two pages, so with several pages each list names its page for the card.
+        const outcomesOf = (scores: unknown) => (((scores as { outcomes?: CheckOutcome[] } | null)?.outcomes) ?? [])
             .filter((o) => o.result === 'fail').sort((a, b) => b.weight - a.weight).slice(0, 10);
-        if (failed.length) {
-            lines.push('"Why your score isn\'t higher", from the latest check (checkId — what is missing — what they said):');
+        const checked = [
+            ...(latestDone ? [{ page: audit.url, failed: outcomesOf(latestDone.scores) }] : []),
+            ...extraLatest.map((x) => ({ page: x.page, failed: outcomesOf(x.scores) })),
+        ];
+        const onPage = (w: { pageUrl: string | null }, page: string) => samePage(w.pageUrl || audit.url, page);
+        for (const { page, failed } of checked) {
+            if (!failed.length) continue;
+            lines.push(extras.length
+                ? `"Why this page's score isn't higher" for ${page}, from its latest check (checkId — what is missing — what they said). A site_audit_check_update decision for one of these says "pageUrl": "${page}":`
+                : '"Why your score isn\'t higher", from the latest check (checkId — what is missing — what they said):');
             for (const o of failed) {
-                const w = work.find((x) => x.checkId === o.id && x.verifiedRunId === null);
+                const w = work.find((x) => x.checkId === o.id && x.verifiedRunId === null && onPage(x, page));
                 lines.push(`- ${o.id} — ${clip(o.label, 160)} — ${w ? (w.status === 'accepted' ? `they said they will work on it (${day(w.updatedAt)})` : `they marked it done (${day(w.updatedAt)}), but this check still found it`) : 'not taken on'}`);
             }
         }
-        const passed = work.filter((w) => w.verifiedRunId !== null && !failed.some((o) => o.id === w.checkId));
-        if (passed.length) lines.push(`Score checks they worked on that the page now passes (Done tab): ${passed.slice(0, 8).map((w) => clip(w.label, 80)).join('; ')}.`);
+        const stillFailing = (w: { checkId: string; pageUrl: string | null }) => checked.some((c) => onPage(w, c.page) && c.failed.some((o) => o.id === w.checkId));
+        const passed = work.filter((w) => w.verifiedRunId !== null && !stillFailing(w));
+        if (passed.length) lines.push(`Score checks they worked on that the page now passes (Done): ${passed.slice(0, 8).map((w) => `${clip(w.label, 80)}${extras.length ? ` (${w.pageUrl || audit.url})` : ''}`).join('; ')}.`);
     } catch { /* table not there yet */ }
 
     const newest = runs[0];
     if (newest && newest !== latestDone) {
-        lines.push(`Most recent check (${day(newest.createdAt)}) ${STATUS_WORDS[newest.status] ?? newest.status}${newest.error ? `: ${clip(newest.error, 200)}` : '.'}`);
+        lines.push(`Most recent check (${extras.length ? `of ${newest.pageUrl || audit.url}, ` : ''}${day(newest.createdAt)}) ${STATUS_WORDS[newest.status] ?? newest.status}${newest.error ? `: ${clip(newest.error, 200)}` : '.'}`);
     }
 
     const fixes = await db.select({
         id: siteAuditFixes.id, location: siteAuditFixes.location, before: siteAuditFixes.beforeText, after: siteAuditFixes.afterText,
         status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId, updatedAt: siteAuditFixes.updatedAt,
+        pageUrl: siteAuditFixes.pageUrl,
     }).from(siteAuditFixes)
         .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
         .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
         .orderBy(desc(siteAuditFixes.id)).limit(60);
     const waiting = fixes.filter((f) => f.status === 'open' || f.status === 'accepted');
+    // With several pages each item names its page, as its card on the Website tab does.
+    const onWhich = (f: { pageUrl: string | null }) => (extras.length ? ` (on ${f.pageUrl || audit.url})` : '');
     const done = fixes.filter((f) => f.status === 'done');
     const dismissed = fixes.filter((f) => f.status === 'dismissed');
     if (waiting.length) {
         lines.push('Suggested fixes waiting (fixId — where — now → suggested — status):');
         for (const f of waiting) {
             const stalled = f.status === 'accepted' && Date.now() - new Date(f.updatedAt).getTime() > 7 * 86_400_000;
-            lines.push(`- ${f.id} — ${f.location || 'Page'} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
+            lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
         }
     } else {
         lines.push('No suggested fixes are waiting.');
@@ -196,7 +220,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     // What has changed — the Website tab's "History". Lets the chat answer "what have we changed?".
     if (done.length) {
         lines.push('Fixes that are done (Done tab):');
-        for (const f of done.slice(0, 8)) lines.push(`- ${f.id} — ${f.location || 'Page'} — was "${clip(f.before, 100)}", now "${clip(f.after, 140)}" (${f.verifiedRunId !== null ? 'a check confirmed it' : 'they marked it done; no check has confirmed it yet'} ${day(f.updatedAt)})`);
+        for (const f of done.slice(0, 8)) lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — was "${clip(f.before, 100)}", now "${clip(f.after, 140)}" (${f.verifiedRunId !== null ? 'a check confirmed it' : 'they marked it done; no check has confirmed it yet'} ${day(f.updatedAt)})`);
     }
     if (dismissed.length) lines.push(`Fixes they rejected ("Reject", in the Archived tab — "Bring back" or a site_audit_fix_update "open" restores one). Never suggest these again: ${dismissed.slice(0, 8).map((f) => `${f.id} (${f.location || 'Page'})`).join(', ')}.`);
     const sent = briefed.filter((b) => b.source !== 'rejected_idea');
@@ -212,8 +236,9 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
 
     // In progress, for "is it done?": each with the ids a card names, and what its check found.
     try {
-        const work = await db.select({ id: siteAuditCheckWork.id, label: siteAuditCheckWork.label }).from(siteAuditCheckWork).where(and(
-            eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.pageUrl, audit.url), eq(siteAuditCheckWork.status, 'accepted'),
+        // Every page's (pages first, Slice 4): what they took on for an extra page is in progress too.
+        const workAll = await db.select({ id: siteAuditCheckWork.id, label: siteAuditCheckWork.label, pageUrl: siteAuditCheckWork.pageUrl }).from(siteAuditCheckWork).where(and(
+            eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId), eq(siteAuditCheckWork.status, 'accepted'),
         )).limit(30);
         // Each answered by a check of the item's own page (FR#76).
         const asks = (await loadItemChecks(db, audit.id, audit.url)).map((a) => ({ ...a, askedAt: a.websiteAskedAt }));
@@ -223,11 +248,17 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
             const v = itemVerdict(a?.runStatus);
             return `${v ? FOUND[v] : 'not asked to be checked yet'}${a?.askedAt ? '; they asked their Website Assistant to make it, not yet published' : ''}`;
         };
-        const accepted = waiting.filter((f) => f.status === 'accepted');
+        // Only pages it still scores: a check of a removed page can never confirm an item, and check_item would read
+        // the main page instead and could use a task (review of #1045). Those stay listed above, with their page.
+        const scoredNow = (u: string | null) => auditPageList(audit).some((p) => samePage(p, u || audit.url));
+        const accepted = waiting.filter((f) => f.status === 'accepted' && scoredNow(f.pageUrl));
+        const work = workAll.filter((w) => scoredNow(w.pageUrl));
+        const goneCount = waiting.filter((f) => f.status === 'accepted' && !scoredNow(f.pageUrl)).length + workAll.length - work.length;
+        if (goneCount) lines.push(`${goneCount} thing${goneCount === 1 ? '' : 's'} they took on belong${goneCount === 1 ? 's' : ''} to a page it no longer scores, so no check can confirm ${goneCount === 1 ? 'it' : 'them'}. Never offer to check ${goneCount === 1 ? 'it' : 'them'}. If they want ${goneCount === 1 ? 'it' : 'them'} checked, the page has to be added back in Settings.`);
         if (accepted.length || work.length) {
             lines.push('In progress (kind, id — what it is — what the check they asked for found):');
-            for (const f of accepted) lines.push(`- fix, ${f.id} — "${clip(f.before, 80)}" → "${clip(f.after, 100)}" — ${found('fix', f.id)}`);
-            for (const w of work) lines.push(`- check, ${w.id} — ${clip(w.label, 120)} — ${found('check', w.id)}`);
+            for (const f of accepted) lines.push(`- fix, ${f.id}${onWhich(f)} — "${clip(f.before, 80)}" → "${clip(f.after, 100)}" — ${found('fix', f.id)}`);
+            for (const w of work) lines.push(`- check, ${w.id}${onWhich(w)} — ${clip(w.label, 120)} — ${found('check', w.id)}`);
             const helper = await websiteHelperFor(db, orgId, audit.url);
             lines.push(helper
                 ? `Their site is hosted here, so ${helper.name} (their Website Assistant) can make these changes.`

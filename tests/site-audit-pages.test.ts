@@ -70,7 +70,11 @@ check('failed checks only, most important first', () => {
 check('"before" is the same page\'s scored check before the latest — another page\'s check in between never counts', () => {
     assert.strictEqual(views[0].previousScore, 79);                 // run 3, not pricing's run 4 or 5
     assert.deepStrictEqual(views[0].previousLenses, lenses(79));
-    assert.strictEqual(views[1].previousScore, 58);                 // run 2: the address is matched loosely (www, slash)
+    // Pricing's newest check (run 5) found nothing changed: since the last check, no change (review of #1043).
+    assert.strictEqual(views[1].previousScore, 55);
+    // Without that check: run 2, the address matched loosely (www, slash).
+    const noUnchanged = pageViews({ pages: [HOME, PRICING, CONTACT], mainScore: 82, latest, history: history.filter((h) => h.id !== 5), runs });
+    assert.strictEqual(noUnchanged[1].previousScore, 58);
 });
 
 check('an unchanged check keeps the page\'s score and dates it, but is never the "before"', () => {
