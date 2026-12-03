@@ -788,6 +788,54 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
             p('We told you task costs would change on <strong>{{change.date}}</strong>. That is not going ahead, so nothing changes and there is nothing for you to accept.') +
             p('Any questions, just reply to this email.') + signoff,
     },
+
+    // ── Support: telling the customer we have their bug report or idea ─────────────────────────
+    // Sent by src/utils/support-acknowledgement.ts, which also gates them on the customer's
+    // "Issues & Feature Requests" email setting. Every variable is filled in there.
+    {
+        triggerKey: 'issue_report_received',
+        name: 'Support: bug report received',
+        category: 'Account',
+        subject: 'Thanks for reporting this: issue #{{support.ref}}',
+        preheader: "We've got your report and we're looking into it.",
+        bodyHtml: greet +
+            p("Thank you for telling us about this problem. We've logged it as <strong>issue #{{support.ref}}</strong> and passed it to the team that fixes problems.") +
+            p("We'll investigate and fix it as soon as we can, and we'll email you as it moves along. If we need more detail, we'll ask.") +
+            button('Follow your report', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'feature_request_received',
+        name: 'Support: feature idea received',
+        category: 'Account',
+        subject: 'We love your idea: {{support.title}}',
+        preheader: "Thanks for the suggestion. Here's what happens next.",
+        bodyHtml: greet +
+            p("Thank you for your idea, <strong>{{support.title}}</strong>. We love hearing what would make Be More Swan better for you.") +
+            p("We've added it to our feature requests as <strong>#{{support.ref}}</strong>. The product team reviews every idea, and we'll let you know when its status changes and when it's ready.") +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'support_moved_to_fix',
+        name: 'Support: request passed to the fix team',
+        category: 'Account',
+        subject: "Thanks for raising this: we're investigating (issue #{{support.ref}})",
+        preheader: "We've passed your request to the team that fixes problems.",
+        bodyHtml: greet +
+            p("Thank you for raising support request #TK-{{support.ticket_ref}} with us. It looks like something isn't working as it should, so we've passed it to the team that fixes problems as <strong>issue #{{support.ref}}</strong>.") +
+            p("We'll investigate and resolve it as soon as we can, and we'll email you as it moves along. Your support request is now closed, so you only have one place to look.") +
+            button('Follow the issue', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'support_moved_to_feature',
+        name: 'Support: request added to feature requests',
+        category: 'Account',
+        subject: 'We love your idea: it is on our list (#{{support.ref}})',
+        preheader: "We've added your idea to our feature requests.",
+        bodyHtml: greet +
+            p("Thank you for support request #TK-{{support.ticket_ref}}. It's an idea for something new, and we love it, so we've added it to our feature requests as <strong>#{{support.ref}}</strong>.") +
+            p("The product team will review it, and we'll let you know when its status changes and when it's ready. Your support request is now closed, so you only have one place to look.") +
+            button('See your requests', 'link.action_url') + signoff,
+    },
 ];
 
 /** Look up a default by trigger key (used as the send-time fallback). */
