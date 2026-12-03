@@ -25,6 +25,7 @@ import { classifySql, sqlHash, runAdditiveSql, type SqlSafety, type SqlRunResult
 import { readToken, repoOf } from './issue-github';
 import { checkFixDeployed, isFullSha, parsePrNumber } from './issue-fix-live';
 import { stagingCiState, fetchStagingCommit, type Repro, type CheckItem } from './issue-fix-proof';
+import { broadcastFeatureStatusChange } from './feature-requests';
 
 type Db = ReturnType<typeof getDb>;
 type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json: () => Promise<any> }>;
@@ -180,7 +181,7 @@ export function featureChecklist(r: FeatureProofRow): { items: CheckItem[]; read
     items.push({
         key: 'live_prod', label: 'Live on production',
         state: r.liveAt ? 'ok' : 'wait',
-        detail: r.liveAt ? `The production deploy contains it (seen ${r.liveAt.slice(0, 16)} UTC). Moved to Released; no one was notified.`
+        detail: r.liveAt ? `The production deploy contains it (seen ${r.liveAt.slice(0, 16)} UTC). Moved to Released.`
             : r.goLiveHold ? `Held at In Progress (switched off): ${r.goLiveHold} It moves to Released only after it is switched on and the hold is cleared.`
             : r.devProdMergedAt ? 'Merged into main. Moves to Released once the production deploy contains it.'
             : 'Not in main yet.',
@@ -324,15 +325,21 @@ export async function syncFeatureStaging(db: Db, row: Pick<FeatureProofRow, 'id'
     }
 }
 
-export interface FeatureLiveResult { skipped?: 'sql' | 'no_token' | 'no_commit'; stagingSynced: number; checked: number; released: number; errors: number }
+export interface FeatureLiveResult {
+    skipped?: 'sql' | 'no_token' | 'no_commit'; stagingSynced: number; checked: number; released: number; errors: number;
+    /** Released on this pass. Their bell went here; the caller starts their emails (feature-status-email.ts). */
+    releasedFeatures: Array<{ id: number; title: string }>;
+}
 
 /**
  * One pass, on the Issues live-check tick: follow features merged to staging, then move to Released every
- * merged feature that THIS deploy contains (prod deploy on prod, staging deploy on staging). Silent: no one
- * is notified. Compare-and-swap, so two overlapping runs cannot release twice. Never throws.
+ * merged feature that THIS deploy contains (prod deploy on prod, staging deploy on staging). Its submitter and
+ * voters get the bell here; the caller starts their "it's ready" email from result.releasedFeatures (owner,
+ * 2026-12-03 — it used to be silent, and the owner told people by hand). Compare-and-swap, so two
+ * overlapping runs cannot release (or tell anyone) twice. Never throws.
  */
 export async function runFeatureLiveCheck(db: Db, opts: { deployedSha: string; token?: string; repo?: string; fetchImpl?: FetchLike }): Promise<FeatureLiveResult> {
-    const result: FeatureLiveResult = { stagingSynced: 0, checked: 0, released: 0, errors: 0 };
+    const result: FeatureLiveResult = { stagingSynced: 0, checked: 0, released: 0, errors: 0, releasedFeatures: [] };
     try {
         if (!(await featureProofColumnsReady(db))) return { ...result, skipped: 'sql' };
         const token = opts.token ?? readToken();
@@ -375,10 +382,13 @@ export async function runFeatureLiveCheck(db: Db, opts: { deployedSha: string; t
                 UPDATE feature_requests SET status = 'released', released_at = coalesce(released_at, now()), live_at = now(),
                        dev_runner_id = NULL, dev_runner_heartbeat = NULL, updated_at = now()
                  WHERE id = ${row.id} AND live_at IS NULL AND status NOT IN ('released', 'declined', 'duplicate') ${notHeld}
-                RETURNING id`) as unknown[];
+                RETURNING id, title, submitted_by`) as unknown as Array<{ id: number; title: string; submitted_by: number | null }>;
             if (!claimed.length) continue;
             result.released++;
-            await appendNote(db, row.id, '🚀 Live: this deploy contains the feature, so it moved to Released. No one was notified (the owner tells submitters and voters).');
+            const f = { id: Number(claimed[0].id), title: String(claimed[0].title), submittedBy: claimed[0].submitted_by == null ? null : Number(claimed[0].submitted_by) };
+            await broadcastFeatureStatusChange(db, f, 'released');   // the bell; never throws
+            result.releasedFeatures.push({ id: f.id, title: f.title });
+            await appendNote(db, row.id, '🚀 Live: this deploy contains the feature, so it moved to Released. Its submitter and voters were told (bell, and the "it\'s ready" email).');
         }
     } catch (e) {
         console.error('[feature-proof] live check failed:', e instanceof Error ? e.message : e);
