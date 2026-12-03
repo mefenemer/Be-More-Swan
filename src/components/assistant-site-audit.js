@@ -73,6 +73,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     page: 'all',           // pages first (2026-12-03): 'all' (the overview) or one page's URL; one page = that page
     pollGrace: 0,          // polls left after a check ends: an extra page's check starts a moment later (FR#76 gap)
     historyShown: 20,      // client-paged: "Show more" adds HISTORY_PAGE
+    selected: new Set(),   // tick boxes in a status list: item keys (statusList), cleared on a page / filter change
+    folded: new Set(),     // "<filter>|<page key>" of page groups folded shut; open by default
+    selectable: new Map(), // key → item, for the list on screen now (its bulk actions)
+    bulkBusy: false,       // a bulk action is running: its buttons stay disabled
     note: null,          // { text, tone }
     pollTimer: null,
   };
@@ -239,7 +243,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="submit" class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">${audit ? 'Save settings' : 'Save and check my site'}</button>
-          ${audit ? '<button type="button" data-sa-settings-close class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Cancel</button>' : ''}
+          ${audit ? '<button type="button" data-sa-settings-close class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Back without saving</button>' : ''}
         </div>
         ${audit ? '' : '<p class="text-xs text-gray-500">Saving starts your first check straight away. It uses ' + window.taskCost('site_audit') + ' from your monthly allowance.</p>'}
       </form>`;
@@ -722,30 +726,22 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       </div>`;
   }
 
-  /** One page's failed checks (its latest check), most important first, each with what to do. */
-  function missingBlock(pv) {
-    const failed = pv?.failed || [];
-    if (!failed.length) return '';
-    const fixes = (state.data?.fixes || []).filter((f) => sameUrl(fixPage(f), pv.url));
-    const fixFor = (lens) => fixes.find((f) => f.lens === lens && (f.status === 'open' || f.status === 'accepted'));
-    return `
-      <h3 class="text-sm font-black text-gray-900">${multiPage() ? 'Why this page’s score isn’t higher' : "Why your score isn't higher"} <span class="text-xs font-semibold text-gray-500">(${failed.length})</span></h3>
-      <p class="text-xs text-gray-500 mt-1">What a buyer's eye looks for and didn't find, most important first. Say you'll work on one and it moves to In progress. Once the page passes it, the next check moves it to Done and the score goes up.</p>
-      <ul class="mt-3 space-y-2">${failed.map((o) => {
-        const [w, cls] = WEIGHT_WORDS[o.weight] || IMPACT.medium;
-        const lens = (LENSES.find((l) => l[0] === o.lens) || [null, ''])[1];
-        const fx = fixFor(o.lens);
-        return `<li class="border border-gray-200 rounded-xl p-3">
-          <div class="flex flex-wrap items-center gap-2"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(w)}</span><span class="text-[10px] text-gray-500">${esc(lens)}</span></div>
-          <p class="text-xs text-gray-800 mt-1">${esc(o.label)}</p>
-          <div class="flex flex-wrap items-center gap-2 mt-2">
-            ${checkCommitment(o, pv.url, pv.at)}
-            ${fx
-              ? `<button type="button" data-sa-goto-fix="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">See the suggested fix</button>`
-              : askButton(o.id, pv.url)}
-          </div>
-        </li>`;
-      }).join('')}</ul>`;
+  /** One failed check (a page's latest check) with what to do: "I'll work on this", and the suggested fix or "Ask". */
+  function failedItem(o, page, lastAt) {
+    const pv = pageView(page);
+    const [w, cls] = WEIGHT_WORDS[o.weight] || IMPACT.medium;
+    const lens = (LENSES.find((l) => l[0] === o.lens) || [null, ''])[1];
+    const fx = (state.data?.fixes || []).find((f) => sameUrl(fixPage(f), page) && f.lens === o.lens && (f.status === 'open' || f.status === 'accepted'));
+    return `<div class="border border-gray-200 rounded-xl p-3">
+      <div class="flex flex-wrap items-center gap-2"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(w)}</span><span class="text-[10px] text-gray-500">${esc(lens)}</span></div>
+      <p class="text-xs text-gray-800 mt-1">${esc(o.label)}</p>
+      <div class="flex flex-wrap items-center gap-2 mt-2">
+        ${checkCommitment(o, page, pv?.at || lastAt)}
+        ${fx
+          ? `<button type="button" data-sa-goto-fix="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">See the suggested fix</button>`
+          : askButton(o.id, page)}
+      </div>
+    </div>`;
   }
 
   const SOURCE_WORDS = { idea: 'An idea from a check', stalled_fix: 'To post the new wording while your website change waits', chat: 'From your chat' };
@@ -759,7 +755,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       // check that can see the change confirms.
       const confirmed = live && f.verifiedRunId != null;
       return `
-        <li class="border border-gray-200 rounded-xl p-4">
+        <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${confirmed ? pill('Live on your site', 'bg-green-50 text-green-700') : live ? pill('You marked this done', 'bg-green-50 text-green-700') : pill('Rejected', 'bg-gray-100 text-gray-600')}
             <span class="text-xs font-bold text-gray-900">${esc(f.location || 'Page')}</span>
@@ -772,13 +768,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           ${confirmed ? '' : live
             ? `<button type="button" data-sa-fix="${esc(f.id)}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`
             : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="open" class="mt-2 text-xs text-gray-500 underline">Bring back</button>`}
-        </li>`;
+        </div>`;
     }
     if (e.kind === 'check') {
       const w = e.w;
       const confirmed = w.verifiedRunId != null;
       return `
-        <li class="border border-gray-200 rounded-xl p-4">
+        <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${pill(confirmed ? 'Passed a check' : 'You marked this done', 'bg-green-50 text-green-700')}
             ${workPagePill(w)}
@@ -786,12 +782,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(w.label)}</p>
           ${confirmed || !pageView(w.pageUrl || mainUrl()) ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
-        </li>`;
+        </div>`;
     }
     if (e.kind === 'rejected') {
       const b = e.b;
       return `
-        <li class="border border-gray-200 rounded-xl p-4">
+        <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${pill('Rejected', 'bg-gray-100 text-gray-600')}
             ${b.title ? `<span class="text-xs font-bold text-gray-900">${esc(b.title)}</span>` : ''}
@@ -799,12 +795,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(b.brief)}</p>
           <button type="button" data-sa-unbrief="${esc(b.id)}" class="mt-2 text-xs text-gray-500 underline">Bring back</button>
-        </li>`;
+        </div>`;
     }
     if (e.kind === 'brief') {
       const b = e.b;
       return `
-        <li class="border border-gray-200 rounded-xl p-4">
+        <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
             ${pill(`Briefed ${b.targetName || roleLabel(b.targetRole)}`, 'bg-emerald-50 text-emerald-800')}
             ${b.title ? `<span class="text-xs font-bold text-gray-900">${esc(b.title)}</span>` : ''}
@@ -812,11 +808,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(b.brief)}</p>
           <button type="button" data-sa-unbrief="${esc(b.id)}" class="mt-2 text-xs text-gray-500 underline">Undo — not briefed after all</button>
-        </li>`;
+        </div>`;
     }
     const who = teamFor(e.h.target);
     return `
-      <li class="border border-gray-200 rounded-xl p-4">
+      <div class="border border-gray-200 rounded-xl p-4">
         <div class="flex flex-wrap items-center gap-2">
           ${pill('Not actioned', 'bg-gray-100 text-gray-600')}
           <span class="text-xs font-bold text-gray-900">${esc(e.h.title)}</span>
@@ -824,7 +820,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         </div>
         <p class="text-xs text-gray-700 mt-2">${esc(e.h.brief)}</p>
         ${who ? `<button type="button" data-sa-handoff="${e.i}" data-run="${esc(e.runId)}" class="mt-2 btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Brief ${esc(who.name)}</button>` : ''}
-      </li>`;
+      </div>`;
   }
 
   // ── Status filters (were the sub-tabs, owner 2026-10-21) ──────────────────────
@@ -850,7 +846,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const newestIds = latestRunIdSet();
     for (const r of state.data?.pastIdeas || []) {
       if (newestIds.has(r.runId) || !on(r.page || mainUrl())) continue;
-      (r.handoffs || []).forEach((h, i) => { if (!ideaBrief(r.runId, i)) pastIdeas.push({ kind: 'idea', at: r.at, h, runId: r.runId, i }); });
+      (r.handoffs || []).forEach((h, i) => { if (!ideaBrief(r.runId, i)) pastIdeas.push({ kind: 'idea', at: r.at, h, runId: r.runId, i, page: r.page || mainUrl() }); });
     }
     const byNew = (a, b) => new Date(b.at) - new Date(a.at);
     const work = (state.data?.checkWork || []).filter((w) => on(w.pageUrl));
@@ -915,70 +911,168 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   const empty = (text) => `<p class="text-sm text-gray-500">${text}</p>`;
-  const list = (items) => `<ul class="space-y-3 mt-3">${items.map(historyItem).join('')}</ul>`;
 
-  function reviewPanel(b, pv) {
+  // ── Status lists, page by page (owner 2026-12-03) ────────────────────────────
+  // Each filter lists its items under a heading per page that folds open and shut (several pages only), every item
+  // has a tick box, and a bar above acts on the ticked ones with the same actions each item has on its own. Briefing
+  // another assistant stays one at a time: it opens a chat.
+  const BULK = {
+    review: [['accept', "I'll work on these"], ['reject', 'Reject']],
+    progress: [['done', "I've done these"], ['undo', 'Undo']],
+    attention: [['done', "I've done these"]],
+    done: [['notdone', 'Not done after all']],
+    archived: [['back', 'Bring back']],
+  };
+  const fixAct = (f, status) => ({ action: 'fix', fixId: f.id, status, ...(status === 'dismissed' ? { reason: '' } : {}) });
+  const checkAct = (checkId, page, status) => ({ action: 'check_work', assistantId: state.assistantId, checkId, status, ...(page ? { pageUrl: page } : {}) });
+  // Items: { key, page, label, html, acts: { <bulk action>: request body } }. No acts = no tick box.
+  const fixItem = (f, acts) => ({ key: `fix:${f.id}`, page: fixPage(f), label: f.location || f.whyItMatters || 'Suggested fix', html: fixCard(f), acts });
+  const workItem = (w, acts) => ({ key: `check:${w.pageUrl || ''}|${w.checkId}`, page: w.pageUrl || mainUrl(), label: w.label, html: checkWorkCard(w), acts });
+  function historyEntry(e) {
+    if (e.kind === 'fix') {
+      const f = e.f;
+      const acts = f.status === 'dismissed' ? { back: fixAct(f, 'open') } : f.verifiedRunId == null ? { notdone: fixAct(f, 'accepted') } : {};
+      return { key: `fix:${f.id}`, page: fixPage(f), label: f.location || 'Suggested fix', html: historyItem(e), acts };
+    }
+    if (e.kind === 'check') {
+      const w = e.w;
+      const acts = w.verifiedRunId == null && pageView(w.pageUrl || mainUrl()) ? { notdone: checkAct(w.checkId, w.pageUrl, 'accepted') } : {};
+      return { key: `check:${w.pageUrl || ''}|${w.checkId}`, page: w.pageUrl || mainUrl(), label: w.label, html: historyItem(e), acts };
+    }
+    if (e.kind === 'rejected') return { key: `brief:${e.b.id}`, page: briefPage(e.b), label: e.b.title || 'Idea', html: historyItem(e), acts: { back: { action: 'unbrief', briefId: e.b.id } } };
+    if (e.kind === 'brief') {
+      // In progress: "Undo". Done (sent over 30 days ago): each keeps its own Undo, nothing in bulk.
+      const acts = state.tab === 'progress' ? { undo: { action: 'unbrief', briefId: e.b.id } } : {};
+      return { key: `brief:${e.b.id}`, page: briefPage(e.b), label: e.b.title || 'Brief', html: historyItem(e), acts };
+    }
+    return { key: `idea:${e.runId}:${e.i}`, page: e.page || mainUrl(), label: e.h.title, html: historyItem(e), acts: {} };
+  }
+
+  /** What one filter lists: an intro, cards that aren't a page's (a check that failed, competitors), the sections. */
+  function tabSpec(b, pv) {
+    const multi = multiPage();
+    const tab = state.tab;
+    if (tab === 'progress') {
+      return {
+        intro: `Say you'll make a change or work on a score check and it waits here. The next check looks for it on your page: when it's there, it moves to Done; if it's still missing after a week, to Needs attention. Made one? "Check if this is done" looks now, and uses ${window.taskCost('site_audit')} if the score is worked out again. Briefs sent in the last ${BRIEF_SETTLE_DAYS} days are here too; older ones are in Done.`,
+        extra: state.data?.briefsAvailable === false ? card('<p class="text-xs text-amber-700">Briefs to your other assistants aren’t being recorded yet, so they don’t appear here.</p>') : '',
+        sections: [
+          { title: "Changes you're making", items: b.progress.fixes.map((f) => fixItem(f, { done: fixAct(f, 'done'), undo: fixAct(f, 'open') })) },
+          { title: "Score checks you're working on", items: b.progress.checks.map((w) => workItem(w, { done: checkAct(w.checkId, w.pageUrl, 'done'), undo: checkAct(w.checkId, w.pageUrl, 'open') })) },
+          { title: 'Briefs with your other assistants', items: b.progress.briefs.map(historyEntry) },
+        ],
+        empty: 'Nothing in progress. Say “I’ll make this change” on a fix, or “I’ll work on this” on a score check, in To review.',
+      };
+    }
+    if (tab === 'done') {
+      return {
+        intro: `Fixes a check confirmed are live on your site, score checks your page now passes, and briefs sent over ${BRIEF_SETTLE_DAYS} days ago.`,
+        sections: [{ title: null, items: b.done.slice(0, state.historyShown).map(historyEntry) }],
+        more: b.done.length > state.historyShown ? b.done.length - state.historyShown : 0,
+        empty: 'Nothing yet — a fix lands here when a check finds the new wording on your site.',
+      };
+    }
+    if (tab === 'attention') {
+      const a = b.attention;
+      const why = a.run && (a.run.status === 'unreadable'
+        ? 'Your page shows almost no text until JavaScript runs, so there was nothing to read — and many AI crawlers see the same blank page. Ask whoever built the site about server-side rendering.'
+        : (a.run.error || 'The check did not complete.'));
+      return {
+        intro: "Over a week since you said you'd make these changes or work on these score checks, and the last check didn't find them.",
+        extra: [
+          a.run ? card(`<h3 class="text-sm font-black text-gray-900">The last check${multi ? ` of ${esc(pageName(runPage(a.run)))}` : ''} didn't finish</h3><p class="text-xs text-gray-700 mt-1">${esc(when(a.run.createdAt))}: ${esc(why)}</p><p class="text-xs text-gray-500 mt-1">Nothing was charged. Try again with "${multi ? 'Check this page now' : 'Check my site now'}".</p>`) : '',
+          a.comps.length ? card(`<h3 class="text-sm font-black text-gray-900">Competitors that couldn't be read</h3><ul class="mt-2 space-y-1">${a.comps.map((c) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span> — ${esc(c.message)}</li>`).join('')}</ul><div class="mt-3"><button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Edit competitors</button></div>`) : '',
+        ].join(''),
+        sections: [
+          { title: 'Promised, but not on your site yet', items: a.fixes.map((f) => fixItem(f, { done: fixAct(f, 'done') })) },
+          { title: 'Score checks still not passing', items: a.checks.map((w) => workItem(w, { done: checkAct(w.checkId, w.pageUrl, 'done') })) },
+        ],
+        empty: a.run || a.comps.length ? '' : 'Nothing needs you right now.',
+      };
+    }
+    if (tab === 'archived') {
+      return {
+        intro: `Fixes and ideas you rejected ("Bring back" returns one to To review), and ideas from earlier checks that nobody acted on. ${esc(state.assistantName || 'Your Mystery Shopper')} doesn't suggest what you rejected again.`,
+        sections: [{ title: null, items: b.archived.slice(0, state.historyShown).map(historyEntry) }],
+        more: b.archived.length > state.historyShown ? b.archived.length - state.historyShown : 0,
+        empty: 'Nothing archived.',
+      };
+    }
     const anyIdeas = [...latestRunIdSet()].some((id) => (ideaRun(id)?.handoffs || []).length);
-    const why = pv ? missingBlock(pv) : '';
+    // A server from before `pages` (Slice 1) sends no page list: the one page's missed checks come from its latest check.
+    const failed = pv && !pageList().length ? (pv.failed || []).filter((o) => !takenOn(o.id, pv.url)).map((o) => ({ o, page: pv.url })) : (b.review.failed || []);
+    return {
+      intro: `What a buyer's eye looked for and didn't find, most important first, then suggested fixes (every "on your site now" quote was read from your page) and ideas for your other assistants. Say you'll work on one and it moves to In progress; once a check finds it on your page, it moves to Done and the score goes up. An idea opens that assistant's chat with the brief typed in — nothing is sent until you send it.`,
+      extra: pv && pv.latestRunId && !(pv.failed || []).length ? `<div data-no-fold>${card('<p class="text-xs text-gray-500">This page passed every check at the last look.</p>')}</div>` : '',
+      sections: [
+        { title: multi ? 'Why this page’s score isn’t higher' : "Why your score isn't higher", items: failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: x.o.label, html: failedItem(x.o, x.page, pv?.at), acts: state.data?.checkWorkAvailable === false ? {} : { accept: checkAct(x.o.id, x.page, 'accepted') } })) },
+        { title: 'Suggested fixes', items: b.review.fixes.map((f) => fixItem(f, { accept: fixAct(f, 'accepted'), reject: fixAct(f, 'dismissed') })) },
+        { title: 'Ideas for your other assistants', items: b.review.ideas.map((x) => ({ key: `idea:${x.runId}:${x.i}`, page: x.page || mainUrl(), label: x.h.title, html: ideaCard(x.h, x.runId, x.i, x.page), acts: { reject: { action: 'brief', assistantId: state.assistantId, source: 'rejected_idea', runId: x.runId, handoffIndex: x.i } } })) },
+      ],
+      empty: anyIdeas ? 'Nothing to review — you’ve dealt with everything from the last check.' : 'Nothing to review — the next check will look again.',
+    };
+  }
+
+  /** One filter's list: the bulk bar, then a group per page (several pages) or the sections (one page). */
+  function statusList(b, pv) {
+    const spec = tabSpec(b, pv);
+    const multi = multiPage();
+    const items = spec.sections.flatMap((x) => x.items);
+    state.selectable = new Map(items.filter((x) => Object.keys(x.acts || {}).length).map((x) => [x.key, x]));
+    for (const k of [...state.selected]) if (!state.selectable.has(k)) state.selected.delete(k);
+    const sel = state.selected;
+    const row = (x) => `<li class="flex items-start gap-2">${state.selectable.has(x.key)
+      ? `<input type="checkbox" data-sa-sel="${esc(x.key)}" ${sel.has(x.key) ? 'checked' : ''} aria-label="Select: ${esc(x.label)}" class="mt-3.5 h-4 w-4 shrink-0">`
+      : '<span class="w-4 shrink-0" aria-hidden="true"></span>'}<div class="flex-1 min-w-0">${x.html}</div></li>`;
+    const sectionsOf = (mine) => spec.sections.map((sec) => {
+      const these = sec.items.filter((x) => mine.includes(x));
+      if (!these.length) return '';
+      return `<div>${sec.title ? `<h4 class="text-xs font-black text-gray-700 mb-2">${esc(sec.title)} <span class="font-semibold text-gray-400">(${these.length})</span></h4>` : ''}<ul class="space-y-3">${these.map(row).join('')}</ul></div>`;
+    }).join('');
+    let body = '';
+    if (multi) {
+      const groups = [
+        ...pageList().map((p) => ({ key: pageKey(p.url), title: pageName(p.url), score: p.score, has: (u) => sameUrl(u, p.url) })),
+        { key: 'gone', title: 'Pages it no longer scores', score: null, has: (u) => !pageView(u) },
+      ];
+      body = groups.map((g) => {
+        const mine = items.filter((x) => g.has(x.page));
+        if (!mine.length) return '';
+        const open = !state.folded.has(`${state.tab}|${g.key}`);
+        const pick = mine.filter((x) => state.selectable.has(x.key));
+        const on = pick.filter((x) => sel.has(x.key)).length;
+        return `<section class="bg-white border border-gray-200 rounded-2xl" data-sa-group="${esc(g.key)}">
+          <div class="flex items-center gap-2 px-4 py-3">
+            ${pick.length ? `<input type="checkbox" data-sa-sel-group="${esc(g.key)}" ${on && on === pick.length ? 'checked' : ''} ${on && on < pick.length ? 'data-sa-partial' : ''} aria-label="Select everything on ${esc(g.title)}" class="h-4 w-4 shrink-0">` : '<span class="w-4 shrink-0" aria-hidden="true"></span>'}
+            <button type="button" data-sa-fold="${esc(g.key)}" aria-expanded="${open}" class="flex-1 min-w-0 flex items-center justify-between gap-2 text-left">
+              <span class="text-sm font-black text-gray-900 break-all">${esc(g.title)}${g.score !== null && g.score !== undefined ? ` <span class="font-normal text-gray-500">· ${esc(g.score)}/100</span>` : ''}</span>
+              <span class="text-xs text-gray-500 whitespace-nowrap">${esc(mine.length)} item${mine.length === 1 ? '' : 's'} <span aria-hidden="true">${open ? '▾' : '▸'}</span></span>
+            </button>
+          </div>
+          ${open ? `<div class="px-4 pb-4 space-y-4 border-t border-gray-100 pt-3">${sectionsOf(mine)}</div>` : ''}
+        </section>`;
+      }).join('');
+    } else if (items.length) {
+      body = card(`<div class="space-y-4">${sectionsOf(items)}</div>`);
+    }
+    const n = [...sel].length;
+    const bar = state.selectable.size ? `<div class="flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2" data-sa-bulk-bar>
+      <label class="flex items-center gap-2 text-xs font-bold text-gray-700 mr-1"><input type="checkbox" data-sa-sel-all ${n && n === state.selectable.size ? 'checked' : ''} ${n && n < state.selectable.size ? 'data-sa-partial' : ''} class="h-4 w-4">${n ? `${esc(n)} selected` : 'Select all'}</label>
+      ${(BULK[state.tab] || []).map(([a, label]) => {
+        const c = [...sel].filter((k) => state.selectable.get(k)?.acts[a]).length;
+        return `<button type="button" data-sa-bulk="${a}" ${c && !state.bulkBusy ? '' : 'disabled'} class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${esc(label)}${c ? ` (${esc(c)})` : ''}</button>`;
+      }).join('')}
+      ${n ? '<button type="button" data-sa-sel-clear class="text-xs text-gray-500 underline">Clear</button>' : ''}
+    </div>` : '';
+    const more = spec.more ? `<button type="button" data-sa-history-more class="text-xs text-gray-500 underline">Show more (${esc(spec.more)} older)</button>` : '';
     return `
-      ${pv && pv.latestRunId ? `<div data-no-fold>${card(why || '<p class="text-xs text-gray-500">This page passed every check at the last look.</p>')}</div>` : ''}
-      <div data-no-fold>${card(`
-        <h3 class="text-sm font-black text-gray-900">Suggested fixes</h3>
-        <p class="text-xs text-gray-500 mt-1">Every "on your site now" quote was read from your page. Say you'll make the change and it moves to In progress; a later check confirms it and it moves to Done.</p>
-        <div class="space-y-3 mt-3">${b.review.fixes.length ? b.review.fixes.map(fixCard).join('') : empty('Nothing waiting — the next check will look again.')}</div>`)}</div>
-      ${card(`
-        <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
-        <p class="text-xs text-gray-500 mt-1">While your website is being changed, these help in the meantime. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it. Once you've briefed one it moves to In progress.</p>
-        <div class="space-y-3 mt-3">${b.review.ideas.length
-          ? b.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('')
-          : empty(anyIdeas ? 'You’ve briefed every idea from the last check.' : 'No new ideas from the last check — what would help is already covered by your other assistants.')}</div>`)}`;
-  }
-
-  function progressPanel(b) {
-    return `
-      ${card(`
-        <h3 class="text-sm font-black text-gray-900">Changes you're making</h3>
-        <p class="text-xs text-gray-500 mt-1">The next check looks for the new wording on your site. When it's there, the fix moves to Done; if it's still missing after a week, to Needs attention. Made one? "Check if this is done" looks now, and uses ${window.taskCost('site_audit')} if the score is worked out again.</p>
-        <div class="space-y-3 mt-3">${b.progress.fixes.length ? b.progress.fixes.map(fixCard).join('') : empty('None — say “I’ll make this change” on a fix in To review.')}</div>`)}
-      ${b.progress.checks.length ? card(`
-        <h3 class="text-sm font-black text-gray-900">Score checks you're working on</h3>
-        <p class="text-xs text-gray-500 mt-1">From "Why your score isn't higher". When a check finds your page now passes one, it moves to Done; if it's still not passing after a week, to Needs attention.</p>
-        <div class="space-y-3 mt-3">${b.progress.checks.map(checkWorkCard).join('')}</div>`) : ''}
-      ${card(`
-        <h3 class="text-sm font-black text-gray-900">Briefs with your other assistants</h3>
-        <p class="text-xs text-gray-500 mt-1">Sent in the last ${BRIEF_SETTLE_DAYS} days. Older ones are in Done.</p>
-        ${state.data?.briefsAvailable === false ? '<p class="text-xs text-amber-700 mt-2">Briefs to your other assistants aren’t being recorded yet, so they don’t appear here.</p>' : ''}
-        ${b.progress.briefs.length ? list(b.progress.briefs) : `<div class="mt-3">${empty('None yet.')}</div>`}`)}`;
-  }
-
-  function donePanel(b) {
-    return card(`
-      <h3 class="text-sm font-black text-gray-900">Done</h3>
-      <p class="text-xs text-gray-500 mt-1">Fixes a check confirmed are live on your site, score checks your page now passes, and briefs sent over ${BRIEF_SETTLE_DAYS} days ago.</p>
-      ${b.done.length ? list(b.done.slice(0, state.historyShown)) : `<div class="mt-3">${empty('Nothing yet — a fix lands here when a check finds the new wording on your site.')}</div>`}
-      ${b.done.length > state.historyShown ? `<button type="button" data-sa-history-more class="mt-3 text-xs text-gray-500 underline">Show more (${b.done.length - state.historyShown} older)</button>` : ''}`);
-  }
-
-  function attentionPanel(b) {
-    const a = b.attention;
-    const why = a.run && (a.run.status === 'unreadable'
-      ? 'Your page shows almost no text until JavaScript runs, so there was nothing to read — and many AI crawlers see the same blank page. Ask whoever built the site about server-side rendering.'
-      : (a.run.error || 'The check did not complete.'));
-    const parts = [
-      a.run ? card(`<h3 class="text-sm font-black text-gray-900">The last check${multiPage() ? ` of ${esc(pageName(runPage(a.run)))}` : ''} didn't finish</h3><p class="text-xs text-gray-700 mt-1">${esc(when(a.run.createdAt))}: ${esc(why)}</p><p class="text-xs text-gray-500 mt-1">Nothing was charged. Try again with "${multiPage() ? 'Check this page now' : 'Check my site now'}".</p>`) : '',
-      a.fixes.length ? card(`<h3 class="text-sm font-black text-gray-900">Promised, but not on your site yet</h3><p class="text-xs text-gray-500 mt-1">Over a week since you said you'd make these changes, and the last check didn't find them.</p><div class="space-y-3 mt-3">${a.fixes.map(fixCard).join('')}</div>`) : '',
-      a.checks.length ? card(`<h3 class="text-sm font-black text-gray-900">Score checks still not passing</h3><p class="text-xs text-gray-500 mt-1">Over a week since you said you'd work on these, and your page hasn't passed them yet.</p><div class="space-y-3 mt-3">${a.checks.map(checkWorkCard).join('')}</div>`) : '',
-      a.comps.length ? card(`<h3 class="text-sm font-black text-gray-900">Competitors that couldn't be read</h3><ul class="mt-2 space-y-1">${a.comps.map((c) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span> — ${esc(c.message)}</li>`).join('')}</ul><div class="mt-3"><button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Edit competitors</button></div>`) : '',
-    ].filter(Boolean);
-    return parts.length ? parts.join('') : card(empty('Nothing needs you right now.'));
-  }
-
-  function archivedPanel(b) {
-    return card(`
-      <h3 class="text-sm font-black text-gray-900">Archived</h3>
-      <p class="text-xs text-gray-500 mt-1">Fixes and ideas you rejected ("Bring back" returns one to To review), and ideas from earlier checks that nobody acted on. ${esc(state.assistantName || 'Your Mystery Shopper')} doesn't suggest what you rejected again.</p>
-      ${b.archived.length ? list(b.archived.slice(0, state.historyShown)) : `<div class="mt-3">${empty('Nothing archived.')}</div>`}
-      ${b.archived.length > state.historyShown ? `<button type="button" data-sa-history-more class="mt-3 text-xs text-gray-500 underline">Show more (${b.archived.length - state.historyShown} older)</button>` : ''}`);
+      ${spec.extra || ''}
+      <div data-no-fold class="space-y-3" data-sa-status-list>
+        <p class="text-xs text-gray-500">${spec.intro}</p>
+        ${bar}
+        ${body || (spec.empty ? card(empty(spec.empty)) : '')}
+        ${more}
+      </div>`;
   }
 
   /**
@@ -1012,6 +1106,17 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   /** The tab's header: run, Settings, past checks — and the open Settings / past checks cards (was "Checks"). */
   function headerBlock(audit) {
+    const full = window._tabFullBtn?.('website') || '';
+    // Settings replaces the review while it is open, with a plain way back (owner 2026-12-03: clicking Settings
+    // again was the only way out).
+    if (state.settingsOpen) {
+      return `
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" data-sa-settings-close class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">← Back to the review</button>
+          ${full ? `<span class="ml-auto">${full}</span>` : ''}
+        </div>
+        <div data-fold-open data-no-fold>${card(`<h3 class="text-sm font-black text-gray-900 mb-3">Settings</h3>${settingsForm(audit)}`)}</div>`;
+    }
     const run = inFlight();
     const runs = state.data?.runs || [];
     const multi = multiPage();
@@ -1019,13 +1124,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" data-sa-run ${run ? 'disabled' : ''} title="A check that re-scores uses ${window.taskCost('site_audit')}${multi ? ` per page — each of your ${pageList().length} pages is checked in turn` : ''}. If nothing on ${multi ? 'a page' : 'your site'} or your competitors' sites has changed, its score stands and nothing is used." class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${multi ? 'Check all pages now' : 'Check my site now'}</button>
-          <button type="button" data-sa-settings-open aria-expanded="${state.settingsOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Settings</button>
+          <button type="button" data-sa-settings-open class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">Settings</button>
           ${runs.length ? `<button type="button" data-sa-past-checks aria-expanded="${state.pastOpen}" class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition">${state.pastOpen ? 'Hide past checks' : 'View past checks'}</button>` : ''}
+          ${full ? `<span class="ml-auto">${full}</span>` : ''}
         </div>
         ${run ? `<div class="mt-2">${statusLine(audit, state.data?.latest)}</div>` : ''}
       </div>
       ${goalBlock(audit)}
-      ${state.settingsOpen ? `<div data-fold-open>${card(`<h3 class="text-sm font-black text-gray-900 mb-3">Settings</h3>${settingsForm(audit)}`)}</div>` : ''}
       ${state.pastOpen && runs.length ? card(`<h3 class="text-sm font-black text-gray-900">Past checks</h3><ul class="mt-2 space-y-1 list-disc pl-5">${runs.map((r) => `
         <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multi && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}`;
   }
@@ -1087,6 +1192,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))" role="group" aria-label="Pages" data-sa-pages>
         <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="${cardCls(sel === null)}"${onStyle(sel === null)}>
           <span class="text-sm font-black text-gray-900">All pages</span>
+          <span class="flex items-center gap-2" data-sa-all-score>${ring(audit.overallScore ?? null, 40)}<span><span class="text-2xl font-black text-gray-900">${audit.overallScore === null || audit.overallScore === undefined ? '—' : esc(audit.overallScore)}</span><span class="text-xs text-gray-400">/100</span>
+            <span class="block text-[11px] text-gray-500">overall</span></span></span>
+          ${pill(band(audit.overallScore ?? null)[0], band(audit.overallScore ?? null)[1])}
           <span class="text-xs text-gray-500">Compare your pages and see everything waiting for you</span>
           <span class="flex flex-wrap gap-1 mt-auto">${allN.review ? pill(`${allN.review} to review`, 'bg-amber-100 text-amber-800') : ''}${allN.attention ? pill(`${allN.attention} needs attention`, 'bg-red-100 text-red-700') : ''}</span>
         </button>
@@ -1136,11 +1244,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${partial}
       </div>`);
     const n = counts(b);
-    const panel = { review: () => reviewPanel(b, pv), progress: () => progressPanel(b), done: () => donePanel(b), attention: () => attentionPanel(b), archived: () => archivedPanel(b) }[state.tab] || (() => reviewPanel(b, pv));
     return `
       <div data-no-fold>${head}</div>
       <div data-no-fold>${subtabsHtml(n)}</div>
-      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${statusList(b, pv)}</div>
       ${multi ? '' : `${latestCompetitors(audit)}${room(audit) ? `<p class="text-xs text-gray-500"><button type="button" data-sa-add-page class="underline font-semibold">Add a page</button> — score up to ${esc(state.data?.vocab?.maxExtraPages || 4)} more pages of your site each week, each with its own findings.</p>` : ''}`}`;
   }
   const room = (audit) => (audit.extraPages || []).length < (state.data?.vocab?.maxExtraPages || 4);
@@ -1177,44 +1284,23 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="overflow-x-auto mt-2"><table class="w-full text-sm" data-sa-compare>
         <thead><tr class="text-[11px] uppercase tracking-wider text-gray-500"><th class="py-1 text-left font-bold">Page</th><th class="py-1 font-bold">Score</th>${LENSES.map(([, l]) => `<th class="py-1 font-bold">${esc(l)}</th>`).join('')}<th class="py-1 font-bold">Change</th><th class="py-1 font-bold">To review</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`)}</div>`;
-    // The two most important things waiting on each page: failed checks first (by weight), then fixes (by impact).
-    const IMPACT_RANK = { high: 3, medium: 2, low: 1 };
-    const waiting = order.map((p) => {
-      const b = buckets(p.url);
-      const items = [
-        ...(p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ rank: o.weight, impact: (WEIGHT_WORDS[o.weight] || IMPACT.medium), lens: o.lens, text: o.label })),
-        ...b.review.fixes.map((f) => ({ rank: IMPACT_RANK[f.impact] || 2, impact: IMPACT[f.impact] || IMPACT.medium, lens: f.lens, text: `${f.location ? `${f.location}: ` : ''}${f.whyItMatters || f.problem || ''}` })),
-      ].sort((x, y) => y.rank - x.rank);
-      if (!items.length) return '';
-      return `<div class="pt-3 first:pt-0">
-        <div class="flex flex-wrap items-baseline justify-between gap-2"><span class="text-sm font-bold text-gray-900">${esc(pageName(p.url))} <span class="font-normal text-gray-500">· ${p.score === null || p.score === undefined ? 'not scored yet' : `${esc(p.score)}/100`}</span></span><button type="button" data-sa-page="${esc(p.url)}" class="text-xs text-gray-600 underline">Open this page →</button></div>
-        <ul class="mt-2 space-y-2">${items.slice(0, 2).map((x) => `<li class="border border-gray-200 rounded-xl p-3"><div class="flex flex-wrap items-center gap-2"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${x.impact[1]}">${esc(x.impact[0])}</span><span class="text-[10px] text-gray-500">${esc((LENSES.find((l) => l[0] === x.lens) || [null, ''])[1])}</span></div><p class="text-xs text-gray-800 mt-1">${esc(x.text)}</p></li>`).join('')}</ul>
-        ${items.length > 2 ? `<button type="button" data-sa-page="${esc(p.url)}" class="mt-2 text-xs text-gray-600 underline">+ ${esc(items.length - 2)} more on ${esc(pageName(p.url))}</button>` : ''}
-      </div>`;
-    }).filter(Boolean).join('');
     const latest = state.data?.latest;
-    // The status filters for the whole site, so nothing is only reachable from a page: briefs from chat or older
-    // than 30 days (Done), and fixes from a page it no longer scores (review of #1039).
     const n = counts(whole);
-    const gone = (f) => !pageView(fixPage(f));
-    const goneFixes = whole.review.fixes.filter(gone);
-    const reviewAll = () => `
-      <div data-no-fold>${card(`<h3 class="text-sm font-black text-gray-900">Waiting for you, page by page</h3><p class="text-xs text-gray-500 mt-1">The two most important things on each page, weakest page first. Open a page to act on them.</p><div class="mt-3 divide-y divide-gray-100">${waiting || empty('Nothing waiting on any page.')}</div>`)}</div>
-      ${goneFixes.length ? `<div data-no-fold>${card(`
-        <h3 class="text-sm font-black text-gray-900">Fixes for pages it no longer scores</h3>
-        <p class="text-xs text-gray-500 mt-1">Suggested before the page was taken off the list. You can still make or reject them.</p>
-        <div class="space-y-3 mt-3">${goneFixes.map(fixCard).join('')}</div>`)}</div>` : ''}
-      ${card(`
-        <h3 class="text-sm font-black text-gray-900">Ideas for your other assistants</h3>
-        <p class="text-xs text-gray-500 mt-1">From the latest check of each page; each says which page it came from. Each opens that assistant's chat with the brief typed in — nothing is sent until you send it.</p>
-        <div class="space-y-3 mt-3">${whole.review.ideas.length ? whole.review.ideas.map((x) => ideaCard(x.h, x.runId, x.i, x.page)).join('') : empty('No ideas waiting.')}</div>`)}`;
-    const panel = { review: reviewAll, progress: () => progressPanel(whole), done: () => donePanel(whole), attention: () => attentionPanel(whole), archived: () => archivedPanel(whole) }[state.tab] || reviewAll;
     return `
-      ${state.tab !== 'attention' && (whole.attention.run || whole.attention.comps.length) ? attentionPanel({ attention: { ...whole.attention, fixes: [], checks: [] } }) : ''}
+      ${state.tab !== 'attention' && (whole.attention.run || whole.attention.comps.length) ? attentionBanner(whole.attention) : ''}
       ${compare}
       <div data-no-fold data-sa-all-filters><h3 class="text-sm font-black text-gray-900 mb-1">Everything, all pages</h3>${subtabsHtml(n)}</div>
-      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${panel()}</div>
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${statusList(whole, null)}</div>
       ${latest ? card(competitorsBlock(audit, latest)) : ''}`;
+  }
+
+  /** All pages, any filter but Needs attention: a check that didn't finish, or competitors it couldn't read. */
+  function attentionBanner(a) {
+    const why = a.run && (a.run.status === 'unreadable' ? 'Your page shows almost no text until JavaScript runs, so there was nothing to read.' : (a.run.error || 'The check did not complete.'));
+    return [
+      a.run ? card(`<h3 class="text-sm font-black text-gray-900">The last check of ${esc(pageName(runPage(a.run)))} didn't finish</h3><p class="text-xs text-gray-700 mt-1">${esc(when(a.run.createdAt))}: ${esc(why)}</p><p class="text-xs text-gray-500 mt-1">Nothing was charged. Try again with "Check this page now".</p>`) : '',
+      a.comps.length ? card(`<h3 class="text-sm font-black text-gray-900">Competitors that couldn't be read</h3><ul class="mt-2 space-y-1">${a.comps.map((c) => `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span> — ${esc(c.message)}</li>`).join('')}</ul><div class="mt-3"><button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Edit competitors</button></div>`) : '',
+    ].join('');
   }
 
   // Why a past check's score moved (site-audit-prompts.ts scoreChangesLine, same words; Fix pipeline #63).
@@ -1258,13 +1344,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const page = currentPage();
     el.innerHTML = `
       <div class="space-y-4">
-        <div class="flex items-center justify-between gap-3"><h2 class="text-base font-bold text-gray-900 shrink-0">Website</h2><div class="flex flex-wrap items-center justify-end gap-2">${window._tabFullBtn?.('website') || ''}</div></div>
         ${headerBlock(audit)}
         ${noteHtml()}
-        ${multi ? overallBlock(audit) + pageStrip(audit) : ''}
-        ${multi && !page ? allPanel(audit) : pagePanel(audit, page || audit.url)}
+        ${state.settingsOpen ? '' : `${multi ? overallBlock(audit) + pageStrip(audit) : ''}
+        ${multi && !page ? allPanel(audit) : pagePanel(audit, page || audit.url)}`}
       </div>`;
     restoreTyped(el, typed);
+    // A tick box for a group or the whole list with some ticked shows as part-ticked.
+    el.querySelectorAll('[data-sa-partial]').forEach((x) => { x.indeterminate = true; });
+    if (state.refocus) {
+      el.querySelector(state.refocus)?.focus({ preventScroll: true });
+      state.refocus = null;
+    }
   }
 
   function restoreTyped(el, typed) {
@@ -1344,12 +1435,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return;
     }
     const sub = t('[data-sa-subtab]');
-    if (sub) { state.tab = sub.dataset.saSubtab; state.historyShown = HISTORY_PAGE; render(); return; }
+    if (sub) { state.tab = sub.dataset.saSubtab; state.historyShown = HISTORY_PAGE; state.selected.clear(); render(); return; }
     const pg = t('[data-sa-page]');
     if (pg) {
       state.page = pg.dataset.saPage || 'all';
       state.tab = 'review';
       state.historyShown = HISTORY_PAGE;
+      state.selected.clear();
       render();
       // From further down (the overview, the overall line): bring the page cards into view.
       if (!pg.closest('[data-sa-pages]')) document.querySelector('#site-audit-host [data-sa-pages]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1384,7 +1476,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return;
     }
     if (t('[data-sa-past-checks]')) { state.pastOpen = !state.pastOpen; render(); return; }
-    if (t('[data-sa-settings-open]')) { state.settingsOpen = !state.settingsOpen; render(); return; }
+    if (t('[data-sa-settings-open]')) { state.settingsOpen = true; render(); el0()?.scrollIntoView({ block: 'start' }); return; }
     if (t('[data-sa-edit-competitors]')) {
       state.settingsOpen = true;
       render();
@@ -1394,6 +1486,17 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return;
     }
     if (t('[data-sa-settings-close]')) { state.settingsOpen = false; render(); return; }
+    const fold = t('[data-sa-fold]');
+    if (fold) {
+      const k = `${state.tab}|${fold.dataset.saFold}`;
+      if (state.folded.has(k)) state.folded.delete(k); else state.folded.add(k);
+      state.refocus = `[data-sa-fold="${CSS.escape(fold.dataset.saFold)}"]`;
+      render();
+      return;
+    }
+    if (t('[data-sa-sel-clear]')) { state.selected.clear(); render(); return; }
+    const bulk = t('[data-sa-bulk]');
+    if (bulk) { await runBulk(bulk.dataset.saBulk); return; }
     if (t('[data-sa-history-more]')) { state.historyShown += HISTORY_PAGE; render(); return; }
 
     // "Check this page now": that page alone (site-audits.ts run { pageUrl }). A check already running is
@@ -1598,6 +1701,51 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const label = d.querySelector('summary [aria-hidden]');
     if (label) label.textContent = d.open ? 'Hide' : 'Show';
   }, true);
+
+  const el0 = () => document.getElementById('site-audit-host');
+  // Tick boxes: one item, a page's group, or the whole list. The list redraws (the bar's counts) and the box keeps focus.
+  document.addEventListener('change', (e) => {
+    const x = e.target;
+    if (!x.closest || !x.closest('#site-audit-host')) return;
+    if (x.matches('[data-sa-sel]')) {
+      if (x.checked) state.selected.add(x.dataset.saSel); else state.selected.delete(x.dataset.saSel);
+      state.refocus = `[data-sa-sel="${CSS.escape(x.dataset.saSel)}"]`;
+    } else if (x.matches('[data-sa-sel-group]')) {
+      const g = x.dataset.saSelGroup;
+      const inGroup = [...state.selectable.values()].filter((it) => (g === 'gone' ? !pageView(it.page) : pageKey(it.page) === g));
+      inGroup.forEach((it) => { if (x.checked) state.selected.add(it.key); else state.selected.delete(it.key); });
+      state.refocus = `[data-sa-sel-group="${CSS.escape(g)}"]`;
+    } else if (x.matches('[data-sa-sel-all]')) {
+      if (x.checked) state.selectable.forEach((_, k) => state.selected.add(k)); else state.selected.clear();
+      state.refocus = '[data-sa-sel-all]';
+    } else return;
+    render();
+  });
+
+  /** A bulk action: the ticked items that take it, one request each (the same requests their own buttons send). */
+  async function runBulk(action) {
+    const label = ((BULK[state.tab] || []).find(([a]) => a === action) || [null, action])[1];
+    const todo = [...state.selected].map((k) => state.selectable.get(k)).filter((x) => x && x.acts[action]);
+    if (!todo.length || state.bulkBusy) return;
+    if (action === 'reject' && typeof window.confirmModal === 'function') {
+      const ok = await window.confirmModal(`${esc(state.assistantName || 'Your Mystery Shopper')} won't suggest ${todo.length === 1 ? 'it' : 'these'} again. ${todo.length === 1 ? 'It goes' : 'They go'} to Archived, where "Bring back" returns one. To say why, reject a fix on its own: a reason becomes one of its Rules.`, { title: `Reject ${todo.length} suggestion${todo.length === 1 ? '' : 's'}?`, confirmLabel: 'Reject', cancelLabel: 'Keep them' });
+      if (!ok) return;
+    }
+    state.bulkBusy = true;
+    render();
+    let failed = 0;
+    let lastError = '';
+    for (const x of todo) {
+      try { await post(x.acts[action]); } catch (err) { failed++; lastError = err.message; }
+    }
+    state.bulkBusy = false;
+    state.selected.clear();
+    const done = todo.length - failed;
+    say(failed
+      ? `${label}: ${done} of ${todo.length} done. ${failed} didn't go through${lastError ? ` (${lastError})` : ''} — try ${failed === 1 ? 'it' : 'them'} again.`
+      : `${label}: done for ${todo.length} item${todo.length === 1 ? '' : 's'}.`, failed ? 'error' : null);
+    await load();
+  }
 
   document.addEventListener('siteaudit:changed', (e) => {
     const id = e.detail && e.detail.assistantId;
