@@ -221,6 +221,7 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     // Feature request status emails (src/utils/feature-status-email.ts).
     { key: 'feature.title', label: 'Feature request title', group: 'Support', sample: 'Bulk post scheduling' },
     { key: 'feature.your_part', label: '"you suggested" or "you voted for"', group: 'Support', sample: 'you suggested' },
+    { key: 'feature.into_title', label: 'Request it was combined into (Merge)', group: 'Support', sample: 'Schedule posts in bulk' },
     { key: 'link.action_url', label: 'Primary action URL', group: 'System', sample: `${BASE_URL}/dashboard.html` },
     { key: 'system.app_url', label: 'App URL', group: 'System', sample: BASE_URL },
 ];

@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { mergeTemplateParts, EMAIL_VARIABLES } from '../src/utils/email-template';
-import { EMAIL_TRIGGER, SETTLE_MS, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor } from '../src/utils/feature-status-email';
+import { EMAIL_TRIGGER, MERGED_TRIGGER, SETTLE_MS, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor, sendKey, startFeatureEmails } from '../src/utils/feature-status-email';
 import { FR_STATUS_LABEL, type FeatureStatus } from '../src/utils/feature-requests';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,7 +30,7 @@ const allowed = new Set(EMAIL_VARIABLES.map((v) => v.key));
 
 console.log('feature status emails');
 
-for (const [status, key] of Object.entries(EMAIL_TRIGGER) as Array<[FeatureStatus, string]>) {
+for (const [status, key] of [...Object.entries(EMAIL_TRIGGER), ['merged', MERGED_TRIGGER]] as Array<[FeatureStatus | 'merged', string]>) {
     check(`${status}: ${key} exists, fills every tag, and Manage Emails accepts its tags`, () => {
         const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === key);
         assert.ok(t, `${key} missing from TEMPLATE_DEFAULTS`);
@@ -38,9 +38,10 @@ for (const [status, key] of Object.entries(EMAIL_TRIGGER) as Array<[FeatureStatu
             assert.ok(allowed.has(m[1]), `${key} uses ${m[1]}, which Manage Emails would refuse`);
         }
         for (const suggested of [true, false]) {
-            const out = mergeTemplateParts(t!, featureStatusVars({ title: 'Bulk post scheduling' }, { firstName: 'Jane', suggested }, BASE));
+            const out = mergeTemplateParts(t!, featureStatusVars({ title: 'Bulk post scheduling', intoTitle: status === 'merged' ? 'Schedule in bulk' : null }, { firstName: 'Jane', suggested }, BASE));
+            if (status === 'merged') assert.match(out.body, /Schedule in bulk/, 'merged email must name the request it joined');
             for (const part of [out.subject, out.body, out.preheader]) assert.doesNotMatch(part, /\{\{/, `unfilled tag in ${key}`);
-            assert.match(out.subject, /Bulk post scheduling/);
+            assert.match(out.subject, status === 'merged' ? /Schedule in bulk/ : /Bulk post scheduling/);
             assert.match(out.body, suggested ? /you suggested/ : /you voted for/);
             assert.ok(out.body.includes(`${BASE}/workspace.html?help=features`));
         }
@@ -84,10 +85,10 @@ check('a customer-typed title is escaped in the body', () => {
 check('the board move starts the emails after the bell, and the job re-checks the status', () => {
     const admin = read('netlify/functions/admin-feature-requests.ts');
     const bell = admin.indexOf('await broadcastFeatureStatusChange(');
-    const start = admin.indexOf('await startFeatureStatusEmails(');
+    const start = admin.indexOf('await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true })');
     assert.ok(bell > 0 && start > bell, 'trigger missing or before the bell');
     assert.match(admin.slice(start - 200, start), /emailsForStatus\(newStatus\)/);
-    assert.match(admin, /feature-status-email-background/);
+    assert.match(read('src/utils/feature-status-email.ts'), /feature-status-email-background/);
     const bg = read('netlify/functions/feature-status-email-background.ts');
     assert.match(bg, /CRON_TRIGGER_SECRET/);
     assert.match(bg, /feature\.status !== body\.status/);
@@ -97,4 +98,62 @@ check('the board move starts the emails after the bell, and the job re-checks th
     assert.ok(wait > 0 && wait < bg.indexOf('feature.status !== body.status'));
 });
 
-console.log(`\n${passed} passed`);
+check('each person is told each piece of news once: claim after the email setting, before the send', () => {
+    const src = read('src/utils/feature-status-email.ts');
+    const loop = src.slice(src.indexOf('for (let i = 0; i < recipients.length; i++)'));
+    const pref = loop.indexOf('isEmailAllowedForUser(');
+    const claim = loop.indexOf('claimFeatureEmail(db, opts.feature.id, key, r.id)');
+    const send = loop.indexOf('sendTemplatedEmail(');
+    assert.ok(pref > 0 && claim > pref && send > claim, 'order must be setting → claim → send');
+    assert.match(src, /ON CONFLICT DO NOTHING RETURNING user_id/);
+    // A failed send gives the claim back (returned false, or threw), so the person can still be told later.
+    const body = loop.slice(0, loop.indexOf('if (opts.gapMs)'));
+    assert.strictEqual((body.match(/if \(claimed\) await releaseFeatureEmail\(db, opts\.feature\.id, key, r\.id\)/g) || []).length, 2);
+    // The Merge email is once per request joined, so a later merge elsewhere is told too.
+    assert.strictEqual(sendKey('merged', 12), 'merged:12');
+    assert.strictEqual(sendKey('released', 12), 'released');
+    const ddl = read('db/z-feature-status-email-sends.sql');
+    assert.match(ddl, /CREATE TABLE IF NOT EXISTS feature_status_email_sends/);
+    assert.match(ddl, /PRIMARY KEY \(feature_id, kind, user_id\)/);
+    assert.doesNotMatch(ddl, /^\s*(DROP|DELETE|TRUNCATE|ALTER)\b/im, 'must stay additive');
+});
+
+check('Merge: the merged card\'s voters are read before they move, and the job names the request it joined', () => {
+    const admin = read('netlify/functions/admin-feature-requests.ts');
+    const m = admin.slice(admin.indexOf("action === 'merge'"), admin.indexOf("action === 'reorder'"));
+    const read1 = m.indexOf('const voters = await db.select');
+    const del = m.indexOf('await db.delete(featureRequestVotes)');
+    const start = m.indexOf("startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: voters.map((v) => v.userId) })");
+    assert.ok(read1 > 0 && del > read1 && start > del, 'voters read → votes moved → emails started');
+    assert.match(m, /source\.status === 'duplicate' && source\.mergedIntoId === targetId/, 'a repeat merge must not email again');
+    const bg = read('netlify/functions/feature-status-email-background.ts');
+    assert.match(bg, /feature\.status !== 'duplicate' \|\| feature\.mergedIntoId !== intoId/);
+});
+
+check('pipeline release: the live check hands each released request to the email job, with no wait and a title check', () => {
+    const live = read('netlify/functions/check-fixes-live.ts');
+    assert.match(live, /for \(const f of features\.releasedFeatures\)/);
+    assert.match(live, /startFeatureEmails\(opts\.base \?\? null, \{ featureId: f\.id, status: 'released', settle: false, expectTitle: f\.title \}\)/);
+    assert.match(read('netlify/functions/run-fix-live-check.ts'), /runFixesLiveCheck\(\{ base: resolveBaseUrl\(event\.headers\) \}\)/);
+    const bg = read('netlify/functions/feature-status-email-background.ts');
+    assert.match(bg, /body\.settle === false && body\.expectTitle !== feature\.title/);
+});
+
+(async () => {
+    // No secret or no address: nothing is called, and the caller is not failed.
+    const saved = process.env.CRON_TRIGGER_SECRET;
+    let called = 0;
+    const fake = (async () => { called++; return { ok: true, status: 202 }; }) as any;
+    delete process.env.CRON_TRIGGER_SECRET;
+    assert.strictEqual(await startFeatureEmails('https://example.test', { featureId: 1, status: 'planned', settle: true }, fake), false);
+    process.env.CRON_TRIGGER_SECRET = 's';
+    assert.strictEqual(await startFeatureEmails(null, { featureId: 1, status: 'planned', settle: true }, fake), false);
+    assert.strictEqual(called, 0);
+    assert.strictEqual(await startFeatureEmails('https://example.test/', { featureId: 1, kind: 'merged', intoId: 2, userIds: [3] }, fake), true);
+    assert.strictEqual(called, 1);
+    const throwing = (async () => { throw new Error('down'); }) as any;
+    assert.strictEqual(await startFeatureEmails('https://example.test', { featureId: 1, status: 'planned', settle: true }, throwing), false);
+    if (saved === undefined) delete process.env.CRON_TRIGGER_SECRET; else process.env.CRON_TRIGGER_SECRET = saved;
+    passed++; console.log('  ✓ starting a job never throws, and needs both the secret and the address');
+    console.log(`\n${passed} passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

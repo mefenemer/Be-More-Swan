@@ -16,6 +16,7 @@
 
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { runFixesLiveCheck } from './check-fixes-live';
+import { resolveBaseUrl } from '../../src/utils/base-url';
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -32,7 +33,7 @@ export default withLambda(async (event) => {
     if (token !== secret) return { statusCode: 401, body: JSON.stringify({ ok: false, error: 'Unauthorized.' }) };
 
     try {
-        const result = await runFixesLiveCheck();
+        const result = await runFixesLiveCheck({ base: resolveBaseUrl(event.headers) });
         return {
             statusCode: 200,
             headers: { 'Content-Type': 'application/json' },

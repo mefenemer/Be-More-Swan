@@ -39,9 +39,11 @@ function fakeDb(o: { row?: Record<string, unknown> | null; live?: Array<Record<s
             if (/FROM feature_requests WHERE id = /.test(q)) return o.row ? [{ id: 7, status: 'in_progress', ...o.row }] : [];
             if (/WHERE dev_merged_at > now\(\)/.test(q)) return [];
             if (/WHERE live_at IS NULL AND status NOT IN/.test(q) && /^select/i.test(q.trim())) return o.live || [];
-            if (/SET status = 'released'/.test(q)) return o.claim === false ? [] : [{ id: 7 }];
+            if (/SET status = 'released'/.test(q)) return o.claim === false ? [] : [{ id: 7, title: 'Bulk scheduling', submitted_by: null }];
             return [];
         },
+        // broadcastFeatureStatusChange reads the voters (none here, and no submitter, so no bell rows are written).
+        select: () => ({ from: () => ({ where: async () => { ran.push({ q: 'select feature_request_votes', params: [] }); return []; } }) }),
     } as any;
 }
 /** GitHub: the PR is merged; compare answers `cmp` (ahead = deploy contains it). */
@@ -116,14 +118,16 @@ function fakeGh(cmp: string | number) {
         await runFeatureProdSql(fakeDb({ row: { dev_sql: SQL, dev_staging_sql_status: 'applied', dev_staging_sql_hash: sqlHash(SQL), dev_prod_sql_status: 'applied' } }), 7, 'postgres://prod', { run });
         assert.strictEqual(n.runs, 1, 'already applied → not run again');
     });
-    await check('go-live: deploy contains the PR → Released, silently, with a note', async () => {
+    await check('go-live: deploy contains the PR → Released, its people get the bell, and the caller gets it for the email', async () => {
         resetFeatureProofCache();
         const db = fakeDb({ live: [{ id: 7, dev_pr_url: PR, prod_pr_url: null }] });
         const r = await runFeatureLiveCheck(db, { deployedSha: SHA, token: 't', fetchImpl: fakeGh('ahead') as any });
         assert.strictEqual(r.released, 1);
         assert.ok(db.ran.some((x: any) => /SET status = 'released'.*live_at = now\(\)/s.test(x.q)));
         assert.ok(db.ran.some((x: any) => /dev_notes = concat_ws/.test(x.q)));
-        assert.ok(!db.ran.some((x: any) => /notifications|feature_request_votes/.test(x.q)), 'no one notified');
+        // Owner 2026-12-03: a pipeline release tells the submitter and voters (it used to be silent).
+        assert.ok(db.ran.some((x: any) => x.q === 'select feature_request_votes'), 'bell broadcast not attempted');
+        assert.deepStrictEqual(r.releasedFeatures, [{ id: 7, title: 'Bulk scheduling' }]);
     });
     await check('go-live: not in the deploy yet → stays; GitHub error → counted, untouched', async () => {
         resetFeatureProofCache();

@@ -48,7 +48,7 @@ import {
     type FeatureStatus,
 } from '../../src/utils/feature-requests';
 import { withLambda } from '@netlify/aws-lambda-compat';
-import { emailsForStatus } from '../../src/utils/feature-status-email';
+import { emailsForStatus, startFeatureEmails } from '../../src/utils/feature-status-email';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { adaptForModel, replyText } from '../../src/config/model-options';
 import { FEATURE_REVIEW_MODEL, buildReviewPrompt, parseReview } from '../../src/utils/feature-review';
@@ -196,8 +196,9 @@ export default withLambda(async (event) => {
 
     // ── POST ?action=merge: fold source into target, combine votes (US04) ────────
     // ── POST ?action=approve-pr&id=N: the owner approves the PR Claude asked about ───
-    // Merges it on GitHub (src/utils/pr-approval.ts); a PR into main moves the request to Released WITHOUT
-    // the status broadcast (the owner tells submitters and voters). Needs deploy_code: it merges code.
+    // Merges it on GitHub (src/utils/pr-approval.ts). A PR into main moves the request to Released once the
+    // production deploy contains it (feature-proof.ts), and that live check tells its submitter and voters (bell +
+    // email, owner 2026-12-03). Needs deploy_code: it merges code.
     if (event.httpMethod === 'POST' && action === 'approve-pr' && id) {
         if (!hasPermission(admin.role, 'deploy_code')) return json(403, { error: 'Approving a pull request requires the deploy_code privilege.' });
         const r = await approveTicketPr(db, 'feature', id);
@@ -214,7 +215,7 @@ export default withLambda(async (event) => {
             return json(400, { error: 'Provide distinct sourceId and targetId.' });
         }
         const [target] = await db.select({ id: featureRequests.id }).from(featureRequests).where(eq(featureRequests.id, targetId)).limit(1);
-        const [source] = await db.select({ id: featureRequests.id }).from(featureRequests).where(eq(featureRequests.id, sourceId)).limit(1);
+        const [source] = await db.select({ id: featureRequests.id, status: featureRequests.status, mergedIntoId: featureRequests.mergedIntoId }).from(featureRequests).where(eq(featureRequests.id, sourceId)).limit(1);
         if (!target || !source) return json(404, { error: 'Source or target not found.' });
 
         // Move the source's votes onto the target, deduping against existing voters.
@@ -232,6 +233,11 @@ export default withLambda(async (event) => {
 
         const targetVotes = await syncVoteCount(db, targetId);
         await syncVoteCount(db, sourceId); // → 0
+        // Tell the merged card's submitter and voters which request it joined (feature-status-email.ts). Its voters
+        // are passed as read above, before they moved. Not again if it was already merged into this one.
+        if (!(source.status === 'duplicate' && source.mergedIntoId === targetId)) {
+            await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: voters.map((v) => v.userId) });
+        }
         return json(200, { ok: true, targetVotes });
     }
 
@@ -373,7 +379,7 @@ export default withLambda(async (event) => {
             );
             // …and email them, for the moves a customer cares about (feature-status-email.ts). A popular idea
             // can have many voters, so the background function does the sending. Never fails the move.
-            if (emailsForStatus(newStatus)) await startFeatureStatusEmails(event.headers, id, newStatus);
+            if (emailsForStatus(newStatus)) await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true });
         }
         return json(200, { ok: true });
     }
@@ -443,21 +449,3 @@ export default withLambda(async (event) => {
 
     return { statusCode: 405, body: 'Method Not Allowed' };
 });
-
-/** Hand a status move's emails to feature-status-email-background.ts. Best-effort: logs, never throws. */
-async function startFeatureStatusEmails(headers: Record<string, string | undefined>, featureId: number, status: FeatureStatus): Promise<void> {
-    const secret = process.env.CRON_TRIGGER_SECRET;
-    const base = resolveBaseUrl(headers);
-    if (!secret || !base) { console.warn('[admin-feature-requests] status emails not started: no CRON_TRIGGER_SECRET or site address.'); return; }
-    try {
-        const res = await fetch(`${base}/.netlify/functions/feature-status-email-background`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-            body: JSON.stringify({ featureId, status }),
-            signal: AbortSignal.timeout(8_000),
-        });
-        if (!(res.status === 202 || res.ok)) console.warn(`[admin-feature-requests] status emails refused to start (HTTP ${res.status}).`);
-    } catch (err) {
-        console.warn('[admin-feature-requests] status emails could not start:', err instanceof Error ? err.message : err);
-    }
-}
