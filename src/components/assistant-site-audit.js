@@ -746,6 +746,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   const SOURCE_WORDS = { idea: 'An idea from a check', stalled_fix: 'To post the new wording while your website change waits', chat: 'From your chat' };
 
+  /** Marked done, no check has confirmed it, and the page's check since then still failed it. */
+  function stillFound(w) {
+    if (w.verifiedRunId != null) return false;
+    const pv = pageView(w.pageUrl || mainUrl());
+    return !!pv && !!pv.at && new Date(pv.at) > new Date(w.updatedAt) && (pv.failed || []).some((o) => o.id === w.checkId);
+  }
+
   function historyItem(e) {
     const pill = (text, cls) => `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(text)}</span>`;
     if (e.kind === 'fix') {
@@ -781,6 +788,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             <span class="text-[10px] text-gray-500">${confirmed ? `Confirmed by a check ${esc(when(w.updatedAt))}` : `Marked done ${esc(when(w.updatedAt))}`}</span>
           </div>
           <p class="text-xs text-gray-700 mt-2">${esc(w.label)}</p>
+          ${stillFound(w) ? '<p class="text-xs font-semibold text-amber-700 mt-1" data-sa-still-found>You marked this done, but the last check still found it.</p>' : ''}
           ${confirmed || !pageView(w.pageUrl || mainUrl()) ? '' : `<button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`}
         </div>`;
     }
@@ -1013,6 +1021,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     };
   }
 
+  /** Which page group an item's page falls in: a listed page's key, 'gone' (a page it no longer scores) or 'site' (no page,
+   *  e.g. a brief written in chat). The group tick box uses the same rule. */
+  const groupOf = (u) => (!u ? 'site' : pageView(u) ? pageKey(pageView(u).url) : 'gone');
   /** One filter's list: the bulk bar, then a group per page (several pages) or the sections (one page). */
   function statusList(b, pv) {
     const spec = tabSpec(b, pv);
@@ -1033,7 +1044,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (multi) {
       const groups = [
         ...pageList().map((p) => ({ key: pageKey(p.url), title: pageName(p.url), score: p.score, has: (u) => sameUrl(u, p.url) })),
-        { key: 'gone', title: 'Pages it no longer scores', score: null, has: (u) => !pageView(u) },
+        { key: 'gone', title: 'Pages it no longer scores', score: null, has: (u) => groupOf(u) === 'gone' },
+        { key: 'site', title: 'Whole site', score: null, has: (u) => groupOf(u) === 'site' },
       ];
       body = groups.map((g) => {
         const mine = items.filter((x) => g.has(x.page));
@@ -1712,7 +1724,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.refocus = `[data-sa-sel="${CSS.escape(x.dataset.saSel)}"]`;
     } else if (x.matches('[data-sa-sel-group]')) {
       const g = x.dataset.saSelGroup;
-      const inGroup = [...state.selectable.values()].filter((it) => (g === 'gone' ? !pageView(it.page) : pageKey(it.page) === g));
+      const inGroup = [...state.selectable.values()].filter((it) => groupOf(it.page) === g);
       inGroup.forEach((it) => { if (x.checked) state.selected.add(it.key); else state.selected.delete(it.key); });
       state.refocus = `[data-sa-sel-group="${CSS.escape(g)}"]`;
     } else if (x.matches('[data-sa-sel-all]')) {
@@ -1767,6 +1779,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.pollGrace = 0;
       state.historyShown = HISTORY_PAGE;
       state.note = null;
+      state.selected = new Set();
+      state.folded = new Set();
+      state.bulkBusy = false;
       // Eager: the count of undecided fixes drives the tab badge, visible from every tab.
       load();
     },

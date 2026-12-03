@@ -14,7 +14,7 @@ const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
 const lenses = (a: number, b: number, c: number) => ({ clarity: { score: a }, compete: { score: b }, ai: { score: c } });
 const fail = (id: string, label: string, weight: number) => ({ id, lens: 'compete', weight, label, source: 'rubric', result: 'fail' });
 
-function stubShopper(api: ApiStub) {
+function stubShopper(api: ApiStub, tweak?: (data: any) => void) {
     const posts: Record<string, unknown>[] = [];
     const data = {
         audit: {
@@ -65,6 +65,7 @@ function stubShopper(api: ApiStub) {
             { url: CONTACT, main: false, latestRunId: null, at: null, score: null, previousScore: null, lenses: null, previousLenses: null, failed: [], summary: null, partialLenses: [], handoffs: [], newestStatus: null },
         ],
     };
+    if (tweak) tweak(data);
     api.set('get-assistant-context', { id: 9, name: 'Sherlock', role: 'Mystery Shopper', roleKey: 'mystery_shopper', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
     api.set('site-audits', (_route, body) => {
         const b = (body || {}) as Record<string, unknown>;
@@ -245,5 +246,27 @@ test('tidy-up: tick items and act on them together, fold a page, Settings has a 
     await expect(host.locator('[data-sa-overall-line]')).toBeVisible();
     await expect(host.locator('[data-sa-settings]')).toHaveCount(0);
     await page.screenshot({ path: 'test-results/tidy-all-pages.png', fullPage: true });
+    expect(pageErrors).toEqual([]);
+});
+
+test('review of #1050: a brief from chat is under "Whole site"; a check marked done but still found keeps its warning', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api, (data) => {
+        data.briefs = [{ id: 21, source: 'chat', targetRole: 'blog_writer', targetName: 'Lyra', title: 'A pricing article', brief: 'Write about prices.', createdAt: day(2), runId: null, handoffIndex: null, fixId: null }];
+        data.briefsAvailable = true;
+        // Home's "proof" marked done a day before home's latest check, which still failed it.
+        data.checkWork = data.checkWork.map((w: any) => (w.id === 4 ? { ...w, status: 'done', updatedAt: day(2) } : w));
+    });
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="progress"]').click();
+    await expect(host.locator('[data-sa-group="site"]')).toContainText('Whole site');
+    await expect(host.locator('[data-sa-group="site"]')).toContainText('A pricing article');
+    await expect(host.locator('[data-sa-group="gone"]')).toHaveCount(0);
+    // Its group's tick box picks it (the same rule as the heading).
+    await host.locator('[data-sa-sel-group="site"]').check();
+    await expect(host.locator('[data-sa-bulk="undo"]')).toHaveText('Undo (1)');
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
+    const proof = host.locator('[role="tabpanel"] li', { hasText: 'No proof near the main button' });
+    await expect(proof.locator('[data-sa-still-found]')).toHaveText('You marked this done, but the last check still found it.');
     expect(pageErrors).toEqual([]);
 });
