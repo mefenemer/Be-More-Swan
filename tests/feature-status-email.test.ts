@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { mergeTemplateParts, EMAIL_VARIABLES } from '../src/utils/email-template';
-import { EMAIL_TRIGGER, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor } from '../src/utils/feature-status-email';
+import { EMAIL_TRIGGER, SETTLE_MS, emailsForStatus, featureStatusVars, mergeRecipients, prefTypeFor } from '../src/utils/feature-status-email';
 import { FR_STATUS_LABEL, type FeatureStatus } from '../src/utils/feature-requests';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,8 +48,10 @@ for (const [status, key] of Object.entries(EMAIL_TRIGGER) as Array<[FeatureStatu
 }
 
 check('only the moves a customer cares about email; internal steps stay in the bell', () => {
-    assert.deepStrictEqual(Object.keys(EMAIL_TRIGGER).sort(), ['declined', 'duplicate', 'in_progress', 'on_hold', 'planned', 'released']);
-    for (const s of ['pending_review', 'under_review', 'open', 'brief_ready']) assert.strictEqual(emailsForStatus(s), false, s);
+    assert.deepStrictEqual(Object.keys(EMAIL_TRIGGER).sort(), ['declined', 'in_progress', 'on_hold', 'planned', 'released']);
+    // Duplicate: the dropdown combines nothing, so no email may claim it did (review on #1048).
+    assert.ok(!TEMPLATE_DEFAULTS.some((t) => t.triggerKey === 'feature_status_duplicate'));
+    for (const s of ['pending_review', 'under_review', 'open', 'brief_ready', 'duplicate']) assert.strictEqual(emailsForStatus(s), false, s);
     for (const s of Object.keys(EMAIL_TRIGGER)) assert.ok(s in FR_STATUS_LABEL, `${s} is not a real status`);
 });
 
@@ -68,6 +70,11 @@ check('submitter first and marked; a submitter who also voted is emailed once; n
     assert.deepStrictEqual(mergeRecipients(null, [5], [{ id: 5, email: 'e@x.test', firstName: null }]).map((x) => x.suggested), [false]);
 });
 
+check('a template switched off in Manage Emails counts everyone as skipped, not failed', () => {
+    const src = read('src/utils/feature-status-email.ts');
+    assert.match(src, /if \(!tpl \|\| !tpl\.isActive\) \{ result\.skipped = recipients\.length; return result; \}/);
+});
+
 check('a customer-typed title is escaped in the body', () => {
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'feature_status_released')!;
     const body = mergeTemplateParts(t, featureStatusVars({ title: '<b>x</b>' }, { firstName: 'J', suggested: true }, BASE)).body;
@@ -84,6 +91,10 @@ check('the board move starts the emails after the bell, and the job re-checks th
     const bg = read('netlify/functions/feature-status-email-background.ts');
     assert.match(bg, /CRON_TRIGGER_SECRET/);
     assert.match(bg, /feature\.status !== body\.status/);
+    // A slip on the board gets SETTLE_MS to be undone before anyone is emailed, and the wait comes before the re-read.
+    assert.ok(SETTLE_MS >= 60_000);
+    const wait = bg.indexOf('setTimeout(r, SETTLE_MS)');
+    assert.ok(wait > 0 && wait < bg.indexOf('feature.status !== body.status'));
 });
 
 console.log(`\n${passed} passed`);

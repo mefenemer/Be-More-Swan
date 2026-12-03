@@ -5,7 +5,10 @@
 // promise the inbox never kept.
 //
 // Only moves a customer cares about email (EMAIL_TRIGGER below). Internal steps (Under Review, Brief
-// Ready, Open, back to Pending Review) still show in the bell only.
+// Ready, Open, back to Pending Review) and Duplicate still show in the bell only.
+//
+// A slip on the board (a card dragged into Closed by mistake) must not email every voter at once, so the
+// background job waits SETTLE_MS and sends only if the card is still at that status.
 //
 // A popular idea can have many voters, so the sending runs in feature-status-email-background.ts, with a
 // gap between emails for Resend's rate limit. Each person is gated on their own email setting for that
@@ -14,7 +17,7 @@
 import { eq, inArray } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { users, featureRequestVotes } from '../../db/schema';
-import { sendTemplatedEmail } from './email';
+import { renderTemplate, sendTemplatedEmail } from './email';
 import { isEmailAllowedForUser } from './notification-email-gate';
 import type { FeatureStatus } from './feature-requests';
 
@@ -27,8 +30,12 @@ export const EMAIL_TRIGGER: Partial<Record<FeatureStatus, string>> = {
     on_hold: 'feature_status_on_hold',
     released: 'feature_status_released',
     declined: 'feature_status_declined',
-    duplicate: 'feature_status_duplicate',
+    // Not Duplicate: choosing it in the status dropdown combines nothing (votes stay put, nothing links the
+    // other request), so an email saying "we've combined them" would be untrue. Review on #1048.
 };
+
+/** How long a move must stick before anyone is emailed: time to undo a slip on the board. */
+export const SETTLE_MS = 2 * 60 * 1000;
 
 export const emailsForStatus = (s: string): boolean => Object.prototype.hasOwnProperty.call(EMAIL_TRIGGER, s);
 
@@ -95,6 +102,9 @@ export async function sendFeatureStatusEmails(
     const started = Date.now();
     const recipients = await featureEmailRecipients(db, opts.feature.id, opts.feature.submittedBy);
     result.recipients = recipients.length;
+    // Switched off in Manage Emails (the rollback): nobody is sent anything, and that is not a failure.
+    const tpl = await renderTemplate(trigger, {});
+    if (!tpl || !tpl.isActive) { result.skipped = recipients.length; return result; }
     for (let i = 0; i < recipients.length; i++) {
         if (opts.stopAfterMs != null && Date.now() - started > opts.stopAfterMs) { result.left = recipients.length - i; break; }
         const r = recipients[i];

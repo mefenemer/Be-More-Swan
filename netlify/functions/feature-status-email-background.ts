@@ -3,18 +3,19 @@
 //
 //   POST { featureId, status }   Bearer CRON_TRIGGER_SECRET — started only by admin-feature-requests.ts
 //
-// Re-reads the card first: if it has moved on since (an admin changed their mind), nothing is sent for the
-// stale status. Stops starting new sends at 13 minutes and logs how many were left.
+// Waits SETTLE_MS, then re-reads the card: if it has moved on since (a slip on the board, or an admin
+// changed their mind), nothing is sent for the stale status. Stops starting new sends 11 minutes into sending and logs how many were left.
 import type { HandlerEvent } from '@netlify/functions';
 import { eq } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { featureRequests } from '../../db/schema';
 import { isFeatureStatus } from '../../src/utils/feature-requests';
-import { emailsForStatus, sendFeatureStatusEmails } from '../../src/utils/feature-status-email';
+import { emailsForStatus, sendFeatureStatusEmails, SETTLE_MS } from '../../src/utils/feature-status-email';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
-const STOP_STARTING_AFTER_MS = 13 * 60 * 1000;
+/** Measured from when sending starts, after the SETTLE_MS wait: 2 + 11 min stays inside the 15-minute ceiling. */
+const STOP_STARTING_AFTER_MS = 11 * 60 * 1000;
 /** Resend's default limit is a few requests a second; this keeps well under it. */
 const EMAIL_GAP_MS = 350;
 
@@ -32,6 +33,7 @@ export default withLambda(async (event: HandlerEvent) => {
         return { statusCode: 400, body: 'featureId and an emailing status required.' };
     }
 
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
     const db = getDb();
     const [feature] = await db.select({ id: featureRequests.id, title: featureRequests.title, status: featureRequests.status, submittedBy: featureRequests.submittedBy })
         .from(featureRequests).where(eq(featureRequests.id, featureId)).limit(1);

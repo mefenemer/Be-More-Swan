@@ -840,7 +840,8 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
     // ── Feature requests: the status moved (src/utils/feature-status-email.ts) ─────────────────
     // To the person who suggested the idea and everyone who voted for it, when an admin moves the card
     // on the Feature requests board. Only the moves a customer cares about email; every move still
-    // shows in the bell. {{feature.your_part}} is "you suggested" or "you voted for".
+    // shows in the bell. {{feature.your_part}} is "you suggested" or "you voted for". No Duplicate email:
+    // the status dropdown's Duplicate combines nothing, so "we've combined them" would be untrue.
     {
         triggerKey: 'feature_status_planned',
         name: 'Feature request: planned',
@@ -894,17 +895,6 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
         bodyHtml: greet +
             p("Thank you for <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}. After looking at it carefully, we've decided not to build it for now.") +
             p('We read every idea, and yours helps us understand what matters to you. Please keep them coming.') +
-            button('See your requests', 'link.action_url') + signoff,
-    },
-    {
-        triggerKey: 'feature_status_duplicate',
-        name: 'Feature request: merged with another request',
-        category: 'Account',
-        subject: 'Your idea is already on our list: {{feature.title}}',
-        preheader: "Someone asked for the same thing, so we've joined them up.",
-        bodyHtml: greet +
-            p("<strong>{{feature.title}}</strong>, the idea {{feature.your_part}}, matches another request already on our list, so we've combined them.") +
-            p("We'll keep you posted on the combined request.") +
             button('See your requests', 'link.action_url') + signoff,
     },
 ];
