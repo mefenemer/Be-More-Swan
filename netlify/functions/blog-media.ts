@@ -96,7 +96,8 @@ export default withLambda(async (event: HandlerEvent) => {
         // article has no picture of its own, and skips the "no feature image" question before publishing.
         const { loadBlogDefaultPicture } = await import('../../src/utils/blog-default-picture');
         const defaultFeature = post.featureAssetId ? null : await loadBlogDefaultPicture(db, orgId);
-        return { statusCode: 200, body: JSON.stringify({ ...await loadMedia(db, orgId, blogPostId, post.featureAssetId), defaultFeature }) };
+        const { canManageBlogSettings } = await import('../../src/utils/blog-settings-access');
+        return { statusCode: 200, body: JSON.stringify({ ...await loadMedia(db, orgId, blogPostId, post.featureAssetId), defaultFeature, canManageBlogSettings: canManageBlogSettings(ctx.role) }) };
     }
 
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };

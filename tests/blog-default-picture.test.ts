@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { buildPublishedPayload, refreshQueue } from '../src/utils/blog-publish';
 import { pickCardImage } from '../src/utils/blog-card-image';
 import { checkDefaultPictureAsset, renderBlogDefaultPictureForChat } from '../src/utils/blog-default-picture';
+import { BLOG_SETTINGS_FORBIDDEN, canManageBlogSettings } from '../src/utils/blog-settings-access';
+import { blogKeywordCardFrom } from '../src/utils/chat-blog-keywords';
 import {
     BLOG_DEFAULT_PICTURE_PROPOSAL_TYPE, blogDefaultPictureCardFrom, blogDefaultPictureFromUiElement, refreshBlogDefaultPictureCards,
 } from '../src/utils/chat-blog-default-picture';
@@ -136,6 +138,32 @@ async function main() {
     const registry = read('src/components/disruptive-ui-registry.js');
     const chatSession = read('src/components/chat-session.js');
     const endpoint = read('netlify/functions/blog-default-picture.ts');
+
+    console.log('\nWho may change a setting for the whole blog (owner, 2026-12-03: owners and admins)\n');
+
+    await check('owners and admins only', () => {
+        assert.equal(canManageBlogSettings('owner'), true);
+        assert.equal(canManageBlogSettings('admin'), true);
+        for (const r of ['member', 'viewer', '', null, undefined]) assert.equal(canManageBlogSettings(r as any), false, String(r));
+    });
+    await check('the chat cards are blocked for anyone else, before the click', () => {
+        const pic = blogDefaultPictureCardFrom({ op: 'set', assetId: 77 }, { name: 'L', assetType: 'image', url: null }, null, { articles: 2, published: 1 }, false);
+        assert.equal(pic.blocked, BLOG_SETTINGS_FORBIDDEN);
+        const kw = blogKeywordCardFrom({ op: 'remove', from: 'wellbeing', to: null }, [{ keyword: 'wellbeing', articles: 2, published: 1 }] as any, false);
+        assert.equal(kw.blocked, BLOG_SETTINGS_FORBIDDEN);
+        // Not known (a reloaded card) stays as it was; the endpoint still refuses.
+        assert.equal(blogKeywordCardFrom({ op: 'remove', from: 'wellbeing', to: null }, [{ keyword: 'wellbeing', articles: 2, published: 1 }] as any).blocked, null);
+    });
+    await check('both endpoints refuse a change from anyone else; a rebuild stays open', () => {
+        const ep = read('netlify/functions/blog-default-picture.ts');
+        const kwEp = read('netlify/functions/blog-keywords.ts');
+        const gate = ep.indexOf("if (!canManageBlogSettings(ctx.role)) return json(403, { error: BLOG_SETTINGS_FORBIDDEN });");
+        assert.ok(gate > ep.indexOf('if (body.refreshOnly !== true) {'), 'inside the change branch, not on refreshOnly');
+        assert.ok(kwEp.indexOf("if (!canManageBlogSettings(ctx.role)) return json(403, { error: BLOG_SETTINGS_FORBIDDEN });") > kwEp.indexOf("if (event.httpMethod !== 'POST')"));
+        const orch = read('netlify/functions/chat-orchestrator.ts');
+        assert.ok(orch.includes('resolveBlogKeywordProposal(db, orgId, blogKeywordReq, { canManage: canManageBlogSettings(ctx.role) })'));
+        assert.ok(orch.includes('resolveBlogDefaultPictureProposal(db, orgId, blogDefaultPictureReq, { canManage: canManageBlogSettings(ctx.role) })'));
+    });
 
     console.log('\nRebuilding live articles\n');
 
