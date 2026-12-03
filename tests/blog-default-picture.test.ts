@@ -165,6 +165,7 @@ async function main() {
         assert.ok(assetsFn.includes('blogOrganisationId: existing.organisationId'));
         assert.ok(/requireOrgMembership\(db, ctx\.userId, other\)/.test(endpoint), 'only a workspace the caller belongs to');
         assert.ok(endpoint.indexOf('body.refreshOnly === true && body.organisationId != null') >= 0, 'only for a rebuild, never a change to the setting');
+        assert.ok(endpoint.includes('if (otherWorkspace) return json(200, { ok: true, refreshed, failed, left });'), 'another workspace\'s picture and counts are not returned');
     });
     await check('the default picture is kept out of retention, and a purged one is never used', () => {
         assert.ok(defaultUtil.includes('library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL'));

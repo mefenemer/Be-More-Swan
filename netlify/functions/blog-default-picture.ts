@@ -41,6 +41,9 @@ export default withLambda(async (event: HandlerEvent) => {
         if (!Number.isInteger(other) || other <= 0 || !(await requireOrgMembership(db, ctx.userId, other))) return json(403, { error: 'Not a member of that workspace.' });
         orgId = other;
     }
+    // Another workspace: the rebuild only. Its picture and counts are not this caller's to read here
+    // (requireOrgMembership skips the per-assistant limit requireTenant applies).
+    const otherWorkspace = orgId !== ctx.organisationId;
     if (body.refreshOnly !== true) {
         if (!('assetId' in body)) return json(400, { error: 'assetId is required (null clears the default).' });
         const assetId = body.assetId === null ? null : Number(body.assetId);
@@ -54,6 +57,7 @@ export default withLambda(async (event: HandlerEvent) => {
     try { ({ refreshed, failed, left } = await refreshLivePostsWithoutOwnPicture(db, orgId, { budgetMs: 18_000 })); }
     catch (err) { console.warn('[blog-default-picture] live articles not rebuilt:', err instanceof Error ? err.message : err); failed = -1; }
 
+    if (otherWorkspace) return json(200, { ok: true, refreshed, failed, left });
     const [pic, counts] = await Promise.all([loadBlogDefaultPicture(db, orgId), countArticlesWithoutOwnPicture(db, orgId)]);
     return json(200, { ok: true, default: pic, refreshed, failed, left, ...counts });
 });
