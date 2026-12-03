@@ -155,7 +155,9 @@ check('the score card lives in the Results tab; the Website tab\'s header keeps 
     assert.ok(!checks.includes('scoreBlock('), 'the score card is not on Checks any more');
     assert.ok(checks.includes('data-sa-run') && checks.includes('data-sa-settings-open'), 'the two buttons stay');
     // No card round them any more (owner, 2026-10-21): no site name, score line, last-scored line or task note.
-    const top = checks.slice(checks.indexOf('return `'), checks.indexOf('${goalBlock(audit)}'));
+    // From the header as it shows normally: Settings open replaces it with its own card (owner, 2026-12-03).
+    const top = checks.slice(checks.indexOf('return `', checks.indexOf('const run = inFlight();')), checks.indexOf('${goalBlock(audit)}'));
+    assert.ok(checks.indexOf('const run = inFlight();') > -1);
     assert.ok(!top.includes('card(') && !top.includes('Visitors should') && !top.includes('Score: '), 'the card is gone');
     assert.match(top, /data-sa-run[^>]*title="A check that re-scores uses \$\{window\.taskCost\('site_audit'\)\}/, 'the spend button still says what it costs');
     assert.match(top, /data-sa-past-checks[^>]*>\$\{state\.pastOpen \? 'Hide past checks' : 'View past checks'\}/, 'past checks behind a button beside Settings');

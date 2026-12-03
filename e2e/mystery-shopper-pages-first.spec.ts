@@ -14,7 +14,7 @@ const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
 const lenses = (a: number, b: number, c: number) => ({ clarity: { score: a }, compete: { score: b }, ai: { score: c } });
 const fail = (id: string, label: string, weight: number) => ({ id, lens: 'compete', weight, label, source: 'rubric', result: 'fail' });
 
-function stubShopper(api: ApiStub) {
+function stubShopper(api: ApiStub, tweak?: (data: any) => void) {
     const posts: Record<string, unknown>[] = [];
     const data = {
         audit: {
@@ -65,6 +65,7 @@ function stubShopper(api: ApiStub) {
             { url: CONTACT, main: false, latestRunId: null, at: null, score: null, previousScore: null, lenses: null, previousLenses: null, failed: [], summary: null, partialLenses: [], handoffs: [], newestStatus: null },
         ],
     };
+    if (tweak) tweak(data);
     api.set('get-assistant-context', { id: 9, name: 'Sherlock', role: 'Mystery Shopper', roleKey: 'mystery_shopper', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
     api.set('site-audits', (_route, body) => {
         const b = (body || {}) as Record<string, unknown>;
@@ -105,7 +106,15 @@ test('pages first: a card per page, "All pages" compares them and names the weak
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText('pricing');
     await expect(rows.nth(2)).toContainText('contact');
-    await expect(host.getByText('Waiting for you, page by page')).toBeVisible();
+    // "All pages" has the overall ring and score, like the page cards (owner, 2026-12-03).
+    await expect(cards.nth(0).locator('[data-sa-all-score]')).toContainText('62');
+    await expect(cards.nth(0).locator('svg')).toHaveCount(1);
+    // To review, page by page: only pages with something waiting, plus pages it no longer scores.
+    const groups = host.locator('[data-sa-group]');
+    await expect(groups).toHaveCount(2);
+    await expect(groups.nth(0)).toContainText('bemoreswan.com/pricing');
+    await expect(groups.nth(0)).toContainText('4 items');
+    await expect(groups.nth(1)).toContainText('Pages it no longer scores');
     await expect(host.getByText('No side-by-side plan table')).toBeVisible();
     await page.screenshot({ path: 'test-results/pages-first-all.png', fullPage: true });
     expect(pageErrors).toEqual([]);
@@ -141,12 +150,12 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     await host.locator('[data-sa-subtab="archived"]').click();
     // An empty filter still opens, with its own words (review of #1039).
     await expect(host.locator('[data-sa-subtab="archived"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(host.locator('[role="tabpanel"] h3', { hasText: 'Archived' })).toBeVisible();
+    await expect(host.locator('[role="tabpanel"]')).toContainText('Nothing archived.');
     await expect(host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
     await host.locator('[data-sa-pages] [data-sa-page="all"]').click();
     await expect(host.getByText('How your pages compare')).toBeVisible();
     // "All pages" has the whole site's filters: a fix for a page it no longer scores, and Done.
-    await expect(host.getByText('Fixes for pages it no longer scores')).toBeVisible();
+    await expect(host.locator('[data-sa-group="gone"]')).toContainText('Pages it no longer scores');
     await expect(host.locator('[data-sa-fix-card="8"]')).toBeVisible();
     await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
     await expect(host.locator('[data-sa-subtab="done"]')).toHaveAttribute('aria-selected', 'true');
@@ -189,5 +198,75 @@ test('Results tab: each page as a bar against the target, and a line per page wi
     await results.locator('[data-sa-chart]').hover({ position: { x: 400, y: 100 } });
     await expect(results.locator('[data-sa-chart] [data-tip]')).toBeVisible();
     await results.locator('[data-sa-chart]').locator('..').screenshot({ path: 'test-results/pages-first-results-chart.png' });
+    expect(pageErrors).toEqual([]);
+});
+
+test('tidy-up: tick items and act on them together, fold a page, Settings has a way back', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    const { posts } = stubShopper(api);
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    // No "Website" heading: the tab's own header says it.
+    await expect(host.locator('h2', { hasText: 'Website' })).toHaveCount(0);
+
+    // Fold the pricing page's group shut and open again; the button keeps focus.
+    const fold = host.locator('[data-sa-fold="bemoreswan.com/pricing"]');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await fold.click();
+    await expect(host.getByText('No side-by-side plan table')).toHaveCount(0);
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toBeFocused();
+    await fold.click();
+    await expect(host.getByText('No side-by-side plan table')).toBeVisible();
+
+    // Tick everything on the pricing page: two missed checks and the fix take "I'll work on these"; the fix and the
+    // idea take "Reject".
+    await host.locator('[data-sa-sel-group="bemoreswan.com/pricing"]').check();
+    await expect(host.locator('[data-sa-bulk="accept"]')).toHaveText("I'll work on these (3)");
+    await expect(host.locator('[data-sa-bulk="reject"]')).toHaveText('Reject (2)');
+    await expect(host.locator('[data-sa-bulk-bar]')).toContainText('4 selected');
+    // Untick one: the page's box shows part-ticked.
+    await host.locator('[data-sa-sel="fix:7"]').uncheck();
+    await expect(host.locator('[data-sa-bulk="accept"]')).toHaveText("I'll work on these (2)");
+    expect(await host.locator('[data-sa-sel-group="bemoreswan.com/pricing"]').evaluate((x) => (x as HTMLInputElement).indeterminate)).toBe(true);
+    await host.locator('[data-sa-bulk-bar]').screenshot({ path: 'test-results/tidy-bulk-bar.png' });
+    await host.locator('[data-sa-bulk="accept"]').click();
+    await expect.poll(() => posts.filter((p) => p.action === 'check_work').length).toBe(2);
+    expect(posts.filter((p) => p.action === 'check_work')).toEqual([
+        { action: 'check_work', assistantId: 9, checkId: 'table', status: 'accepted', pageUrl: PRICING },
+        { action: 'check_work', assistantId: 9, checkId: 'vat', status: 'accepted', pageUrl: PRICING },
+    ]);
+    await expect(host.locator('[data-sa-bulk-bar]')).toContainText('Select all');   // nothing ticked after
+
+    // Settings replaces the review, with a plain way back.
+    await host.locator('[data-sa-settings-open]').click();
+    await expect(host.locator('[data-sa-overall-line]')).toHaveCount(0);
+    await expect(host.locator('[data-sa-settings]')).toBeVisible();
+    await page.screenshot({ path: 'test-results/tidy-settings.png' });
+    await host.getByRole('button', { name: '← Back to the review' }).click();
+    await expect(host.locator('[data-sa-overall-line]')).toBeVisible();
+    await expect(host.locator('[data-sa-settings]')).toHaveCount(0);
+    await page.screenshot({ path: 'test-results/tidy-all-pages.png', fullPage: true });
+    expect(pageErrors).toEqual([]);
+});
+
+test('review of #1050: a brief from chat is under "Whole site"; a check marked done but still found keeps its warning', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api, (data) => {
+        data.briefs = [{ id: 21, source: 'chat', targetRole: 'blog_writer', targetName: 'Lyra', title: 'A pricing article', brief: 'Write about prices.', createdAt: day(2), runId: null, handoffIndex: null, fixId: null }];
+        data.briefsAvailable = true;
+        // Home's "proof" marked done a day before home's latest check, which still failed it.
+        data.checkWork = data.checkWork.map((w: any) => (w.id === 4 ? { ...w, status: 'done', updatedAt: day(2) } : w));
+    });
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="progress"]').click();
+    await expect(host.locator('[data-sa-group="site"]')).toContainText('Whole site');
+    await expect(host.locator('[data-sa-group="site"]')).toContainText('A pricing article');
+    await expect(host.locator('[data-sa-group="gone"]')).toHaveCount(0);
+    // Its group's tick box picks it (the same rule as the heading).
+    await host.locator('[data-sa-sel-group="site"]').check();
+    await expect(host.locator('[data-sa-bulk="undo"]')).toHaveText('Undo (1)');
+    await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
+    const proof = host.locator('[role="tabpanel"] li', { hasText: 'No proof near the main button' });
+    await expect(proof.locator('[data-sa-still-found]')).toHaveText('You marked this done, but the last check still found it.');
     expect(pageErrors).toEqual([]);
 });
