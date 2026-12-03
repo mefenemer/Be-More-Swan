@@ -88,16 +88,19 @@ test('FR#76: the Results tab leads with the overall score and lists each page', 
     if (!(await heading.isVisible())) await results.locator('summary').first().click();   // cards may start closed (fold.js)
     await expect(heading).toBeVisible();
     await expect(results.locator('[data-sa-headline-score]')).toContainText('73');
-    await expect(results).toContainText('Average of 3 pages');
+    // Only 2 of the 3 pages have a score: the overall is their average, and says so (2026-12-03 layout).
+    await expect(results).toContainText('The average of the 2 of your 3 pages scored so far.');
+    await expect(results).toContainText('Pages on target');
+    // "Your pages": weakest first — the unscored page, then 55, then the main page's 90.
     const rows = results.locator('[data-sa-page-scores] li');
     await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0)).toContainText('(main page)');
-    await expect(rows.nth(0)).toContainText('90/100');
+    await expect(rows.nth(0)).toContainText('Not scored yet');
     await expect(rows.nth(1)).toContainText('how-it-works');
     await expect(rows.nth(1)).toContainText('55/100');
-    await expect(rows.nth(2)).toContainText('not scored yet');
     await expect(rows.nth(1)).toContainText('Needs work');                 // 55 against a target of 85, in words
-    // Slice 3: the chart draws a line per page and a bold overall line, all named in the legend.
+    await expect(rows.nth(2)).toContainText('Main page');
+    await expect(rows.nth(2)).toContainText('90/100');
+    // The chart starts with the overall line; a button per page adds its line (2026-12-03).
     const legend = results.locator('[data-sa-chart-legend]');
     if (!(await legend.isVisible())) await results.getByText('Website score over time').click();   // cards start closed (fold.js)
     await expect(legend).toContainText('Overall');

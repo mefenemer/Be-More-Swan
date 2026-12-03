@@ -182,7 +182,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
                 : '"Why your score isn\'t higher", from the latest check (checkId — what is missing — what they said):');
             for (const o of failed) {
                 const w = work.find((x) => x.checkId === o.id && x.verifiedRunId === null && onPage(x, page));
-                lines.push(`- ${o.id} — ${clip(o.label, 160)} — ${w ? (w.status === 'accepted' ? `they said they will work on it (${day(w.updatedAt)})` : `they marked it done (${day(w.updatedAt)}), but this check still found it`) : 'not taken on'}`);
+                lines.push(`- ${o.id} — ${clip(o.label, 160)} — ${w ? (w.status === 'accepted' ? `they said they will work on it (${day(w.updatedAt)})` : w.status === 'dismissed' ? `they rejected it (${day(w.updatedAt)}) — it is in Archived` : `they marked it done (${day(w.updatedAt)}), but this check still found it`) : 'not taken on'}`);
             }
         }
         const stillFailing = (w: { checkId: string; pageUrl: string | null }) => checked.some((c) => onPage(w, c.page) && c.failed.some((o) => o.id === w.checkId));
@@ -198,7 +198,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     const fixes = await db.select({
         id: siteAuditFixes.id, location: siteAuditFixes.location, before: siteAuditFixes.beforeText, after: siteAuditFixes.afterText,
         status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId, updatedAt: siteAuditFixes.updatedAt,
-        pageUrl: siteAuditFixes.pageUrl,
+        pageUrl: siteAuditFixes.pageUrl, checkId: siteAuditFixes.checkId,
     }).from(siteAuditFixes)
         .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
         .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')))
@@ -212,7 +212,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
         lines.push('Suggested fixes waiting (fixId — where — now → suggested — status):');
         for (const f of waiting) {
             const stalled = f.status === 'accepted' && Date.now() - new Date(f.updatedAt).getTime() > 7 * 86_400_000;
-            lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
+            lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)}${f.checkId ? ` (puts right score check ${f.checkId})` : ''} — "${clip(f.before, 120)}" → "${clip(f.after, 160)}" — ${f.status === 'accepted' ? `they said they will make it${stalled ? ' (over a week ago, and it is not on the site yet)' : ''}` : 'not decided'}`);
         }
     } else {
         lines.push('No suggested fixes are waiting.');

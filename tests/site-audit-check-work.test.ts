@@ -32,6 +32,17 @@ check('a failing line can be taken on, and marked done straight away', () => {
     assert.deepStrictEqual(decideCheckWork(null, 'done', line('fail')), { op: 'upsert', status: 'done' });
 });
 
+check('Reject (2026-12-03): a failing line can be rejected; Bring back deletes the row; a rejected line is never confirmed', () => {
+    assert.deepStrictEqual(decideCheckWork(null, 'dismissed', line('fail')), { op: 'upsert', status: 'dismissed' });
+    assert.strictEqual(decideCheckWork(null, 'dismissed', line('pass')).op, 'refuse');
+    assert.deepStrictEqual(decideCheckWork({ status: 'dismissed', verifiedRunId: null }, 'open', line('fail')), { op: 'delete' });
+    const work = [
+        { id: 1, checkId: 'price', status: 'accepted', verifiedRunId: null },
+        { id: 2, checkId: 'cta', status: 'dismissed', verifiedRunId: null },
+    ];
+    assert.deepStrictEqual(checksNowPassing(work, [{ id: 'price', result: 'pass' }, { id: 'cta', result: 'pass' }]), [1]);
+});
+
 check('a line that is not failing cannot be newly taken on', () => {
     assert.strictEqual(decideCheckWork(null, 'accepted', line('pass')).op, 'refuse');
     assert.strictEqual(decideCheckWork(null, 'accepted', undefined).op, 'refuse');
@@ -94,7 +105,12 @@ check('the chat knows the ids and the card', () => {
     const chat = read('netlify/functions/chat-orchestrator.ts');
     assert.ok(snapshot.includes("checkId — what is missing — what they said"));
     assert.ok(chat.includes('SCORE CHECKS.'));
-    assert.ok(chat.includes('"I\'ll work on this", plus "See the suggested fix"'));
+    // 2026-12-03: a missed check has Reject ("dismissed"); a suggested fix is its own card with its wording (review of
+    // #1055: nothing links a fix to a check, so they are never paired).
+    assert.ok(chat.includes('a missed check with no fix of its own has "I\'ll work on this", "Reject"'));
+    const tab = read('src/components/assistant-site-audit.js');
+    assert.ok(!tab.includes('pairFixes') && !tab.includes('data-sa-pair') && !tab.includes('rejectedCompanion'), 'no fix is paired with a check');
+    assert.ok(chat.includes('"dismissed" when they reject it'));
 });
 
 check('the verdict comes from the run, so a failed or swept check never strands an item', () => {

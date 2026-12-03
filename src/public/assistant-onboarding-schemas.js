@@ -409,7 +409,7 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
           },
           {
             key: 'extraPages',
-            label: 'Other pages of your site to score (up to 4)',
+            label: 'Other pages of your site to score (up to 8)',
             type: 'textarea',
             required: false,
             placeholder: 'yourbusiness.co.uk/pricing\nyourbusiness.co.uk/how-it-works',

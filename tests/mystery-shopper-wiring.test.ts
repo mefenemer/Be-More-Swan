@@ -118,13 +118,13 @@ check('every tab and button the chat names is on the page', () => {
         '"Ideas for your other assistants"', '"Brief <name>"',
         // The six sub-tabs (2026-10-21) and the score explainer's buttons.
         '"Check all pages now"', '"All pages"', '"Check this page now"', '"Add a page"', '"To review"', '"In progress"', '"Done"', '"Needs attention"', '"Archived"',
-        '"Why your score isn\'t higher"', '"See the suggested fix"', '"Edit competitors"', '"Bring back"', '"Undo"']) {
+        '"Why your score isn\'t higher"', '"On your site now"', '"Other suggested fixes"', '"Edit competitors"', '"Bring back"', '"Undo"']) {
         assert.ok(surfaces.includes(name), `surfaces names ${name}`);
     }
     for (const label of ['Check my site now', 'Settings', "I'll make this change", '>Copy<', '>Reject<', "I've made this change", 'Ideas for your other assistants', '>Brief ${esc(who.name)}<',
         "['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']",
         'Check all pages now', 'All pages', 'Check this page now', 'Add a page',
-        "Why your score isn't higher", 'See the suggested fix', 'how to fix this', 'Edit competitors']) {
+        "Why your score isn't higher", 'On your site now', 'Suggested fixes', 'how to fix this', 'Edit competitors']) {
         assert.ok(tab.includes(label), `tab has ${label}`);
     }
 });

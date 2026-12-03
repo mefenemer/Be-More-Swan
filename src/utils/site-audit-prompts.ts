@@ -19,7 +19,7 @@ import { SPECIAL_CATEGORY_RULE } from '../constants/special-category-rule';
 import { SITE_AUDIT_CRAFT } from '../constants/site-audit-craft';
 import { currentDatePromptBlock } from './current-date-prompt';
 import type { SitePage } from './site-extract';
-import { LENS_LABEL, rubricFor, type AuditScore, type Lens, type SuggestedFix } from './site-score';
+import { LENS_LABEL, rubricFor, runDeterministicChecks, type AuditScore, type Lens, type SuggestedFix } from './site-score';
 import { OUTSIDE_PRODUCTS_RULE } from '../constants/assistant-shared-prompts';
 
 export interface AuditBrief {
@@ -115,6 +115,7 @@ const EVIDENCE_RULES = `<rules>
 - A testimonial or review is a real customer's own words. Never rewrite one or add a result they did not give; if proof is weak, suggest asking the customer for a specific result instead.
 - "suggestedText" replaces "currentText" in the same place and must do the same job there. Never take a passage about one thing (a referral offer, a testimonial) and replace it with a message about something else — if the page is missing something, quote the nearest text it would sit beside and add to it, keeping what was there.
 - "suggestedText" is the replacement, written for the ideal customer in plain British English. Use only facts that are on the page or in the products list. Where a better line needs a fact you don't have (a number of clients, a guarantee period), put a clear placeholder in square brackets, e.g. "[number] agencies", rather than inventing one.
+- "checkId" names the ONE question above (where your answer is the bad one) or failed check listed in <failed_checks> that this fix would put right. Leave it "" when the fix answers none of them. Never name a question you answered well, and never name one just because it is in the same area.
 - At most ${FIXES_PER_LENS} fixes, most important first. No fixes for things that are already fine.
 - Reply with the JSON object only.
 </rules>`;
@@ -124,9 +125,15 @@ function rubricBlock(lens: Lens): string {
     return `<questions>\n${lines.join('\n')}\n</questions>`;
 }
 
+/** This lens's code checks the page fails, so a fix can name the one it puts right ("checkId"). '' when none. */
+export function failedChecksBlock(lens: Lens, page: SitePage, competitors: SitePage[] = []): string {
+    const lines = runDeterministicChecks(page, competitors).filter((c) => c.lens === lens && c.result === 'fail').map((c) => `- ${c.id}: ${c.label}`);
+    return lines.length ? `<failed_checks>\nOur code checks found these problems on the page:\n${lines.join('\n')}\n</failed_checks>` : '';
+}
+
 const LENS_OUTPUT = `<output>
 {"answers":[{"id":"<question id>","yes":true,"evidence":"<exact quote or empty>"}],
- "fixes":[{"location":"<where on the page, e.g. Headline, Top button, Proof>","problem":"<why a buyer bounces, one sentence>","currentText":"<exact quote>","suggestedText":"<replacement>"}]}
+ "fixes":[{"location":"<where on the page, e.g. Headline, Top button, Proof>","problem":"<why a buyer bounces, one sentence>","currentText":"<exact quote>","suggestedText":"<replacement>","checkId":"<id of the question or failed check it puts right, or empty>"}]}
 </output>`;
 
 export interface LensPrompt { system: string; user: string; }
@@ -144,7 +151,10 @@ export function buildLensPrompt(
             parts.push(`<competitor n="${i + 1}">\n${JSON.stringify(pageForPrompt(c.page, 1200))}${changed}\n</competitor>`);
         });
     }
-    parts.push(rubricBlock(lens), EVIDENCE_RULES, SITE_AUDIT_CRAFT, LENS_OUTPUT);
+    parts.push(rubricBlock(lens));
+    const failedChecks = failedChecksBlock(lens, page, competitors.map((c) => c.page));
+    if (failedChecks) parts.push(failedChecks);
+    parts.push(EVIDENCE_RULES, SITE_AUDIT_CRAFT, LENS_OUTPUT);
     return { system: systemPrompt(LENS_ROLE[lens]), user: parts.join('\n\n') };
 }
 

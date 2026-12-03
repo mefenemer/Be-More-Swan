@@ -6174,6 +6174,9 @@ export const siteAuditFixes = pgTable("site_audit_fixes", {
   // Which page the fix was suggested for — verification only compares a fix with ITS page
   // (db/z-mystery-shopper-weekly.sql).
   pageUrl: text("page_url"),
+  // The score check this fix puts right (a code check or rubric question id), kept only when the page failed it
+  // — so a missed check shows its own fix (db/z-mystery-shopper-fix-check-link.sql). NULL = not linked.
+  checkId: text("check_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [

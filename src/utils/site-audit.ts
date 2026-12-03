@@ -42,7 +42,7 @@ import {
     describeChanges, diffSitePages, extractSitePage, pickSecondaryPages, siteContentHash, normaliseText, type SitePage,
 } from './site-extract';
 import {
-    groundFixes, isGrounded, sanitiseRubricAnswers, scoreAudit, suggestionIsLive, type AuditScore, type CheckOutcome, type Lens, type RubricAnswer, type SuggestedFix,
+    groundFixes, isGrounded, linkedCheckId, sanitiseRubricAnswers, scoreAudit, suggestionIsLive, type AuditScore, type CheckOutcome, type Lens, type RubricAnswer, type SuggestedFix,
 } from './site-score';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from './work-metering';
 import { recordPlatformIncident } from './platform-incident';
@@ -61,7 +61,7 @@ export const MAX_COMPETITORS = 3;
 /** Pages read on each competitor's site beyond its homepage (plan §3.6). */
 export const COMPETITOR_EXTRA_PAGES = 2;
 /** FR#76: other pages it scores each week, after "The page it scores". Each scored check uses a task. */
-export const MAX_EXTRA_PAGES = 4;
+export const MAX_EXTRA_PAGES = 8;
 
 /** Every page the audit scores, main page first. Pure. */
 export function auditPageList(audit: { url: string; extraPages?: unknown }): string[] {
@@ -687,7 +687,7 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
         // Every fix for this page — the user decided on each, so none is raised again with the same old text.
         const known = await db.select({
             id: siteAuditFixes.id, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
-            status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId,
+            status: siteAuditFixes.status, verifiedRunId: siteAuditFixes.verifiedRunId, checkId: siteAuditFixes.checkId,
         }).from(siteAuditFixes)
             .where(and(
                 eq(siteAuditFixes.auditId, audit.id),
@@ -715,13 +715,15 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
             return pageRead;
         }
 
-        // Priorities become fix rows (the rest stay in the report for the record).
+        // Priorities become fix rows (the rest stay in the report for the record). A fix keeps the check it names only
+        // when this page failed that check this time, so a missed check shows its own fix (linkedCheckId).
+        const failedIds = new Set(outcome.score.outcomes.filter((x) => x.result === 'fail').map((x) => x.id));
         const rows = outcome.report.priorities.map((p) => {
             const f = outcome.fixes[p.fix];
             return {
                 auditId: audit.id, runId, organisationId: orgId, lens: f.lens, location: f.location || null,
                 problem: f.problem, beforeText: f.currentText, afterText: f.suggestedText,
-                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl,
+                whyItMatters: p.whyItMatters, impact: p.impact, pageUrl, checkId: linkedCheckId(f, failedIds),
             };
         });
         // Don't re-raise a fix that is already on the list with the same old text — waiting, marked
@@ -731,6 +733,12 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
             .map((o) => normaliseText(o.beforeText)));
         const fresh = rows.filter((r) => !decided.has(normaliseText(r.beforeText)));
         if (fresh.length) await db.insert(siteAuditFixes).values(fresh);
+        // The same fix raised again, now naming the check it puts right: the one already waiting takes the link, so a
+        // fix suggested before links existed (or unlinked last time) can show inside its check (review of #1056).
+        for (const l of linksForWaitingFixes(known, rows)) {
+            await db.update(siteAuditFixes).set({ checkId: l.checkId })
+                .where(and(eq(siteAuditFixes.id, l.id), sql`${siteAuditFixes.checkId} IS NULL`));
+        }
 
         // The success latch: done + charged in ONE update, only from 'running'.
         const [latched] = await db.update(siteAuditRuns).set({
@@ -924,4 +932,22 @@ export function keyHistoryPages<T extends { status: string; page: string | null;
         carried = h.page;
     }
     return rows;
+}
+
+/**
+ * A fix raised again (same old text) that now names the check it puts right: the waiting copy (undecided or accepted,
+ * with no link yet) takes that link. One link per waiting fix; rejected and done fixes are left alone. Pure.
+ */
+export function linksForWaitingFixes(
+    known: Array<{ id: number; beforeText: string; status: string; checkId: string | null }>,
+    rows: Array<{ beforeText: string; checkId: string | null }>,
+): Array<{ id: number; checkId: string }> {
+    const out: Array<{ id: number; checkId: string }> = [];
+    for (const r of rows) {
+        if (!r.checkId) continue;
+        const k = known.find((f) => (f.status === 'open' || f.status === 'accepted') && !f.checkId
+            && !out.some((o) => o.id === f.id) && normaliseText(f.beforeText) === normaliseText(r.beforeText));
+        if (k) out.push({ id: k.id, checkId: r.checkId });
+    }
+    return out;
 }

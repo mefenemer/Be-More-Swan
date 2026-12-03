@@ -2215,7 +2215,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (clean(ui.conversionGoal, 200)) change.conversionGoal = clean(ui.conversionGoal, 200);
     if (Array.isArray(ui.competitorUrls)) change.competitorUrls = ui.competitorUrls.map((x) => clean(x, 500)).filter(Boolean).slice(0, 3);
     // FR#76: the other pages of their site it scores. The server checks they're on the same site.
-    if (Array.isArray(ui.extraPages)) change.extraPages = ui.extraPages.map((x) => clean(x, 500)).filter(Boolean).slice(0, 4);
+    if (Array.isArray(ui.extraPages)) change.extraPages = ui.extraPages.map((x) => clean(x, 500)).filter(Boolean).slice(0, 8);
     const wd = Number(ui.checkWeekday);
     if (ui.checkWeekday !== undefined && ui.checkWeekday !== null && Number.isInteger(wd) && wd >= 0 && wd <= 6) change.checkWeekday = wd;
     const row = (label, v) => `<p class="text-xs text-gray-700 mt-1"><span class="font-bold">${label}:</span> ${v}</p>`;
@@ -2307,12 +2307,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
   register('site_audit_fix_update', renderSiteAuditFixUpdateCard);
 
-  // { type: 'site_audit_check_update', decisions: [{ checkId, label, status: 'accepted'|'done'|'open', pageUrl? }] }
+  // { type: 'site_audit_check_update', decisions: [{ checkId, label, status: 'accepted'|'done'|'dismissed'|'open', pageUrl? }] }
   // pageUrl: the page the line is on (a checkId is per page; none = the main page) — pages first, Slice 4.
   // "I'll work on this" on a line of "Why your score isn't higher". `label` is only what this card
   // shows; the server saves the line's wording from its own latest check (site-audits.ts `check_work`).
   function renderSiteAuditCheckUpdateCard(ui, esc) {
-    const WORDS = { accepted: "I'll work on this", done: "I've done this", open: 'Not working on this' };
+    const WORDS = { accepted: "I'll work on this", done: "I've done this", dismissed: 'Reject', open: 'Not working on this' };
     const decisions = (Array.isArray(ui.decisions) ? ui.decisions : [])
       .map((d) => ({ checkId: String((d && d.checkId) || ''), label: String((d && d.label) || ''), status: d && d.status, pageUrl: d && typeof d.pageUrl === 'string' && d.pageUrl.trim() ? d.pageUrl.trim() : null }))
       .filter((d) => d.checkId && Object.prototype.hasOwnProperty.call(WORDS, d.status))
