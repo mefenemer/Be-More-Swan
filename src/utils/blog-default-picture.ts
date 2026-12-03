@@ -46,6 +46,7 @@ export async function getBlogDefaultPictureId(db: Db, organisationId: number): P
              WHERE s.organisation_id = ${organisationId}
                AND a.organisation_id = ${organisationId}
                AND a.asset_type = 'image'
+               AND a.purged_at IS NULL
              LIMIT 1`));
         const id = Number(rows[0]?.id);
         return Number.isInteger(id) && id > 0 ? id : null;
@@ -107,6 +108,17 @@ export async function setBlogDefaultPicture(db: Db, organisationId: number, asse
     } catch (err) {
         console.error('[blog-default-picture] could not save (is db/z-blog-default-feature-image.sql applied?)', err);
         return { ok: false, status: 503, error: 'The default feature image can’t be saved just now. Please try again later.' };
+    }
+    // The default is in use on every article without its own picture, so it must never be cleared out of
+    // My Content by retention (content-retention.ts only spares files marked Keep). Same write as Keep.
+    if (assetId !== null) {
+        try {
+            await (db as any).execute(sql`
+                UPDATE content_assets SET library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL, updated_at = now()
+                 WHERE id = ${assetId} AND organisation_id = ${organisationId}`);
+        } catch (err) {
+            console.warn('[blog-default-picture] could not mark the default picture Keep (non-fatal)', err);
+        }
     }
     return { ok: true, assetId };
 }

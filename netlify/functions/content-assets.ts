@@ -610,7 +610,20 @@ export default withLambda(async (event) => {
             await deleteStorageObject(existing.storageKey);
 
             await db.delete(contentAssets).where(eq(contentAssets.id, assetId));
-            return { statusCode: 200, body: JSON.stringify({ success: true, affectedPosts }) };
+
+            // Live blog articles whose banner was this picture — their own, or the blog's default (FR#83) —
+            // are rebuilt, so they fall back to the default or the placeholder instead of a missing file.
+            // Never fails the delete.
+            let blogArticlesUpdated = 0;
+            if (existing.organisationId) {
+                try {
+                    const { refreshLivePostsShowingPicture } = await import('../../src/utils/blog-publish');
+                    blogArticlesUpdated = (await refreshLivePostsShowingPicture(db, existing.organisationId, assetId)).refreshed;
+                } catch (err) {
+                    console.warn(`[content-assets] live blog articles not rebuilt after deleting asset ${assetId}:`, err instanceof Error ? err.message : err);
+                }
+            }
+            return { statusCode: 200, body: JSON.stringify({ success: true, affectedPosts, blogArticlesUpdated }) };
         }
 
         return { statusCode: 405, body: 'Method Not Allowed' };

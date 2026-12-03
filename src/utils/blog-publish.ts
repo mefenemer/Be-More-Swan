@@ -7,7 +7,7 @@
 // The caller has already loaded the post row and confirmed it belongs to `organisationId`.
 
 import { createHash, createHmac, randomUUID } from 'crypto';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 // NOTE: `marked` is NOT imported at module scope. It is ESM-only, and a static import compiles to
 // `require("marked")` in the CJS function bundle — which throws ERR_REQUIRE_ESM at MODULE LOAD on
 // the deploy runtime, killing every function that transitively imports this file before its handler
@@ -140,18 +140,53 @@ export async function refreshLiveSnapshot(db: any, organisationId: number, postI
 // The blog's default feature image changed (FR#83, blog-default-picture.ts): rebuild the live copy of
 // every published article without a picture of its own, so the blog shows the new default (or the
 // placeholder, when it was cleared) at once. One article failing never stops the rest.
-export async function refreshLivePostsWithoutOwnPicture(db: any, organisationId: number): Promise<{ refreshed: number; failed: number }> {
+//
+// `budgetMs`: stop STARTING rebuilds after this long and report how many are `left`, so a big blog never
+// runs past the function's 26 s (netlify.toml). The caller asks again with { refreshOnly: true } until
+// none are left — already-rebuilt articles are skipped (their live copy already shows the current default).
+export async function refreshLivePostsWithoutOwnPicture(
+    db: any, organisationId: number, opts: { budgetMs?: number } = {},
+): Promise<{ refreshed: number; failed: number; left: number }> {
+    const { getBlogDefaultPictureId } = await import('./blog-default-picture');
+    const current = await getBlogDefaultPictureId(db, organisationId);
+    // Only the articles whose live banner is not already the current default (or, with none, still shows one).
+    const shown = sql`(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId')`;
     const rows: Array<{ id: number }> = await db
         .select({ id: blogPosts.id })
         .from(blogPosts)
-        .where(and(eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'), isNull(blogPosts.featureAssetId)));
-    // A few at a time: a blog with hundreds of such articles must finish inside the request
-    // (netlify.toml gives blog-default-picture 26 s), and the DB pool is small.
+        .where(and(
+            eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'), isNull(blogPosts.featureAssetId),
+            current ? sql`${shown} IS DISTINCT FROM ${String(current)}` : sql`${shown} IS NOT NULL`,
+        ));
+    return refreshQueue(db, organisationId, rows.map((r) => r.id), opts.budgetMs);
+}
+
+// A picture was deleted from My Content: rebuild every live article whose banner was that picture — its
+// own (the FK has just cleared feature_asset_id, so it falls back to the default) or the blog's default
+// (blog_settings has just cleared it, so it falls back to the placeholder). Without this they kept
+// pointing at a file that no longer exists and showed no banner at all.
+export async function refreshLivePostsShowingPicture(db: any, organisationId: number, assetId: number): Promise<{ refreshed: number; failed: number; left: number }> {
+    const rows: Array<{ id: number }> = await db
+        .select({ id: blogPosts.id })
+        .from(blogPosts)
+        .where(and(
+            eq(blogPosts.organisationId, organisationId), eq(blogPosts.status, 'published'),
+            sql`(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}`,
+        ));
+    return refreshQueue(db, organisationId, rows.map((r) => r.id), 20_000);
+}
+
+// A few at a time (the DB pool is small), stopping new work once the budget is spent.
+export async function refreshQueue(
+    db: any, organisationId: number, ids: number[], budgetMs = 20_000,
+    refresh: (db: any, organisationId: number, id: number) => Promise<boolean> = refreshLiveSnapshot,
+): Promise<{ refreshed: number; failed: number; left: number }> {
+    const until = Date.now() + budgetMs;
     let refreshed = 0, failed = 0;
-    const queue = rows.map((r) => r.id);
+    const queue = [...ids];
     const worker = async () => {
-        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-            try { if (await refreshLiveSnapshot(db, organisationId, id)) refreshed++; }
+        for (let id = Date.now() < until ? queue.shift() : undefined; id !== undefined; id = Date.now() < until ? queue.shift() : undefined) {
+            try { if (await refresh(db, organisationId, id)) refreshed++; }
             catch (err) {
                 failed++;
                 console.warn(`[blog-publish] default picture: live copy of post ${id} not rebuilt:`, err instanceof Error ? err.message : err);
@@ -159,7 +194,7 @@ export async function refreshLivePostsWithoutOwnPicture(db: any, organisationId:
         }
     };
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
-    return { refreshed, failed };
+    return { refreshed, failed, left: queue.length };
 }
 
 export async function publishBlogPost(db: any, post: BlogPostRow, organisationId: number, baseUrl?: string | null): Promise<BlogPostRow> {

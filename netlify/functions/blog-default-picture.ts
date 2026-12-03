@@ -4,7 +4,9 @@
 //
 // GET                        → { default: { assetId, name, url } | null, articles, published }
 // POST { assetId: number }   → set it   } then rebuilds the live copy of every published article without
-// POST { assetId: null }     → clear it } a picture of its own → { ok, default, refreshed, failed, articles, published }
+// POST { assetId: null }     → clear it } a picture of its own → { ok, default, refreshed, failed, left, articles, published }
+// POST { refreshOnly: true } → no change; rebuilds the next batch → same shape. Callers repeat while left > 0
+//                              (a big blog can't be rebuilt inside one 26 s request).
 
 import { HandlerEvent } from '@netlify/functions';
 import { getDb } from '../../db/client';
@@ -30,18 +32,19 @@ export default withLambda(async (event: HandlerEvent) => {
     let body: any;
     try { body = JSON.parse(event.body || '{}'); }
     catch { return json(400, { error: 'Invalid JSON body.' }); }
-    if (!('assetId' in body)) return json(400, { error: 'assetId is required (null clears the default).' });
-
-    const assetId = body.assetId === null ? null : Number(body.assetId);
-    const saved = await setBlogDefaultPicture(db, orgId, assetId, ctx.userId ?? null);
-    if (!saved.ok) return json(saved.status, { error: saved.error });
+    if (body.refreshOnly !== true) {
+        if (!('assetId' in body)) return json(400, { error: 'assetId is required (null clears the default).' });
+        const assetId = body.assetId === null ? null : Number(body.assetId);
+        const saved = await setBlogDefaultPicture(db, orgId, assetId, ctx.userId ?? null);
+        if (!saved.ok) return json(saved.status, { error: saved.error });
+    }
 
     // The live blog follows at once. A failure here never undoes the saved setting: the next publish
     // or edit of each article picks it up anyway.
-    let refreshed = 0, failed = 0;
-    try { ({ refreshed, failed } = await refreshLivePostsWithoutOwnPicture(db, orgId)); }
+    let refreshed = 0, failed = 0, left = 0;
+    try { ({ refreshed, failed, left } = await refreshLivePostsWithoutOwnPicture(db, orgId, { budgetMs: 18_000 })); }
     catch (err) { console.warn('[blog-default-picture] live articles not rebuilt:', err instanceof Error ? err.message : err); failed = -1; }
 
     const [pic, counts] = await Promise.all([loadBlogDefaultPicture(db, orgId), countArticlesWithoutOwnPicture(db, orgId)]);
-    return json(200, { ok: true, default: pic, refreshed, failed, ...counts });
+    return json(200, { ok: true, default: pic, refreshed, failed, left, ...counts });
 });

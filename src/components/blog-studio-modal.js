@@ -3845,11 +3845,22 @@
     setStatus(statusId, assetId ? 'Saving\u2026' : 'Removing\u2026');
     api('blog-default-picture', { method: 'POST', body: JSON.stringify({ assetId: assetId }) }).then(function (res) {
       if (!res.ok) { setStatus(statusId, (res.body && res.body.error) || 'Couldn\u2019t save it \u2014 please try again.'); return; }
-      var b = res.body || {};
+      // A big blog is rebuilt in batches: ask for the next one until none are left.
+      var total = (res.body && res.body.refreshed) || 0;
+      function more(r, rounds) {
+        if (!r.ok || !r.body || !(r.body.left > 0) || rounds >= 30) return Promise.resolve(r);
+        setStatus(statusId, 'Saved \u2014 updating your live articles (' + total + ' so far)\u2026');
+        return api('blog-default-picture', { method: 'POST', body: JSON.stringify({ refreshOnly: true }) })
+          .then(function (n) { if (n.ok && n.body) total += n.body.refreshed || 0; return more(n.ok ? n : r, n.ok ? rounds + 1 : 30); });
+      }
+      return more(res, 0).then(function (last) {
+      var b = Object.assign({}, res.body || {}, { refreshed: total, left: last.body ? last.body.left : 0 });
       var live = b.refreshed ? ' ' + b.refreshed + (b.refreshed === 1 ? ' live article' : ' live articles') + ' updated. ' + LIVE_DELAY : '';
+      if (b.left > 0) live += ' ' + b.left + ' more will update the next time you save here.';
       setStatus(statusId, (assetId ? 'Saved \u2014 articles without their own feature image now use this picture.' : 'Default removed \u2014 articles without their own feature image show a placeholder.') + live);
       renderDefaultPicture(b);
       document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: assetId, source: 'studio' } }));
+      });
     }).catch(function () { setStatus(statusId, 'Couldn\u2019t save it \u2014 please try again.'); });
   }
   // Images only; a click saves it. Its own small grid, because openLibrary() belongs to an open article.

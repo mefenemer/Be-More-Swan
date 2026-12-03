@@ -12,7 +12,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPublishedPayload } from '../src/utils/blog-publish';
+import { buildPublishedPayload, refreshQueue } from '../src/utils/blog-publish';
 import { pickCardImage } from '../src/utils/blog-card-image';
 import { checkDefaultPictureAsset, renderBlogDefaultPictureForChat } from '../src/utils/blog-default-picture';
 import {
@@ -137,6 +137,38 @@ async function main() {
     const chatSession = read('src/components/chat-session.js');
     const endpoint = read('netlify/functions/blog-default-picture.ts');
 
+    console.log('\nRebuilding live articles\n');
+
+    await check('rebuilds all of them, one failure never stops the rest', async () => {
+        const seen: number[] = [];
+        const r = await refreshQueue({}, 1, [1, 2, 3, 4, 5, 6], 20_000, async (_db, _o, id) => { seen.push(id); if (id === 3) throw new Error('boom'); return true; });
+        assert.deepEqual(r, { refreshed: 5, failed: 1, left: 0 });
+        assert.deepEqual(seen.sort(), [1, 2, 3, 4, 5, 6]);
+    });
+    await check('a spent time budget stops new rebuilds and reports how many are left (the caller asks again)', async () => {
+        const r = await refreshQueue({}, 1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 30, async () => { await new Promise((ok) => setTimeout(ok, 40)); return true; });
+        assert.equal(r.refreshed, 4, 'the four started inside the budget finish');
+        assert.equal(r.left, 6);
+    });
+
+    const assetsFn = read('netlify/functions/content-assets.ts');
+    const defaultUtil = read('src/utils/blog-default-picture.ts');
+    const publish = read('src/utils/blog-publish.ts');
+    await check('deleting a picture from My Content rebuilds the live articles whose banner it was', () => {
+        const del = assetsFn.indexOf('await db.delete(contentAssets).where(eq(contentAssets.id, assetId));');
+        assert.ok(del > 0);
+        assert.ok(assetsFn.indexOf('refreshLivePostsShowingPicture(db, existing.organisationId, assetId)') > del, 'after the row is gone, so the rebuild falls back');
+        assert.ok(publish.includes("(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}"));
+    });
+    await check('the default picture is kept out of retention, and a purged one is never used', () => {
+        assert.ok(defaultUtil.includes('library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL'));
+        assert.ok(defaultUtil.includes('AND a.purged_at IS NULL'));
+    });
+    await check('both clients ask for the next batch while articles are left', () => {
+        assert.ok(studio.includes("JSON.stringify({ refreshOnly: true })"));
+        assert.ok(chatSession.includes("postActionCall('blog-default-picture', { refreshOnly: true })"));
+    });
+
     await check('Blog setup has a "Default feature image" section, hidden inside an article\'s editor', () => {
         assert.ok(studio.includes('data-bs-sec="default-picture"'));
         assert.ok(studio.includes('#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=default-picture],'));
@@ -150,7 +182,7 @@ async function main() {
         assert.ok(/state\.hasFeature = own \|\| dflt;/.test(studio), 'no "no feature image" question when the default will be used');
     });
     await check('changing the default rebuilds the live articles without their own picture', () => {
-        assert.ok(endpoint.includes('refreshLivePostsWithoutOwnPicture(db, orgId)'));
+        assert.ok(endpoint.includes('refreshLivePostsWithoutOwnPicture(db, orgId, { budgetMs: 18_000 })'));
     });
     await check('the chat can propose it, the card renders, and its click posts to the same endpoint', () => {
         assert.ok(orchestrator.includes('DEFAULT FEATURE IMAGE —'));

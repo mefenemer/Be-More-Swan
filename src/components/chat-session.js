@@ -1289,8 +1289,13 @@
       const d = e.detail || {};
       const respond = typeof d.respond === 'function' ? d.respond : () => {};
       try {
-        const r = await postActionCall('blog-default-picture', { assetId: d.op === 'clear' ? null : d.assetId });
-        const n = Number(r.refreshed) || 0;
+        let r = await postActionCall('blog-default-picture', { assetId: d.op === 'clear' ? null : d.assetId });
+        let n = Number(r.refreshed) || 0;
+        // A big blog is rebuilt in batches: ask for the next one until none are left.
+        for (let i = 0; i < 30 && Number(r.left) > 0; i++) {
+          r = await postActionCall('blog-default-picture', { refreshOnly: true });
+          n += Number(r.refreshed) || 0;
+        }
         const live = n ? ` ${n} live article${n === 1 ? '' : 's'} updated — readers see it within about 5 minutes.` : '';
         respond({ ok: true, message: (d.op === 'clear' ? 'Default feature image removed.' : 'Done — articles without their own feature image now use this picture.') + live });
         document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: d.op === 'clear' ? null : d.assetId, source: 'chat' } }));

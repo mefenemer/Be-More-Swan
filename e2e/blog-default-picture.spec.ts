@@ -133,3 +133,25 @@ test('the chat card shows the picture and sends the choice on a click', async ({
     await card.screenshot({ path: 'test-results/blog-default-picture-chat-card.png' });
     expect(pageErrors).toEqual([]);
 });
+
+test('a big blog is updated in batches until no articles are left', async ({ page, api, pageErrors }) => {
+    await page.setViewportSize({ width: 1200, height: 950 });
+    stubBlog(api);
+    const bodies: unknown[] = [];
+    let left = 250;
+    api.set('blog-default-picture', (_r, body) => {
+        if (!body) return { default: null, articles: 300, published: 300 };
+        bodies.push(body);
+        const done = Math.min(100, left); left -= done;
+        return { ok: true, default: { assetId: 77, name: 'Logo banner', url: LIBRARY[0].storageUrl }, refreshed: done, failed: 0, left, articles: 300, published: 300 };
+    });
+    await load(page);
+    await page.evaluate(() => (window as unknown as { openBlogStudio(o: object): void }).openBlogStudio({ mode: 'setup', assistantId: 7 }));
+    const sec = page.locator('[data-bs-sec="default-picture"]');
+    if (!(await sec.evaluate((d) => (d as HTMLDetailsElement).open))) await sec.locator('summary').click();
+    await page.locator('#bs-dfp-choose').click();
+    await page.locator('#bs-dfp-picker img[alt="Logo banner"]').click();
+    await expect(page.locator('#bs-dfp-status')).toContainText('250 live articles updated.');
+    expect(bodies).toEqual([{ assetId: 77 }, { refreshOnly: true }, { refreshOnly: true }]);
+    expect(pageErrors).toEqual([]);
+});
