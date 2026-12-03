@@ -166,7 +166,7 @@ check('"I\'ll work on this" reads the line from its OWN page\'s latest check, no
     // The latest-run query is filtered to the page; the main page also owns runs that recorded no page.
     assert.match(body, /pageUrl === audit\.url\s*\?\s*sql`\(\$\{siteAuditRuns\.pageUrl\} IS NULL OR \$\{siteAuditRuns\.pageUrl\} = \$\{pageUrl\}\)`\s*:\s*eq\(siteAuditRuns\.pageUrl, pageUrl\)/);
     // The page must be one it scores; the row is keyed and saved on that page.
-    assert.match(body, /if \(!auditPageList\(audit\)\.includes\(pageUrl\)\) return json\(400/);
+    assert.match(body, /const pageUrl = listedPage\(auditPageList\(audit\), body\.pageUrl\);\n\s*if \(pageUrl === null\) return json\(400/);
     assert.match(body, /eq\(siteAuditCheckWork\.pageUrl, pageUrl\)/);
     assert.match(body, /organisationId: orgId, pageUrl, checkId, lens:/);
     assert.ok(!/pageUrl: audit\.url/.test(body), 'no row is pinned to the main page any more');
@@ -191,7 +191,7 @@ check('each page\'s newest scored check: main page may claim runs with no page, 
 
 check('every page\'s newest ideas wait on To review; only older checks\' ideas are Archived', () => {
     const api = read('netlify/functions/site-audits.ts');
-    assert.match(api, /pastIdeas, latestRunIds, briefs,/);
+    assert.match(api, /pastIdeas, latestRunIds, pages, briefs,/);
     assert.match(api, /page: sql<string \| null>`coalesce\(\$\{siteAuditRuns\.pageUrl\}, \$\{siteAuditRuns\.scores\} ->> 'url'\)`,\n\s*\}\)\.from\(siteAuditRuns\)\.where\(and\(\n\s*eq\(siteAuditRuns\.auditId, audit\.id\), eq\(siteAuditRuns\.status, 'done'\),\n\s*sql`jsonb_typeof/);
     const tab = read('src/components/assistant-site-audit.js');
     const buckets = tab.slice(tab.indexOf('function buckets()'), tab.indexOf('function counts('));

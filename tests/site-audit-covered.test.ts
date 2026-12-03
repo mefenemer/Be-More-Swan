@@ -184,7 +184,7 @@ check('the score over time: month, quarter or year, one line against the target,
     assert.match(tab, /Show as a table/);
     const api = read('netlify/functions/site-audits.ts');
     assert.match(api, /inArray\(siteAuditRuns\.status, \['done', 'unchanged'\]\)[\s\S]{0,160}interval '366 days'/);
-    assert.match(api, /pastIdeas, latestRunIds, briefs, briefsAvailable, scoreHistory, previousLenses,/);
+    assert.match(api, /pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory, previousLenses,/);
 });
 
 console.log('\nThe Website tab and My Assistants');
