@@ -281,7 +281,7 @@ async function approveTicketPrOnce(db: Db, kind: PrTicketKind, id: number, opts:
                 UPDATE feature_requests SET prod_pr_url = ${pr.url}, dev_prod_merged_at = coalesce(dev_prod_merged_at, now()),
                        dev_runner_id = NULL, dev_runner_heartbeat = NULL, approval_note = NULL, approval_requested_at = NULL, updated_at = now()
                  WHERE id = ${id}`);
-            message = `✅ Prod PR #${pr.number} approved${who} and ${how} into main. Moves to Released once the production deploy contains it (no one is notified).`;
+            message = `✅ Prod PR #${pr.number} approved${who} and ${how} into main. Moves to Released once the production deploy contains it, and then its submitter and voters are told.`;
         } else if (pr.base === 'main') {
             await db.execute(sql`
                 UPDATE feature_requests SET prod_pr_url = ${pr.url}, status = 'released', released_at = coalesce(released_at, now()),

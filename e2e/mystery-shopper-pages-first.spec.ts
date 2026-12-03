@@ -215,8 +215,13 @@ test('tidy-up: tick items and act on them together, fold a page, Settings has a 
     await expect(host.getByText('No side-by-side plan table')).toHaveCount(0);
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(fold).toBeFocused();
+    // A real chevron, not a text arrow too small to read (owner, 2026-12-03): right when folded, down when open.
+    await expect(fold.locator('[data-sa-fold-chevron]')).toHaveAttribute('style', /rotate\(-90deg\)/);
+    expect((await fold.locator('[data-sa-fold-chevron]').boundingBox())!.width).toBeGreaterThanOrEqual(16);
+    await host.locator('[data-sa-group="bemoreswan.com/pricing"]').screenshot({ path: 'test-results/tidy-fold-closed.png' });
     await fold.click();
     await expect(host.getByText('No side-by-side plan table')).toBeVisible();
+    await expect(fold.locator('[data-sa-fold-chevron]')).toHaveAttribute('style', /rotate\(0deg\)/);
 
     // Tick everything on the pricing page: two missed checks and the fix take "I'll work on these"; the fix and the
     // idea take "Reject".

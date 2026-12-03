@@ -841,7 +841,8 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
     // To the person who suggested the idea and everyone who voted for it, when an admin moves the card
     // on the Feature requests board. Only the moves a customer cares about email; every move still
     // shows in the bell. {{feature.your_part}} is "you suggested" or "you voted for". No Duplicate email:
-    // the status dropdown's Duplicate combines nothing, so "we've combined them" would be untrue.
+    // the status dropdown's Duplicate combines nothing, so "we've combined them" would be untrue. The Merge
+    // button does combine them, and sends feature_merged.
     {
         triggerKey: 'feature_status_planned',
         name: 'Feature request: planned',
@@ -895,6 +896,19 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
         bodyHtml: greet +
             p("Thank you for <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}. After looking at it carefully, we've decided not to build it for now.") +
             p('We read every idea, and yours helps us understand what matters to you. Please keep them coming.') +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        // The Merge button on the Feature requests board: to the merged card's submitter and voters. Their votes
+        // now count on the other request, which is named so they can find it.
+        triggerKey: 'feature_merged',
+        name: 'Feature request: combined with another request',
+        category: 'Account',
+        subject: 'Your idea has joined a request: {{feature.into_title}}',
+        preheader: "Someone asked for the same thing, so we've combined them.",
+        bodyHtml: greet +
+            p("<strong>{{feature.title}}</strong>, the idea {{feature.your_part}}, asks for the same thing as <strong>{{feature.into_title}}</strong>, so we've combined them. Votes for your idea now count towards it.") +
+            p('You can follow <strong>{{feature.into_title}}</strong> in Help &amp; Support ▸ Feature Requests.') +
             button('See your requests', 'link.action_url') + signoff,
     },
 ];

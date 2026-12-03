@@ -32,7 +32,7 @@
 //   npx tsx scripts/feature-requests.ts --env prod prod-pr <id> --pr <url>       (record the PR into main: "Prod PR" pill)
 //   npx tsx scripts/feature-requests.ts --env prod ask-approval <id> --pr <url> [--file <why.md>] [--override-review "<why>"]
 //                                         (medium/high PRs into staging need the code-reviewer agent's verdict for their head commit first)
-//                                         (shows the owner an "Approve PR #N" button; their click merges it; into main → Released, no one notified)
+//                                         (shows the owner an "Approve PR #N" button; their click merges it; into main → Released once production has it, and the live check tells its submitter + voters)
 //   npx tsx scripts/feature-requests.ts --env prod withdraw-approval <id>
 
 import 'dotenv/config';

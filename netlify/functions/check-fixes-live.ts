@@ -22,8 +22,15 @@ import { autoCloseQuietTickets } from '../../src/utils/ticket-auto-close';
 import { runFeatureLiveCheck, type FeatureLiveResult } from '../../src/utils/feature-proof';
 import { BUILD_COMMIT } from '../../src/generated/build-commit';
 import { sweepMergedPrs, type SweepResult } from '../../src/utils/pr-approvals';
+import { startFeatureEmails } from '../../src/utils/feature-status-email';
 
-export async function runFixesLiveCheck(): Promise<FixLiveResult & { mergesSynced?: number; ticketsAutoClosed: number; features: FeatureLiveResult; approvals: SweepResult }> {
+/**
+ * `base` is where the feature emails' background job runs: this site. The staging poke (run-fix-live-check.ts)
+ * passes its own address; the scheduled run has no request, and Netlify runs scheduled functions only on the
+ * production deploy, so it is bemoreswan.com there. The job also checks the card's title, so a job sent to the
+ * wrong site's database sends nothing.
+ */
+export async function runFixesLiveCheck(opts: { base?: string | null } = {}): Promise<FixLiveResult & { mergesSynced?: number; ticketsAutoClosed: number; features: FeatureLiveResult; approvals: SweepResult }> {
     const db = getDb();
     // Merges to staging running in GitHub Actions first, so one that just landed is checked below.
     const mergesSynced = await syncOpenCloudMerges(db);
@@ -32,9 +39,13 @@ export async function runFixesLiveCheck(): Promise<FixLiveResult & { mergesSynce
     // Support tickets follow the same 7-quiet-days rule (src/utils/ticket-auto-close.ts) on the same tick.
     const ticketsAutoClosed = await autoCloseQuietTickets(db);
     // Feature requests: staging CI/deploy for merged features, and Released only once THIS deploy contains
-    // them (src/utils/feature-proof.ts). Silent: no submitter or voter is notified. Never throws.
+    // them (src/utils/feature-proof.ts). Their submitters and voters are told (bell there, email below). Never throws.
     const features = await runFeatureLiveCheck(db, { deployedSha: BUILD_COMMIT, token: process.env.GITHUB_FIX_CHECK_TOKEN || undefined });
     if (features.skipped) console.warn(`[check-fixes-live] feature live check skipped: ${features.skipped}`);
+    // Each one just released: its submitter and voters got the bell above; now the "it's ready" email.
+    for (const f of features.releasedFeatures) {
+        await startFeatureEmails(opts.base ?? null, { featureId: f.id, status: 'released', settle: false, expectTitle: f.title });
+    }
     // The approval record (docs/review-tiers-plan.md, Phase 3): every PR merged into staging/main, its tier and
     // second-opinion verdict, however it was merged. Never throws.
     const approvals = await sweepMergedPrs(db);
@@ -44,7 +55,8 @@ export async function runFixesLiveCheck(): Promise<FixLiveResult & { mergesSynce
 
 export default withLambda(async () => {
     try {
-        const result = await runFixesLiveCheck();
+        // Scheduled: production only (see runFixesLiveCheck).
+        const result = await runFixesLiveCheck({ base: process.env.BASE_URL || 'https://bemoreswan.com' });
         return {
             statusCode: 200,
             headers: { 'Content-Type': 'application/json' },
