@@ -1058,7 +1058,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             ${pick.length ? `<input type="checkbox" data-sa-sel-group="${esc(g.key)}" ${on && on === pick.length ? 'checked' : ''} ${on && on < pick.length ? 'data-sa-partial' : ''} aria-label="Select everything on ${esc(g.title)}" class="h-4 w-4 shrink-0">` : '<span class="w-4 shrink-0" aria-hidden="true"></span>'}
             <button type="button" data-sa-fold="${esc(g.key)}" aria-expanded="${open}" class="flex-1 min-w-0 flex items-center justify-between gap-2 text-left">
               <span class="text-sm font-black text-gray-900 break-all">${esc(g.title)}${g.score !== null && g.score !== undefined ? ` <span class="font-normal text-gray-500">· ${esc(g.score)}/100</span>` : ''}</span>
-              <span class="text-xs text-gray-500 whitespace-nowrap">${esc(mine.length)} item${mine.length === 1 ? '' : 's'} <span aria-hidden="true">${open ? '▾' : '▸'}</span></span>
+              <span class="flex items-center gap-1.5 text-xs text-gray-500 whitespace-nowrap">${esc(mine.length)} item${mine.length === 1 ? '' : 's'}<svg data-sa-fold-chevron aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="width:18px;height:18px;flex-shrink:0;color:#4b5563;transition:transform .15s;transform:rotate(${open ? 0 : -90}deg)"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg></span>
             </button>
           </div>
           ${open ? `<div class="px-4 pb-4 space-y-4 border-t border-gray-100 pt-3">${sectionsOf(mine)}</div>` : ''}
