@@ -15,6 +15,7 @@
 
 import { sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
+import { BLOG_SETTINGS_FORBIDDEN } from './blog-settings-access';
 import { checkDefaultPictureAsset, countArticlesWithoutOwnPicture, getBlogDefaultPictureId, loadBlogDefaultPicture } from './blog-default-picture';
 
 type Db = ReturnType<typeof getDb>;
@@ -58,12 +59,15 @@ export function blogDefaultPictureCardFrom(
     asset: { name: string | null; assetType: string | null; url: string | null } | null,
     current: { assetId: number; name: string } | null,
     counts: { articles: number; published: number },
+    /** false = this person isn't an owner or admin (blog-settings-access.ts); undefined = not known. */
+    canManage?: boolean,
 ): BlogDefaultPictureCard {
     const card: BlogDefaultPictureCard = {
         type: BLOG_DEFAULT_PICTURE_PROPOSAL_TYPE, op: req.op, assetId: req.assetId,
         name: req.op === 'set' ? (asset?.name || null) : null, url: req.op === 'set' ? (asset?.url || null) : null,
         current, articles: counts.articles, published: counts.published, blocked: null,
     };
+    if (canManage === false) { card.blocked = BLOG_SETTINGS_FORBIDDEN; return card; }
     if (req.op === 'set') {
         const problem = checkDefaultPictureAsset(asset);
         if (problem) card.blocked = `${problem} You can choose any picture yourself in Blog setup ▸ Default feature image on the Blogs tab.`;
@@ -74,7 +78,7 @@ export function blogDefaultPictureCardFrom(
     return card;
 }
 
-export async function resolveBlogDefaultPictureProposal(db: Db, organisationId: number, req: BlogDefaultPictureRequest): Promise<BlogDefaultPictureCard | null> {
+export async function resolveBlogDefaultPictureProposal(db: Db, organisationId: number, req: BlogDefaultPictureRequest, opts: { canManage?: boolean } = {}): Promise<BlogDefaultPictureCard | null> {
     try {
         const [currentPic, counts] = await Promise.all([loadBlogDefaultPicture(db, organisationId), countArticlesWithoutOwnPicture(db, organisationId)]);
         const current = currentPic ? { assetId: currentPic.assetId, name: currentPic.name } : null;
@@ -90,7 +94,7 @@ export async function resolveBlogDefaultPictureProposal(db: Db, organisationId: 
                 asset = { name: r.name, assetType: r.asset_type, url };
             }
         }
-        return blogDefaultPictureCardFrom(req, asset, current, counts);
+        return blogDefaultPictureCardFrom(req, asset, current, counts, opts.canManage);
     } catch (err) {
         console.error('[chat-blog-default-picture] could not build the card (non-fatal)', err);
         return null;

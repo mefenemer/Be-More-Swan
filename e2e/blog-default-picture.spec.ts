@@ -155,3 +155,39 @@ test('a big blog is updated in batches until no articles are left', async ({ pag
     expect(bodies).toEqual([{ assetId: 77 }, { refreshOnly: true }, { refreshOnly: true }]);
     expect(pageErrors).toEqual([]);
 });
+
+test('a teammate who is not an owner or admin sees the blog-wide settings but not the controls', async ({ page, api, pageErrors }) => {
+    await page.setViewportSize({ width: 1200, height: 950 });
+    stubBlog(api, { defaultId: 77 });
+    api.set('blog-default-picture', { default: { assetId: 77, name: 'Logo banner', url: LIBRARY[0].storageUrl }, articles: 5, published: 3, canManageBlogSettings: false });
+    api.set('blog-keywords', { keywords: [{ keyword: 'wellbeing', articles: 2, published: 1 }], canManageBlogSettings: false });
+    await load(page);
+    await page.evaluate(() => (window as unknown as { openBlogStudio(o: object): void }).openBlogStudio({ mode: 'setup', assistantId: 7 }));
+    const sec = page.locator('[data-bs-sec="default-picture"]');
+    if (!(await sec.evaluate((d) => (d as HTMLDetailsElement).open))) await sec.locator('summary').click();
+    await expect(page.locator('#bs-dfp-current img')).toBeVisible();
+    await expect(page.locator('#bs-dfp-choose')).toBeHidden();
+    await expect(page.locator('#bs-dfp-upload')).toBeHidden();
+    await expect(page.locator('#bs-dfp-clear')).toBeHidden();
+    await expect(page.locator('#bs-dfp-count')).toContainText('Only the workspace owner or an admin can change it.');
+    await sec.screenshot({ path: 'test-results/blog-default-picture-member.png' });
+
+    const kw = page.locator('[data-bs-sec="keywords"]');
+    if (!(await kw.evaluate((d) => (d as HTMLDetailsElement).open))) await kw.locator('summary').click();
+    await expect(kw.locator('.bs-kw-table tr')).toHaveCount(1);
+    await expect(kw.getByRole('button', { name: 'Rename wellbeing' })).toHaveCount(0);
+    await expect(kw).toContainText('Only the workspace owner or an admin can rename or remove a keyword on every article.');
+    expect(pageErrors).toEqual([]);
+});
+
+test('a teammate who is not an owner or admin is not offered "use on every article" on an article', async ({ page, api, pageErrors }) => {
+    await page.setViewportSize({ width: 1400, height: 950 });
+    stubBlog(api, { ownFeature: 78 });
+    api.set('blog-media', { feature: { assetId: 78, name: 'Harbour at dawn', url: LIBRARY[1].storageUrl }, inline: [], defaultFeature: null, canManageBlogSettings: false });
+    await load(page);
+    await page.evaluate((id) => (window as unknown as { openBlogStudio(o: object): void }).openBlogStudio({ postId: id, assistantId: 7 }), POST_ID);
+    await page.locator('[data-bs-sec="feature"] summary').click();
+    await expect(page.locator('#bs-feature-remove')).toBeVisible();
+    await expect(page.locator('#bs-feature-make-default')).toBeHidden();
+    expect(pageErrors).toEqual([]);
+});

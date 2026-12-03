@@ -23,6 +23,8 @@ The **feature image** is the banner at the top of an article. It is also the pic
 
 You can also open any article in Blog Studio and, in its **Feature image** section, click **Use this picture on every article that has no feature image of its own**.
 
+Only the workspace **owner** or an **admin** can set, change or remove the default. Other teammates see it, and can still choose a picture for one article.
+
 ## Which articles use it
 
 - An article with its **own** feature image keeps it. The default never replaces a picture you chose.

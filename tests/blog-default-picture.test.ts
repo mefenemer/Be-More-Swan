@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { buildPublishedPayload, refreshQueue } from '../src/utils/blog-publish';
 import { pickCardImage } from '../src/utils/blog-card-image';
 import { checkDefaultPictureAsset, renderBlogDefaultPictureForChat } from '../src/utils/blog-default-picture';
+import { BLOG_SETTINGS_FORBIDDEN, canManageBlogSettings } from '../src/utils/blog-settings-access';
+import { blogKeywordCardFrom } from '../src/utils/chat-blog-keywords';
 import {
     BLOG_DEFAULT_PICTURE_PROPOSAL_TYPE, blogDefaultPictureCardFrom, blogDefaultPictureFromUiElement, refreshBlogDefaultPictureCards,
 } from '../src/utils/chat-blog-default-picture';
@@ -137,6 +139,32 @@ async function main() {
     const chatSession = read('src/components/chat-session.js');
     const endpoint = read('netlify/functions/blog-default-picture.ts');
 
+    console.log('\nWho may change a setting for the whole blog (owner, 2026-12-03: owners and admins)\n');
+
+    await check('owners and admins only', () => {
+        assert.equal(canManageBlogSettings('owner'), true);
+        assert.equal(canManageBlogSettings('admin'), true);
+        for (const r of ['member', 'viewer', '', null, undefined]) assert.equal(canManageBlogSettings(r as any), false, String(r));
+    });
+    await check('the chat cards are blocked for anyone else, before the click', () => {
+        const pic = blogDefaultPictureCardFrom({ op: 'set', assetId: 77 }, { name: 'L', assetType: 'image', url: null }, null, { articles: 2, published: 1 }, false);
+        assert.equal(pic.blocked, BLOG_SETTINGS_FORBIDDEN);
+        const kw = blogKeywordCardFrom({ op: 'remove', from: 'wellbeing', to: null }, [{ keyword: 'wellbeing', articles: 2, published: 1 }] as any, false);
+        assert.equal(kw.blocked, BLOG_SETTINGS_FORBIDDEN);
+        // Not known (a reloaded card) stays as it was; the endpoint still refuses.
+        assert.equal(blogKeywordCardFrom({ op: 'remove', from: 'wellbeing', to: null }, [{ keyword: 'wellbeing', articles: 2, published: 1 }] as any).blocked, null);
+    });
+    await check('both endpoints refuse a change from anyone else; a rebuild stays open', () => {
+        const ep = read('netlify/functions/blog-default-picture.ts');
+        const kwEp = read('netlify/functions/blog-keywords.ts');
+        const gate = ep.indexOf("if (!canManageBlogSettings(ctx.role)) return json(403, { error: BLOG_SETTINGS_FORBIDDEN });");
+        assert.ok(gate > ep.indexOf('if (body.refreshOnly !== true) {'), 'inside the change branch, not on refreshOnly');
+        assert.ok(kwEp.indexOf("if (!canManageBlogSettings(ctx.role)) return json(403, { error: BLOG_SETTINGS_FORBIDDEN });") > kwEp.indexOf("if (event.httpMethod !== 'POST')"));
+        const orch = read('netlify/functions/chat-orchestrator.ts');
+        assert.ok(orch.includes('resolveBlogKeywordProposal(db, orgId, blogKeywordReq, { canManage: canManageBlogSettings(ctx.role) })'));
+        assert.ok(orch.includes('resolveBlogDefaultPictureProposal(db, orgId, blogDefaultPictureReq, { canManage: canManageBlogSettings(ctx.role) })'));
+    });
+
     console.log('\nRebuilding live articles\n');
 
     await check('rebuilds all of them, one failure never stops the rest', async () => {
@@ -161,7 +189,11 @@ async function main() {
         assert.ok(publish.includes("(${blogPosts.publishedPayload} -> 'featureImage' ->> 'assetId') = ${String(assetId)}"));
         assert.ok(/refreshLivePostsShowingPicture\(db: any, organisationId: number, assetId: number, budgetMs = 6_000\)/.test(publish), 'inside the DELETE\'s default 10 s');
         assert.ok(assetsFn.includes('blogArticlesLeft'), 'reports what is left');
-        assert.ok(read('my-content.js').includes("body: JSON.stringify({ refreshOnly: true })"), 'My Content finishes the rest');
+        assert.ok(read('my-content.js').includes("body: JSON.stringify({ refreshOnly: true, organisationId: d.blogOrganisationId })"), 'My Content finishes the rest, in the picture\'s own workspace');
+        assert.ok(assetsFn.includes('blogOrganisationId: existing.organisationId'));
+        assert.ok(/requireOrgMembership\(db, ctx\.userId, other\)/.test(endpoint), 'only a workspace the caller belongs to');
+        assert.ok(endpoint.indexOf('body.refreshOnly === true && body.organisationId != null') >= 0, 'only for a rebuild, never a change to the setting');
+        assert.ok(endpoint.includes('if (otherWorkspace) return json(200, { ok: true, refreshed, failed, left });'), 'another workspace\'s picture and counts are not returned');
     });
     await check('the default picture is kept out of retention, and a purged one is never used', () => {
         assert.ok(defaultUtil.includes('library_kept_at = coalesce(library_kept_at, now()), retention_delete_after = NULL'));
