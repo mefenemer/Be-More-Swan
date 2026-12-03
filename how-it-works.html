@@ -70,6 +70,8 @@
         @media (min-width: 768px) { .hw-two { grid-template-columns:1fr 1fr; } }
         .hw-card { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.75rem; box-shadow:0 1px 2px rgba(0,0,0,.04); }
         .hw-card h3 { font-size:1.2rem; font-weight:800; color:#111827; margin:0 0 .6rem; }
+        .hw-faq { display:grid; gap:1rem; margin:1.5rem 0; }
+        .hw-faq .hw-card p { margin:0; color:#4b5563; line-height:1.6; }
         .hw-card ul { margin:.75rem 0 0; padding:0; list-style:none; }
         .hw-card li { position:relative; padding-left:1.4rem; margin:.45rem 0; color:#4b5563; line-height:1.55; }
         .hw-card li::before { content:''; position:absolute; left:0; top:.6em; width:.55rem; height:.55rem; border-radius:9999px; background:var(--color-emerald-700); opacity:.75; }
@@ -293,6 +295,41 @@
                 <div class="hw-promise"><strong>Brand-safe from day one</strong><p>Every assistant follows built-in safety rules that come before any instruction, so your business is never put somewhere it shouldn&rsquo;t be.</p></div>
                 <div class="hw-promise"><strong>One flat monthly fee</strong><p>Work is counted in tasks. When the month&rsquo;s allowance is used, your assistants simply pause &mdash; there is never a surprise bill.</p></div>
                 <div class="hw-promise"><strong>Your business stays yours</strong><p>Your data is kept apart from every other customer&rsquo;s and is never used to train AI models. You own what your assistants make.</p></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Questions -->
+    <!-- Questions people ask. Shortened from faq.html: keep the facts in step with it when either
+         changes. scripts/build-seo-html.mjs builds this page's FAQPage JSON-LD from #page-faq
+         (each h3 = a question, the next <p> = its answer), so edit here, never the generated block. -->
+    <section class="hw-section">
+        <div class="hw-wrap">
+            <div class="hw-narrow">
+                <h2 class="hw-h2 hw-center">Questions people ask</h2>
+                <div id="page-faq" class="hw-faq">
+                    <div class="hw-card">
+                        <h3>How quickly can I get started?</h3>
+                        <p>Minutes, not weeks. A setup guide walks you through choosing a plan, telling us about your business and what you sell, then hiring an assistant and answering its setup questions: typically 10&ndash;15 minutes in all.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Do I need to know anything about coding?</h3>
+                        <p>No. There are no automation builders and nothing to configure. You pick an assistant, answer a short set of plain-English questions about your business and how you want it to sound, connect the apps you already use, and it starts working.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Does my assistant work in the background?</h3>
+                        <p>Yes, if you want it to. For recurring work, such as three social posts a week, you set the schedule once and your assistant drafts to it on its own, without you logged in. For one-off jobs, open a chat and brief it whenever you like.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>Can my assistant publish without my approval?</h3>
+                        <p>Only if you set it up that way. By default every draft waits in your review queue until you approve it. Once you&rsquo;re confident, you can let specific work publish automatically, and turn that off again at any time.</p>
+                    </div>
+                    <div class="hw-card">
+                        <h3>What if it writes something I don&rsquo;t like?</h3>
+                        <p>Turn it down and say why. Your assistant turns that into a rule it follows next time, so it gets closer to how you want things with every round.</p>
+                    </div>
+                </div>
+                <p class="hw-p hw-center">More answers on our <a href="faq.html" class="underline font-semibold">FAQ page</a>.</p>
             </div>
         </div>
     </section>

@@ -163,29 +163,72 @@ export function pricingJsonLd(plans) {
  * Returns '' when the section has no questions, so the caller can fail loudly.
  */
 export function homeFaqJsonLd(html) {
+    return faqJsonLd(html, '#home-faq', `${SITE_ORIGIN}/#faq`);
+}
+
+/** Q&A pairs from a section: each `<selector> h3` is a question, the first <p> after it the answer. */
+function faqEntries(html, selector) {
     const $ = cheerio.load(html);
     const norm = (s) => s.replace(/\s+/g, ' ').trim();
     const entries = [];
-    $('#home-faq h3').each((_, el) => {
+    $(`${selector} h3`).each((_, el) => {
         const q = norm($(el).text());
         const $a = $(el).nextAll('p').first().clone();
         $a.find('[hidden]').remove();
         const a = norm($a.text());
         if (q && a) entries.push({ q, a });
     });
+    return entries;
+}
+
+function faqJsonLd(html, selector, id, extra = {}) {
+    const entries = faqEntries(html, selector);
     if (!entries.length) return '';
     return ldJson({
         '@context': 'https://schema.org',
         '@type': 'FAQPage',
-        '@id': `${SITE_ORIGIN}/#faq`,
+        '@id': id,
         isPartOf: { '@type': 'WebSite', url: `${SITE_ORIGIN}/` },
         publisher: { '@id': `${SITE_ORIGIN}/#organization` },
+        ...extra,
         mainEntity: entries.map(({ q, a }) => ({
             '@type': 'Question',
             name: q,
             acceptedAnswer: { '@type': 'Answer', text: a },
         })),
     }, '    ');
+}
+
+/**
+ * The home page's hand-written Organization node (`@id` …/#organization), read from its JSON-LD so
+ * the company facts live in one place. null when index.html has none.
+ */
+export function organizationNode(indexHtml) {
+    const $ = cheerio.load(indexHtml);
+    let found = null;
+    const visit = (n) => {
+        if (found || !n || typeof n !== 'object') return;
+        if (Array.isArray(n)) return n.forEach(visit);
+        if (n['@type'] === 'Organization' && n['@id'] === `${SITE_ORIGIN}/#organization`) { found = n; return; }
+        Object.values(n).forEach(visit);
+    };
+    $('script[type="application/ld+json"]').each((_, el) => {
+        try { visit(JSON.parse($(el).text())); } catch { /* a broken block is the page's own problem */ }
+    });
+    if (!found) return null;
+    const { '@context': _ctx, ...node } = found;
+    return node;
+}
+
+/**
+ * FAQPage JSON-LD for a marketing page's "Questions people ask" section (`#page-faq`, same shape
+ * as #home-faq). `org` (from organizationNode) is written in full as the publisher, so the page
+ * also says what kind of business this is — crawlers that read one page don't follow the @id.
+ * Returns '' when the section has no questions, so the caller can fail loudly.
+ */
+export function pageFaqJsonLd(html, pagePath, org) {
+    return faqJsonLd(html, '#page-faq', `${SITE_ORIGIN}/${pagePath}#faq`,
+        org ? { url: `${SITE_ORIGIN}/${pagePath}`, publisher: org } : { url: `${SITE_ORIGIN}/${pagePath}` });
 }
 
 // ── Assistant pages ───────────────────────────────────────────────────────────
