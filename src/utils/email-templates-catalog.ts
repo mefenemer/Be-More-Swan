@@ -836,6 +836,67 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
             p("The product team will review it, and we'll let you know when its status changes and when it's ready. Your support request is now closed, so you only have one place to look.") +
             button('See your requests', 'link.action_url') + signoff,
     },
+
+    // ── Feature requests: the status moved (src/utils/feature-status-email.ts) ─────────────────
+    // To the person who suggested the idea and everyone who voted for it, when an admin moves the card
+    // on the Feature requests board. Only the moves a customer cares about email; every move still
+    // shows in the bell. {{feature.your_part}} is "you suggested" or "you voted for". No Duplicate email:
+    // the status dropdown's Duplicate combines nothing, so "we've combined them" would be untrue.
+    {
+        triggerKey: 'feature_status_planned',
+        name: 'Feature request: planned',
+        category: 'Account',
+        subject: 'Your idea is planned: {{feature.title}}',
+        preheader: "It's on our roadmap.",
+        bodyHtml: greet +
+            p("Good news about <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}. We've added it to our roadmap.") +
+            p("We'll let you know when we start building it and when it's ready.") +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'feature_status_in_progress',
+        name: 'Feature request: being built',
+        category: 'Account',
+        subject: 'We are building it: {{feature.title}}',
+        preheader: 'Work has started on an idea you care about.',
+        bodyHtml: greet +
+            p('Work has started on <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}.') +
+            p("We'll email you again as soon as it's ready to use.") +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'feature_status_on_hold',
+        name: 'Feature request: on hold',
+        category: 'Account',
+        subject: 'On hold for now: {{feature.title}}',
+        preheader: "We've paused this idea for the moment.",
+        bodyHtml: greet +
+            p("We've put <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}, on hold for now.") +
+            p("It isn't off the table. We'll let you know if we pick it back up.") +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'feature_status_released',
+        name: 'Feature request: ready',
+        category: 'Account',
+        subject: 'It is ready: {{feature.title}}',
+        preheader: 'An idea you asked for is now live in Be More Swan.',
+        bodyHtml: greet +
+            p('<strong>{{feature.title}}</strong>, the idea {{feature.your_part}}, is now live in Be More Swan. You can start using it today.') +
+            p('Thank you for helping shape Be More Swan.') +
+            button('See your requests', 'link.action_url') + signoff,
+    },
+    {
+        triggerKey: 'feature_status_declined',
+        name: 'Feature request: not going ahead',
+        category: 'Account',
+        subject: 'An update on your idea: {{feature.title}}',
+        preheader: "We've decided not to build this one.",
+        bodyHtml: greet +
+            p("Thank you for <strong>{{feature.title}}</strong>, the idea {{feature.your_part}}. After looking at it carefully, we've decided not to build it for now.") +
+            p('We read every idea, and yours helps us understand what matters to you. Please keep them coming.') +
+            button('See your requests', 'link.action_url') + signoff,
+    },
 ];
 
 /** Look up a default by trigger key (used as the send-time fallback). */
