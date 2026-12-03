@@ -35,10 +35,6 @@ function stubShopper(api: ApiStub, opts: { extraPages: string[] }) {
         checkWork: [], checkWorkAvailable: true, briefs: [], team: [],
         vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3, maxExtraPages: 4 },
         scoreHistory: [{ at: day(0), score: 90, page: HOME }, ...(multi ? [{ at: day(0), score: 55, page: HOW }] : [])],
-        pageScores: [
-            { url: HOME, main: true, score: 90, at: day(0) },
-            ...opts.extraPages.map((u) => ({ url: u, main: false, score: u === HOW ? 55 : null, at: u === HOW ? day(0) : null })),
-        ],
         // Each page's latest check (site-audits.ts `pages`, pages-first Slice 1).
         latestRunIds: [{ url: HOME, runId: 40 }, ...(opts.extraPages.includes(HOW) ? [{ url: HOW, runId: 41 }] : [])],
         pages: [
@@ -100,7 +96,26 @@ test('FR#76: the Results tab leads with the overall score and lists each page', 
     await expect(rows.nth(1)).toContainText('how-it-works');
     await expect(rows.nth(1)).toContainText('55/100');
     await expect(rows.nth(2)).toContainText('not scored yet');
-    await page.screenshot({ path: 'test-results/feature-76-results.png' });
+    await expect(rows.nth(1)).toContainText('Needs work');                 // 55 against a target of 85, in words
+    // Slice 3: the chart draws a line per page and a bold overall line, all named in the legend.
+    const legend = results.locator('[data-sa-chart-legend]');
+    if (!(await legend.isVisible())) await results.getByText('Website score over time').click();   // cards start closed (fold.js)
+    await expect(legend).toContainText('Overall');
+    await expect(legend).toContainText('how-it-works');
+    // One round of checks so far: the overall is a point, not a number floating by a page's dot.
+    await expect(results.locator('[data-sa-chart] [data-sa-overall-point]')).toHaveCount(1);
+    await results.getByText('Show as a table').click();
+    await expect(results.locator('details table thead')).toContainText('Overall after it');
+    // The overall after each check: the average of each page's latest score up to then (90, then (90 + 55) / 2 → 73).
+    await expect(results.locator('details table tbody tr').nth(0)).toContainText('73');
+    await expect(results.locator('details table tbody tr').nth(1)).toContainText('90');
+    await page.screenshot({ path: 'test-results/feature-76-results.png', fullPage: true });
+    // A page's bar opens that page on the Website tab (opening the chart's card may have folded the score's).
+    if (!(await rows.nth(1).isVisible())) await results.locator('summary').first().click();
+    await rows.nth(1).locator('[data-sa-results-page]').click();
+    await expect(page.locator('#maintab-btn-website')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator(`#site-audit-host [data-sa-pages] [data-sa-page="${HOW}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#site-audit-host [data-sa-page-score]')).toContainText('55');
     expect(pageErrors).toEqual([]);
 });
 

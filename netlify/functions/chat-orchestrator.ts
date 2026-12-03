@@ -1080,7 +1080,7 @@ function mysteryShopperSurfaces(): string {
   - "Done" — fixes a check confirmed are live, score checks the page now passes, and older briefs.
   - "Needs attention" — changes promised over a week ago and still not on the site, score checks taken on over a week ago and still not passing, a check that didn't finish, and competitors that couldn't be read (with "Edit competitors", which opens "Settings" at them).
   - "Archived" — fixes and ideas they rejected (each with "Bring back") and earlier checks' ideas nobody acted on. Never suggest anything there again.
-- "Results" tab — their website score out of 100 and its three parts (each bar green if it went up since the last check, red if it went down, grey if unchanged), "Website score over time" as a line chart for the last "Month", "Quarter" or "Year" against their target, then how this assistant is doing and the score they are working towards (their goals).
+- "Results" tab — with one page: their website score out of 100 and its three parts (each bar green if it went up since the last check, red if it went down, grey if unchanged). With several pages: the overall score, then "Each page's latest score", a bar per page against the target (green on target, amber within 10, red needs work, with the words), and picking a page's bar opens that page on the Website tab. Then "Website score over time": a line per page (a page it no longer scores is faded and marked "(no longer scored)"), with several pages a bold "Overall" line, for the last "Month", "Quarter" or "Year" against their target, with "Show as a table" listing every check; then how this assistant is doing and the score they are working towards (their goals).
 Everything you can do here, the user can also do there by hand.`;
 }
 

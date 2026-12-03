@@ -35,7 +35,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, samePage, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -146,11 +146,6 @@ export default withLambda(async (event) => {
         )).orderBy(desc(siteAuditRuns.id)).limit(400)).reverse();
         keyHistoryPages(history);
         const scored = history.filter((h) => h.status === 'done' && h.lenses);
-        // Up / down on each part compares the same page only: a first check of a new page has nothing before it.
-        const latestScored = latest ? scored.find((h) => h.id === latest.id) ?? null : null;
-        // The check of the same page before it (extra pages' checks sit in between since FR#76).
-        const before = latestScored ? [...scored].reverse().find((h) => h.id < latestScored.id && samePage(h.page, latestScored.page)) ?? null : null;
-        const previousLenses = before ? before.lenses : null;
         const scoreHistory = history.map((h) => ({ at: h.at, score: h.score, page: h.page ?? null }));
         // Each page's newest scored check: their ideas wait on To review, older checks' ideas are Archived. The main
         // page's is `latest` itself (same page filter); the others come from the history above, newest first.
@@ -173,11 +168,6 @@ export default withLambda(async (event) => {
             ],
             history,
             runs,
-        });
-        // FR#76: every page it scores now, main page first, with its latest score — for the overall score's breakdown.
-        const pageScores = auditPageList(audit).map((url, i) => {
-            const last = [...history].reverse().find((h) => samePage(h.page, url) || (i === 0 && !h.page));
-            return { url, main: i === 0, score: i === 0 ? audit.currentScore : last?.score ?? null, at: last?.at ?? null };
         });
         // Fixes from runs that finished. A run swept as stuck after writing its fixes never showed
         // its report, so its fixes must not appear either.
@@ -283,7 +273,7 @@ export default withLambda(async (event) => {
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
-            pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory, previousLenses, pageScores,
+            pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory,
             checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
         });
     }

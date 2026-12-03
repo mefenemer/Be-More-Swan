@@ -42,7 +42,14 @@ function stubShopper(api: ApiStub) {
         pastIdeas: [{ runId: 42, at: day(1), page: PRICING, handoffs: [{ target: 'blog_writer', title: 'What does IT support cost?', brief: 'An article on prices.' }] }],
         latestRunIds: [{ url: HOME, runId: 40 }, { url: PRICING, runId: 42 }],
         vocab: { conversionGoals: ['Book a call'], weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], maxCompetitors: 3, maxExtraPages: 4 },
-        scoreHistory: [{ at: day(1), score: 82, page: HOME }, { at: day(1), score: 55, page: PRICING }],
+        // Four weeks of each page, plus a page it no longer scores (Slice 3's chart).
+        scoreHistory: [
+            { at: day(29), score: 68, page: 'https://bemoreswan.com/old' },
+            { at: day(22), score: 72, page: HOME }, { at: day(22), score: 60, page: PRICING }, { at: day(21), score: 70, page: 'https://bemoreswan.com/old' },
+            { at: day(15), score: 76, page: HOME }, { at: day(15), score: 62, page: PRICING },
+            { at: day(8), score: 79, page: HOME }, { at: day(8), score: 58, page: PRICING },
+            { at: day(1), score: 82, page: HOME }, { at: day(1), score: 55, page: PRICING },
+        ],
         pageScores: [{ url: HOME, main: true, score: 82, at: day(1) }, { url: PRICING, main: false, score: 55, at: day(1) }, { url: CONTACT, main: false, score: null, at: null }],
         pages: [
             { url: HOME, main: true, latestRunId: 40, at: day(1), score: 82, previousScore: 79, lenses: lenses(88, 76, 81), previousLenses: lenses(85, 74, 79),
@@ -138,5 +145,32 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     await expect(host.locator('[data-sa-fix-card="8"]')).toBeVisible();
     await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
     await expect(host.locator('[data-sa-subtab="done"]')).toHaveAttribute('aria-selected', 'true');
+    expect(pageErrors).toEqual([]);
+});
+
+test('Results tab: each page as a bar against the target, and a line per page with the overall', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    stubShopper(api);
+    await openWebsiteTab(page);
+    await page.locator('#maintab-btn-goals').click();
+    const results = page.locator('#site-audit-results-host');
+    const bars = results.locator('[data-sa-results-page]');
+    if (!(await bars.first().isVisible())) await results.locator('summary').first().click();   // cards start closed (fold.js)
+    await expect(bars).toHaveCount(3);
+    await expect(bars.nth(1)).toContainText('55/100');
+    await expect(bars.nth(1)).toContainText('Needs work');
+    await expect(bars.nth(1)).toContainText('▼ 3');
+    await expect(bars.nth(2)).toContainText('not scored yet');
+    await results.locator('[data-sa-page-scores]').screenshot({ path: 'test-results/pages-first-results-bars.png' });
+    const legend = results.locator('[data-sa-chart-legend]');
+    if (!(await legend.isVisible())) await results.getByText('Website score over time').click();
+    await expect(legend.locator('li')).toHaveCount(4);   // Overall, two pages, the old page
+    await expect(legend).toContainText('bemoreswan.com/old (no longer scored)');
+    // A line per page with more than one check, and the overall in bold; the old page dashed.
+    await expect(results.locator('[data-sa-chart] svg path[stroke-width="3"]')).toHaveCount(1);
+    await expect(results.locator('[data-sa-chart] svg path[stroke-dasharray]')).toHaveCount(1);
+    await expect(results.locator('[data-sa-chart] svg path[stroke-width="2"]')).toHaveCount(3);
+    await results.locator('[data-sa-chart]').hover({ position: { x: 400, y: 100 } });
+    await expect(results.locator('[data-sa-chart] [data-tip]')).toBeVisible();
+    await results.locator('[data-sa-chart]').locator('..').screenshot({ path: 'test-results/pages-first-results-chart.png' });
     expect(pageErrors).toEqual([]);
 });
