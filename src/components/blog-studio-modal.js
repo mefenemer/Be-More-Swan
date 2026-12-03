@@ -326,8 +326,8 @@
     // Setup vs post (2026-10-21). Search Console and the widget are set once per business, so a
     // post's editor no longer carries them as sections 7 and 8 — a link at the foot of its rail opens
     // "Blog setup", which is this same panel showing only those two.
-    + '#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=search],#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=widget],#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=keywords]{display:none;}'
-    + '#bms-blog-backdrop.bs-setup .bs-sec:not([data-bs-sec=search]):not([data-bs-sec=widget]):not([data-bs-sec=keywords]){display:none;}'
+    + '#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=search],#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=widget],#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=default-picture],#bms-blog-backdrop:not(.bs-setup) [data-bs-sec=keywords]{display:none;}'
+    + '#bms-blog-backdrop.bs-setup .bs-sec:not([data-bs-sec=search]):not([data-bs-sec=widget]):not([data-bs-sec=keywords]):not([data-bs-sec=default-picture]){display:none;}'
     + '#bms-blog-backdrop.bs-setup #bs-workspace{grid-template-columns:minmax(0,1fr);max-width:680px;}'
     + '#bms-blog-backdrop.bs-setup #bs-workspace > div:nth-child(2),#bms-blog-backdrop.bs-setup #bs-setup-link,#bms-blog-backdrop.bs-setup .bs-sec-num{display:none;}'
     + '#detail-rq-blog-setup .bs-sec-num{display:none;}'
@@ -361,6 +361,8 @@
     + '.bs-feature-empty{font-size:12px;color:#6b7280;border:2px dashed #d1d5db;border-radius:10px;'
     + 'padding:22px 14px;text-align:center;line-height:1.5;background:#fafafa;}'
     + '.bs-feature-preview{position:relative;}'
+    + '.bs-feature-default img{opacity:.85;}'
+    + '.bs-feature-default-note{font-size:12px;color:#6b7280;margin-top:6px;}'
     + '.bs-feature-preview img{width:100%;border-radius:10px;display:block;}'
     // Removing the hero used to be a grey word in a row of five other grey words. As a labelled
     // control sitting ON the image there is no question what it removes.
@@ -561,6 +563,8 @@
     + '          <div id="bs-feature-preview" class="bs-feature-empty">Drop an image here to make it the feature image.</div>'
     + '          <button type="button" id="bs-feature-remove" class="bs-feature-remove bs-hidden">\u2715 Remove feature image</button>'
     + '        </div>'
+    + '        <div id="bs-feature-default-note" class="bs-feature-default-note bs-hidden"></div>'
+    + '        <button type="button" id="bs-feature-make-default" class="bs-linkbtn bs-hidden" style="margin-top:6px;">Use this picture on every article that has no feature image of its own</button>'
     + '        <span id="bs-feature-status" class="bs-status"></span>'
     // Column layouts. Media and text blocks are then dragged in by their handles; the row stacks
     // on a phone.
@@ -688,6 +692,25 @@
     + '        </div>'
     + '        </div>'
     + '      </details>'
+    // The blog's default feature image (Blog setup only; FR#83, src/utils/blog-default-picture.ts): the banner
+    // on every article without a feature image of its own. Saved through blog-default-picture, as the chat card is.
+    + '      <details class="bs-sec" data-bs-sec="default-picture">'
+    + '<summary class="bs-sec-head"><span class="bs-sec-num">6</span><span class="bs-sec-titles"><span class="bs-sec-title">Default feature image</span><span class="bs-sec-sub">One picture for every article that has no feature image of its own</span></span><svg class="bs-sec-chev" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg></summary>'
+    + '        <div class="bs-sec-body">'
+    + '        <div class="bs-status" style="margin-bottom:8px;">Articles with their own feature image keep it. Every other article shows this picture as its banner — on your blog and when it\u2019s shared. '
+    + 'Changing it updates your live articles straight away. To use a different picture on one article, choose it in that article\u2019s <strong>Feature image</strong> section in Blog Studio.</div>'
+    + '        <div id="bs-dfp-current"><div class="bs-feature-empty">Loading&hellip;</div></div>'
+    + '        <div id="bs-dfp-count" class="bs-status" style="font-size:11px;margin-top:4px;"></div>'
+    + '        <div class="bs-row" style="margin-top:10px;">'
+    + '          <button type="button" id="bs-dfp-upload" class="bs-btn bs-btn-ghost bs-btn-sm"><span class="bs-btn-ico">\u2B06\uFE0F</span>Upload an image</button>'
+    + '          <button type="button" id="bs-dfp-choose" class="bs-btn bs-btn-ghost bs-btn-sm"><span class="bs-btn-ico">\uD83D\uDDC2</span>Choose from your library</button>'
+    + '          <button type="button" id="bs-dfp-clear" class="bs-linkbtn bs-hidden">Remove the default</button>'
+    + '          <input type="file" id="bs-dfp-upload-input" class="bs-hidden" accept="image/png,image/jpeg,image/gif,image/webp">'
+    + '        </div>'
+    + '        <div id="bs-dfp-picker" class="bs-media-picker bs-hidden" style="margin-top:10px;"></div>'
+    + '        <span id="bs-dfp-status" class="bs-status" role="status"></span>'
+    + '        </div>'
+    + '      </details>'
     // Blog-wide keywords (Blog setup only): every keyword the blog uses, with rename / merge / remove.
     + '      <details class="bs-sec" data-bs-sec="keywords">'
     + '<summary class="bs-sec-head"><span class="bs-sec-num">6</span><span class="bs-sec-titles"><span class="bs-sec-title">Keywords</span><span class="bs-sec-sub">The words readers browse your blog by — change one on every article at once</span></span><svg class="bs-sec-chev" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg></summary>'
@@ -770,7 +793,7 @@
     + '        </div>'
     + '      </details>'
     + '      <button type="button" id="bs-setup-link" class="bs-setup-link">Blog setup \u203A'
-    + '<span>Keywords, Google Search Console, the blog widget, embed code and RSS feed \u2014 set once for your whole blog.</span></button>'
+    + '<span>Default feature image, keywords, Google Search Console, the blog widget, embed code and RSS feed \u2014 set once for your whole blog.</span></button>'
     + '    </div>'
     + '    <div>'
     // The buttons here do nothing of their own: each presses its twin in "Approve & publish", so
@@ -2009,11 +2032,27 @@
 
   // ── Feature / inline media (reuses content-assets + generate-ai-image + pexels-search) ─────────
   var mediaEls;
-  function renderFeature(feature) {
+  // `defaultFeature` (FR#83): the blog's default feature image, sent by blog-media when the article has
+  // no picture of its own. It is shown, faded, with a note saying where it comes from — and counts as a
+  // feature image, so confirmFeatureImage() doesn't ask about one the article will in fact have.
+  function renderFeature(feature, defaultFeature) {
     // Read by confirmFeatureImage() before Publish / Approve / Schedule. null until blog-media
     // answers: a failed load must not nag about an image the post may well have.
-    state.hasFeature = !!(feature && feature.url);
-    if (feature && feature.url) {
+    var own = !!(feature && feature.url);
+    var dflt = !own && !!(defaultFeature && defaultFeature.url);
+    state.hasFeature = own || dflt;
+    state.featureAssetId = own ? feature.assetId : null;
+    var note = el('bs-feature-default-note'), makeDefault = el('bs-feature-make-default');
+    if (note) {
+      note.classList.toggle('bs-hidden', !dflt);
+      note.innerHTML = dflt ? 'This is your blog\u2019s <strong>default feature image</strong> (Blog setup). Upload or choose a picture here to use a different one on this article.' : '';
+    }
+    if (makeDefault) makeDefault.classList.toggle('bs-hidden', !own);
+    if (dflt) {
+      mediaEls.preview.className = 'bs-feature-preview bs-feature-default';
+      mediaEls.preview.innerHTML = '<img src="' + esc(defaultFeature.url) + '" alt="">';
+      mediaEls.remove.classList.add('bs-hidden');
+    } else if (own) {
       mediaEls.preview.className = 'bs-feature-preview';
       mediaEls.preview.innerHTML = '<img src="' + feature.url + '" alt="">';
       mediaEls.remove.classList.remove('bs-hidden');
@@ -2029,7 +2068,7 @@
     if (!state.postId) return;
     api('blog-media?blogPostId=' + state.postId, { method: 'GET' }).then(function (res) {
       if (!res.ok) return;
-      renderFeature(res.body.feature);
+      renderFeature(res.body.feature, res.body.defaultFeature);
       var map = {};
       (res.body.inline || []).forEach(function (m) { if (m.url) map[m.assetId] = m.url; });
       if (state.editor && state.editor.setAssetUrls) state.editor.setAssetUrls(map);
@@ -3254,7 +3293,10 @@
       setFeatureStatus('Removing…');
       api('blog-media', { method: 'POST', body: JSON.stringify({ blogPostId: state.postId, action: 'detach', role: 'feature' }) })
         .then(function (res) {
-          if (res.ok) { renderFeature(res.body.feature); setFeatureStatus('Feature image removed.'); }
+          if (res.ok) {
+            renderFeature(res.body.feature, res.body.defaultFeature);
+            setFeatureStatus(res.body.defaultFeature ? 'Feature image removed \u2014 your blog\u2019s default feature image is used instead.' : 'Feature image removed.');
+          }
           else setFeatureStatus((res.body && res.body.error) || 'Could not remove it.');
         });
     });
@@ -3329,6 +3371,26 @@
       openLibrary({ featureOnly: true });
       setStatus('bs-feature-status', 'Click the picture you want as the feature image.');
     });
+    // FR#83: this article's picture becomes the blog's default feature image.
+    el('bs-feature-make-default').addEventListener('click', function () {
+      if (!state.featureAssetId) return;
+      saveDefaultPicture(state.featureAssetId, 'bs-feature-status');
+    });
+
+    // ── Blog setup ▸ Default feature image (FR#83) ─────────────────────────────────────────────────
+    el('bs-dfp-upload').addEventListener('click', function () { el('bs-dfp-upload-input').click(); });
+    el('bs-dfp-upload-input').addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!/^image\//.test(file.type || '')) { setStatus('bs-dfp-status', 'The default feature image has to be a picture.'); return; }
+      setStatus('bs-dfp-status', 'Uploading\u2026');
+      uploadContentAsset(file)
+        .then(function (asset) { saveDefaultPicture(asset.id, 'bs-dfp-status'); })
+        .catch(function (err) { setStatus('bs-dfp-status', err.message || 'Upload failed. Please try again.'); });
+    });
+    el('bs-dfp-choose').addEventListener('click', openDefaultPicker);
+    el('bs-dfp-clear').addEventListener('click', function () { saveDefaultPicture(null, 'bs-dfp-status'); });
 
     // A column layout is body structure, not media, so it doesn't go through the picker — it goes
     // straight into the draft, after whichever block the author last touched, and the editor
@@ -3642,6 +3704,7 @@
       loadWidget();
       loadSearchConsole();
       loadKeywordManager();
+      loadDefaultPicture();
       var gsc = document.querySelector('#bms-blog-backdrop [data-bs-sec="search"]');
       if (gsc) gsc.open = true;
       revealKeywordsIfAsked();
@@ -3750,6 +3813,86 @@
   // blog-keywords.ts does the work on the server; this only draws the list and asks before changing
   // more than one article.
   var kwm = { rows: [], editing: null, removing: null };
+
+  // ── The blog's default feature image (FR#83) ────────────────────────────────────────────────────
+  // netlify/functions/blog-default-picture does the work (and rebuilds the live articles that use it);
+  // this draws Blog setup's section and saves from it or from an article's "Use this picture on every
+  // article" link. The chat card saves through the same endpoint and fires blog:defaultPictureChanged.
+  function defaultCountText(b) {
+    if (!b || typeof b.articles !== 'number' || !b.articles) return '';
+    var n = b.articles === 1 ? '1 article has no feature image of its own' : b.articles + ' articles have no feature image of their own';
+    return n + (b.published ? ' (' + b.published + ' live)' : '') + '.';
+  }
+  function renderDefaultPicture(b) {
+    var box = el('bs-dfp-current'); if (!box) return;
+    var d = b && b.default;
+    box.innerHTML = d && d.url
+      ? '<div class="bs-feature-preview"><img src="' + esc(d.url) + '" alt="' + esc(d.name || '') + '"></div>'
+      : '<div class="bs-feature-empty">' + (d ? esc(d.name || 'Picture') : 'No default yet \u2014 articles without a feature image show a plain placeholder.') + '</div>';
+    el('bs-dfp-clear').classList.toggle('bs-hidden', !d);
+    setStatus('bs-dfp-count', defaultCountText(b));
+  }
+  function loadDefaultPicture() {
+    if (!el('bs-dfp-current')) return;
+    el('bs-dfp-picker').classList.add('bs-hidden');
+    setStatus('bs-dfp-status', '');
+    api('blog-default-picture', { method: 'GET' }).then(function (res) {
+      if (res.ok) renderDefaultPicture(res.body);
+      else el('bs-dfp-current').innerHTML = '<div class="bs-feature-empty">Couldn\u2019t load it \u2014 try again in a moment.</div>';
+    }).catch(function () {});
+  }
+  function saveDefaultPicture(assetId, statusId) {
+    setStatus(statusId, assetId ? 'Saving\u2026' : 'Removing\u2026');
+    api('blog-default-picture', { method: 'POST', body: JSON.stringify({ assetId: assetId }) }).then(function (res) {
+      if (!res.ok) { setStatus(statusId, (res.body && res.body.error) || 'Couldn\u2019t save it \u2014 please try again.'); return; }
+      // A big blog is rebuilt in batches: ask for the next one until none are left.
+      var total = (res.body && res.body.refreshed) || 0;
+      function more(r, rounds) {
+        if (!r.ok || !r.body || !(r.body.left > 0) || rounds >= 30) return Promise.resolve(r);
+        setStatus(statusId, 'Saved \u2014 updating your live articles (' + total + ' so far)\u2026');
+        return api('blog-default-picture', { method: 'POST', body: JSON.stringify({ refreshOnly: true }) })
+          .then(function (n) { if (n.ok && n.body) total += n.body.refreshed || 0; return more(n.ok ? n : r, n.ok ? rounds + 1 : 30); });
+      }
+      return more(res, 0).then(function (last) {
+      var b = Object.assign({}, res.body || {}, { refreshed: total, left: last.body ? last.body.left : 0 });
+      var live = b.refreshed ? ' ' + b.refreshed + (b.refreshed === 1 ? ' live article' : ' live articles') + ' updated. ' + LIVE_DELAY : '';
+      if (b.left > 0) live += ' ' + b.left + (b.left === 1 ? ' article is' : ' articles are') + ' still on the old picture \u2014 save again to retry.';
+      setStatus(statusId, (assetId ? 'Saved \u2014 articles without their own feature image now use this picture.' : 'Default removed \u2014 articles without their own feature image show a placeholder.') + live);
+      renderDefaultPicture(b);
+      document.dispatchEvent(new CustomEvent('blog:defaultPictureChanged', { detail: { assetId: assetId, source: 'studio' } }));
+      });
+    }).catch(function () { setStatus(statusId, 'Couldn\u2019t save it \u2014 please try again.'); });
+  }
+  // Images only; a click saves it. Its own small grid, because openLibrary() belongs to an open article.
+  function openDefaultPicker() {
+    var picker = el('bs-dfp-picker');
+    picker.classList.remove('bs-hidden');
+    picker.innerHTML = '<div class="bs-media-empty">Loading\u2026</div>';
+    setStatus('bs-dfp-status', 'Click the picture you want every article without its own feature image to use.');
+    api('content-assets', { method: 'GET' }).then(function (res) {
+      if (!res.ok) { picker.innerHTML = '<div class="bs-media-empty">Could not load your library.</div>'; return; }
+      var groups = res.body.assets || {};
+      var images = [].concat(groups.pending || [], groups.scheduled || [], groups.posted || [])
+        .filter(function (a) { return a.assetType === 'image' && (a.storageUrl || a.externalUrl); });
+      if (!images.length) { picker.innerHTML = '<div class="bs-media-empty">No pictures in your library yet \u2014 upload one.</div>'; return; }
+      picker.innerHTML = '';
+      images.forEach(function (a) {
+        var tile = document.createElement('div');
+        tile.className = 'bs-tile';
+        var node = mediaNodeFor({ type: 'image', url: a.storageUrl || a.externalUrl, name: a.name || '' });
+        node.title = (a.name ? a.name + ' \u2014 ' : '') + 'Click to use this on every article without its own feature image';
+        node.addEventListener('click', function () { picker.classList.add('bs-hidden'); saveDefaultPicture(a.id, 'bs-dfp-status'); });
+        tile.appendChild(node);
+        picker.appendChild(tile);
+      });
+    });
+  }
+  // Saved somewhere else (the chat card, or the other surface here): repaint what's open.
+  document.addEventListener('blog:defaultPictureChanged', function (e) {
+    if (e.detail && e.detail.source === 'studio') { if (state.postId && mediaEls) loadFeature(); return; }
+    if (el('bs-dfp-current') && el('bs-dfp-current').isConnected) loadDefaultPicture();
+    if (state.postId && mediaEls) loadFeature();
+  });
   function loadKeywordManager() {
     var body = el('bs-kwm-body'); if (!body) return;
     kwm.editing = null; kwm.removing = null;
@@ -3866,11 +4009,12 @@
   function mountBlogSetup(host, assistantId) {
     inject();
     if (!setupTab.sections) {
+      var defaultPicture = document.querySelector('#bms-blog-backdrop [data-bs-sec="default-picture"]');
       var keywords = document.querySelector('#bms-blog-backdrop [data-bs-sec="keywords"]');
       var search = document.querySelector('#bms-blog-backdrop [data-bs-sec="search"]');
       var widget = document.querySelector('#bms-blog-backdrop [data-bs-sec="widget"]');
-      if (!keywords || !search || !widget) return;
-      setupTab.sections = [keywords, search, widget];
+      if (!defaultPicture || !keywords || !search || !widget) return;
+      setupTab.sections = [defaultPicture, keywords, search, widget];
       setupTab.home = widget.parentNode;
       setupTab.before = widget.nextSibling;
     }
@@ -3885,6 +4029,7 @@
     loadWidget();
     loadSearchConsole();
     loadKeywordManager();
+    loadDefaultPicture();
     revealKeywordsIfAsked();
   }
   function unmountBlogSetup() {

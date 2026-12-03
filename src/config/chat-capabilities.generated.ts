@@ -26,6 +26,7 @@ export const GENERATED_CHAT_MANIFEST = {
                 "blog_action_proposal",
                 "blog_batch_proposal",
                 "blog_block_edit",
+                "blog_default_picture_proposal",
                 "blog_keyword_proposal"
             ],
             "craftInChat": [
@@ -394,6 +395,7 @@ export const GENERATED_CHAT_MANIFEST = {
         "blog_action_proposal",
         "blog_batch_proposal",
         "blog_block_edit",
+        "blog_default_picture_proposal",
         "blog_keyword_proposal",
         "blog_post_draft",
         "booking_setup",

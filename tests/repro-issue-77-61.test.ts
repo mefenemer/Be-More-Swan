@@ -23,22 +23,22 @@ let i = js.indexOf('{', st), d = 0;
 for (; i < js.length; i++) { if (js[i] === '{') d++; else if (js[i] === '}' && --d === 0) break; }
 const mountSrc = js.slice(st, i + 1);
 const sec = (name: string) => ({ name, open: true, parentNode: null as unknown });
-const sections = { keywords: sec('keywords'), search: sec('search'), widget: sec('widget') };
+const sections = { defaultPicture: sec('default-picture'), keywords: sec('keywords'), search: sec('search'), widget: sec('widget') };
 const home = { insertBefore() {} };
 (sections.widget as any).parentNode = home;
 const host = { kids: [] as unknown[], appendChild(x: unknown) { this.kids.push(x); } };
 const ctx: any = {
-    inject() {}, loadWidget() {}, loadSearchConsole() {}, loadKeywordManager() {},
+    inject() {}, loadWidget() {}, loadSearchConsole() {}, loadKeywordManager() {}, loadDefaultPicture() {},
     revealKeywordsIfAsked() { if (ctx.state.openKeywordsSetup) sections.keywords.open = true; },
     state: { assistantId: null, openKeywordsSetup: false },
     setupTab: { host: null, assistantId: null, sections: null, home: null, before: null },
-    document: { querySelector: (q: string) => (q.includes('"keywords"') ? sections.keywords : q.includes('"search"') ? sections.search : q.includes('"widget"') ? sections.widget : null) },
+    document: { querySelector: (q: string) => (q.includes('"default-picture"') ? sections.defaultPicture : q.includes('"keywords"') ? sections.keywords : q.includes('"search"') ? sections.search : q.includes('"widget"') ? sections.widget : null) },
 };
 vm.createContext(ctx);
 vm.runInContext(`${mountSrc}\nthis.mount = mountBlogSetup;`, ctx);
 ctx.mount(host, 14);
-assert.strictEqual(host.kids.length, 3, 'all three sections are in the tab');
-assert.deepStrictEqual([sections.keywords.open, sections.search.open, sections.widget.open], [false, false, false], 'they start closed');
+assert.strictEqual(host.kids.length, 4, 'all four sections are in the tab (Default feature image, FR#83, added)');
+assert.deepStrictEqual([sections.defaultPicture.open, sections.keywords.open, sections.search.open, sections.widget.open], [false, false, false, false], 'they start closed');
 // A "Blog setup › Keywords" link still opens its own section.
 ctx.state.openKeywordsSetup = true;
 ctx.mount(host, 14);

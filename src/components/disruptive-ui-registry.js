@@ -6484,6 +6484,63 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   register('blog_keyword_proposal', renderBlogKeywordProposalCard);
 
+  // ── Built-in: Blog Default Feature Image Card (Blog Writer chat, FR#83) ────
+  // { type: 'blog_default_picture_proposal', op: 'set'|'clear', assetId, name, url, current, articles, published, blocked, settled? }
+  //
+  // Blog setup ▸ Default feature image from the chat. Name, thumbnail and counts were read by the
+  // orchestrator (src/utils/chat-blog-default-picture.ts), never taken from the model. The click
+  // dispatches `blog:defaultPicture`; chat-session.js POSTs to blog-default-picture, the endpoint Blog setup uses.
+  function renderBlogDefaultPictureProposalCard(ui, esc) {
+    const op = ui.op === 'set' || ui.op === 'clear' ? ui.op : null;
+    const assetId = Number(ui.assetId) || null;
+    if (!op || (op === 'set' && !assetId)) return null;
+    const blocked = typeof ui.blocked === 'string' && ui.blocked ? ui.blocked : '';
+    const n = Number(ui.articles) || 0, live = Number(ui.published) || 0;
+    const onWhat = `${n} article${n === 1 ? '' : 's'}${live ? ` (${live} live)` : ''}`;
+    const current = ui.current && ui.current.assetId ? ui.current : null;
+    const safeUrl = typeof ui.url === 'string' && /^https?:\/\//.test(ui.url) ? ui.url : '';
+    const head = op === 'clear' ? 'Remove the default feature image' : 'Default feature image';
+    const what = op === 'clear'
+      ? `Articles without their own feature image (${esc(onWhat)}) go back to a plain placeholder. Articles with their own keep it.`
+      : `Picture #${esc(String(assetId))}${ui.name ? ` “${esc(ui.name)}”` : ''} becomes the banner on every article without its own feature image — ${esc(onWhat)} today, and new ones too. Articles with their own keep it.${current ? ` It replaces picture #${esc(String(current.assetId))} “${esc(current.name || '')}”.` : ''}`;
+    const el = document.createElement('div');
+    el.className = 'bg-white border-2 border-emerald-100 rounded-xl shadow-sm p-5 max-w-md';
+    el.innerHTML = `
+      <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">${esc(head)} · ${ui.settled ? 'Earlier request' : blocked ? 'Can’t be done' : 'Needs your OK'}</p>
+      ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>`
+        : `${op === 'set' && safeUrl ? `<img src="${esc(safeUrl)}" alt="" class="mt-3 w-full max-h-48 object-cover rounded-lg border border-gray-100">` : ''}
+           <p class="text-sm text-gray-800 mt-3 leading-6">${what}</p>
+           <p class="text-xs text-gray-600 mt-2">${live ? 'Live articles change within about 5 minutes. ' : ''}You can also do this in Blog setup ▸ Default feature image on the Blogs tab.</p>`}
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        ${blocked ? '' : `<button type="button" data-bdp-go class="${op === 'clear' ? 'btn-destructive' : 'btn-primary'} min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">${op === 'clear' ? 'Remove default' : 'Use this picture'}</button>
+        <button type="button" data-bdp-cancel class="btn-secondary min-h-[44px] sm:min-h-0 px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>`}
+      </div>
+      <p class="hidden mt-2 text-xs font-semibold" data-bdp-status role="status" aria-live="polite"></p>`;
+    const status = el.querySelector('[data-bdp-status]');
+    const say = (t, tone) => { status.textContent = t; status.className = `mt-2 text-xs font-semibold ${tone === 'error' ? 'text-red-600' : 'text-emerald-800'}`; };
+    const setBusy = (b) => el.querySelectorAll('[data-bdp-go], [data-bdp-cancel]').forEach((x) => { x.disabled = b; });
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-bdp-cancel]')) { setBusy(true); say('Left as it is.'); return; }
+      if (!e.target.closest('[data-bdp-go]')) return;
+      setBusy(true);
+      say('Saving…');
+      el.dispatchEvent(new CustomEvent('blog:defaultPicture', {
+        bubbles: true,
+        detail: {
+          op, assetId: op === 'set' ? assetId : null,
+          respond({ ok, message, error }) {
+            if (ok) { say(message || 'Done.'); return; }
+            setBusy(false);
+            say(error || 'That didn’t work — please try again.', 'error');
+          },
+        },
+      }));
+    });
+    return el;
+  }
+
+  register('blog_default_picture_proposal', renderBlogDefaultPictureProposalCard);
+
   // ── Built-in: Email Action Proposal Card (Email Marketing chat) ────────────
   // { type: 'email_action_proposal', action: 'approve'|'schedule'|'reject', issueId, subject, status,
   //   scheduledFor, scheduleAt, timezone, when, blocked, settled? }

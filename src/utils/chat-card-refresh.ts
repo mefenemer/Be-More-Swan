@@ -11,6 +11,7 @@ import { refreshPostActionCards } from './chat-post-action';
 import { refreshBlogActionCards } from './chat-blog-action';
 import { refreshBlogBatchCards } from './chat-blog-batch-refresh';
 import { refreshBlogKeywordCards } from './chat-blog-keywords';
+import { refreshBlogDefaultPictureCards } from './chat-blog-default-picture';
 import { refreshEmailActionCards } from './chat-email-action';
 import { refreshLeadActionCards } from './chat-lead-action';
 import { refreshMeetingActionCards } from './chat-meeting-action';
@@ -33,6 +34,7 @@ export async function refreshStoredCards<M extends { uiElement: unknown }>(
     out = await refreshBlogActionCards(db, organisationId, aiAssistantId, out);
     out = await refreshBlogBatchCards(db, organisationId, aiAssistantId, out);
     out = await refreshBlogKeywordCards(db, organisationId, out);
+    out = await refreshBlogDefaultPictureCards(db, organisationId, out);
     out = await refreshEmailActionCards(db, organisationId, aiAssistantId, out);
     out = await refreshLeadActionCards(db, organisationId, aiAssistantId, out);
     out = await refreshMeetingActionCards(db, organisationId, aiAssistantId, out);
