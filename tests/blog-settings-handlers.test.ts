@@ -112,6 +112,7 @@ async function main() {
             assert.strictEqual(status, 403, String(organisationId));
         }
         assert.ok(!calls.some((c) => c.fn === 'refreshLivePostsWithoutOwnPicture'));
+        assert.ok(!calls.some((c) => c.fn === 'requireOrgMembership'));
     });
 
     await check("a member's rebuild of another workspace returns ONLY {ok, refreshed, failed, left}", async () => {
