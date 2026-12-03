@@ -63,6 +63,17 @@ export function squash(text: string): string {
 const SECOND_LEVEL = new Set(['co', 'org', 'ac', 'gov', 'net', 'sch', 'ltd', 'plc', 'me', 'nhs', 'com', 'edu', 'nom', 'mod', 'police', 'gob', 'govt']);
 
 /**
+ * Website builders and hosts that give each customer a sub-address. On these the brand label is
+ * the PLATFORM ("myshopify"), and the business is the first label ("bramble.myshopify.com").
+ */
+const HOSTING_PLATFORMS = new Set([
+    'myshopify', 'wixsite', 'squarespace', 'github', 'gitlab', 'blogspot', 'wordpress', 'sharpschool',
+    'webflow', 'netlify', 'vercel', 'herokuapp', 'weebly', 'godaddysites', 'carrd', 'square', 'business',
+    'mailchimpsites', 'ueniweb', 'jimdosite', 'jimdofree', 'strikingly', 'tumblr', 'substack', 'notion',
+    'framer', 'pages', 'site123', 'yolasite', 'webnode', 'bigcartel', 'etsy', 'ecwid', 'mystrikingly',
+]);
+
+/**
  * The BRAND label of a domain — the part before its public suffix, squashed. Differs from
  * domainLabel only on a sub-address: podcasts.apple.com → "apple", where domainLabel gives
  * "podcasts". UK schools sit under a county (school.kent.sch.uk), so .sch.uk takes one more label.
@@ -76,7 +87,9 @@ export function brandLabel(domain: string | null | undefined): string {
     if (parts[parts.length - 1].length === 2 && SECOND_LEVEL.has(parts[parts.length - 2])) {
         suffix = parts[parts.length - 2] === 'sch' && parts.length >= 4 ? 3 : 2;
     }
-    return squash(parts[parts.length - suffix - 1] ?? parts[0]);
+    const brand = squash(parts[parts.length - suffix - 1] ?? parts[0]);
+    // bramble.myshopify.com: the business is the first label, not the platform.
+    return HOSTING_PLATFORMS.has(brand) ? squash(parts[0]) : brand;
 }
 
 /**

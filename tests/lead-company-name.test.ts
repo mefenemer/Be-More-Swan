@@ -54,6 +54,15 @@ check('a sub-address is matched on its brand, and a fragment never on its first 
     assert.equal(cleanCompanyName('Borden Grammar School - Home', 'bordengrammar.kent.sch.uk').name, 'Borden Grammar School');
 });
 
+check('a shop on a hosting platform is matched on its own name, not the platform', () => {
+    const name = 'Shop | Candles | Gifts';
+    // A different shop on the same platform is not about this lead…
+    assert.equal(isAboutCompany({ title: 'Othershop sale', snippet: '', url: 'https://othershop.myshopify.com/', domain: 'othershop.myshopify.com' }, name, 'bramble.myshopify.com'), false);
+    // …and an article naming the business is.
+    assert.equal(isAboutCompany({ title: 'Bramble opens second shop', snippet: '', url: 'https://news.example/b', domain: 'news.example' }, name, 'bramble.myshopify.com'), true);
+    assert.equal(cleanCompanyName('Powered by Shopify', 'bramble.myshopify.com').confident, false);
+});
+
 check('hyphenated names are not split', () => {
     assert.equal(cleanCompanyName('Marks-and-Spencer', 'marks-and-spencer.com').name, 'Marks-and-Spencer');
 });
