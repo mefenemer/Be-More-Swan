@@ -53,7 +53,7 @@ check('no "Website" heading in the tab: the tab header says it', () => {
 check('a bulk action sends the same request each item\'s own button sends', () => {
     assert.match(tab, /const fixAct = \(f, status\) => \(\{ action: 'fix', fixId: f\.id, status/);
     assert.match(tab, /const checkAct = \(checkId, page, status\) => \(\{ action: 'check_work', assistantId: state\.assistantId, checkId, status/);
-    assert.match(tab, /for \(const x of todo\) \{\n\s*try \{ await post\(x\.acts\[action\]\); \}/);
+    assert.match(tab, /for \(const x of todo\) \{\n\s*try \{ for \(const body of \[\]\.concat\(x\.acts\[action\]\)\) await post\(body\); \}/);
 });
 
 console.log(`\n${passed}/${total} passed`);

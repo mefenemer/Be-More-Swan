@@ -182,7 +182,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
                 : '"Why your score isn\'t higher", from the latest check (checkId — what is missing — what they said):');
             for (const o of failed) {
                 const w = work.find((x) => x.checkId === o.id && x.verifiedRunId === null && onPage(x, page));
-                lines.push(`- ${o.id} — ${clip(o.label, 160)} — ${w ? (w.status === 'accepted' ? `they said they will work on it (${day(w.updatedAt)})` : `they marked it done (${day(w.updatedAt)}), but this check still found it`) : 'not taken on'}`);
+                lines.push(`- ${o.id} — ${clip(o.label, 160)} — ${w ? (w.status === 'accepted' ? `they said they will work on it (${day(w.updatedAt)})` : w.status === 'dismissed' ? `they rejected it (${day(w.updatedAt)}) — it is in Archived` : `they marked it done (${day(w.updatedAt)}), but this check still found it`) : 'not taken on'}`);
             }
         }
         const stillFailing = (w: { checkId: string; pageUrl: string | null }) => checked.some((c) => onPage(w, c.page) && c.failed.some((o) => o.id === w.checkId));

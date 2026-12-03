@@ -12,7 +12,8 @@ import type { CheckOutcome } from './site-score';
 
 type Db = ReturnType<typeof getDb>;
 
-export const CHECK_WORK_STATUSES = ['accepted', 'done', 'open'] as const;
+/** 'dismissed' (2026-12-03): Reject on a line of "Why your score isn't higher" — it goes to Archived. */
+export const CHECK_WORK_STATUSES = ['accepted', 'done', 'open', 'dismissed'] as const;
 export type CheckWorkStatus = (typeof CHECK_WORK_STATUSES)[number];
 
 /** Said they'd work on it this long ago and it still isn't passing: Needs attention, as a stalled fix is. */
@@ -28,7 +29,7 @@ export function isCheckWorkTableMissing(err: unknown): boolean {
 type Existing = { status: string; verifiedRunId: number | null } | null | undefined;
 
 export type CheckWorkDecision =
-    | { op: 'upsert'; status: 'accepted' | 'done' }
+    | { op: 'upsert'; status: 'accepted' | 'done' | 'dismissed' }
     | { op: 'delete' }
     | { op: 'none' }
     | { op: 'refuse'; statusCode: number; error: string };
@@ -54,7 +55,8 @@ export function checksNowPassing<T extends { id: number; checkId: string; status
     work: T[], outcomes: Array<Pick<CheckOutcome, 'id' | 'result'>>,
 ): number[] {
     const passed = new Set(outcomes.filter((o) => o.result === 'pass').map((o) => o.id));
-    return work.filter((w) => w.verifiedRunId === null && passed.has(w.checkId)).map((w) => w.id);
+    // A rejected line stays rejected (Archived) even if the page later passes it.
+    return work.filter((w) => w.verifiedRunId === null && w.status !== 'dismissed' && passed.has(w.checkId)).map((w) => w.id);
 }
 
 /**

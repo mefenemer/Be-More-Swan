@@ -174,7 +174,7 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     expect(pageErrors).toEqual([]);
 });
 
-test('Results tab: each page as a bar against the target, and a line per page with the overall', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+test('Results tab: "Your pages" weakest first, and the chart starts with the overall and adds a page per button', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
     stubShopper(api);
     await openWebsiteTab(page);
     await page.locator('#maintab-btn-goals').click();
@@ -182,15 +182,23 @@ test('Results tab: each page as a bar against the target, and a line per page wi
     const bars = results.locator('[data-sa-results-page]');
     if (!(await bars.first().isVisible())) await results.locator('summary').first().click();   // cards start closed (fold.js)
     await expect(bars).toHaveCount(3);
+    await expect(bars.nth(0)).toContainText('Not scored yet');   // weakest first: the unscored page leads
     await expect(bars.nth(1)).toContainText('55/100');
     await expect(bars.nth(1)).toContainText('Needs work');
     await expect(bars.nth(1)).toContainText('▼ 3');
-    await expect(bars.nth(2)).toContainText('not scored yet');
     await results.locator('[data-sa-page-scores]').screenshot({ path: 'test-results/pages-first-results-bars.png' });
     const legend = results.locator('[data-sa-chart-legend]');
     if (!(await legend.isVisible())) await results.getByText('Website score over time').click();
-    await expect(legend.locator('li')).toHaveCount(4);   // Overall, two pages, the old page
+    const chips = legend.locator('[data-sa-line]');
+    await expect(chips).toHaveCount(4);   // Overall, two pages, the old page
     await expect(legend).toContainText('bemoreswan.com/old (no longer scored)');
+    // Only the overall line at first; each page's button adds its line.
+    await expect(results.locator('[data-sa-chart] svg path[stroke-width="3"]')).toHaveCount(1);
+    await expect(results.locator('[data-sa-chart] svg path[stroke-width="2"]')).toHaveCount(0);
+    for (const i of [1, 2, 3]) {
+        await results.locator('[data-sa-chart-legend] [data-sa-line]').nth(i).click();
+        await expect(results.locator('[data-sa-chart-legend] [data-sa-line]').nth(i)).toHaveAttribute('aria-pressed', 'true');
+    }
     // A line per page with more than one check, and the overall in bold; the old page dashed.
     await expect(results.locator('[data-sa-chart] svg path[stroke-width="3"]')).toHaveCount(1);
     await expect(results.locator('[data-sa-chart] svg path[stroke-dasharray]')).toHaveCount(1);
@@ -223,11 +231,11 @@ test('tidy-up: tick items and act on them together, fold a page, Settings has a 
     await expect(host.getByText('No side-by-side plan table')).toBeVisible();
     await expect(fold.locator('[data-sa-fold-chevron]')).toHaveAttribute('style', /rotate\(0deg\)/);
 
-    // Tick everything on the pricing page: two missed checks and the fix take "I'll work on these"; the fix and the
-    // idea take "Reject".
+    // Tick everything on the pricing page: two missed checks and the fix take "I'll work on these"; all four take
+    // "Reject" (a missed check can be rejected since 2026-12-03).
     await host.locator('[data-sa-sel-group="bemoreswan.com/pricing"]').check();
     await expect(host.locator('[data-sa-bulk="accept"]')).toHaveText("I'll work on these (3)");
-    await expect(host.locator('[data-sa-bulk="reject"]')).toHaveText('Reject (2)');
+    await expect(host.locator('[data-sa-bulk="reject"]')).toHaveText('Reject (4)');
     await expect(host.locator('[data-sa-bulk-bar]')).toContainText('4 selected');
     // Untick one: the page's box shows part-ticked.
     await host.locator('[data-sa-sel="fix:7"]').uncheck();

@@ -149,7 +149,7 @@ console.log('\nThe score on the Results tab (owner, 2026-10-21)');
 check('the score card lives in the Results tab; the Website tab\'s header keeps Check my site now and Settings', () => {
     const tab = read('src/components/assistant-site-audit.js');
     assert.match(tab, /host\.id = 'site-audit-results-host';[\s\S]{0,120}panel\.prepend\(host\);/);
-    assert.match(tab, /host\.innerHTML = card\(scoreBlock\(audit, latest\)\) \+ card\(trendCardHtml\(audit\)\);/);
+    assert.match(tab, /host\.innerHTML = card\(scoreBlock\(audit, latest\)\) \+ \(multiPage\(\) \? card\(pagesBlock\(\)\) : ''\) \+ card\(trendCardHtml\(audit\)\);/);
     // Pages first (2026-12-03): the old Checks sub-tab's buttons are the tab's header (headerBlock).
     const checks = tab.slice(tab.indexOf('function headerBlock('), tab.indexOf('function render()'));
     assert.ok(!checks.includes('scoreBlock('), 'the score card is not on Checks any more');

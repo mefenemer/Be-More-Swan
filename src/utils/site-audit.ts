@@ -61,7 +61,7 @@ export const MAX_COMPETITORS = 3;
 /** Pages read on each competitor's site beyond its homepage (plan §3.6). */
 export const COMPETITOR_EXTRA_PAGES = 2;
 /** FR#76: other pages it scores each week, after "The page it scores". Each scored check uses a task. */
-export const MAX_EXTRA_PAGES = 4;
+export const MAX_EXTRA_PAGES = 8;
 
 /** Every page the audit scores, main page first. Pure. */
 export function auditPageList(audit: { url: string; extraPages?: unknown }): string[] {
