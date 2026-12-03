@@ -237,7 +237,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     // In progress, for "is it done?": each with the ids a card names, and what its check found.
     try {
         // Every page's (pages first, Slice 4): what they took on for an extra page is in progress too.
-        const work = await db.select({ id: siteAuditCheckWork.id, label: siteAuditCheckWork.label, pageUrl: siteAuditCheckWork.pageUrl }).from(siteAuditCheckWork).where(and(
+        const workAll = await db.select({ id: siteAuditCheckWork.id, label: siteAuditCheckWork.label, pageUrl: siteAuditCheckWork.pageUrl }).from(siteAuditCheckWork).where(and(
             eq(siteAuditCheckWork.auditId, audit.id), eq(siteAuditCheckWork.organisationId, orgId), eq(siteAuditCheckWork.status, 'accepted'),
         )).limit(30);
         // Each answered by a check of the item's own page (FR#76).
@@ -248,7 +248,13 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
             const v = itemVerdict(a?.runStatus);
             return `${v ? FOUND[v] : 'not asked to be checked yet'}${a?.askedAt ? '; they asked their Website Assistant to make it, not yet published' : ''}`;
         };
-        const accepted = waiting.filter((f) => f.status === 'accepted');
+        // Only pages it still scores: a check of a removed page can never confirm an item, and check_item would read
+        // the main page instead and could use a task (review of #1045). Those stay listed above, with their page.
+        const scoredNow = (u: string | null) => auditPageList(audit).some((p) => samePage(p, u || audit.url));
+        const accepted = waiting.filter((f) => f.status === 'accepted' && scoredNow(f.pageUrl));
+        const work = workAll.filter((w) => scoredNow(w.pageUrl));
+        const goneCount = waiting.filter((f) => f.status === 'accepted' && !scoredNow(f.pageUrl)).length + workAll.length - work.length;
+        if (goneCount) lines.push(`${goneCount} thing${goneCount === 1 ? '' : 's'} they took on belong${goneCount === 1 ? 's' : ''} to a page it no longer scores, so no check can confirm ${goneCount === 1 ? 'it' : 'them'}. Never offer to check ${goneCount === 1 ? 'it' : 'them'}. If they want ${goneCount === 1 ? 'it' : 'them'} checked, the page has to be added back in Settings.`);
         if (accepted.length || work.length) {
             lines.push('In progress (kind, id — what it is — what the check they asked for found):');
             for (const f of accepted) lines.push(`- fix, ${f.id}${onWhich(f)} — "${clip(f.before, 80)}" → "${clip(f.after, 100)}" — ${found('fix', f.id)}`);

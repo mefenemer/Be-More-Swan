@@ -82,6 +82,13 @@ check('check work and In progress are read for every page, never only the main o
     assert.match(snapshot, /const onWhich = \(f: \{ pageUrl: string \| null \}\) => \(extras\.length \? ` \(on \$\{f\.pageUrl \|\| audit\.url\}\)` : ''\)/);
 });
 
+check('"In progress" offers a check only for pages it still scores; the rest are named as not checkable', () => {
+    assert.match(snapshot, /const scoredNow = \(u: string \| null\) => auditPageList\(audit\)\.some\(\(p\) => samePage\(p, u \|\| audit\.url\)\);/);
+    assert.match(snapshot, /const accepted = waiting\.filter\(\(f\) => f\.status === 'accepted' && scoredNow\(f\.pageUrl\)\);/);
+    assert.match(snapshot, /const work = workAll\.filter\(\(w\) => scoredNow\(w\.pageUrl\)\);/);
+    assert.match(snapshot, /belong\$\{goneCount === 1 \? 's' : ''\} to a page it no longer scores, so no check can confirm/);
+});
+
 // ── The cards and their handlers ───────────────────────────────────────────
 check('site_audit_check with a pageUrl offers "Check this page now" and sends that page to run', () => {
     assert.match(registry, /\$\{pageUrl \? 'Check this page now' : 'Check my site now'\}/);
