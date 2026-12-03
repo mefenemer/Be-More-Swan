@@ -86,6 +86,13 @@ check('review of #1056: chat rejects the check with its fix; Archived pairs only
     assert.ok(mate.includes("const mateToRestore = (f) => { const m = rejectedMate(f); return m && pageView(m.pageUrl || mainUrl()) ? m : null; };"));
     assert.ok(tab.includes('const mate = mateToRestore(f);\n      const acts'), 'bulk Bring back uses it');
     assert.ok(tab.includes('data-status="open"${mateToRestore(f) ?'), 'the button uses it');
+    // A linked fix marked done hides its check only until the page's next check (which still failed it).
+    assert.ok(tab.includes("&& !(pageView(page)?.at && new Date(pageView(page).at) > new Date(f.updatedAt)));"));
+    assert.ok(tab.includes('isLinked(f, x.o.id, x.page) && handles(f, x.page)'));
+});
+
+check('review of #1055: the tab loads three rounds of every page, not 12 checks', () => {
+    assert.ok(read('netlify/functions/site-audits.ts').includes('.orderBy(desc(siteAuditRuns.id)).limit((MAX_EXTRA_PAGES + 1) * 3);'));
 });
 
 console.log(`\n${passed}/${total} passed`);

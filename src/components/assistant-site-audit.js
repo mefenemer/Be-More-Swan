@@ -1022,10 +1022,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // Score checks the page failed that nobody has decided on yet ("Why your score isn't higher"), each with its own
     // suggested fix when the shopper linked one. A check whose own fix you said you'll make is handled by that fix (it's
     // in In progress); the fixes not shown inside a check are listed on their own.
+    // A fix marked done stands for its check only until the page's next check: if that check still failed it, the check
+    // is back in To review (review of #1056 — it would otherwise stay hidden while it kept failing).
     const shown = new Set();
+    const handles = (f, page) => f.status === 'accepted' || (f.status === 'done' && f.verifiedRunId == null
+      && !(pageView(page)?.at && new Date(pageView(page).at) > new Date(f.updatedAt)));
     const failedNow = pageList().filter((p) => on(p.url)).flatMap((p) => (p.failed || []).filter((o) => !takenOn(o.id, p.url)).map((o) => ({ o, page: p.url })));
     const review = {
-      failed: failedNow.filter((x) => !fixes.some((f) => isLinked(f, x.o.id, x.page) && (f.status === 'accepted' || (f.status === 'done' && f.verifiedRunId == null))))
+      failed: failedNow.filter((x) => !fixes.some((f) => isLinked(f, x.o.id, x.page) && handles(f, x.page)))
         .map((x) => {
           const fx = fixes.find((f) => f.status === 'open' && !shown.has(f.id) && isLinked(f, x.o.id, x.page)) || null;
           if (fx) shown.add(fx.id);
