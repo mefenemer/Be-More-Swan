@@ -218,6 +218,9 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     { key: 'support.ref', label: 'Issue or feature request number', group: 'Support', sample: '482' },
     { key: 'support.title', label: 'Idea title', group: 'Support', sample: 'Bulk post scheduling' },
     { key: 'support.ticket_ref', label: 'Support request number it came from', group: 'Support', sample: '1207' },
+    // Feature request status emails (src/utils/feature-status-email.ts).
+    { key: 'feature.title', label: 'Feature request title', group: 'Support', sample: 'Bulk post scheduling' },
+    { key: 'feature.your_part', label: '"you suggested" or "you voted for"', group: 'Support', sample: 'you suggested' },
     { key: 'link.action_url', label: 'Primary action URL', group: 'System', sample: `${BASE_URL}/dashboard.html` },
     { key: 'system.app_url', label: 'App URL', group: 'System', sample: BASE_URL },
 ];

@@ -48,6 +48,8 @@ import {
     type FeatureStatus,
 } from '../../src/utils/feature-requests';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { emailsForStatus } from '../../src/utils/feature-status-email';
+import { resolveBaseUrl } from '../../src/utils/base-url';
 import { adaptForModel, replyText } from '../../src/config/model-options';
 import { FEATURE_REVIEW_MODEL, buildReviewPrompt, parseReview } from '../../src/utils/feature-review';
 
@@ -369,6 +371,9 @@ export default withLambda(async (event) => {
                 { id: current.id, title: (set.title as string) ?? current.title, submittedBy: current.submittedBy },
                 newStatus,
             );
+            // …and email them, for the moves a customer cares about (feature-status-email.ts). A popular idea
+            // can have many voters, so the background function does the sending. Never fails the move.
+            if (emailsForStatus(newStatus)) await startFeatureStatusEmails(event.headers, id, newStatus);
         }
         return json(200, { ok: true });
     }
@@ -438,3 +443,21 @@ export default withLambda(async (event) => {
 
     return { statusCode: 405, body: 'Method Not Allowed' };
 });
+
+/** Hand a status move's emails to feature-status-email-background.ts. Best-effort: logs, never throws. */
+async function startFeatureStatusEmails(headers: Record<string, string | undefined>, featureId: number, status: FeatureStatus): Promise<void> {
+    const secret = process.env.CRON_TRIGGER_SECRET;
+    const base = resolveBaseUrl(headers);
+    if (!secret || !base) { console.warn('[admin-feature-requests] status emails not started: no CRON_TRIGGER_SECRET or site address.'); return; }
+    try {
+        const res = await fetch(`${base}/.netlify/functions/feature-status-email-background`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+            body: JSON.stringify({ featureId, status }),
+            signal: AbortSignal.timeout(8_000),
+        });
+        if (!(res.status === 202 || res.ok)) console.warn(`[admin-feature-requests] status emails refused to start (HTTP ${res.status}).`);
+    } catch (err) {
+        console.warn('[admin-feature-requests] status emails could not start:', err instanceof Error ? err.message : err);
+    }
+}
