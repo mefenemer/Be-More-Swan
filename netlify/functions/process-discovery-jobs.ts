@@ -15,7 +15,7 @@
 // cap ends the run cleanly and promotes whatever qualified so far.
 
 import { Handler } from '@netlify/functions';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { loadAssistantRulesBlock } from '../../src/utils/assistant-rules-prompt';
 import {
@@ -27,6 +27,7 @@ import { scoreCandidates, discardReason, type LeadScoringCard, type ScoreCandida
 import { resolveSearchArea } from '../../src/lib/discovery-search-area';
 import { loadSenderIdentity } from '../../src/utils/sender-identity';
 import { search, isSearchConfigured, normaliseDomain, fetchSiteIdentity, SearchNotConfiguredError } from '../../src/lib/discovery-search';
+import { cleanCompanyName } from '../../src/lib/company-name';
 import { ENRICH_ELIGIBLE_SQL, PAID_ENRICH_ELIGIBLE_SQL, isPaidEnrichEligible } from '../../src/config/lead-contact-state';
 import { recordEnrichment, runContactWaterfall, researchAndName, websiteFromDomain, ownSiteDomain, mergeRefoundLead, type ContactWaterfallResult } from '../../src/utils/lead-enrichment';
 import type { SenderIdentity } from '../../src/config/sender-identity';
@@ -77,9 +78,10 @@ const PROMOTE_BATCH = 20;
 // sequential HTTPS fetches (2.5s timeout each), so the batch runs CONCURRENTLY and stays
 // small — the tick budget is ~10s and 3 searches/tick already caused 504s.
 const ENRICH_BATCH = 5;
-// Whole-slice budget for reading rewritten candidates' home pages for their real name. Only
-// rewritten hits need one, they run concurrently, and the slice already spends ~10s on a search
-// plus a scoring call — so this is deliberately smaller than the per-lead enrichment budget.
+// Whole-slice budget for reading candidates' home pages for their real name. Rewritten hits and
+// new hits whose title names nothing need one (domains the campaign already has are skipped);
+// they run concurrently, and the slice already spends ~10s on a search plus a scoring call — so
+// this is deliberately smaller than the per-lead enrichment budget.
 const IDENTITY_BUDGET_MS = 4000;
 // Whole-slice budget for ONE batch of the contact waterfall (docs/lead-search-one-pass-plan.md §2).
 // The leads run concurrently and each one's steps run in order inside this deadline — website (its
@@ -582,12 +584,17 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
                 .filter((r) => !isExcluded(r.domain!, `${r.title} ${r.snippet}`, guardrails));
 
             // A rewritten candidate's title and snippet describe the ARTICLE that surfaced it, not
-            // the company — and `companyName` is taken straight from the title. Read the company's
+            // the company — and `companyName` is taken straight from the title. An ordinary hit's
+            // title is its PAGE's ("All Stationery | Smythson United Kingdom"), so it is cleaned and,
+            // if still unsure, looked up the same way (see resolveIdentities). Read the company's
             // own home page for an honest name before scoring. Budgeted across the whole slice and
             // run concurrently: enrichment learned the hard way that four slow-but-not-timing-out
             // fetches compound past the function tick (LEAD_BUDGET_MS in discovery-enrich.ts).
             // On timeout or failure the lead is kept with its domain as the name — never dropped.
-            const candidates = await resolveIdentities(resolved, job.job_id);
+            // Domains this campaign already has are thrown away by the insert below, so do not
+            // spend the identity budget reading their home pages.
+            const known = await knownCampaignDomains(db, job.campaign_id, resolved.map((r) => r.domain!));
+            const candidates = await resolveIdentities(resolved, job.job_id, known);
             coverage.resolved += candidates.length;
 
             if (candidates.length === 0) continue;
@@ -1339,34 +1346,63 @@ interface ResolvedHit {
  * alone, the Leads tab fills with article headlines and the scorer judges companies by prose
  * about the market. That is exactly why this rewrite was deferred when it was first considered.
  *
- * Only rewritten hits are fetched; an ordinary hit already carries the company's own page title.
+ * An ordinary hit carries its own PAGE's title, which is often not the company's name either:
+ * smythson.com was filed as "All Stationery | Smythson United Kingdom" and lead research then
+ * quoted that phrase in every search. So every title goes through cleanCompanyName first
+ * (src/lib/company-name.ts), and an ordinary hit whose title still does not name its domain is
+ * looked up too. Its snippet is kept — it is the company's own page — only the name changes, and
+ * on failure it keeps the cleaned title it already had.
  *
  * ⚠️ On failure the lead is KEPT and named by its domain, with the article snippet cleared. The
  * filter's stated bias is false negatives over false positives, and the scorer is the second gate:
  * a cold-rated lead is recoverable, whereas one carrying a misleading name and snippet corrupts
  * both the Leads tab and the scoring decision. Never fall back to the article's own words.
  */
-async function resolveIdentities(hits: ResolvedHit[], jobId: string): Promise<ResolvedHit[]> {
-    const needing = hits.filter((h) => h.rewrittenFrom);
+async function knownCampaignDomains(db: Db, campaignId: number, domains: string[]): Promise<Set<string>> {
+    const list = [...new Set(domains.filter(Boolean))];
+    if (list.length === 0) return new Set();
+    try {
+        const rows = await db.select({ domain: discoveredLeads.domain }).from(discoveredLeads)
+            .where(and(eq(discoveredLeads.campaignId, campaignId), inArray(discoveredLeads.domain, list)));
+        return new Set(rows.map((r) => r.domain).filter((d): d is string => !!d));
+    } catch {
+        // Only an optimisation: on failure, look everything up as before.
+        return new Set();
+    }
+}
+
+async function resolveIdentities(hits: ResolvedHit[], jobId: string, known: Set<string> = new Set()): Promise<ResolvedHit[]> {
+    // Ordinary hits: take the company out of the page title. Rewritten hits are always looked up,
+    // because their title is an article's.
+    const unsure = new Set<ResolvedHit>();
+    for (const hit of hits) {
+        if (hit.rewrittenFrom) continue;
+        const cleaned = cleanCompanyName(hit.title, hit.domain);
+        if (cleaned.name) hit.title = cleaned.name;
+        if (!cleaned.confident) unsure.add(hit);
+    }
+    const needing = hits.filter((h) => !known.has(h.domain) && (h.rewrittenFrom || unsure.has(h)));
     if (needing.length === 0) return hits;
 
     const deadline = Date.now() + IDENTITY_BUDGET_MS;
     await Promise.all(needing.map(async (hit) => {
+        const rewritten = !!hit.rewrittenFrom;
         const remaining = deadline - Date.now();
-        if (remaining <= 0) {
-            hit.title = hit.domain;
-            hit.snippet = '';
-            return;
-        }
-        const identity = await fetchSiteIdentity(hit.domain, { timeoutMs: remaining });
-        if (identity?.title) {
-            hit.title = identity.title;
+        const identity = remaining > 0 ? await fetchSiteIdentity(hit.domain, { timeoutMs: remaining }) : null;
+        const fromHome = identity?.title ? cleanCompanyName(identity.title, hit.domain) : null;
+        if (rewritten && identity?.title) {
+            hit.title = fromHome?.name || identity.title;
             hit.snippet = identity.description || '';
-        } else {
+        } else if (!rewritten && fromHome?.confident && fromHome.name) {
+            // An ordinary hit only swaps its title for one that names the domain: a home page
+            // titled "Home" must never replace "Joe's Plumbing Ltd - Emergency Plumber Leeds".
+            hit.title = fromHome.name;
+        } else if (rewritten) {
             console.log(`[discovery] job ${jobId} could not read ${hit.domain}; naming it by domain`);
             hit.title = hit.domain;
             hit.snippet = '';
         }
+        // An ordinary hit that could not be read keeps its cleaned title: never worse than before.
     }));
     return hits;
 }

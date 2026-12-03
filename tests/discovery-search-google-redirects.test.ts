@@ -62,7 +62,7 @@ check('a redirect row with no site shown is dropped — never "google.com"', () 
 });
 
 check('consumers that need the exact page skip rebuilt rows', () => {
-    assert.match(read('src/lib/lead-intel.ts'), /if \(r\.exactUrl !== false\) evidence\.push/);
+    assert.match(read('src/lib/lead-intel.ts'), /if \(r\.exactUrl === false \|\| !isAboutCompany\(/);
     assert.match(read('src/utils/discussions.ts'), /if \(r\.exactUrl === false\) continue;/);
     assert.match(read('src/lib/discovery-search.ts'), /organic\.slice\(0, limit\)\.map\(serperOrganicToResult\)/);
 });
