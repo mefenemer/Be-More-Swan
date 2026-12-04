@@ -150,11 +150,12 @@ check('the New video form opens 2, 5 and 10 minutes only for a presenter with a 
     assert.match(v, /paintNewLongLengths\(form\);/, 'repainted when the presenter changes');
 });
 
-check('the chat says long walkthroughs are chosen on the form; its card stays short', () => {
+check('the chat offers long walkthroughs on its own card, only with a presenter and screens (prod #126)', () => {
     const c = read('netlify/functions/chat-orchestrator.ts');
     assert.match(c, /or an AI PRESENTER walking through their screen recordings: those can be 2, 5 or 10 minutes/);
-    assert.match(c, /Your brief card is always 15, 30 or 60 seconds\./);
-    assert.match(read('src/components/disruptive-ui-registry.js'), /lengthS: \[15, 30, 60\]\.includes\(Number\(ui\.lengthS\)\) \? Number\(ui\.lengthS\) : 30,/);
+    assert.ok(!c.includes('Your brief card is always 15, 30 or 60 seconds.'));
+    assert.match(c, /set "lengthS" to 120, 300 or 600 \(only with "presenter" AND "screenAssetIds"/);
+    assert.match(read('src/components/disruptive-ui-registry.js'), /\[120, 300, 600\]\.includes\(asked\) \? \(screens\.length \? asked : 60\) : 30/);
 });
 
 check('the help section is guarded, typed (no token), and sorts after the other video articles', () => {
