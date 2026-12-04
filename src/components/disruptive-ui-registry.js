@@ -1867,7 +1867,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const brief = videoBriefFromCard(ui);
     const screens = brief.screenAssetIds || [];
     const titles = Array.isArray(ui.screenTitles) ? ui.screenTitles : [];
-    const screenWords = screens.map((id, i) => clean(titles[i], 80) || `video ${id}`).join(', ');
+    // The titles come from the model: the id beside each is the one that is sent, so a wrong pairing shows (review of #1062).
+    const screenWords = screens.map((id, i) => (clean(titles[i], 80) ? `${clean(titles[i], 80)} (video ${id})` : `video ${id}`)).join(', ');
     const lengthWords = brief.lengthS >= 120 ? `${brief.lengthS / 60} minutes, told in chapters` : `${brief.lengthS} seconds`;
     const row = (label, v) => (v ? `<p class="text-xs text-gray-700 mt-1"><span class="font-bold">${label}:</span> ${esc(v)}</p>` : '');
     const runnable = brief.message.length >= 10;
