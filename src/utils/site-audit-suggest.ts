@@ -54,7 +54,10 @@ export function suggestPagesFrom(links: readonly SiteLink[], mainUrl: string, li
         if (hostOf(u.href) !== site) return;
         const path = u.pathname.replace(/\/+$/, '');
         if (!path || path === '/' || FILE.test(path)) return;
-        const words = `${l.text || ''} ${decodeURIComponent(path).replace(/[-_/]+/g, ' ')}`;
+        // A lone "%" ("/sale-50%-off") makes decodeURIComponent throw: read the raw path then (review of #1061).
+        let readable = path;
+        try { readable = decodeURIComponent(path); } catch { /* keep the raw path */ }
+        const words = `${l.text || ''} ${readable.replace(/[-_/]+/g, ' ')}`;
         if (SKIP.test(words)) return;
         // A deep path (a blog post, one product of many) is rarely the page to score: at most two segments.
         if (path.split('/').filter(Boolean).length > 2) return;

@@ -41,6 +41,18 @@ check('pages: their own site only, buyer pages first, never the main page, a lis
     assert.deepStrictEqual(suggestPagesFrom(links, MAIN, [], 0), []);
 });
 
+check('pages: a stray % in a link never breaks the suggestion (review of #1061)', () => {
+    const links = [link('https://shop.example/sale-50%-off', 'Sale'), link('https://shop.example/pricing', 'Pricing')];
+    assert.deepStrictEqual(suggestPagesFrom(links, MAIN, [], 8), ['https://shop.example/pricing']);
+});
+
+check('suggest pages reads the main page typed on the form, and gives up in words within the request cap', () => {
+    const fn = read('netlify/functions/site-audits.ts');
+    assert.match(fn, /const mainPage = normaliseSiteUrl\(body\.url\) \?\? audit\.url;/);
+    assert.match(fn, /setTimeout\(\(\) => r\(\{ ok: false, message: 'it took too long to load' \}\), 15_000\)/);
+    assert.match(read('src/components/assistant-site-audit.js'), /action: 'suggest_pages', assistantId: state\.assistantId, listed: typed, url: String\(fd\.get\('url'\) \|\| ''\)/);
+});
+
 check('pages: one link per page, however many times it is linked', () => {
     const links = [link('https://shop.example/pricing', 'Pricing'), link('https://shop.example/pricing/', 'See prices'), link('https://shop.example/Pricing', 'Plans')];
     assert.strictEqual(suggestPagesFrom(links, MAIN, [], 8).length, 1);

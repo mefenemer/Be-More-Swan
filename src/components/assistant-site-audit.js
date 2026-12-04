@@ -1749,7 +1749,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       try {
         const fd = new FormData(form);
         const data = await post(kind === 'pages'
-          ? { action: 'suggest_pages', assistantId: state.assistantId, listed: typed }
+          ? { action: 'suggest_pages', assistantId: state.assistantId, listed: typed, url: String(fd.get('url') || '') }
           : { action: 'suggest_competitors', assistantId: state.assistantId, listed: typed, url: String(fd.get('url') || ''), icp: String(fd.get('icp') || '') });
         const found = kind === 'pages' ? (data.pages || []).map((u) => ({ url: u })) : (data.competitors || []);
         // The form was re-drawn while it waited: fill the boxes on screen now.

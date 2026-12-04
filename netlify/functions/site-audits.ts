@@ -22,7 +22,7 @@
 //   check_work { assistantId, checkId, status: 'accepted'|'done'|'dismissed'|'open', pageUrl? } → "I'll work on this"
 //   check_item { assistantId, kind: 'fix'|'check', itemId } → "Check if this is done" (starts a check)
 //   ask_website { assistantId, kind, itemId }        → the brief for "Ask <Website Assistant> to make this change"
-//   suggest_pages { assistantId, listed? }           → pages of their own site worth scoring, from the main page's
+//   suggest_pages { assistantId, url?, listed? }           → pages of their own site worth scoring, from the main page's
 //                                                      links (site-audit-suggest.ts); free, nothing saved
 //   suggest_competitors { assistantId, url?, icp?, listed? } → competitors from ONE grounded web search, each a
 //                                                      site the search returned; free, nothing saved
@@ -39,7 +39,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, samePage, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -320,20 +320,30 @@ export default withLambda(async (event) => {
         if (!shopper) return json(404, { error: 'Assistant not found.' });
         const audit = await auditFor(shopper.id);
         if (!audit) return json(400, { error: 'Add your website first.' });
-        const [row] = await db.select({ site: sql<SitePage | null>`${siteAuditRuns.pages} -> 'site'` }).from(siteAuditRuns)
-            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
-                sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`,
-                sql`${siteAuditRuns.pages} -> 'site' IS NOT NULL`))
-            .orderBy(desc(siteAuditRuns.id)).limit(1);
-        let links = row?.site?.structure?.internalLinks ?? null;
-        if (!Array.isArray(links)) {
-            const live = await fetchSitePageLive(audit.url);
-            if (!live.ok) return json(200, { pages: [], message: `Couldn't read ${audit.url} to find its pages: ${live.message}` });
+        // The main page typed on the form (it may not be saved yet), else the saved one (review of #1061).
+        const mainPage = normaliseSiteUrl(body.url) ?? audit.url;
+        let links: SitePage['structure']['internalLinks'] | null = null;
+        if (samePage(mainPage, audit.url)) {
+            const [row] = await db.select({ site: sql<SitePage | null>`${siteAuditRuns.pages} -> 'site'` }).from(siteAuditRuns)
+                .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+                    sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`,
+                    sql`${siteAuditRuns.pages} -> 'site' IS NOT NULL`))
+                .orderBy(desc(siteAuditRuns.id)).limit(1);
+            const stored = row?.site?.structure?.internalLinks;
+            if (Array.isArray(stored)) links = stored;
+        }
+        if (!links) {
+            // Read now, inside the 26s request cap: past 15s say so in words rather than time out (review of #1061).
+            const live = await Promise.race([
+                fetchSitePageLive(mainPage),
+                new Promise<{ ok: false; message: string }>((r) => setTimeout(() => r({ ok: false, message: 'it took too long to load' }), 15_000)),
+            ]);
+            if (!live.ok) return json(200, { pages: [], message: `Couldn't read ${mainPage} to find its pages: ${live.message}. Type any page of your site in a box.` });
             links = live.page.structure.internalLinks;
         }
         // The boxes as they are on the form now (typed, not yet saved), so a page they just typed isn't offered again.
         const listed = [...(Array.isArray(audit.extraPages) ? audit.extraPages as string[] : []), ...(Array.isArray(body.listed) ? body.listed.filter((x): x is string => typeof x === 'string').slice(0, 20) : [])];
-        const pages = suggestPagesFrom(links, audit.url, listed, MAX_EXTRA_PAGES);
+        const pages = suggestPagesFrom(links, mainPage, listed, MAX_EXTRA_PAGES);
         return json(200, { pages, message: pages.length ? null : 'No more pages worth scoring were linked from your main page. Type any page of your site in a box.' });
     }
 
