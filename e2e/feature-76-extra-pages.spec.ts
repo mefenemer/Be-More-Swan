@@ -119,7 +119,7 @@ test('FR#76: the Results tab leads with the overall score and lists each page', 
     if (!(await rows.nth(1).isVisible())) await results.locator('summary').first().click();
     await rows.nth(1).locator('[data-sa-results-page]').click();
     await expect(page.locator('#maintab-btn-website')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator(`#site-audit-host [data-sa-pages] [data-sa-page="${HOW}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator(`#site-audit-host [data-sa-pages] > [data-sa-page="${HOW}"]`)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#site-audit-host [data-sa-page-score]')).toContainText('55');
     expect(pageErrors).toEqual([]);
 });
@@ -129,7 +129,7 @@ test('FR#76: a fix for another page says which page', async ({ page, api, signed
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
     // Pages first (2026-12-03): the fix is on its own page's card.
-    await host.locator('[data-sa-pages] [data-sa-page="https://bemoreswan.com/how-it-works"]').click();
+    await host.locator('[data-sa-pages] > [data-sa-page="https://bemoreswan.com/how-it-works"]').click();
     await host.locator('[data-sa-subtab="review"]').click();
     const fix = host.locator('[data-sa-fix-card="7"]');
     if (!(await fix.isVisible())) await host.locator('summary').first().click();

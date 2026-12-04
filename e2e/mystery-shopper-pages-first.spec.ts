@@ -90,11 +90,11 @@ test('pages first: a card per page, "All pages" compares them and names the weak
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
     await expect(host.locator('[data-sa-run]')).toHaveText('Check all pages now');
-    const cards = host.locator('[data-sa-pages] > button');
+    const cards = host.locator('[data-sa-pages] > button, [data-sa-pages] > [data-sa-overall-card]');
     await expect(cards).toHaveCount(5);   // Overall Website Score, three pages, Add a page
     await expect(cards.nth(0)).toContainText('Overall Website Score');
     await expect(cards.nth(0)).toContainText('Average of 2 pages · Target');
-    await expect(cards.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await expect(cards.nth(0).locator('[data-sa-page="all"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(cards.nth(1)).toContainText('Main page');
     await expect(cards.nth(2)).toContainText('/pricing');   // by its path: they know their own site (owner, 2026-12-04)
     await expect(cards.nth(2)).not.toContainText('bemoreswan.com');
@@ -104,6 +104,12 @@ test('pages first: a card per page, "All pages" compares them and names the weak
     await expect(cards.nth(3)).toContainText('Not checked yet');
     await expect(cards.nth(4)).toContainText('Add a page');
     await expect(host.locator('[data-sa-overall-line]')).toContainText('Weakest: /pricing (55)');
+    await host.locator('[data-sa-overall-card]').screenshot({ path: 'test-results/overall-card.png' });
+    // The weakest page's name opens that page; anywhere else on the card opens all pages (review of #1061).
+    await host.locator('[data-sa-weakest]').click();
+    await expect(host.locator(`[data-sa-pages] > [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await host.locator('[data-sa-overall-card]').click({ position: { x: 40, y: 70 } });   // on the ring: the card's own layer takes it
+    await expect(host.locator('[data-sa-overall-card] [data-sa-page="all"]')).toHaveAttribute('aria-pressed', 'true');
     // Weakest first; the page that has no score yet last.
     const rows = host.locator('[data-sa-compare] tbody tr');
     await expect(rows).toHaveCount(3);
@@ -127,7 +133,7 @@ test('pages first: a page shows its own score, what the shopper said, and its fi
     const { posts } = stubShopper(api);
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
-    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();   // the weakest page's card
+    await host.locator(`[data-sa-pages] > [data-sa-page="${PRICING}"]`).click();   // the weakest page's card
     await expect(host.locator('[data-sa-page-score]')).toContainText('55');
     await expect(host.getByText('Prices are buried.')).toBeVisible();
     await expect(host.getByText('Why this page’s score isn’t higher')).toBeVisible();
@@ -149,13 +155,13 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     stubShopper(api);
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
-    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();
+    await host.locator(`[data-sa-pages] > [data-sa-page="${PRICING}"]`).click();
     await host.locator('[data-sa-subtab="archived"]').click();
     // An empty filter still opens, with its own words (review of #1039).
     await expect(host.locator('[data-sa-subtab="archived"]')).toHaveAttribute('aria-selected', 'true');
     await expect(host.locator('[role="tabpanel"]')).toContainText('Nothing archived.');
-    await expect(host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
-    await host.locator('[data-sa-pages] [data-sa-page="all"]').click();
+    await expect(host.locator(`[data-sa-pages] > [data-sa-page="${PRICING}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await host.locator('[data-sa-overall-card] [data-sa-page="all"]').click();
     await expect(host.getByText('How your pages compare')).toBeVisible();
     // "All pages" has the whole site's filters: a fix for a page it no longer scores, and Done.
     await expect(host.locator('[data-sa-group="gone"]')).toContainText('Pages it no longer scores');
@@ -295,20 +301,22 @@ test('round 3: Suggest fills empty boxes, one merged list with how to fix it, Go
         d.vocab.maxCompetitors = 5;
         d.vocab.checkAdvice = { table: 'Add a side-by-side table of your plans.', vat: 'Say whether prices include VAT.' };
     });
-    const site = (body: Record<string, unknown>) => {
+    let hold: Promise<void> | null = null;
+    const site = async (body: Record<string, unknown>) => {
         if (String(body.action).startsWith('suggest_')) posts.push(body);
+        if (String(body.action).startsWith('suggest_') && hold) await hold;
         if (body.action === 'suggest_pages') return { pages: ['https://bemoreswan.com/how-it-works', 'https://bemoreswan.com/about'], message: null };
         if (body.action === 'suggest_competitors') return { competitors: [{ url: 'https://rival-two.example', name: 'Rival Two', why: 'Same buyers' }], message: null };
         return null;
     };
     const original = (api as any).answers.get('site-audits');
-    api.set('site-audits', (route: unknown, body: unknown) => site((body || {}) as Record<string, unknown>) ?? original(route, body));
+    api.set('site-audits', async (route: unknown, body: unknown) => (await site((body || {}) as Record<string, unknown>)) ?? original(route, body));
     api.set('manage-goals', { goals: [{ id: 1, title: 'Increase Website Score', metricKey: 'website_score', targetValue: 80, latestValue: 62, targetDate: day(-30), status: 'active' }], availableMetrics: [] });
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
 
     // The weakest page: missed checks and the suggested fix in ONE list, most important first.
-    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();
+    await host.locator(`[data-sa-pages] > [data-sa-page="${PRICING}"]`).click();
     const list = host.locator('[data-sa-status-list]');
     await expect(list.getByText('Other suggested fixes')).toHaveCount(0);
     const items = list.locator('[data-sa-item]');
@@ -342,6 +350,24 @@ test('round 3: Suggest fills empty boxes, one merged list with how to fix it, Go
     expect(posts.filter((p) => p.action === 'save')).toHaveLength(0);   // nothing saved until "Save settings"
     expect(posts.find((p) => p.action === 'suggest_competitors')).toMatchObject({ listed: ['rival-one.example'], url: HOME });
     await host.locator('[data-sa-settings]').screenshot({ path: 'test-results/round3-settings.png' });
+
+    // Settings closed while a suggestion waits: no wrong "Nothing new to suggest" note when it's opened again
+    // another way (review of #1061).
+    let release!: () => void;
+    hold = new Promise<void>((r) => { release = r; });
+    await pagesBox.locator('input[name="extraPage"]').nth(2).fill('');
+    await pagesBox.getByRole('button', { name: /Suggest pages/ }).click();
+    await expect(pagesBox.getByRole('button', { name: /Looking/ })).toBeVisible();
+    await host.locator('[data-sa-settings-close]').first().click();
+    const answered = page.waitForResponse((r) => r.url().includes('site-audits') && (r.request().postData() || '').includes('suggest_pages'));
+    release();
+    hold = null;
+    await answered;
+    await page.waitForTimeout(150);   // let the click handler finish with the answer
+    await host.locator('[data-sa-add-page]').click();
+    await expect(host.locator('[data-sa-settings-pages]')).not.toContainText('Nothing new');
+    await expect(host.locator('[data-sa-settings-pages]')).not.toContainText('Filled');
+    await host.locator('[data-sa-settings-close]').first().click();
 
     // Results: one "Goals & Metrics" section, Goals first, then Metrics with the website score cards.
     await page.locator('#maintab-btn-goals').click();
