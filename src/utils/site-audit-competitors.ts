@@ -36,6 +36,8 @@ export interface CompetitorView {
     changes: CompetitorChange[];
     /** Every change in the window, including those not shown. */
     changeCount: number;
+    /** Changes in the last 7 days (the Website tab's pointer), counted before the cap. */
+    weekCount: number;
     /** What the latest check read on their page; null when it couldn't read it or hasn't yet. */
     facts: PageFacts | null;
 }
@@ -85,7 +87,9 @@ export function competitorsPayload(input: {
     pages: Record<string, SitePage> | null | undefined;
     readAt: unknown;
     siteKey: string;
+    now?: Date;
 }): CompetitorsPayload {
+    const weekFrom = (input.now ?? new Date()).getTime() - 7 * 86_400_000;
     const byKey = new Map<string, CompetitorChange[]>();
     const rows = [...input.rows].sort((a, b) => iso(b.at).localeCompare(iso(a.at)));
     for (const row of rows) {
@@ -108,7 +112,8 @@ export function competitorsPayload(input: {
         you: pageFacts(pages[input.siteKey]),
         competitors: input.urls.map((url) => {
             const all = byKey.get(keyOf(url)) ?? [];
-            return { url, changes: all.slice(0, MAX_CHANGES_SHOWN), changeCount: all.length, facts: pageFacts(pageByKey.get(keyOf(url))) };
+            const weekCount = all.filter((c) => new Date(c.at).getTime() > weekFrom).length;
+            return { url, changes: all.slice(0, MAX_CHANGES_SHOWN), changeCount: all.length, weekCount, facts: pageFacts(pageByKey.get(keyOf(url))) };
         }),
     };
 }

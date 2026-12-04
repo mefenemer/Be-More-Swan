@@ -58,9 +58,9 @@ function stubShopper(api: ApiStub) {
             competitors: {
                 days: 30, readAt: day(0), you: facts('Your AI team', []),
                 competitors: [
-                    { url: 'https://rival.example', changeCount: 2, changes: [{ at: day(0), text: 'Starting price dropped to £19' }, { at: day(9), text: 'Headline now: "Hire an AI team in a day"' }], facts: facts('Hire an AI team in a day', ['From £19']) },
-                    { url: 'https://other.example', changeCount: 0, changes: [], facts: facts('Other things', []) },
-                    { url: 'https://new.example', changeCount: 0, changes: [], facts: null },
+                    { url: 'https://rival.example', changeCount: 2, weekCount: 1, changes: [{ at: day(0), text: 'Starting price dropped to £19' }, { at: day(9), text: 'Headline now: "Hire an AI team in a day"' }], facts: facts('Hire an AI team in a day', ['From £19']) },
+                    { url: 'https://other.example', changeCount: 0, weekCount: 0, changes: [], facts: facts('Other things', []) },
+                    { url: 'https://new.example', changeCount: 0, weekCount: 0, changes: [], facts: null },
                 ],
             },
         };

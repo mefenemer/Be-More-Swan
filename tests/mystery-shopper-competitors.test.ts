@@ -48,6 +48,11 @@ check('every change in the window, newest first, per competitor — not the last
     assert.strictEqual(rival.changes[0].at, '2026-12-01T10:00:00.000Z');
     assert.strictEqual(quiet.changeCount, 0);
     assert.strictEqual(out.days, 30);
+    const week = competitorsPayload({ urls: ['https://rival.example'], rows: [
+        { at: '2026-12-01T10:00:00Z', changes: [{ url: 'https://rival.example', changes: ['a', 'b'] }] },
+        { at: '2026-11-20T10:00:00Z', changes: [{ url: 'https://rival.example', changes: ['c'] }] },
+    ], pages: null, readAt: null, siteKey: 'site', now: new Date('2026-12-04T12:00:00Z') });
+    assert.strictEqual(week.competitors[0].weekCount, 2);
 });
 
 check('a busy competitor is capped, with the full count kept', () => {
@@ -55,6 +60,8 @@ check('a busy competitor is capped, with the full count kept', () => {
     const out = competitorsPayload({ urls: ['https://busy.example'], rows: [{ at: '2026-12-01T00:00:00Z', changes: [{ url: 'https://busy.example', changes: many }] }], pages: null, readAt: null, siteKey: 'site' });
     assert.strictEqual(out.competitors[0].changes.length, MAX_CHANGES_SHOWN);
     assert.strictEqual(out.competitors[0].changeCount, 20);
+    const wk = competitorsPayload({ urls: ['https://busy.example'], rows: [{ at: '2026-12-03T00:00:00Z', changes: [{ url: 'https://busy.example', changes: many }] }], pages: null, readAt: null, siteKey: 'site', now: new Date('2026-12-04T00:00:00Z') });
+    assert.strictEqual(wk.competitors[0].weekCount, 20, 'the week is counted before the cap (review of #1067)');
 });
 
 check('a competitor taken off the list gets no row; one added since has an empty one', () => {
@@ -89,8 +96,15 @@ check('get sends it: main-page changes from the same 30-day window as the tile, 
     const fn = read('netlify/functions/site-audits.ts');
     const get = fn.slice(fn.indexOf("if (action === 'get') {"), fn.indexOf("if (action === 'save') {"));
     assert.ok(get.includes('competitorsPayload({'));
-    assert.ok(get.includes('make_interval(days => ${COMPETITOR_HISTORY_DAYS})'));
-    assert.ok(get.includes("eq(siteAuditRuns.status, 'done')"));
+    assert.ok(get.includes('const changeRows = await competitorChangeRows(audit.id);'));
+    const rows = fn.slice(fn.indexOf('async function competitorChangeRows('), fn.indexOf('async function auditFor('));
+    assert.ok(rows.includes('make_interval(days => ${COMPETITOR_HISTORY_DAYS})'));
+    assert.ok(rows.includes("eq(siteAuditRuns.status, 'done')"));
+    assert.ok(rows.includes('jsonb_array_length(c->\'changes\') > 0'), 'runs with no change do not use up the limit');
+    // The tile counts the same rows the same way, for the competitors saved now (review of #1067).
+    const perf = fn.slice(fn.indexOf("if (action === 'performance') {"), fn.indexOf("if (action === 'calendar') {"));
+    assert.ok(perf.includes('competitorsPayload({ urls: competitorUrls, rows: await competitorChangeRows(audit.id)'));
+    assert.ok(!perf.includes('jsonb_array_elements'), 'no second way of counting');
     assert.ok(get.includes('eq(siteAuditRuns.id, latest.id)'), 'pages of the latest main-page check only');
     assert.ok(/checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper, competitors,\n/.test(get));
 });
@@ -101,6 +115,7 @@ check('Results tab: the card after the chart; the Website tab keeps a pointer, n
     assert.ok(!tab.includes('competitorsBlock('), 'the old card is gone');
     assert.ok(!tab.includes('>What your competitors changed<'), 'no card by the old name');
     assert.ok(tab.includes('${competitorNote()}'), 'pointer in the Website tab header');
+    assert.ok(tab.includes('const recent = views.filter((c) => c.weekCount > 0);'));
     const card = tab.slice(tab.indexOf('function competitorsCard('), tab.indexOf('function competitorNote('));
     for (const w of ['Your competitors', 'data-sa-competitor-table', "Where they're ahead of you", 'What they changed', "x.o.lens === 'compete'"]) assert.ok(card.includes(w), w);
     // Clicks: a check opens its card; the pointer and the tile open this card; Edit competitors goes to the Website tab.
@@ -109,6 +124,13 @@ check('Results tab: the card after the chart; the Website tab keeps a pointer, n
     assert.ok(tab.includes("#performance-metrics-card [data-sa-goto-competitors]"));
     assert.ok(tab.includes("if (e.target.closest('#site-audit-results-host')) document.getElementById('maintab-btn-website')?.click();"));
     assert.ok(read('assistants.js').includes('data-sa-goto-competitors class="font-bold text-emerald-800 underline">See the changes</button>'));
+});
+
+check('chat sends them to the Results tab, not the old card', () => {
+    const chat = read('netlify/functions/chat-orchestrator.ts');
+    const fn = chat.slice(chat.indexOf('function mysteryShopperSurfaces(): string {'), chat.indexOf('// ── Social Media assistant: its own dashboard surfaces'));
+    assert.ok(!fn.includes('What your competitors changed'));
+    assert.ok(fn.includes('"Your competitors"') && fn.includes('"Where they\'re ahead of you"') && fn.includes('"See the changes"'));
 });
 
 check('the competitor alert points at the Results tab', () => {

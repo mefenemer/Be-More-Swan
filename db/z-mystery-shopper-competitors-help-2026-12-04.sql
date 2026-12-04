@@ -110,7 +110,7 @@ When you say **I'll make this change** or **I'll work on this** on a missed chec
 
 ## The Results tab
 
-The Results tab is one section, **Goals & Metrics**. First come your **Goals**, already open: the score you're working towards, with **Update goal progress**, **Review Progress** and **Add New Goal**. A goal moves as soon as a check finishes, so it always matches the score below it. Then come the metrics. When it scores several pages, they are:
+The Results tab is one section, **Goals & Metrics**. First come your **Goals**, already open: the score you're working towards, with **Update goal progress**, **Review Progress** and **Add New Goal**. A goal is measured again as soon as a check finishes, so it keeps up with the score below it. Then come the metrics. When it scores several pages, they are:
 
 - **Overall website score.** The average of your pages' latest scores, with how far it is from your target, and how many **Pages on target**.
 - **Your pages.** One row for each page, weakest first: its score, whether it is on target, the change since its last check and a small line of its recent scores. Click a row (**Open →**) to open that page on the Website tab.

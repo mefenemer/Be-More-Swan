@@ -1356,7 +1356,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     const data = state.data?.competitors || null;
     const days = data?.days || 30;
-    const views = data?.competitors || comps.map((url) => ({ url, changes: [], changeCount: 0, facts: null }));
+    const views = data?.competitors || comps.map((url) => ({ url, changes: [], changeCount: 0, weekCount: 0, facts: null }));
     const unread = state.data?.latest?.report?.competitorsUnread || [];
     const total = views.reduce((n, c) => n + (c.changeCount || 0), 0);
     const intro = `<p class="text-xs text-gray-500 mt-1">${total ? `${esc(total)} change${total === 1 ? '' : 's'} spotted in the last ${esc(days)} days.` : `No changes spotted in the last ${esc(days)} days.`}${data?.readAt ? ` Side by side as your main page's last check read them, ${esc(when(data.readAt))}.` : ''}</p>`;
@@ -1419,10 +1419,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   /** The Website tab's pointer to that card, only when a competitor changed something in the last week. */
   function competitorNote() {
     const views = state.data?.competitors?.competitors || [];
-    const since = Date.now() - 7 * 864e5;
-    const recent = views.filter((c) => (c.changes || []).some((x) => new Date(x.at).getTime() > since));
+    // weekCount is counted on the server before the 12-a-competitor cap (review of #1067).
+    const recent = views.filter((c) => c.weekCount > 0);
     if (!recent.length) return '';
-    const n = recent.reduce((k, c) => k + c.changes.filter((x) => new Date(x.at).getTime() > since).length, 0);
+    const n = recent.reduce((k, c) => k + c.weekCount, 0);
     const who = recent.length === 1 ? host(recent[0].url) : `${host(recent[0].url)} and ${recent.length - 1} other competitor${recent.length === 2 ? '' : 's'}`;
     return `<p class="text-xs text-gray-600" data-sa-competitor-note>${esc(who)} made ${esc(n)} change${n === 1 ? '' : 's'} this week. <button type="button" data-sa-goto-competitors class="font-bold text-emerald-800 underline">See Your competitors on the Results tab →</button></p>`;
   }
