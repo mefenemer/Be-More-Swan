@@ -1442,16 +1442,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `<div data-no-fold>
       <div class="flex items-baseline justify-between gap-2 mb-2"><h3 class="text-sm font-black text-gray-900">Your pages</h3><span class="text-xs text-gray-500">Pick a page to see what the shopper found on it</span></div>
       <div class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))" role="group" aria-label="Pages" data-sa-pages>
-        <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="${cardCls(sel === null)}" style="grid-column:1 / -1${sel === null ? ';border-color:#ff007f;box-shadow:0 0 0 3px #fff0f5' : ''}" data-sa-overall-card>
-          <span class="text-sm font-black text-gray-900">Overall Website Score</span>
+        <div class="${cardCls(sel === null)} relative" style="grid-column:1 / -1${sel === null ? ';border-color:#ff007f;box-shadow:0 0 0 3px #fff0f5' : ''}" data-sa-overall-card>
+          <!-- The whole card opens "all pages" (the button's layer covers it); the weakest page's name sits above
+               that layer as its own button, so it opens that page (review of #1061: a button can't hold a button). -->
+          <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="text-left text-sm font-black text-gray-900 rounded-2xl"><span aria-hidden="true" class="absolute inset-0 rounded-2xl"></span>Overall Website Score</button>
           <span class="flex items-center gap-3" data-sa-all-score>${ring(score, 56)}<span><span class="text-3xl font-black text-gray-900" data-sa-headline-score>${score === null ? '—' : esc(score)}</span><span class="text-sm font-bold text-gray-400">/100</span>
             <span class="block text-[11px] text-gray-500">Average of ${esc(scored.length)} page${scored.length === 1 ? '' : 's'} · Target ${esc(audit.targetScore)}</span></span></span>
           <span>${pill(band(score)[0], band(score)[1])}</span>
           <span class="text-xs text-gray-700" data-sa-overall-line>${!scored.length ? 'No page has a score yet.'
             : !below.length ? 'Every scored page is on target.'
-            : `<span class="font-bold">${esc(below.length)} of ${esc(pages0.length)} pages</span> ${below.length === 1 ? 'is' : 'are'} below your target. Weakest: <span class="font-bold text-gray-900">${esc(pageName(worst.url))} (${esc(worst.score)})</span>.`}</span>
+            : `<span class="font-bold">${esc(below.length)} of ${esc(pages0.length)} pages</span> ${below.length === 1 ? 'is' : 'are'} below your target. Weakest: <button type="button" data-sa-page="${esc(worst.url)}" data-sa-weakest class="relative z-10 font-bold text-gray-900 underline decoration-dotted underline-offset-2 hover:text-[#ff007f]" title="Open this page">${esc(pageName(worst.url))} (${esc(worst.score)})</button>.`}</span>
           <span class="flex flex-wrap gap-1 mt-auto">${allN.review ? pill(`${allN.review} to review`, 'bg-amber-100 text-amber-800') : ''}${allN.attention ? pill(`${allN.attention} needs attention`, 'bg-red-100 text-red-700') : ''}<span class="text-[11px] text-gray-500 self-center">Open to compare your pages and see everything waiting</span></span>
-        </button>
+        </div>
         ${pages}
         ${room ? `<button type="button" data-sa-add-page class="${cardCls(false)} border-dashed items-center justify-center text-gray-500" style="min-height:140px"><span class="text-xl">＋</span><span class="text-sm font-bold">Add a page</span><span class="text-[11px]">${esc(maxExtra - (audit.extraPages || []).length)} more allowed</span></button>` : ''}
       </div></div>`;
@@ -1713,6 +1715,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     if (t('[data-sa-add-page]')) {
       state.settingsOpen = true;
+      state.suggestNote = {};   // every way into Settings starts without old Suggest notes (review of #1061)
       render();
       const free = [...document.querySelectorAll('[data-sa-settings] input[name="extraPage"]')].find((i) => !i.value);
       free?.scrollIntoView({ block: 'center' });
@@ -1723,6 +1726,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (t('[data-sa-settings-open]')) { state.settingsOpen = true; state.suggestNote = {}; render(); el0()?.scrollIntoView({ block: 'start' }); return; }
     if (t('[data-sa-edit-competitors]')) {
       state.settingsOpen = true;
+      state.suggestNote = {};   // every way into Settings starts without old Suggest notes (review of #1061)
       render();
       const first = document.querySelector('[data-sa-settings] input[name="competitor"]');
       first?.scrollIntoView({ block: 'center' });
@@ -1761,12 +1765,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         const empty = live ? [...live.querySelectorAll(`input[name="${field}"]`)].filter((i) => !i.value.trim()) : [];
         const used = found.slice(0, empty.length);
         used.forEach((x, i) => { empty[i].value = kind === 'pages' ? x.url : x.url.replace(/^https:\/\//, ''); });
-        state.suggestNote[kind] = used.length
+        // Settings was closed while it waited: nothing was filled, so say nothing (not "Nothing new", which is wrong:
+        // suggestions came back). Opening Settings again starts clean (review of #1061).
+        state.suggestNote[kind] = !live ? null : used.length
           ? { text: `Filled ${used.length} box${used.length === 1 ? '' : 'es'}. Check ${used.length === 1 ? 'it' : 'them'}, change or clear any you don't want, then Save settings.`, items: kind === 'competitors' ? used : [] }
           : { text: data.message || 'Nothing new to suggest.', tone: 'error' };
       } catch (err) {
         if (seq !== state.suggestSeq) return;
-        state.suggestNote[kind] = { text: err.message, tone: 'error' };
+        state.suggestNote[kind] = document.querySelector('#site-audit-host [data-sa-settings]') ? { text: err.message, tone: 'error' } : null;
       }
       state.suggesting = null;
       render();
