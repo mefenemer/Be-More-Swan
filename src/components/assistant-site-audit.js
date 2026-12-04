@@ -671,7 +671,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const metricsBox = document.getElementById('results-gm-metrics');
     if (metricsBox && host.parentElement !== metricsBox) { metricsBox.prepend(host); host.classList.remove('mb-8'); }
     if (!audit) { host.innerHTML = ''; return; }
-    host.innerHTML = card(scoreBlock(audit, latest)) + (multiPage() ? card(pagesBlock()) : '') + card(trendCardHtml(audit));
+    host.innerHTML = card(scoreBlock(audit, latest)) + (multiPage() ? card(pagesBlock()) : '') + card(trendCardHtml(audit)) + card(competitorsCard(audit));
     const box = host.querySelector('[data-sa-chart]');
     if (chartObserver) chartObserver.disconnect();
     if (box) {
@@ -1341,32 +1341,103 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   /**
-   * What each competitor changed, as the last check found it (#108). The Competitors card went when Checks
-   * was trimmed to buttons (2026-10-21) and took the only place these changes were shown with it. Read-only:
-   * the addresses are edited in Settings ("Edit competitors" opens it at them).
+   * "Your competitors" on the Results tab (2026-12-04). It replaced "What your competitors changed" at the foot of the
+   * Website tab (#108), which showed the last check only — a rival that changed its headline on Monday read "no change
+   * spotted" a week later, while the "Changes spotted" tile counted 30 days of changes nothing listed. Now: how your
+   * main page and theirs compare at the last check, the checks you fail against them (each opens its card), and every
+   * change in the last 30 days (site-audit-competitors.ts). Read-only: the addresses are edited in Settings.
    */
-  function competitorsBlock(audit, latest) {
+  function competitorsCard(audit) {
     const comps = audit?.competitorUrls || [];
     const edit = `<button type="button" data-sa-edit-competitors class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">${comps.length ? 'Edit competitors' : 'Add competitors'}</button>`;
-    const at = latest ? (latest.finishedAt || latest.createdAt) : null;
-    const head = `<div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What your competitors changed</h3>${edit}</div>`;
+    const head = `<div class="flex flex-wrap items-center justify-between gap-2" data-sa-competitors><h3 class="text-sm font-black text-gray-900">Your competitors</h3>${edit}</div>`;
     if (!comps.length) {
-      return `${head}<p class="text-xs text-gray-500 mt-1">Add up to five and every check compares you side by side, and tells you when they change their headline, prices or offer.</p>`;
+      return `${head}<p class="text-xs text-gray-500 mt-1">Add up to ${esc(state.data?.vocab?.maxCompetitors || 5)} and every check compares your main page with theirs side by side, and tells you when they change their headline, prices, proof or offer.</p>`;
     }
-    const changes = latest?.report?.competitorChanges || [];
-    const unread = latest?.report?.competitorsUnread || [];
-    return `
-      ${head}
-      <p class="text-xs text-gray-500 mt-1">${at ? `At the last check, ${esc(when(at))}.` : 'Shown after the first check.'}</p>
-      <ul class="mt-2 space-y-2">${comps.map((u) => {
-        const c = changes.find((x) => x.url === u);
-        const miss = unread.find((x) => x.url === u);
-        return `<li class="text-xs text-gray-700"><span class="font-bold">${esc(host(u))}</span>
-          ${miss ? `<span class="text-amber-700"> — not read last time: ${esc(miss.message)}</span>`
-            : c && c.changes && c.changes.length ? `<ul class="list-disc pl-5 mt-1">${c.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
-            : c ? '<span class="text-gray-500"> — no change spotted at the last check</span>'
-            : '<span class="text-gray-500"> — added since the last check; the next check reads it</span>'}</li>`;
-      }).join('')}</ul>`;
+    const data = state.data?.competitors || null;
+    const days = data?.days || 30;
+    const views = data?.competitors || comps.map((url) => ({ url, changes: [], changeCount: 0, facts: null }));
+    const unread = state.data?.latest?.report?.competitorsUnread || [];
+    const total = views.reduce((n, c) => n + (c.changeCount || 0), 0);
+    const intro = `<p class="text-xs text-gray-500 mt-1">${total ? `${esc(total)} change${total === 1 ? '' : 's'} spotted in the last ${esc(days)} days.` : `No changes spotted in the last ${esc(days)} days.`}${data?.readAt ? ` Side by side as your main page's last check read them, ${esc(when(data.readAt))}.` : ''}</p>`;
+
+    // Side by side: you first, then each competitor. A page it couldn't read shows dashes and says why below.
+    const cols = [{ name: 'You', you: true, f: data?.you || null }, ...views.map((c) => ({ name: host(c.url), f: c.facts }))];
+    const cell = (f, fn) => (f ? fn(f) : '<span class="text-gray-400">–</span>');
+    const many = (n, first, none) => (n ? `<span class="font-semibold text-gray-900">${esc(n)}</span>${first ? `<span class="block text-gray-500 break-words">“${esc(first)}”</span>` : ''}` : `<span class="text-gray-500">${none}</span>`);
+    const rows = [
+      ['Headline', (f) => (f.headline ? esc(f.headline) : '<span class="text-gray-500">None found</span>')],
+      ['Main button', (f) => (f.button ? esc(f.button) : '<span class="text-gray-500">None near the top</span>')],
+      ['Prices shown', (f) => many(f.priceCount, f.prices?.[0], 'None')],
+      ['Proof shown', (f) => many(f.proofCount, f.proof?.[0], 'None')],
+    ];
+    const table = data && (data.you || views.some((c) => c.facts)) ? `
+      <div class="overflow-x-auto mt-3"><table class="w-full text-xs align-top" data-sa-competitor-table>
+        <thead><tr class="text-left text-[11px] uppercase tracking-wider text-gray-500"><th class="py-1 pr-3 font-bold"></th>${cols.map((c) => `<th class="py-1 pr-3 font-bold ${c.you ? 'text-gray-900' : ''} break-all">${esc(c.name)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(([label, fn]) => `<tr class="border-t border-gray-100"><th scope="row" class="py-2 pr-3 text-left font-semibold text-gray-600 whitespace-nowrap align-top">${label}</th>${cols.map((c) => `<td class="py-2 pr-3 text-gray-700 align-top min-w-[140px]">${cell(c.f, fn)}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>` : '';
+
+    // The checks this site fails against them, still waiting on To review — each opens its card on the Website tab.
+    // A server from before `pages` (Slice 1) sends no page list: the main page's missed checks from its latest check,
+    // as the Website tab does.
+    const pv0 = !pageList().length && state.data?.latest ? mainFromLatest(audit, audit.url) : null;
+    const failed = !state.data?.audit ? []
+      : pv0 ? (pv0.failed || []).filter((o) => !takenOn(o.id, pv0.url)).map((o) => ({ o, page: pv0.url }))
+      : (buckets(null).review.failed || []);
+    const behind = failed.filter((x) => x.o && x.o.lens === 'compete');
+    const ahead = behind.length ? `
+      <div class="mt-4">
+        <p class="text-xs font-bold text-gray-700">Where they're ahead of you</p>
+        <ul class="mt-1 space-y-1" data-sa-competitor-behind>${behind.slice(0, 6).map((x) => `
+          <li><button type="button" data-sa-open-item="${esc(`failed:${x.page}|${x.o.id}`)}" data-sa-open-page="${esc(x.page)}" class="text-left text-xs text-gray-800 hover:underline">${esc(x.o.label)}${multiPage() ? ` <span class="text-gray-500">· ${esc(pageName(x.page))}</span>` : ''} <span class="font-bold text-emerald-800 whitespace-nowrap">How to fix it →</span></button></li>`).join('')}
+        </ul>
+        ${behind.length > 6 ? `<p class="text-[11px] text-gray-500 mt-1">and ${esc(behind.length - 6)} more on the Website tab.</p>` : ''}
+      </div>` : '';
+
+    // What each one changed, newest first.
+    const fmt = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const changes = `
+      <div class="mt-4 space-y-3" data-sa-competitor-changes>
+        <p class="text-xs font-bold text-gray-700">What they changed</p>
+        ${views.map((c) => {
+          const miss = unread.find((x) => x.url === c.url);
+          // Saved after the last check of the main page: nothing read yet, so "no change" would be a claim (review of #987).
+          const notYet = !c.changeCount && !c.facts && !(state.data?.latest?.report?.competitorChanges || []).some((x) => x.url === c.url);
+          const status = miss ? `<span class="text-amber-700"> — not read at the last check: ${esc(miss.message)}</span>`
+            : !data ? '<span class="text-gray-500"> — shown after the next check</span>'
+            : notYet ? '<span class="text-gray-500"> — added since the last check; the next check reads it</span>'
+            : c.changeCount ? `<span class="text-gray-500"> — ${esc(c.changeCount)} change${c.changeCount === 1 ? '' : 's'}</span>`
+            : `<span class="text-gray-500"> — no change in the last ${esc(days)} days</span>`;
+          return `<div><p class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span>${status}</p>
+            ${c.changes?.length ? `<ul class="mt-1 space-y-1 pl-3 border-l-2 border-gray-100">${c.changes.map((x) => `<li class="text-xs text-gray-700"><span class="text-gray-500 whitespace-nowrap">${esc(fmt(x.at))}</span> · ${esc(x.text)}</li>`).join('')}</ul>` : ''}
+            ${c.changeCount > (c.changes?.length || 0) ? `<p class="text-[11px] text-gray-500 mt-1 pl-3">and ${esc(c.changeCount - c.changes.length)} earlier.</p>` : ''}</div>`;
+        }).join('')}
+      </div>`;
+    return `${head}${intro}${table}${ahead}${changes}`;
+  }
+
+  /** The Website tab's pointer to that card, only when a competitor changed something in the last week. */
+  function competitorNote() {
+    const views = state.data?.competitors?.competitors || [];
+    const since = Date.now() - 7 * 864e5;
+    const recent = views.filter((c) => (c.changes || []).some((x) => new Date(x.at).getTime() > since));
+    if (!recent.length) return '';
+    const n = recent.reduce((k, c) => k + c.changes.filter((x) => new Date(x.at).getTime() > since).length, 0);
+    const who = recent.length === 1 ? host(recent[0].url) : `${host(recent[0].url)} and ${recent.length - 1} other competitor${recent.length === 2 ? '' : 's'}`;
+    return `<p class="text-xs text-gray-600" data-sa-competitor-note>${esc(who)} made ${esc(n)} change${n === 1 ? '' : 's'} this week. <button type="button" data-sa-goto-competitors class="font-bold text-emerald-800 underline">See Your competitors on the Results tab →</button></p>`;
+  }
+
+  /** Results tab → the "Your competitors" card, opened and in view. */
+  function openCompetitorsCard() {
+    document.getElementById('maintab-btn-goals')?.click();
+    let tries = 0;
+    const find = () => {
+      const el = document.querySelector('#site-audit-results-host [data-sa-competitors]');
+      if (!el) { if (++tries < 20) setTimeout(find, 100); return; }
+      window.Fold?.reveal(el);
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    setTimeout(find, 50);
   }
 
   /** The tab's header: run, Settings, past checks — and the open Settings / past checks cards (was "Checks"). */
@@ -1396,6 +1467,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${run ? `<div class="mt-2">${statusLine(audit, state.data?.latest)}</div>` : ''}
       </div>
       ${goalBlock(audit)}
+      ${competitorNote()}
       ${state.pastOpen && runs.length ? card(`<h3 class="text-sm font-black text-gray-900">Past checks</h3><ul class="mt-2 space-y-1 list-disc pl-5">${runs.map((r) => `
         <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multi && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}`;
   }
@@ -1504,7 +1576,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div data-no-fold>${head}</div>
       <div data-no-fold>${subtabsHtml(n)}</div>
       <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${statusList(b, pv)}</div>
-      ${multi ? '' : `${latestCompetitors(audit)}${room(audit) ? `<p class="text-xs text-gray-500"><button type="button" data-sa-add-page class="underline font-semibold">Add a page</button> — score up to ${esc(state.data?.vocab?.maxExtraPages || 8)} more pages of your site each week, each with its own findings.</p>` : ''}`}`;
+      ${multi ? '' : `${room(audit) ? `<p class="text-xs text-gray-500"><button type="button" data-sa-add-page class="underline font-semibold">Add a page</button> — score up to ${esc(state.data?.vocab?.maxExtraPages || 8)} more pages of your site each week, each with its own findings.</p>` : ''}`}`;
   }
   const room = (audit) => (audit.extraPages || []).length < (state.data?.vocab?.maxExtraPages || 8);
   /** The main page from `latest`, for a server from before `pages` (Slice 1) — the same facts the tab showed then. */
@@ -1517,7 +1589,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       summary: l?.report?.summary || null, partialLenses: l?.report?.partialLenses || [], newestStatus: null,
     };
   }
-  const latestCompetitors = (audit) => (state.data?.latest ? card(competitorsBlock(audit, state.data.latest)) : '');
 
   /** Several pages, the overview: compare them, what's waiting on each, then what belongs to the whole site. */
   function allPanel(audit) {
@@ -1540,14 +1611,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="overflow-x-auto mt-2"><table class="w-full text-sm" data-sa-compare>
         <thead><tr class="text-[11px] uppercase tracking-wider text-gray-500"><th class="py-1 text-left font-bold">Page</th><th class="py-1 font-bold">Score</th>${LENSES.map(([, l]) => `<th class="py-1 font-bold">${esc(l)}</th>`).join('')}<th class="py-1 font-bold">Change</th><th class="py-1 font-bold">To review</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`)}</div>`;
-    const latest = state.data?.latest;
     const n = counts(whole);
     return `
       ${state.tab !== 'attention' && (whole.attention.run || whole.attention.comps.length) ? attentionBanner(whole.attention) : ''}
       ${compare}
       <div data-no-fold data-sa-all-filters><h3 class="text-sm font-black text-gray-900 mb-1">Everything, all pages</h3>${subtabsHtml(n)}</div>
-      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${statusList(whole, null)}</div>
-      ${latest ? card(competitorsBlock(audit, latest)) : ''}`;
+      <div role="tabpanel" aria-labelledby="sa-subtab-${state.tab}" class="space-y-4">${statusList(whole, null)}</div>`;
   }
 
   /** All pages, any filter but Needs attention: a check that didn't finish, or competitors it couldn't read. */
@@ -1670,6 +1739,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     setTimeout(() => { const box = document.querySelector('#site-audit-results-host [data-sa-chart]'); if (box) drawChart(box); }, 0);
   });
 
+  // "Changes spotted" (Fixes and competitors card, assistants.js _loadSiteAuditMetrics) → the card that lists them.
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest || !e.target.closest('#performance-metrics-card [data-sa-goto-competitors]')) return;
+    if (String(window._currentAssistantId) !== String(state.assistantId)) return;
+    openCompetitorsCard();
+  });
+
   document.addEventListener('click', async (e) => {
     // The Website tab, and the cards this tab puts in the Results tab.
     if (!state.assistantId || !e.target.closest('#site-audit-host, #site-audit-results-host')) return;
@@ -1724,7 +1800,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }
     if (t('[data-sa-past-checks]')) { state.pastOpen = !state.pastOpen; render(); return; }
     if (t('[data-sa-settings-open]')) { state.settingsOpen = true; state.suggestNote = {}; render(); el0()?.scrollIntoView({ block: 'start' }); return; }
+    // Results tab "Your competitors": a check they're ahead on opens its card in To review.
+    const openItem = t('[data-sa-open-item]');
+    if (openItem) { openReviewItem(openItem.dataset.saOpenItem, openItem.dataset.saOpenPage); return; }
+    if (t('[data-sa-goto-competitors]')) { openCompetitorsCard(); return; }
     if (t('[data-sa-edit-competitors]')) {
+      // From the Results tab's card: Settings is on the Website tab.
+      if (e.target.closest('#site-audit-results-host')) document.getElementById('maintab-btn-website')?.click();
       state.settingsOpen = true;
       state.suggestNote = {};   // every way into Settings starts without old Suggest notes (review of #1061)
       render();

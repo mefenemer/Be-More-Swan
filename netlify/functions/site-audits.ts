@@ -39,7 +39,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, samePage, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, SITE_KEY, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, samePage, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -53,6 +53,7 @@ import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract'
 const STALLED_DAYS = 7;
 import { triggerSiteAudit } from '../../src/utils/trigger-site-audit';
 import { CHECK_ADVICE } from '../../src/utils/site-audit-advice';
+import { COMPETITOR_HISTORY_DAYS, competitorsPayload } from '../../src/utils/site-audit-competitors';
 import { checkRateLimit } from '../../src/utils/rate-limit';
 import { competitorSearchPrompt, groundCompetitors, suggestPagesFrom } from '../../src/utils/site-audit-suggest';
 import { gatewayGenerateGrounded } from '../../src/lib/ai-gateway';
@@ -282,11 +283,33 @@ export default withLambda(async (event) => {
             .filter((w) => w.status === 'accepted' && new Date(w.updatedAt).getTime() < checksStalledBefore)
             .map((w) => w.id);
 
+        // The Results tab's "Your competitors" card (site-audit-competitors.ts): every change the main page's checks
+        // recorded in the last 30 days — the same window as the "Changes spotted" tile — and a side-by-side from the
+        // latest main-page check's reading of each page. One small read each; `pages` for one run only.
+        const competitorUrls = Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [];
+        let competitors = null;
+        if (competitorUrls.length) {
+            const changeRows = await db.select({ at: siteAuditRuns.createdAt, changes: siteAuditRuns.changes }).from(siteAuditRuns).where(and(
+                eq(siteAuditRuns.auditId, audit.id),
+                eq(siteAuditRuns.status, 'done'),
+                sql`${siteAuditRuns.changes} IS NOT NULL AND jsonb_typeof(${siteAuditRuns.changes}) = 'array'`,
+                sql`${siteAuditRuns.createdAt} > now() - make_interval(days => ${COMPETITOR_HISTORY_DAYS})`,
+            )).orderBy(desc(siteAuditRuns.id)).limit(60);
+            const [read] = latest
+                ? await db.select({ pages: siteAuditRuns.pages }).from(siteAuditRuns).where(eq(siteAuditRuns.id, latest.id)).limit(1)
+                : [];
+            competitors = competitorsPayload({
+                urls: competitorUrls, rows: changeRows, siteKey: SITE_KEY,
+                pages: (read?.pages ?? null) as Record<string, SitePage> | null,
+                readAt: latest ? (latest.finishedAt ?? latest.createdAt) : null,
+            });
+        }
+
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
             pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory,
-            checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
+            checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper, competitors,
         });
     }
 

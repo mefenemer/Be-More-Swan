@@ -12737,7 +12737,14 @@ async function _loadSiteAuditMetrics(assistantId) {
         // No competitors saved → "—" and say why, rather than a 0 that reads as "they did nothing".
         valEl('ctr').textContent = m.competitorCount ? String(m.competitorChanges ?? 0) : '—';
         _setKpiCard('ctr', { empty: !m.competitorChanges });
-        if (trendEl('ctr')) trendEl('ctr').textContent = m.competitorCount ? '—' : 'Add competitors in Settings on the Website tab';
+        // The changes themselves are listed in "Your competitors" just above (assistant-site-audit.js opens it).
+        if (trendEl('ctr')) {
+            if (m.competitorCount && m.competitorChanges) {
+                trendEl('ctr').innerHTML = '<button type="button" data-sa-goto-competitors class="font-bold text-emerald-800 underline">See the changes</button>';
+            } else {
+                trendEl('ctr').textContent = m.competitorCount ? '—' : 'Add competitors in Settings on the Website tab';
+            }
+        }
     } catch {
         if (stale()) return;
         _setMetricsEmptyState('error');
