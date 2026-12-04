@@ -1,6 +1,7 @@
 // src/utils/confirm-card-reply.ts
 // The words beside a confirm card must never say the change has happened — only the card's click
 // does that.
+
 //
 // ── Why ──────────────────────────────────────────────────────────────────────────────────────────
 // Every card's prompt says "never say it HAS changed — say the card is there to confirm", and the
@@ -10,6 +11,8 @@
 // this line, so the server does: a refused card gets a reply that says so, and a live card's reply
 // that claims the change is replaced with one that does not. A reply that only offers the card
 // ("Goal card is ready to confirm.") is kept as written.
+
+import { parseModelJson } from './model-json';
 
 /** Words that report a change as made or promise to make it — what only the click may do. */
 // "I'll set that up as a rule across your whole team" over a rule card got through (staging 2026-11-11, FR#10):
@@ -109,13 +112,47 @@ export const NO_CARD_NOTE = '(The button for this didn’t come through with thi
 const OFFER_BEFORE = /\b(?:I(?:'|’)ll|I will|I can(?!(?:'|’)t|not)|I could|I(?:'|’)d|I would|shall I|want me to|like me to)\b/i;
 const POINTS_AT_CARD_ALL = new RegExp(POINTS_AT_CARD.source, 'gi');
 
+/**
+ * Fix pipeline #124 (prod 2026-12-03, org 40, Lead Generator chat 244): since #120 the model is told never to say
+ * "card" to a customer, so a lost card now reads "Here's Mental Health Connecticut scored below as a warm lead",
+ * "They're below now", "Below is a rewrite for #2889", "The draft below opens…". None matched POINTS_AT_CARD, so four
+ * lost cards in one chat got no ask-again, no note and no [card-dropped] row. These count only when the reply does
+ * not set the thing out itself: not when the sentence ends in a colon ("Below are three ideas:") or the next line is
+ * a quote or a list ("The message below is warmer." then "> Hi MHC…").
+ */
+const POINTS_BELOW = new RegExp([
+    /\bbelow (?:is|are) (?:a|an|the|your|my|this|these)\b/.source,
+    /\b(?:scored|drafted|rewritten|shown|listed)\s+(?:it\s+|them\s+)?below\b/.source,
+    /\b(?:they(?:'|’)re|it(?:'|’)s|they are|it is)\s+(?:all\s+|just\s+)?below(?:\s+now)?(?=\s*[.!])/.source,
+    /\b(?:the|your|this|that|these|those)\s+(?:leads?|drafts?|emails?|rewrites?|batch|search(?:es)?|version|message|reply)\s+below\b/.source,
+].join('|'), 'gi');
+
+/** The reply sets out what follows itself: the sentence ends in a colon, or the next line is a quote or a list. */
+function setOutInline(content: string, from: number): boolean {
+    const rest = content.slice(from);
+    const end = rest.search(/[.!?:\n]/);
+    if (end === -1) return false;
+    if (rest[end] === ':') return true;
+    const next = rest.slice(end + 1).split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+    return /^(?:>|[-*•]\s|\d+[.)]\s)/.test(next);
+}
+
+/** Said in the same sentence, before the match, the reply is offering ("I'll put it below"), not claiming. */
+function offeredBefore(content: string, index: number): boolean {
+    const upTo = content.slice(0, index);
+    // A colon or semicolon ends the clause too (Fix pipeline #58): "What I can do is look it up: the card
+    // below runs a background search" is a claim of a card, not an offer — the "I can" is a different clause.
+    const sentenceStart = Math.max(upTo.lastIndexOf('.'), upTo.lastIndexOf('!'), upTo.lastIndexOf('?'), upTo.lastIndexOf('\n'), upTo.lastIndexOf(':'), upTo.lastIndexOf(';')) + 1;
+    return OFFER_BEFORE.test(upTo.slice(sentenceStart));
+}
+
 export function replyPointsAtCard(content: string): boolean {
     for (const m of content.matchAll(POINTS_AT_CARD_ALL)) {
-        const upTo = content.slice(0, m.index);
-        // A colon or semicolon ends the clause too (Fix pipeline #58): "What I can do is look it up: the card
-        // below runs a background search" is a claim of a card, not an offer — the "I can" is a different clause.
-        const sentenceStart = Math.max(upTo.lastIndexOf('.'), upTo.lastIndexOf('!'), upTo.lastIndexOf('?'), upTo.lastIndexOf('\n'), upTo.lastIndexOf(':'), upTo.lastIndexOf(';')) + 1;
-        if (!OFFER_BEFORE.test(upTo.slice(sentenceStart))) return true;
+        if (!offeredBefore(content, m.index ?? 0)) return true;
+    }
+    for (const m of content.matchAll(POINTS_BELOW)) {
+        const at = m.index ?? 0;
+        if (!offeredBefore(content, at) && !setOutInline(content, at + m[0].length)) return true;
     }
     return false;
 }
@@ -138,7 +175,12 @@ export function missingCardReply(content: string, hasCard: boolean): string {
  */
 export function proseReplyLostItsCard(raw: string, parsed: { content: string; uiElement: unknown }): boolean {
     if (parsed.uiElement) return false;
-    if (raw.trimStart().startsWith('{') || /"(?:reply|uiElement)"\s*:/.test(raw)) return false;   // a broken JSON attempt, not prose
+    if (raw.trimStart().startsWith('{') || /"(?:reply|uiElement)"\s*:/.test(raw)) {
+        // Fix pipeline #124: a WHOLE JSON reply with "uiElement": null that points at a card lost it just the same,
+        // so it is asked again too. A broken JSON attempt is not (it has its own fallback in parseStructuredReply).
+        const whole = parseModelJson<{ reply?: unknown }>(raw);
+        return !!whole && typeof whole.reply === 'string' && replyPointsAtCard(whole.reply);
+    }
     return replyPointsAtCard(parsed.content);
 }
 /**
@@ -171,7 +213,8 @@ export function cardRetryTimeoutMs(t: { requestElapsedMs: number; replyElapsedMs
 }
 
 /** The one follow-up turn sent when proseReplyLostItsCard: model-only, never stored or shown. */
-export const CARD_FORMAT_RETRY = '[Format check from the system, not the user] Your reply above was plain text, so the card it mentions never reached them: they would see "the card below" and no card. A "[Card: …]" line in text is not a card. Send that reply again as the JSON object your instructions describe — {"reply": "<your words>", "uiElement": {<the card>}} — and nothing else. If no card fits after all, send {"reply": "<your words, without mentioning a card>", "uiElement": null}.';
+// Also sent for a JSON reply whose uiElement was null (#124), so it doesn't say the reply was plain text.
+export const CARD_FORMAT_RETRY = '[Format check from the system, not the user] Your reply above points at something below it (a card, a button, a draft or a lead), but no card came with it: they would see "below" and nothing there. Plain text or "uiElement": null never draws one, and a "[Card: …]" line in text is not a card. Send that reply again as the JSON object your instructions describe — {"reply": "<your words>", "uiElement": {<the card>}} — and nothing else. If no card fits after all, send {"reply": "<your words, without mentioning a card>", "uiElement": null}.';
 
 /**
  * What to keep when a reply points at a card that was not drawn (Fix pipeline #33, prod 2026-11-10).
