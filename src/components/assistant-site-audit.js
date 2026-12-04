@@ -279,7 +279,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1">Main page <span class="text-red-500">*</span></label>
             <input name="url" type="text" required class="${inputCls}" placeholder="yourbusiness.co.uk" value="${esc(audit?.url || '')}">
-            ${audit ? '<p class="text-xs text-gray-500 mt-1">Change it to score a different page: that page gets its own score, starting with a first check.</p>' : ''}
+            ${audit ? '<p class="text-xs text-gray-500 mt-1">Your homepage or any other page of your site. Change it to score a different page: that page gets its own score, starting with a first check.</p>' : ''}
           </div>
           ${audit ? `<div>
             <label class="block text-xs font-bold text-gray-700 mb-1">Other pages (optional)</label>

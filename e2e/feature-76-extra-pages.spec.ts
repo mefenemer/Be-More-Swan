@@ -67,7 +67,9 @@ test('FR#76: Settings lists the other pages it scores and saves them', async ({ 
     const host = page.locator('#site-audit-host');
     await host.locator('[data-sa-settings-open]').click();
     const form = host.locator('[data-sa-settings]');
-    await expect(form.getByText('Other pages it scores (up to 4)')).toBeVisible();
+    // Round 3 (2026-12-04): the main page and the other pages are one "Pages it scores" section.
+    await expect(form.locator('[data-sa-settings-pages]')).toContainText('Pages it scores');
+    await expect(form.locator('[data-sa-settings-pages]')).toContainText('up to 4 more pages of your own site');
     const inputs = form.locator('input[name="extraPage"]');
     await expect(inputs).toHaveCount(4);
     await expect(inputs.nth(0)).toHaveValue(HOW);
@@ -131,7 +133,7 @@ test('FR#76: a fix for another page says which page', async ({ page, api, signed
     await host.locator('[data-sa-subtab="review"]').click();
     const fix = host.locator('[data-sa-fix-card="7"]');
     if (!(await fix.isVisible())) await host.locator('summary').first().click();
-    await expect(fix.locator('[data-sa-fix-page]')).toHaveText('bemoreswan.com/how-it-works');
+    await expect(fix.locator('[data-sa-fix-page]')).toHaveText('/how-it-works');   // by its path (owner, 2026-12-04)
     expect(pageErrors).toEqual([]);
 });
 
