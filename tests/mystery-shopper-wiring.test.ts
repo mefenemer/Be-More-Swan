@@ -114,17 +114,17 @@ console.log('\nNames the chat quotes');
 check('every tab and button the chat names is on the page', () => {
     const at = chat.indexOf('function mysteryShopperSurfaces()');
     const surfaces = chat.slice(at, chat.indexOf('\n}', at));
-    for (const name of ['"Website" tab', '"Check my site now"', '"Settings"', '"I\'ll make this change"', '"Copy"', '"Reject"', '"I\'ve made this change"', '"Results" tab',
+    for (const name of ['"Website" tab', '"Check my site now"', '"Settings"', '"I\'ll make this change"', '"Copy suggestion"', '"Reject"', '"I\'ve made this change"', '"Results" tab',
         '"Ideas for your other assistants"', '"Brief <name>"',
         // The six sub-tabs (2026-10-21) and the score explainer's buttons.
-        '"Check all pages now"', '"All pages"', '"Check this page now"', '"Add a page"', '"To review"', '"In progress"', '"Done"', '"Needs attention"', '"Archived"',
-        '"Why your score isn\'t higher"', '"On your site now"', '"Other suggested fixes"', '"Edit competitors"', '"Bring back"', '"Undo"']) {
+        '"Check all pages now"', '"Overall Website Score"', '"Suggest pages"', '"Suggest competitors"', '"How to fix it"', '"Goals & Metrics"', '"Check this page now"', '"Add a page"', '"To review"', '"In progress"', '"Done"', '"Needs attention"', '"Archived"',
+        '"Why your score isn\'t higher"', '"On your site now"', '"Edit competitors"', '"Bring back"', '"Undo"']) {
         assert.ok(surfaces.includes(name), `surfaces names ${name}`);
     }
-    for (const label of ['Check my site now', 'Settings', "I'll make this change", '>Copy<', '>Reject<', "I've made this change", 'Ideas for your other assistants', '>Brief ${esc(who.name)}<',
+    for (const label of ['Check my site now', 'Settings', "I'll make this change", '>Copy suggestion<', '>Reject<', "I've made this change", 'Ideas for your other assistants', '>Brief ${esc(who.name)}<',
         "['review', 'To review'], ['progress', 'In progress'], ['done', 'Done'], ['attention', 'Needs attention'], ['archived', 'Archived']",
-        'Check all pages now', 'All pages', 'Check this page now', 'Add a page',
-        "Why your score isn't higher", 'On your site now', 'Suggested fixes', 'how to fix this', 'Edit competitors']) {
+        'Check all pages now', 'Overall Website Score', 'Suggest pages', 'Suggest competitors', 'How to fix it', 'Check this page now', 'Add a page',
+        "Why your score isn't higher", 'On your site now', 'Edit competitors']) {
         assert.ok(tab.includes(label), `tab has ${label}`);
     }
 });
@@ -255,8 +255,9 @@ check('a partial change keeps everything it did not mention', () => {
     assert.deepStrictEqual(v.settings, { ...current, competitorUrls: ['https://other.example/'] });
 });
 
-check('competitors: max 3, never the site itself, de-duplicated, one-per-line text accepted', () => {
-    assert.strictEqual(validateSettings({ competitorUrls: ['a.example', 'b.example', 'c.example', 'd.example'] }, current).ok, false);
+check('competitors: max 5, never the site itself, de-duplicated, one-per-line text accepted', () => {
+    assert.strictEqual(validateSettings({ competitorUrls: ['a.example', 'b.example', 'c.example', 'd.example', 'e.example', 'f.example'] }, current).ok, false);
+    assert.strictEqual(validateSettings({ competitorUrls: ['a.example', 'b.example', 'c.example', 'd.example', 'e.example'] }, current).ok, true);
     assert.strictEqual(validateSettings({ competitorUrls: ['www.mine.example'] }, current).ok, false);
     const v = validateSettings({ competitorUrls: 'a.example\nwww.a.example\n\nb.example' }, current);
     assert.ok(v.ok && v.settings.competitorUrls.length === 2);

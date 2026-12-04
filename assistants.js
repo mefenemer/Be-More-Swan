@@ -7619,6 +7619,8 @@ function _applyDashboardRegistry(data) {
     const supportDivider = document.getElementById('maintab-support-divider');
     // Owner, 2026-11-07: no dividers in the tab row on any assistant — kept hidden (the markup stays for old links).
     if (supportDivider) { supportDivider.classList.add('hidden'); supportDivider.style.display = 'none'; }
+    // Undo a "Goals & Metrics" layout left by the last assistant first: the moves below need #tab-goals in the panel.
+    _layoutGoalsAndMetrics(false);
     if (window._detailResultsInGoalsTab) {
         const panel = document.getElementById('maintab-goals');
         const goalsList = document.getElementById('tab-goals');
@@ -7635,6 +7637,7 @@ function _applyDashboardRegistry(data) {
         document.getElementById('autopilot-status-card')?.classList.add('mb-8');
         // Connections is left alone in the status row: one column, so it isn't a half-width card.
         document.getElementById('overview-status-row')?.classList.remove('lg:grid-cols-2');
+        if (cfg.goalsAndMetrics && !cfg.hideGoals) _layoutGoalsAndMetrics(true);
     }
     // Social/blog retire the Data Hub tab (cfg.hideDataHub) — and the action bar with the primary
     // action ("Create a Post") lives INSIDE that tab's panel. Hiding the tab button alone left the
@@ -13832,6 +13835,65 @@ window._openGoalFromOverview = function (goalId) {
         setTimeout(() => { card.style.boxShadow = ''; }, 1800);
     });
 };
+
+/**
+ * "Goals & Metrics" (owner, 2026-12-04, the Mystery Shopper — registry `goalsAndMetrics`): the Results tab as ONE
+ * section, Goals first, then Metrics. Goal Progress showed the same goals as the Goals card just below it, so it is
+ * hidden and its "Check again now" button and freshness note move into the Goals card; Metrics holds the role's own
+ * score cards (#site-audit-results-host, assistant-site-audit.js puts them in #results-gm-metrics) and Performance
+ * Metrics. Elements keep their ids, so everything that fills them still does.
+ *
+ * `false` puts everything back where the markup has it: workspace.html reuses this view across assistant switches.
+ */
+function _layoutGoalsAndMetrics(on) {
+    const panel = document.getElementById('maintab-goals');
+    const goalsList = document.getElementById('tab-goals');
+    if (!panel || !goalsList) return;
+    const progress = document.getElementById('goal-progress-card');
+    const refreshBtn = document.getElementById('btn-refresh-goals');
+    const refreshNote = document.getElementById('goal-progress-refresh-note');
+    const metrics = document.getElementById('performance-metrics-card');
+    const scoreHost = document.getElementById('site-audit-results-host');
+    let wrap = document.getElementById('results-goals-metrics');
+    if (!on) {
+        if (!wrap) return;
+        const manage = progress?.querySelector('[onclick*="_openGoalsList"]');
+        if (refreshBtn && manage) manage.before(refreshBtn);
+        const progressBody = document.getElementById('goal-progress-body');
+        if (refreshNote && progressBody) progressBody.after(refreshNote);
+        if (progress) progress.style.display = '';
+        wrap.after(goalsList);
+        goalsList.classList.add('mb-8');
+        if (metrics) panel.insertBefore(metrics, goalsList);
+        if (scoreHost) { panel.prepend(scoreHost); scoreHost.classList.add('mb-8'); }
+        wrap.remove();
+        return;
+    }
+    if (!wrap) {
+        wrap = document.createElement('section');
+        wrap.id = 'results-goals-metrics';
+        wrap.className = 'mb-8';
+        wrap.setAttribute('aria-labelledby', 'results-gm-title');
+        wrap.innerHTML = `
+            <h2 id="results-gm-title" class="text-lg font-black text-gray-900 mb-4">Goals &amp; Metrics</h2>
+            <div id="results-gm-goals" class="mb-8"></div>
+            <h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Metrics</h3>
+            <div id="results-gm-metrics" class="space-y-4"></div>`;
+        goalsList.before(wrap);
+    }
+    const goalsBox = document.getElementById('results-gm-goals');
+    const metricsBox = document.getElementById('results-gm-metrics');
+    goalsBox.appendChild(goalsList);
+    goalsList.classList.remove('mb-8');
+    // Goal Progress repeats the Goals card: hidden (style too — `hidden` loses to the toggles that re-show it).
+    if (progress) progress.style.display = 'none';
+    const reviewBtn = document.getElementById('btn-review-progress');
+    if (refreshBtn && reviewBtn) reviewBtn.before(refreshBtn);
+    const list = document.getElementById('goals-list');
+    if (refreshNote && list) list.after(refreshNote);
+    if (scoreHost) { metricsBox.prepend(scoreHost); scoreHost.classList.remove('mb-8'); }
+    if (metrics) metricsBox.appendChild(metrics);
+}
 
 /** "Manage goals" on the Goal Progress card: open the goals list, and bring it into view — on a
  *  role whose Goal Progress card already sits in the Goals tab, switching tabs alone does nothing. */

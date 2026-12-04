@@ -2249,7 +2249,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (clean(ui.url, 500)) change.url = clean(ui.url, 500);
     if (clean(ui.icp, 400)) change.icp = clean(ui.icp, 400);
     if (clean(ui.conversionGoal, 200)) change.conversionGoal = clean(ui.conversionGoal, 200);
-    if (Array.isArray(ui.competitorUrls)) change.competitorUrls = ui.competitorUrls.map((x) => clean(x, 500)).filter(Boolean).slice(0, 3);
+    if (Array.isArray(ui.competitorUrls)) change.competitorUrls = ui.competitorUrls.map((x) => clean(x, 500)).filter(Boolean).slice(0, 5);
     // FR#76: the other pages of their site it scores. The server checks they're on the same site.
     if (Array.isArray(ui.extraPages)) change.extraPages = ui.extraPages.map((x) => clean(x, 500)).filter(Boolean).slice(0, 8);
     const wd = Number(ui.checkWeekday);
