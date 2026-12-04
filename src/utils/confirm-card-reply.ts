@@ -121,7 +121,8 @@ const POINTS_AT_CARD_ALL = new RegExp(POINTS_AT_CARD.source, 'gi');
  * a quote or a list ("The message below is warmer." then "> Hi MHC…").
  */
 const POINTS_BELOW = new RegExp([
-    /\bbelow (?:is|are) (?:a|an|the|your|my|this|these)\b/.source,
+    // Only at the start of a sentence or line (review of #1058): "The figure below is a rough guide" is not one.
+    /(?<=(?:^|[.!?\n])[ \t*_]*)below (?:is|are) (?:a|an|the|your|my|this|these)\b/.source,
     /\b(?:scored|drafted|rewritten|shown|listed)\s+(?:it\s+|them\s+)?below\b/.source,
     /\b(?:they(?:'|’)re|it(?:'|’)s|they are|it is)\s+(?:all\s+|just\s+)?below(?:\s+now)?(?=\s*[.!])/.source,
     /\b(?:the|your|this|that|these|those)\s+(?:leads?|drafts?|emails?|rewrites?|batch|search(?:es)?|version|message|reply)\s+below\b/.source,
@@ -134,7 +135,8 @@ function setOutInline(content: string, from: number): boolean {
     if (end === -1) return false;
     if (rest[end] === ':') return true;
     const next = rest.slice(end + 1).split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
-    return /^(?:>|[-*•]\s|\d+[.)]\s)/.test(next);
+    // A quote, list, table, heading or code block. Not a bold line: #124's "**Why warm rather than hot:**" followed a lost card.
+    return /^(?:>|[-*•]\s|\d+[.)]\s|\||#|```)/.test(next);
 }
 
 /** Said in the same sentence, before the match, the reply is offering ("I'll put it below"), not claiming. */
@@ -178,8 +180,9 @@ export function proseReplyLostItsCard(raw: string, parsed: { content: string; ui
     if (raw.trimStart().startsWith('{') || /"(?:reply|uiElement)"\s*:/.test(raw)) {
         // Fix pipeline #124: a WHOLE JSON reply with "uiElement": null that points at a card lost it just the same,
         // so it is asked again too. A broken JSON attempt is not (it has its own fallback in parseStructuredReply).
-        const whole = parseModelJson<{ reply?: unknown }>(raw);
-        return !!whole && typeof whole.reply === 'string' && replyPointsAtCard(whole.reply);
+        // Only when the model sent NO card: one the route refused is not fixed by asking again.
+        const whole = parseModelJson<{ reply?: unknown; uiElement?: unknown }>(raw);
+        return !!whole && typeof whole.reply === 'string' && whole.uiElement == null && replyPointsAtCard(whole.reply);
     }
     return replyPointsAtCard(parsed.content);
 }

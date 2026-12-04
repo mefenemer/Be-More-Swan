@@ -41,6 +41,8 @@ const asJson = JSON.stringify({ reply: r2189, uiElement: null });
 assert.ok(proseReplyLostItsCard(asJson, { content: r2189, uiElement: null }), 'JSON with a null card that points at one is asked again');
 assert.doesNotMatch(CARD_FORMAT_RETRY, /was plain text/);
 assert.match(CARD_FORMAT_RETRY, /"uiElement": null never draws one/);
+// A JSON reply whose card the route refused is not asked again (asking does not fix a refusal).
+assert.ok(!proseReplyLostItsCard(JSON.stringify({ reply: r2189, uiElement: { type: 'not_a_card' } }), { content: r2189, uiElement: null }));
 // A JSON reply that carries its card, or points at nothing, is left alone.
 assert.ok(!proseReplyLostItsCard(JSON.stringify({ reply: r2189, uiElement: { type: 'lead_scoring_card' } }), { content: r2189, uiElement: { type: 'lead_scoring_card' } }));
 assert.ok(!proseReplyLostItsCard(JSON.stringify({ reply: 'You have 13 drafts waiting.', uiElement: null }), { content: 'You have 13 drafts waiting.', uiElement: null }));
@@ -55,6 +57,11 @@ for (const t of [
     'I can show it below if you like.',
     'Your score is below average for this industry.',
     'Prices start below £50.',
+    // Review of #1058: mid-sentence, and content set out as a table, heading or code block.
+    'Your engagement fell below 2%. The figure below is a rough guide.',
+    'Below is a summary of your week.\n\n| Day | Posts |\n| --- | --- |',
+    'Below is the plan.\n\n## Week 1',
+    'Below is the snippet.\n\n```html\n<p>Hi</p>\n```',
 ]) {
     assert.ok(!replyPointsAtCard(t), `not a card claim: ${t.slice(0, 50)}`);
 }
