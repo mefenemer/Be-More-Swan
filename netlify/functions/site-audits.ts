@@ -22,6 +22,10 @@
 //   check_work { assistantId, checkId, status: 'accepted'|'done'|'dismissed'|'open', pageUrl? } → "I'll work on this"
 //   check_item { assistantId, kind: 'fix'|'check', itemId } → "Check if this is done" (starts a check)
 //   ask_website { assistantId, kind, itemId }        → the brief for "Ask <Website Assistant> to make this change"
+//   suggest_pages { assistantId, listed? }           → pages of their own site worth scoring, from the main page's
+//                                                      links (site-audit-suggest.ts); free, nothing saved
+//   suggest_competitors { assistantId, url?, icp?, listed? } → competitors from ONE grounded web search, each a
+//                                                      site the search returned; free, nothing saved
 //
 // A check marks a fix done when the old text has gone or the suggested text is on the page
 // (site-audit.ts fixesNowDone) and records which run proved it (verified_run_id). The user can also
@@ -35,7 +39,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, requestAuditRun, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -48,6 +52,10 @@ import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract'
 /** A fix the user said they'd make that a check has not found on the site for this long. */
 const STALLED_DAYS = 7;
 import { triggerSiteAudit } from '../../src/utils/trigger-site-audit';
+import { CHECK_ADVICE } from '../../src/utils/site-audit-advice';
+import { competitorSearchPrompt, groundCompetitors, suggestPagesFrom } from '../../src/utils/site-audit-suggest';
+import { gatewayGenerateGrounded } from '../../src/lib/ai-gateway';
+import { parseModelJson } from '../../src/utils/model-json';
 import { stalledFixBrief } from '../../src/utils/site-audit-briefs';
 
 // 'rejected_idea' is not a brief: it records an idea the user turned down, so it leaves To review for
@@ -108,7 +116,8 @@ export default withLambda(async (event) => {
         const shopper = await requireShopper(body.assistantId);
         if (!shopper) return json(404, { error: 'Assistant not found.' });
         const audit = await auditFor(shopper.id);
-        const vocab = { conversionGoals: CONVERSION_GOALS.map((g) => g.label), weekdays: WEEKDAYS, maxCompetitors: MAX_COMPETITORS, maxExtraPages: MAX_EXTRA_PAGES };
+        // checkAdvice: how to put each score check right (site-audit-advice.ts), shown beside a missed check.
+        const vocab = { conversionGoals: CONVERSION_GOALS.map((g) => g.label), weekdays: WEEKDAYS, maxCompetitors: MAX_COMPETITORS, maxExtraPages: MAX_EXTRA_PAGES, checkAdvice: CHECK_ADVICE };
         if (!audit) return json(200, { audit: null, runs: [], latest: null, fixes: [], vocab });
 
         await sweepStuckAuditRuns(db, audit.id);
@@ -301,6 +310,71 @@ export default withLambda(async (event) => {
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = saved;
         // `started`: this save was the first time the site was known, so the first check began.
         return json(200, { audit: auditOut, started: result.started });
+    }
+
+    // "Suggest pages" (Settings): fills the empty "Other pages" boxes on the form. Read from the links on the main page
+    // as its last check read it — or, before any check, read now. Free; nothing is saved here.
+    if (action === 'suggest_pages') {
+        const shopper = await requireShopper(body.assistantId);
+        if (!shopper) return json(404, { error: 'Assistant not found.' });
+        const audit = await auditFor(shopper.id);
+        if (!audit) return json(400, { error: 'Add your website first.' });
+        const [row] = await db.select({ site: sql<SitePage | null>`${siteAuditRuns.pages} -> 'site'` }).from(siteAuditRuns)
+            .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'),
+                sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`,
+                sql`${siteAuditRuns.pages} -> 'site' IS NOT NULL`))
+            .orderBy(desc(siteAuditRuns.id)).limit(1);
+        let links = row?.site?.structure?.internalLinks ?? null;
+        if (!Array.isArray(links)) {
+            const live = await fetchSitePageLive(audit.url);
+            if (!live.ok) return json(200, { pages: [], message: `Couldn't read ${audit.url} to find its pages: ${live.message}` });
+            links = live.page.structure.internalLinks;
+        }
+        // The boxes as they are on the form now (typed, not yet saved), so a page they just typed isn't offered again.
+        const listed = [...(Array.isArray(audit.extraPages) ? audit.extraPages as string[] : []), ...(Array.isArray(body.listed) ? body.listed.filter((x): x is string => typeof x === 'string').slice(0, 20) : [])];
+        const pages = suggestPagesFrom(links, audit.url, listed, MAX_EXTRA_PAGES);
+        return json(200, { pages, message: pages.length ? null : 'No more pages worth scoring were linked from your main page. Type any page of your site in a box.' });
+    }
+
+    // "Suggest competitors" (Settings): fills the empty competitor boxes. One grounded web search; a suggestion is kept
+    // only when the search itself returned that site (groundCompetitors). Free, like the chat; nothing is saved here.
+    if (action === 'suggest_competitors') {
+        const shopper = await requireShopper(body.assistantId);
+        if (!shopper) return json(404, { error: 'Assistant not found.' });
+        const audit = await auditFor(shopper.id);
+        const url = audit?.url ?? normaliseSiteUrl(body.url);
+        if (!url) return json(400, { error: 'Add your website address first, so it knows what to compare.' });
+        const listed = [...(Array.isArray(audit?.competitorUrls) ? audit!.competitorUrls as string[] : []), ...(Array.isArray(body.listed) ? body.listed.filter((x): x is string => typeof x === 'string').slice(0, 20) : [])];
+        const want = Math.max(1, Math.min(MAX_COMPETITORS, Number(body.want) || MAX_COMPETITORS));
+        const icp = (typeof body.icp === 'string' && body.icp.trim() ? body.icp.trim() : audit?.icp ?? '').slice(0, 500);
+        if (icp) {
+            const blocked = await enforcePromptModeration({ text: icp, userId, organisationId: orgId, source: 'site-audits' });
+            if (blocked) return blocked;
+        }
+        let site: SitePage | null = null;
+        if (audit) {
+            const [row] = await db.select({ site: sql<SitePage | null>`${siteAuditRuns.pages} -> 'site'` }).from(siteAuditRuns)
+                .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'), sql`${siteAuditRuns.pages} -> 'site' IS NOT NULL`,
+                    sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`))
+                .orderBy(desc(siteAuditRuns.id)).limit(1);
+            site = row?.site ?? null;
+        }
+        const prompt = competitorSearchPrompt({
+            url, icp, existing: listed, want: want + 2,
+            title: site?.seo?.title ?? null, h1: site?.hero?.h1?.[0] ?? null, description: site?.seo?.description ?? null,
+        });
+        try {
+            // A request path: 26s platform cap, so the whole search (failover and resumes included) gets 20s.
+            const gw = await gatewayGenerateGrounded({
+                system: prompt.system, messages: [{ role: 'user', content: prompt.user }], maxTokens: 1200, deadlineMs: 20_000,
+                usage: { workspaceId: orgId, userId, assistantId: shopper.id },
+            });
+            const competitors = groundCompetitors(parseModelJson(gw.text), gw.searchedUrls, url, listed, want);
+            return json(200, { competitors, message: competitors.length ? null : 'It couldn\'t find competitors it could be sure of. Type the websites of businesses your buyers compare you with.' });
+        } catch (err) {
+            console.error('[site-audits] suggest_competitors failed:', err);
+            return json(200, { competitors: [], message: 'The search didn\'t finish this time. Nothing was charged — try again, or type them in.' });
+        }
     }
 
     if (action === 'run') {

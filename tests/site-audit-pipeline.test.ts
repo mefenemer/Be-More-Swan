@@ -266,10 +266,11 @@ async function firstRun() {
         assert.deepStrictEqual([...f.calls.model].sort(), ['ai', 'clarity', 'summary']);
     });
 
-    await check('at most 3 competitors are read', async () => {
+    await check('at most 5 competitors are read', async () => {
         const f = fake();
-        await runAuditCore(baseInput({ competitorUrls: [RIVAL, 'https://a.example/', 'https://b.example/', 'https://c.example/'] }), f.deps);
-        assert.ok(!f.calls.fetch.includes('https://c.example/'));
+        await runAuditCore(baseInput({ competitorUrls: [RIVAL, 'https://a.example/', 'https://b.example/', 'https://c.example/', 'https://d.example/', 'https://e.example/'] }), f.deps);
+        assert.ok(f.calls.fetch.includes('https://d.example/'));
+        assert.ok(!f.calls.fetch.includes('https://e.example/'));
     });
 
     console.log('\nFix verification');

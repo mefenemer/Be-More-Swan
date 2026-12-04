@@ -79,6 +79,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     selectable: new Map(), // key → item, for the list on screen now (its bulk actions)
     bulkBusy: false,       // a bulk action is running: its buttons stay disabled
     note: null,          // { text, tone }
+    suggesting: null,      // Settings: 'pages' | 'competitors' while its "Suggest" button waits on the server
+    suggestNote: {},       // Settings: what the last "Suggest" click found, by kind: { text, tone, items }
     pollTimer: null,
   };
 
@@ -89,8 +91,21 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
   const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u || ''; } };
-  /** "northgate.example/pricing" — host plus path, for naming a page rather than a site. */
-  const pageName = (u) => { try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname === '/' ? '' : x.pathname.replace(/\/$/, '')}`; } catch { return u || ''; } };
+  /** "northgate.example/pricing" — host plus path: for a brief another assistant reads, or a site that isn't theirs. */
+  const fullPageName = (u) => { try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname === '/' ? '' : x.pathname.replace(/\/$/, '')}`; } catch { return u || ''; } };
+  /**
+   * A page of THEIR site named by its path — "/pricing", or "Homepage" — without the site name: they know their own
+   * site, and "bemoreswan.com/" on every line took the room (owner, 2026-12-04). Another site keeps its name.
+   */
+  const pageName = (u) => {
+    try {
+      const x = new URL(u);
+      const main = state.data?.audit?.url ? new URL(state.data.audit.url) : null;
+      if (!main || x.hostname.replace(/^www\./, '') !== main.hostname.replace(/^www\./, '')) return fullPageName(u);
+      const path = x.pathname.replace(/\/+$/, '');
+      return path ? decodeURI(path) : 'Homepage';
+    } catch { return u || ''; }
+  };
   const dayName = (ymd) => (ymd ? new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' }) : '');
   const ROLE_FALLBACK = { social_media_manager: 'Social Media Assistant', blog_writer: 'Blog Writing Assistant', campaign_orchestrator: 'Campaign Assistant' };
   const roleLabel = (k) => (window.RoleLabels && window.RoleLabels.get && window.RoleLabels.get(k)) || ROLE_FALLBACK[k] || 'assistant';
@@ -104,7 +119,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const fixBrief = (fixId) => briefs().find((b) => b.source === 'stalled_fix' && b.fixId === fixId) || null;
   /** Same words as src/utils/site-audit-briefs.ts stalledFixBrief — what History records as briefed. */
   const stalledFixBrief = (afterText) => `Please draft a post that leads with this message: "${afterText}". It is how we now describe what we do, and our website will say the same soon. Keep any [placeholders] for me to fill in.`;
-  const ideaDraft = (h, page) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${pageName(page || state.data.audit.url)}: ${h.brief}`;
+  const ideaDraft = (h, page) => `From ${state.assistantName || 'my Mystery Shopper'}'s check of ${fullPageName(page || state.data.audit.url)}: ${h.brief}`;
   /**
    * The check behind an idea: its ideas and the page it read. Each page's newest check (`latestRunIds`, FR#76)
    * has its ideas on To review — only the main page's did, so an extra page's went straight to Archived.
@@ -185,10 +200,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       el.classList.toggle('hidden', !n);
       el.style.display = n ? '' : 'none';
     }
+    // The page by its path only ("/pricing"), and what waits in words that don't sound like a mistake: it was
+    // "missed check …" — the check isn't missed, it is still there, waiting for them (owner, 2026-12-04).
     const where = (page) => (multiPage() && page ? `${pageName(page)} · ` : '');
     const items = !b ? [] : [
-      ...b.review.failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: clip(x.o.label, 80), sub: `${where(x.page)}${x.fx ? 'missed check with a suggested fix' : 'missed check to decide on'}` })),
-      ...b.review.fixes.map((f) => ({ key: `fix:${f.id}`, page: fixPage(f), label: clip(f.whyItMatters || f.problem || f.location || 'Suggested change', 80), sub: `${where(fixPage(f))}suggested fix to decide on` })),
+      ...b.review.failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: clip(x.o.label, 80), sub: `${where(x.page)}${x.fx ? 'suggested fix ready to review' : 'how to fix it, ready to review'}` })),
+      ...b.review.fixes.map((f) => ({ key: `fix:${f.id}`, page: fixPage(f), label: clip(f.whyItMatters || f.problem || f.location || 'Suggested change', 80), sub: `${where(fixPage(f))}suggested change ready to review` })),
       ...b.review.ideas.map((x) => ({ key: `idea:${x.runId}:${x.i}`, page: x.page || mainUrl(), label: clip(x.h.title, 80), sub: `${where(x.page)}idea for another assistant` })),
     ].slice(0, 4).map((x) => ({ id: x.key, label: x.label, sub: x.sub, open: () => openReviewItem(x.key, x.page) }));
     window._setNeedsYouItems?.(items);
@@ -227,23 +244,51 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `<p class="text-xs font-semibold ${state.note.tone === 'error' ? 'text-red-600' : 'text-emerald-800'} mt-3">${esc(state.note.text)}</p>`;
   }
 
+  /**
+   * Settings. The pages it scores sit together in one section (owner, 2026-12-04), as do the competitors; each has a
+   * "Suggest" button that fills only the EMPTY boxes (site-audits.ts suggest_pages / suggest_competitors). Nothing is
+   * saved until "Save settings", so a suggestion they don't want is just deleted from its box.
+   */
   function settingsForm(audit) {
-    const v = state.data?.vocab || { conversionGoals: [], weekdays: [], maxCompetitors: 3 };
+    const v = state.data?.vocab || { conversionGoals: [], weekdays: [], maxCompetitors: 5 };
     const comps = audit?.competitorUrls || [];
     const extras = audit?.extraPages || [];
     const maxExtra = v.maxExtraPages || 8;
     const goal = audit?.conversionGoal || '';
     const goals = v.conversionGoals.includes(goal) || !goal ? v.conversionGoals : [goal, ...v.conversionGoals];
     const inputCls = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm';
+    const box = 'rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-3';
+    const busy = (k) => state.suggesting === k;
+    const suggestBtn = (k, label) => `<button type="button" data-sa-suggest="${k}" ${busy(k) ? 'disabled' : ''} class="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-wait"><span aria-hidden="true">✨</span>${busy(k) ? 'Looking…' : esc(label)}</button>`;
+    const note = (k) => {
+      const n = state.suggestNote?.[k];
+      if (!n) return `<p data-sa-suggest-note="${k}" class="hidden" aria-live="polite"></p>`;
+      return `<div data-sa-suggest-note="${k}" aria-live="polite" class="text-xs ${n.tone === 'error' ? 'text-amber-800' : 'text-emerald-800'}">${esc(n.text)}${(n.items || []).length ? `<ul class="mt-1 space-y-0.5 text-gray-600">${n.items.map((x) => `<li><span class="font-semibold text-gray-800">${esc(x.name)}</span>${x.why ? ` — ${esc(x.why)}` : ''}</li>`).join('')}</ul>` : ''}</div>`;
+    };
     return `
       <form data-sa-settings class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">The page it scores <span class="text-red-500">*</span></label>
-          <input name="url" type="text" required class="${inputCls}" placeholder="yourbusiness.co.uk" value="${esc(audit?.url || '')}">
-          <p class="text-xs text-gray-500 mt-1">${audit
-            ? 'Your homepage or any other page, e.g. yourbusiness.co.uk/pricing. Change it to score a different page: that page gets its own score, starting with a first check.'
-            : 'Your homepage, or the page most visitors land on. You can change it later.'}</p>
-        </div>
+        <section class="${box}" data-sa-settings-pages>
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-black text-gray-900">Pages it scores</h4>
+              <p class="text-xs text-gray-500 mt-0.5">${audit ? `Your main page, and up to ${esc(maxExtra)} more pages of your own site. Each gets its own score every week; the overall score is the average.` : 'Your homepage, or the page most visitors land on. You can add more pages later.'}</p>
+            </div>
+            ${audit ? suggestBtn('pages', 'Suggest pages') : ''}
+          </div>
+          ${audit ? note('pages') : ''}
+          <div>
+            <label class="block text-xs font-bold text-gray-700 mb-1">Main page <span class="text-red-500">*</span></label>
+            <input name="url" type="text" required class="${inputCls}" placeholder="yourbusiness.co.uk" value="${esc(audit?.url || '')}">
+            ${audit ? '<p class="text-xs text-gray-500 mt-1">Change it to score a different page: that page gets its own score, starting with a first check.</p>' : ''}
+          </div>
+          ${audit ? `<div>
+            <label class="block text-xs font-bold text-gray-700 mb-1">Other pages (optional)</label>
+            <div class="grid gap-2 sm:grid-cols-2">
+              ${Array.from({ length: maxExtra }, (_, i) => `<input name="extraPage" type="text" class="${inputCls}" placeholder="${esc(host(audit.url))}/${['pricing', 'how-it-works', 'about', 'contact', 'services', 'faq', 'reviews', 'book'][i] || 'page'}" value="${esc(extras[i] || '')}">`).join('')}
+            </div>
+            <p class="text-xs text-gray-500 mt-1">Each page's check that re-scores uses ${window.taskCost('site_audit')}; a page that hasn't changed keeps its score for free.</p>
+          </div>` : ''}
+        </section>
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">Who is it for?</label>
           <textarea name="icp" rows="2" class="${inputCls}" placeholder="e.g. Owners of 10–50 person service firms who are drowning in admin">${esc(audit?.icp || '')}</textarea>
@@ -255,20 +300,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             ${goals.map((g) => `<option value="${esc(g)}" ${g === goal ? 'selected' : ''}>${esc(g)}</option>`).join('')}
           </select>
         </div>
-        <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">Competitors (up to ${esc(v.maxCompetitors)})</label>
-          <div class="space-y-2">
+        <section class="${box}" data-sa-settings-competitors>
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-black text-gray-900">Competitors (up to ${esc(v.maxCompetitors)})</h4>
+              <p class="text-xs text-gray-500 mt-0.5">We read their homepage and up to two more pages (pricing, about), and respect any site that asks crawlers to stay out.</p>
+            </div>
+            ${suggestBtn('competitors', 'Suggest competitors')}
+          </div>
+          ${note('competitors')}
+          <div class="grid gap-2 sm:grid-cols-2">
             ${Array.from({ length: v.maxCompetitors }, (_, i) => `<input name="competitor" type="text" class="${inputCls}" placeholder="competitor${i + 1}.co.uk" value="${esc(comps[i] || '')}">`).join('')}
           </div>
-          <p class="text-xs text-gray-500 mt-1">We read their homepage and up to two more pages (pricing, about), and respect any site that asks crawlers to stay out.</p>
-        </div>
-        ${audit ? `<div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">Other pages it scores (up to ${esc(maxExtra)})</label>
-          <div class="space-y-2">
-            ${Array.from({ length: maxExtra }, (_, i) => `<input name="extraPage" type="text" class="${inputCls}" placeholder="${esc(host(audit.url))}/${['pricing', 'how-it-works', 'about', 'contact', 'services', 'faq', 'reviews', 'book'][i] || 'page'}" value="${esc(extras[i] || '')}">`).join('')}
-          </div>
-          <p class="text-xs text-gray-500 mt-1">Optional. Pages of your own site. Each is checked every week after the page above and gets its own score; the Results tab shows the average across all of them. Each page's check that re-scores uses ${window.taskCost('site_audit')}; a page that hasn't changed keeps its score for free.</p>
-        </div>` : ''}
+        </section>
         <div>
           <label class="block text-xs font-bold text-gray-700 mb-1">Weekly check day</label>
           <select name="checkWeekday" class="${inputCls}">
@@ -622,6 +666,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       host.className = 'space-y-4 mb-8';
       panel.prepend(host);
     }
+    // "Goals & Metrics" (owner, 2026-12-04; assistants.js _layoutGoalsAndMetrics): these cards are the Metrics.
+    const metricsBox = document.getElementById('results-gm-metrics');
+    if (metricsBox && host.parentElement !== metricsBox) { metricsBox.prepend(host); host.classList.remove('mb-8'); }
     if (!audit) { host.innerHTML = ''; return; }
     host.innerHTML = card(scoreBlock(audit, latest)) + (multiPage() ? card(pagesBlock()) : '') + card(trendCardHtml(audit));
     const box = host.querySelector('[data-sa-chart]');
@@ -679,7 +726,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
                <button type="button" data-sa-fix="${esc(f.id)}" data-status="open" class="text-xs text-gray-500 underline">Undo</button>`
             : `<button type="button" data-sa-fix="${esc(f.id)}" data-status="accepted" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">I'll make this change</button>
                <button type="button" data-sa-reject-fix="${esc(f.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition disabled:opacity-50">Reject</button>`}
-          <button type="button" data-sa-copy="${esc(f.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy</button>
+          <button type="button" data-sa-copy="${esc(f.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy suggestion</button>
         </div>
         ${accepted ? completionBlock('fix', f.id, `Your page still says "${f.beforeText}", and the suggested wording isn't there yet.`) : ''}
       </div>`;
@@ -766,9 +813,24 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
    * with the question typed in.
    */
   const WEIGHT_WORDS = { 3: IMPACT.high, 2: IMPACT.medium, 1: IMPACT.low };
+  /** A fix's impact on the same scale as a check's weight, so the merged list sorts them together. */
+  const IMPACT_RANK = { high: 3, medium: 2, low: 1 };
   /** What they've said about this line, on its own page (the main page when none is named). */
   const workFor = (checkId, page) => (state.data?.checkWork || []).find((w) => w.checkId === checkId && sameUrl(w.pageUrl, page || mainUrl())) || null;
-  const askButton = (checkId, page) => `<button type="button" data-sa-ask="${esc(checkId)}" data-page="${esc(page || mainUrl() || '')}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Ask ${esc(state.assistantName || 'your Mystery Shopper')} how to fix this</button>`;
+  /**
+   * How to put a score check right, beside it (site-audit-advice.ts via vocab.checkAdvice), with "Copy suggestion" for a
+   * site we don't host. Replaced an "Ask <name>…" button that only opened the chat (owner, 2026-12-04).
+   */
+  const adviceFor = (checkId) => state.data?.vocab?.checkAdvice?.[checkId] || '';
+  const adviceBlock = (checkId) => {
+    const a = adviceFor(checkId);
+    if (!a) return '';
+    return `<div class="bg-emerald-50 rounded-lg p-3 mt-3" data-sa-advice>
+      <p class="text-[10px] font-bold text-emerald-800 uppercase">How to fix it</p>
+      <p class="text-sm text-gray-900 mt-1 break-words">${esc(a)}</p>
+    </div>`;
+  };
+  const copyAdviceBtn = (checkId) => (adviceFor(checkId) ? `<button type="button" data-sa-copy-advice="${esc(checkId)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy suggestion</button>` : '');
 
   /** Someone has taken this check on and it isn't settled: said they'll work on it, or marked it done and no check has
    *  confirmed it yet. A line a check once confirmed and the latest check found failing again is waiting again. */
@@ -809,9 +871,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <span class="text-[10px] text-gray-500">${esc(lens)}</span>
         </div>
         <p class="text-sm text-gray-800 mt-2">${esc(w.label)}</p>
+        ${adviceBlock(w.checkId)}
         <div class="flex flex-wrap items-center gap-2 mt-3">
           <button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="done" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg transition disabled:opacity-50">I've done this</button>
-          ${askButton(w.checkId, w.pageUrl)}
+          ${copyAdviceBtn(w.checkId)}
           <button type="button" data-sa-check="${esc(w.checkId)}" data-page="${esc(w.pageUrl || '')}" data-status="open" class="text-xs text-gray-500 underline">Undo</button>
         </div>
         ${completionBlock('check', w.id, `The last check still found this: ${w.label}`)}
@@ -861,15 +924,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           ${state.data?.checkWorkAvailable === false
             ? `<button type="button" data-sa-reject-fix="${esc(fx.id)}" class="btn-secondary border ${btn}">Reject</button>`
             : `<button type="button" data-sa-reject-linked="${esc(fx.id)}" data-check="${esc(o.id)}" data-page="${esc(page || mainUrl() || '')}" class="btn-secondary border ${btn}">Reject</button>`}
-          <button type="button" data-sa-copy="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy</button>
+          <button type="button" data-sa-copy="${esc(fx.id)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Copy suggestion</button>
         </div>
       </div>`;
     }
     return `<div class="border border-gray-200 rounded-xl p-4">
       ${head}
+      ${adviceBlock(o.id)}
       <div class="flex flex-wrap items-center gap-2 mt-3">
         ${checkCommitment(o, page, pv?.at || lastAt)}
-        ${askButton(o.id, page)}
+        ${copyAdviceBtn(o.id)}
       </div>
     </div>`;
   }
@@ -1194,11 +1258,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return x.fx ? { accept: fixAct(x.fx, 'accepted'), reject: [fixAct(x.fx, 'dismissed'), c('dismissed')] } : { accept: c('accepted'), reject: c('dismissed') };
     };
     return {
-      intro: `What a buyer's eye looked for and didn't find, most important first — each with its own suggested fix where there is one — then other suggested fixes and ideas for your other assistants. A suggested fix shows the wording on your page now beside the suggested wording (every "on your site now" quote was read from your page). Say you'll make a change or work on one and it moves to In progress; "Reject" moves it to Archived; once a check finds it on your page, it moves to Done and the score goes up. An idea opens that assistant's chat with the brief typed in — nothing is sent until you send it.`,
+      intro: `What a buyer's eye looked for and didn't find, and the suggested fixes, most important first — each with its suggested fix or how to fix it ("Copy suggestion" puts it on your clipboard, to paste into your own site builder) — then ideas for your other assistants. A suggested fix shows the wording on your page now beside the suggested wording (every "on your site now" quote was read from your page). Say you'll make a change or work on one and it moves to In progress; "Reject" moves it to Archived; once a check finds it on your page, it moves to Done and the score goes up. An idea opens that assistant's chat with the brief typed in — nothing is sent until you send it.`,
       extra: pv && pv.latestRunId && !(pv.failed || []).length ? `<div data-no-fold>${card('<p class="text-xs text-gray-500">This page passed every check at the last look.</p>')}</div>` : '',
       sections: [
-        { title: multi ? 'Why this page’s score isn’t higher' : "Why your score isn't higher", items: failed.map((x) => ({ key: `failed:${x.page}|${x.o.id}`, page: x.page, label: x.o.label, html: failedItem(x.o, x.page, pv?.at, x.fx), acts: failedActs(x) })) },
-        { title: b.review.failed.some((x) => x.fx) ? 'Other suggested fixes' : 'Suggested fixes', items: b.review.fixes.map((f) => fixItem(f, { accept: fixAct(f, 'accepted'), reject: fixAct(f, 'dismissed') })) },
+        // One list, most important first: the checks the page missed (each with its own fix, or how to fix it) and the
+        // suggested fixes not tied to one — they were two sections, a scroll apart (owner, 2026-12-04).
+        { title: multi ? 'Why this page’s score isn’t higher' : "Why your score isn't higher", items: [
+          ...failed.map((x) => ({ rank: Number(x.o.weight) || 0, item: { key: `failed:${x.page}|${x.o.id}`, page: x.page, label: x.o.label, html: failedItem(x.o, x.page, pv?.at, x.fx), acts: failedActs(x) } })),
+          ...b.review.fixes.map((f) => ({ rank: IMPACT_RANK[f.impact] || 2, item: fixItem(f, { accept: fixAct(f, 'accepted'), reject: fixAct(f, 'dismissed') }) })),
+        ].map((x, i) => ({ ...x, i })).sort((p, q) => q.rank - p.rank || p.i - q.i).map((x) => x.item) },
         { title: 'Ideas for your other assistants', items: b.review.ideas.map((x) => ({ key: `idea:${x.runId}:${x.i}`, page: x.page || mainUrl(), label: x.h.title, html: ideaCard(x.h, x.runId, x.i, x.page), acts: { reject: { action: 'brief', assistantId: state.assistantId, source: 'rejected_idea', runId: x.runId, handoffIndex: x.i } } })) },
       ],
       empty: anyIdeas ? 'Nothing to review — you’ve dealt with everything from the last check.' : 'Nothing to review — the next check will look again.',
@@ -1282,7 +1350,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const at = latest ? (latest.finishedAt || latest.createdAt) : null;
     const head = `<div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-black text-gray-900">What your competitors changed</h3>${edit}</div>`;
     if (!comps.length) {
-      return `${head}<p class="text-xs text-gray-500 mt-1">Add up to three and every check compares you side by side, and tells you when they change their headline, prices or offer.</p>`;
+      return `${head}<p class="text-xs text-gray-500 mt-1">Add up to five and every check compares you side by side, and tells you when they change their headline, prices or offer.</p>`;
     }
     const changes = latest?.report?.competitorChanges || [];
     const unread = latest?.report?.competitorsUnread || [];
@@ -1331,26 +1399,6 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <li class="text-xs text-gray-600">${esc(when(r.createdAt))}${multi && r.pageUrl ? ` · ${esc(pageName(r.pageUrl))}` : ''} · ${esc(KIND_WORDS[r.kind] || r.kind)} · ${esc(RUN_WORDS[r.status] || r.status)}${r.overallScore !== null && r.overallScore !== undefined ? ` · ${esc(r.overallScore)}/100` : ''}${r.error ? ` — ${esc(r.error)}` : ''}${scoreChangesLine(r.scoreChanges) ? `<span class="block text-gray-500">${esc(scoreChangesLine(r.scoreChanges))}</span>` : ''}</li>`).join('')}</ul>`) : ''}`;
   }
 
-  /** Several pages: the overall score, and which page is holding it back. */
-  function overallBlock(audit) {
-    const pages = pageList();
-    const scored = pages.filter((p) => p.score !== null && p.score !== undefined);
-    const below = scored.filter((p) => p.score < audit.targetScore);
-    const worst = scored.slice().sort((a, b) => a.score - b.score)[0];
-    const score = audit.overallScore ?? null;
-    return `<div data-no-fold>${card(`
-      <div class="flex flex-wrap items-center gap-6">
-        <div>
-          <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">Overall website score</p>
-          <p class="text-4xl font-black text-gray-900 mt-1">${score === null ? '—' : esc(score)}<span class="text-base font-bold text-gray-400">/100</span></p>
-          <p class="text-xs text-gray-500 mt-1">Average of ${esc(scored.length)} page${scored.length === 1 ? '' : 's'} · Target ${esc(audit.targetScore)}</p>
-        </div>
-        <p class="flex-1 min-w-[200px] text-sm text-gray-700" data-sa-overall-line>${!scored.length ? 'No page has a score yet.'
-          : !below.length ? `Every scored page is on target.`
-          : `<span class="font-bold">${esc(below.length)} of ${esc(pages.length)} pages</span> ${below.length === 1 ? 'is' : 'are'} below your target. Weakest: <button type="button" data-sa-page="${esc(worst.url)}" class="font-bold text-gray-900 underline">${esc(pageName(worst.url))} (${esc(worst.score)})</button>.`}</p>
-      </div>`)}</div>`;
-  }
-
   /** One small bar per part of the score (the page cards and the compare table). */
   function miniBars(lenses) {
     return `<div class="space-y-0.5">${LENSES.map(([k, label]) => {
@@ -1360,7 +1408,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     }).join('')}</div>`;
   }
 
-  /** The row of page cards: "All pages", one per page, then "Add a page" while there is room. */
+  /** The page cards: "Overall Website Score" (the whole row), one per page, then "Add a page" while there is room. */
   function pageStrip(audit) {
     const sel = currentPage();
     const all = buckets(null);
@@ -1368,6 +1416,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const maxExtra = state.data?.vocab?.maxExtraPages || 8;
     const room = (audit.extraPages || []).length < maxExtra;
     const pill = (text, cls) => `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cls}">${esc(text)}</span>`;
+    // The overall card (was "All pages") carries what the separate "Overall website score" card above it said — that
+    // card went as a duplicate (owner, 2026-12-04). The full row, above the page cards.
+    const pages0 = pageList();
+    const scored = pages0.filter((p) => p.score !== null && p.score !== undefined);
+    const below = scored.filter((p) => p.score < audit.targetScore);
+    const worst = scored.slice().sort((a, b) => a.score - b.score)[0];
+    const score = audit.overallScore ?? null;
     const cardCls = (on) => `text-left bg-white rounded-2xl border-2 p-3 flex flex-col gap-1.5 transition ${on ? '' : 'border-gray-200 hover:border-gray-400'}`;
     const onStyle = (on) => (on ? ' style="border-color:#ff007f;box-shadow:0 0 0 3px #fff0f5"' : '');
     const pages = pageList().map((p) => {
@@ -1386,13 +1441,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `<div data-no-fold>
       <div class="flex items-baseline justify-between gap-2 mb-2"><h3 class="text-sm font-black text-gray-900">Your pages</h3><span class="text-xs text-gray-500">Pick a page to see what the shopper found on it</span></div>
       <div class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))" role="group" aria-label="Pages" data-sa-pages>
-        <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="${cardCls(sel === null)}"${onStyle(sel === null)}>
-          <span class="text-sm font-black text-gray-900">All pages</span>
-          <span class="flex items-center gap-2" data-sa-all-score>${ring(audit.overallScore ?? null, 40)}<span><span class="text-2xl font-black text-gray-900">${audit.overallScore === null || audit.overallScore === undefined ? '—' : esc(audit.overallScore)}</span><span class="text-xs text-gray-400">/100</span>
-            <span class="block text-[11px] text-gray-500">overall</span></span></span>
-          ${pill(band(audit.overallScore ?? null)[0], band(audit.overallScore ?? null)[1])}
-          <span class="text-xs text-gray-500">Compare your pages and see everything waiting for you</span>
-          <span class="flex flex-wrap gap-1 mt-auto">${allN.review ? pill(`${allN.review} to review`, 'bg-amber-100 text-amber-800') : ''}${allN.attention ? pill(`${allN.attention} needs attention`, 'bg-red-100 text-red-700') : ''}</span>
+        <button type="button" data-sa-page="all" aria-pressed="${sel === null}" class="${cardCls(sel === null)}" style="grid-column:1 / -1${sel === null ? ';border-color:#ff007f;box-shadow:0 0 0 3px #fff0f5' : ''}" data-sa-overall-card>
+          <span class="text-sm font-black text-gray-900">Overall Website Score</span>
+          <span class="flex items-center gap-3" data-sa-all-score>${ring(score, 56)}<span><span class="text-3xl font-black text-gray-900" data-sa-headline-score>${score === null ? '—' : esc(score)}</span><span class="text-sm font-bold text-gray-400">/100</span>
+            <span class="block text-[11px] text-gray-500">Average of ${esc(scored.length)} page${scored.length === 1 ? '' : 's'} · Target ${esc(audit.targetScore)}</span></span></span>
+          <span>${pill(band(score)[0], band(score)[1])}</span>
+          <span class="text-xs text-gray-700" data-sa-overall-line>${!scored.length ? 'No page has a score yet.'
+            : !below.length ? 'Every scored page is on target.'
+            : `<span class="font-bold">${esc(below.length)} of ${esc(pages0.length)} pages</span> ${below.length === 1 ? 'is' : 'are'} below your target. Weakest: <span class="font-bold text-gray-900">${esc(pageName(worst.url))} (${esc(worst.score)})</span>.`}</span>
+          <span class="flex flex-wrap gap-1 mt-auto">${allN.review ? pill(`${allN.review} to review`, 'bg-amber-100 text-amber-800') : ''}${allN.attention ? pill(`${allN.attention} needs attention`, 'bg-red-100 text-red-700') : ''}<span class="text-[11px] text-gray-500 self-center">Open to compare your pages and see everything waiting</span></span>
         </button>
         ${pages}
         ${room ? `<button type="button" data-sa-add-page class="${cardCls(false)} border-dashed items-center justify-center text-gray-500" style="min-height:140px"><span class="text-xl">＋</span><span class="text-sm font-bold">Add a page</span><span class="text-[11px]">${esc(maxExtra - (audit.extraPages || []).length)} more allowed</span></button>` : ''}
@@ -1419,7 +1476,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const running = pv.newestStatus === 'queued' || pv.newestStatus === 'running';
     const head = card(`
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>${multi ? `<p class="text-xs text-gray-500"><button type="button" data-sa-page="all" class="underline">All pages</button> › <span class="font-bold text-gray-900">${esc(pageName(pv.url))}</span>${pv.main ? ' · main page' : ''}</p>` : ''}
+        <div>${multi ? `<p class="text-xs text-gray-500"><button type="button" data-sa-page="all" class="underline">Overall website score</button> › <span class="font-bold text-gray-900">${esc(pageName(pv.url))}</span>${pv.main ? ' · main page' : ''}</p>` : ''}
           <h3 class="text-base font-black text-gray-900 mt-0.5 break-all">${esc(pageName(pv.url))}</h3></div>
         <div class="flex flex-wrap items-center gap-2">
           <a href="${esc(pv.url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Open page ↗</a>
@@ -1542,7 +1599,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="space-y-4">
         ${headerBlock(audit)}
         ${noteHtml()}
-        ${state.settingsOpen ? '' : `${multi ? overallBlock(audit) + pageStrip(audit) : ''}
+        ${state.settingsOpen ? '' : `${multi ? pageStrip(audit) : ''}
         ${multi && !page ? allPanel(audit) : pagePanel(audit, page || audit.url)}`}
       </div>`;
     restoreTyped(el, typed);
@@ -1661,17 +1718,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       free?.focus({ preventScroll: true });
       return;
     }
-    const ask = t('[data-sa-ask]');
-    if (ask) {
-      const id = ask.dataset.saAsk;
-      const page = ask.dataset.page || mainUrl();
-      const o = (pageView(page)?.failed || []).find((x) => x.id === id) || workFor(id, page)
-        || (state.data?.latest?.scores?.outcomes || []).find((x) => x.id === id);
-      if (o) openChatWithBrief({ id: state.assistantId }, `My last website check${multiPage() ? ` of ${pageName(page)}` : ''} says: "${o.label}". How do I fix that on my site?`);
-      return;
-    }
     if (t('[data-sa-past-checks]')) { state.pastOpen = !state.pastOpen; render(); return; }
-    if (t('[data-sa-settings-open]')) { state.settingsOpen = true; render(); el0()?.scrollIntoView({ block: 'start' }); return; }
+    if (t('[data-sa-settings-open]')) { state.settingsOpen = true; state.suggestNote = {}; render(); el0()?.scrollIntoView({ block: 'start' }); return; }
     if (t('[data-sa-edit-competitors]')) {
       state.settingsOpen = true;
       render();
@@ -1681,6 +1729,44 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return;
     }
     if (t('[data-sa-settings-close]')) { state.settingsOpen = false; render(); return; }
+    // "Suggest pages" / "Suggest competitors": fill the EMPTY boxes only, in order; what they typed stays.
+    const sug = t('[data-sa-suggest]');
+    if (sug) {
+      const kind = sug.dataset.saSuggest;
+      const form = sug.closest('[data-sa-settings]');
+      if (!form || state.suggesting) return;
+      const field = kind === 'pages' ? 'extraPage' : 'competitor';
+      const boxes = () => [...form.querySelectorAll(`input[name="${field}"]`)];
+      const typed = boxes().map((i) => i.value.trim()).filter(Boolean);
+      if (!boxes().some((i) => !i.value.trim())) {
+        state.suggestNote[kind] = { text: 'Every box is full. Clear one to get a suggestion for it.', tone: 'error' };
+        render();
+        return;
+      }
+      state.suggesting = kind;
+      state.suggestNote[kind] = null;
+      render();
+      try {
+        const fd = new FormData(form);
+        const data = await post(kind === 'pages'
+          ? { action: 'suggest_pages', assistantId: state.assistantId, listed: typed }
+          : { action: 'suggest_competitors', assistantId: state.assistantId, listed: typed, url: String(fd.get('url') || ''), icp: String(fd.get('icp') || '') });
+        const found = kind === 'pages' ? (data.pages || []).map((u) => ({ url: u })) : (data.competitors || []);
+        // The form was re-drawn while it waited: fill the boxes on screen now.
+        const live = document.querySelector('#site-audit-host [data-sa-settings]');
+        const empty = live ? [...live.querySelectorAll(`input[name="${field}"]`)].filter((i) => !i.value.trim()) : [];
+        const used = found.slice(0, empty.length);
+        used.forEach((x, i) => { empty[i].value = kind === 'pages' ? x.url : x.url.replace(/^https:\/\//, ''); });
+        state.suggestNote[kind] = used.length
+          ? { text: `Filled ${used.length} box${used.length === 1 ? '' : 'es'}. Check ${used.length === 1 ? 'it' : 'them'}, change or clear any you don't want, then Save settings.`, items: kind === 'competitors' ? used : [] }
+          : { text: data.message || 'Nothing new to suggest.', tone: 'error' };
+      } catch (err) {
+        state.suggestNote[kind] = { text: err.message, tone: 'error' };
+      }
+      state.suggesting = null;
+      render();
+      return;
+    }
     const fold = t('[data-sa-fold]');
     if (fold) {
       const k = `${state.tab}|${fold.dataset.saFold}`;
@@ -1873,8 +1959,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       try {
         await navigator.clipboard.writeText(f.afterText);
         copy.textContent = 'Copied';
-        setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+        setTimeout(() => { copy.textContent = 'Copy suggestion'; }, 1500);
       } catch { say('Your browser blocked copying — select the suggested text and copy it by hand.', 'error'); }
+      return;
+    }
+    const copyAdvice = t('[data-sa-copy-advice]');
+    if (copyAdvice) {
+      const a = adviceFor(copyAdvice.dataset.saCopyAdvice);
+      if (!a) return;
+      try {
+        await navigator.clipboard.writeText(a);
+        copyAdvice.textContent = 'Copied';
+        setTimeout(() => { copyAdvice.textContent = 'Copy suggestion'; }, 1500);
+      } catch { say('Your browser blocked copying — select the text and copy it by hand.', 'error'); }
     }
   });
 

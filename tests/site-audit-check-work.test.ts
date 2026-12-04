@@ -107,7 +107,8 @@ check('the chat knows the ids and the card', () => {
     assert.ok(chat.includes('SCORE CHECKS.'));
     // 2026-12-03: a missed check has Reject ("dismissed"); a suggested fix is its own card with its wording (review of
     // #1055: nothing links a fix to a check, so they are never paired).
-    assert.ok(chat.includes('a missed check with no fix of its own has "I\'ll work on this", "Reject"'));
+    // 2026-12-04: it shows "How to fix it" beside it, with "Copy suggestion".
+    assert.ok(chat.includes('A missed check with no fix of its own shows "How to fix it" (a fixed line of advice for that check) with "I\'ll work on this", "Reject"'));
     const tab = read('src/components/assistant-site-audit.js');
     assert.ok(!tab.includes('pairFixes') && !tab.includes('data-sa-pair') && !tab.includes('rejectedCompanion'), 'no fix is paired with a check');
     assert.ok(chat.includes('"dismissed" when they reject it'));

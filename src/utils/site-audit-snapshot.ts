@@ -34,7 +34,7 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     const [audit] = await db.select().from(siteAudits)
         .where(and(eq(siteAudits.aiAssistantId, assistantId), eq(siteAudits.organisationId, orgId))).limit(1);
     if (!audit) {
-        return 'YOUR WEBSITE CHECKS RIGHT NOW: no website has been saved yet. Ask for their website address (and, if they like, who it is for and up to three competitors) and propose a site_audit_settings card. Nothing can be checked until it is saved.';
+        return 'YOUR WEBSITE CHECKS RIGHT NOW: no website has been saved yet. Ask for their website address (and, if they like, who it is for and up to five competitors) and propose a site_audit_settings card. Nothing can be checked until it is saved.';
     }
 
     const competitors = Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [];

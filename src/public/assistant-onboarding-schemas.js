@@ -401,7 +401,7 @@ function liveCost(kind) { return (typeof window !== 'undefined' && window.taskCo
           },
           {
             key: 'competitorUrls',
-            label: 'Competitors to compare you with (up to 3)',
+            label: 'Competitors to compare you with (up to 5)',
             type: 'textarea',
             required: false,
             placeholder: 'competitor-one.co.uk\ncompetitor-two.com',
