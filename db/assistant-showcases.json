@@ -451,7 +451,7 @@
   "mystery_shopper": {
     "headline": "See your website through a stranger's eyes, and fix what's costing you sales.",
     "overview": [
-      "The Mystery Shopper reads your homepage the way real buyers do: a sceptical first-time visitor, a buyer comparing you with up to three competitors, and an AI assistant deciding whether it could recommend you. It scores your page out of 100 and tells you the changes that matter most.",
+      "The Mystery Shopper reads your homepage the way real buyers do: a sceptical first-time visitor, a buyer comparing you with up to five competitors, and an AI assistant deciding whether it could recommend you. It scores your page out of 100 and tells you the changes that matter most.",
       "Every suggested rewrite quotes your page word for word. It checks your site again every week, confirms each change went live, and tells you when a competitor changes their headline, prices or offer.",
       "Your site is hosted with Be More Swan and you have the Website Assistant too? Hand it any change. It shows you exactly what it will change, nothing is saved until you approve it, and once you publish, the Mystery Shopper checks the change is live."
     ],
@@ -464,7 +464,7 @@
     "steps": [
       {
         "title": "Give it your website",
-        "body": "Your homepage, who it's for, what visitors should do, and up to three competitors."
+        "body": "Your homepage, who it's for, what visitors should do, and up to five competitors."
       },
       {
         "title": "Get your score",
@@ -494,7 +494,7 @@
       },
       {
         "title": "Your eyes on the market",
-        "body": "Every week it compares you with up to three competitors, tells you when one changes their headline, prices or offer, and lines up briefs for your other assistants.",
+        "body": "Every week it compares you with up to five competitors, tells you when one changes their headline, prices or offer, and lines up briefs for your other assistants.",
         "image": "/images/assistants/mystery_shopper/competitors.jpg",
         "alt": "A competitor's new headline and prices, with briefs ready for the Social Media and Blog Writing Assistants"
       },

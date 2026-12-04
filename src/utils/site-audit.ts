@@ -57,7 +57,7 @@ const INACTIVE_STATES = new Set(['paused', 'system_paused', 'archived']);
 /** Lifecycle states in which a week's check goes on to the next page (= site-audit-schedule.ts WORKING_STATES). */
 const CHAIN_STATES = new Set(['ready_for_work', 'working']);
 
-export const MAX_COMPETITORS = 3;
+export const MAX_COMPETITORS = 5;
 /** Pages read on each competitor's site beyond its homepage (plan §3.6). */
 export const COMPETITOR_EXTRA_PAGES = 2;
 /** FR#76: other pages it scores each week, after "The page it scores". Each scored check uses a task. */

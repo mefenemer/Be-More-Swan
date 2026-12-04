@@ -113,7 +113,7 @@ check('the chat is a studio too: shapes, My Content, never posts', () => {
     assert.ok(!o.includes('"platforms": ["instagram", "youtube", "facebook"]'));
     assert.ok(o.includes('you never post, schedule or publish anything'));
     const card = read('src/components/disruptive-ui-registry.js');
-    assert.ok(card.includes("shape: SHAPES[ui.shape] ? ui.shape : '9:16'"));
+    assert.ok(card.includes("shape: VIDEO_BRIEF_SHAPES[ui.shape] ? ui.shape : '9:16'"));
 });
 
 check('the SQL adds the studio columns and statuses; Drizzle mirrors them', () => {

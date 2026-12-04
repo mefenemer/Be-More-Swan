@@ -778,6 +778,10 @@
       defaultMainTab: 'website',
       // The card beside the hero: suggested fixes not decided on (assistant-site-audit.js).
       needsYou: { tab: 'website', where: 'Website' },
+      // Results tab = one "Goals & Metrics" section: Goals, then Metrics (the website score cards and Performance
+      // Metrics). Goal Progress is hidden as a repeat of the Goals card (owner, 2026-12-04; assistants.js
+      // _layoutGoalsAndMetrics).
+      goalsAndMetrics: true,
     },
 
     lead_qualifier: {

@@ -100,7 +100,7 @@ const SHOPPER: PromptLayer[] = [
     { key: 'audit_craft', title: 'How a suggested fix is written', kind: 'craft', usedBy: 'Site audits', source: 'src/constants/site-audit-craft.ts', text: SITE_AUDIT_CRAFT },
     { key: 'special_audit', title: 'Special category data', kind: 'rule', usedBy: 'Site audits', source: 'src/constants/special-category-rule.ts', text: SPECIAL_CATEGORY_RULE },
     { key: 'workspace_audit', title: 'Filled in per workspace', kind: 'workspace', usedBy: 'Site audits', source: 'src/utils/site-audit.ts',
-      text: 'The website and up to three competitors as read that day, who the site is for and what a visitor should do, Products & Services, the assistant\'s Rules, fixes the owner turned down, ideas other assistants already have, and which assistants are active (the only ones a hand-off may go to). Every quote is checked against the page and every number in the summary against the score, in code.' },
+      text: 'The website and up to five competitors as read that day, who the site is for and what a visitor should do, Products & Services, the assistant\'s Rules, fixes the owner turned down, ideas other assistants already have, and which assistants are active (the only ones a hand-off may go to). Every quote is checked against the page and every number in the summary against the score, in code.' },
 ];
 
 const DESIGNER: PromptLayer[] = [

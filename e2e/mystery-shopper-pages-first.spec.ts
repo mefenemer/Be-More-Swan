@@ -91,16 +91,19 @@ test('pages first: a card per page, "All pages" compares them and names the weak
     const host = page.locator('#site-audit-host');
     await expect(host.locator('[data-sa-run]')).toHaveText('Check all pages now');
     const cards = host.locator('[data-sa-pages] > button');
-    await expect(cards).toHaveCount(5);   // All pages, three pages, Add a page
+    await expect(cards).toHaveCount(5);   // Overall Website Score, three pages, Add a page
+    await expect(cards.nth(0)).toContainText('Overall Website Score');
+    await expect(cards.nth(0)).toContainText('Average of 2 pages · Target');
     await expect(cards.nth(0)).toHaveAttribute('aria-pressed', 'true');
     await expect(cards.nth(1)).toContainText('Main page');
-    await expect(cards.nth(2)).toContainText('bemoreswan.com/pricing');
+    await expect(cards.nth(2)).toContainText('/pricing');   // by its path: they know their own site (owner, 2026-12-04)
+    await expect(cards.nth(2)).not.toContainText('bemoreswan.com');
     await expect(cards.nth(2)).toContainText('Needs work');
     await expect(cards.nth(2)).toContainText('▼ 3');
     await expect(cards.nth(2)).toContainText('4 to review');   // 2 failed checks, the open fix, the idea from its check
     await expect(cards.nth(3)).toContainText('Not checked yet');
     await expect(cards.nth(4)).toContainText('Add a page');
-    await expect(host.locator('[data-sa-overall-line]')).toContainText('Weakest: bemoreswan.com/pricing (55)');
+    await expect(host.locator('[data-sa-overall-line]')).toContainText('Weakest: /pricing (55)');
     // Weakest first; the page that has no score yet last.
     const rows = host.locator('[data-sa-compare] tbody tr');
     await expect(rows).toHaveCount(3);
@@ -112,7 +115,7 @@ test('pages first: a card per page, "All pages" compares them and names the weak
     // To review, page by page: only pages with something waiting, plus pages it no longer scores.
     const groups = host.locator('[data-sa-group]');
     await expect(groups).toHaveCount(2);
-    await expect(groups.nth(0)).toContainText('bemoreswan.com/pricing');
+    await expect(groups.nth(0)).toContainText('/pricing');
     await expect(groups.nth(0)).toContainText('4 items');
     await expect(groups.nth(1)).toContainText('Pages it no longer scores');
     await expect(host.getByText('No side-by-side plan table')).toBeVisible();
@@ -124,7 +127,7 @@ test('pages first: a page shows its own score, what the shopper said, and its fi
     const { posts } = stubShopper(api);
     await openWebsiteTab(page);
     const host = page.locator('#site-audit-host');
-    await host.locator('[data-sa-overall-line] [data-sa-page]').click();   // the weakest page, from the overall line
+    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();   // the weakest page's card
     await expect(host.locator('[data-sa-page-score]')).toContainText('55');
     await expect(host.getByText('Prices are buried.')).toBeVisible();
     await expect(host.getByText('Why this page’s score isn’t higher')).toBeVisible();
@@ -164,13 +167,13 @@ test('pages first: the status filters stay on the page; "All pages" goes back', 
     const doneCard = host.locator('[role="tabpanel"]');
     if (!(await doneCard.getByText('No answers to common questions').isVisible())) await doneCard.locator('summary').first().click();
     const old = doneCard.locator('li', { hasText: 'No answers to common questions' });
-    await expect(old.locator('[data-sa-work-page]')).toHaveText('bemoreswan.com/old');
+    await expect(old.locator('[data-sa-work-page]')).toHaveText('/old');
     await expect(old.getByText('Not done after all')).toHaveCount(0);
     // In progress on "All pages": the home page's score check says it is the home page's.
     await host.locator('[data-sa-all-filters] [data-sa-subtab="progress"]').click();
     const prog = host.locator('[role="tabpanel"]');
     if (!(await prog.getByText('No proof near the main button').isVisible())) await prog.locator('summary').first().click();
-    await expect(prog.locator('[data-sa-work-page]').first()).toHaveText('bemoreswan.com');
+    await expect(prog.locator('[data-sa-work-page]').first()).toHaveText('Homepage');
     expect(pageErrors).toEqual([]);
 });
 
@@ -191,7 +194,7 @@ test('Results tab: "Your pages" weakest first, and the chart starts with the ove
     if (!(await legend.isVisible())) await results.getByText('Website score over time').click();
     const chips = legend.locator('[data-sa-line]');
     await expect(chips).toHaveCount(4);   // Overall, two pages, the old page
-    await expect(legend).toContainText('bemoreswan.com/old (no longer scored)');
+    await expect(legend).toContainText('/old (no longer scored)');
     // Only the overall line at first; each page's button adds its line.
     await expect(results.locator('[data-sa-chart] svg path[stroke-width="3"]')).toHaveCount(1);
     await expect(results.locator('[data-sa-chart] svg path[stroke-width="2"]')).toHaveCount(0);
@@ -281,5 +284,76 @@ test('review of #1050: a brief from chat is under "Whole site"; a check marked d
     await host.locator('[data-sa-all-filters] [data-sa-subtab="done"]').click();
     const proof = host.locator('[role="tabpanel"] li', { hasText: 'No proof near the main button' });
     await expect(proof.locator('[data-sa-still-found]')).toHaveText('You marked this done, but the last check still found it.');
+    expect(pageErrors).toEqual([]);
+});
+
+// Owner round 3 (2026-12-04): Settings in sections with Suggest buttons that fill only empty boxes; one merged list with
+// "How to fix it" and "Copy suggestion"; Results as one "Goals & Metrics" section, Goals first.
+test('round 3: Suggest fills empty boxes, one merged list with how to fix it, Goals & Metrics', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+    const { posts } = stubShopper(api, (d) => {
+        d.audit.competitorUrls = ['rival-one.example'];
+        d.vocab.maxCompetitors = 5;
+        d.vocab.checkAdvice = { table: 'Add a side-by-side table of your plans.', vat: 'Say whether prices include VAT.' };
+    });
+    const site = (body: Record<string, unknown>) => {
+        if (String(body.action).startsWith('suggest_')) posts.push(body);
+        if (body.action === 'suggest_pages') return { pages: ['https://bemoreswan.com/how-it-works', 'https://bemoreswan.com/about'], message: null };
+        if (body.action === 'suggest_competitors') return { competitors: [{ url: 'https://rival-two.example', name: 'Rival Two', why: 'Same buyers' }], message: null };
+        return null;
+    };
+    const original = (api as any).answers.get('site-audits');
+    api.set('site-audits', (route: unknown, body: unknown) => site((body || {}) as Record<string, unknown>) ?? original(route, body));
+    api.set('manage-goals', { goals: [{ id: 1, title: 'Increase Website Score', metricKey: 'website_score', targetValue: 80, latestValue: 62, targetDate: day(-30), status: 'active' }], availableMetrics: [] });
+    await openWebsiteTab(page);
+    const host = page.locator('#site-audit-host');
+
+    // The weakest page: missed checks and the suggested fix in ONE list, most important first.
+    await host.locator(`[data-sa-pages] [data-sa-page="${PRICING}"]`).click();
+    const list = host.locator('[data-sa-status-list]');
+    await expect(list.getByText('Other suggested fixes')).toHaveCount(0);
+    const items = list.locator('[data-sa-item]');
+    await expect(items).toHaveCount(4);   // table (high), the fix (high), vat (low), the idea
+    await expect(items.nth(0)).toContainText('No side-by-side plan table');
+    await expect(items.nth(0)).toContainText('How to fix it');
+    await expect(items.nth(0)).toContainText('Add a side-by-side table of your plans.');
+    await expect(items.nth(1).locator('[data-sa-fix-card="7"]')).toBeVisible();
+    await expect(items.nth(2)).toContainText('Prices do not say if VAT is included');
+    await expect(list.getByText(/how to fix this/i)).toHaveCount(0);
+    await expect(items.nth(0).getByRole('button', { name: 'Copy suggestion' })).toBeVisible();
+    await expect(items.nth(1).getByRole('button', { name: 'Copy suggestion' })).toBeVisible();
+    await list.screenshot({ path: 'test-results/round3-merged-list.png' });
+
+    // Settings: Suggest pages fills the empty page boxes only; Suggest competitors the empty competitor boxes.
+    await host.locator('[data-sa-settings-open]').click();
+    const pagesBox = host.locator('[data-sa-settings-pages]');
+    await expect(pagesBox.locator('input[name="url"]')).toHaveValue(HOME);
+    await pagesBox.getByRole('button', { name: /Suggest pages/ }).click();
+    const extra = pagesBox.locator('input[name="extraPage"]');
+    await expect(extra.nth(0)).toHaveValue(PRICING);   // already there: kept
+    await expect(extra.nth(2)).toHaveValue('https://bemoreswan.com/how-it-works');
+    await expect(extra.nth(3)).toHaveValue('https://bemoreswan.com/about');
+    await expect(pagesBox).toContainText('Filled 2 boxes');
+    const compBox = host.locator('[data-sa-settings-competitors]');
+    await expect(compBox.locator('input[name="competitor"]')).toHaveCount(5);
+    await compBox.getByRole('button', { name: /Suggest competitors/ }).click();
+    await expect(compBox.locator('input[name="competitor"]').nth(0)).toHaveValue('rival-one.example');
+    await expect(compBox.locator('input[name="competitor"]').nth(1)).toHaveValue('rival-two.example');
+    await expect(compBox).toContainText('Rival Two — Same buyers');
+    expect(posts.filter((p) => p.action === 'save')).toHaveLength(0);   // nothing saved until "Save settings"
+    expect(posts.find((p) => p.action === 'suggest_competitors')).toMatchObject({ listed: ['rival-one.example'], url: HOME });
+    await host.locator('[data-sa-settings]').screenshot({ path: 'test-results/round3-settings.png' });
+
+    // Results: one "Goals & Metrics" section, Goals first, then Metrics with the website score cards.
+    await page.locator('#maintab-btn-goals').click();
+    const gm = page.locator('#results-goals-metrics');
+    await expect(gm.locator('#results-gm-title')).toHaveText('Goals & Metrics');
+    await expect(gm.locator('#results-gm-goals #tab-goals')).toHaveCount(1);
+    await expect(gm.locator('#results-gm-metrics #site-audit-results-host')).toHaveCount(1);
+    await expect(gm.locator('#results-gm-metrics #performance-metrics-card')).toHaveCount(1);
+    await expect(page.locator('#goal-progress-card')).toBeHidden();
+    const goalsTop = await gm.locator('#results-gm-goals').evaluate((x) => x.getBoundingClientRect().top);
+    const metricsTop = await gm.locator('#results-gm-metrics').evaluate((x) => x.getBoundingClientRect().top);
+    expect(goalsTop).toBeLessThan(metricsTop);
+    await page.screenshot({ path: 'test-results/round3-results.png', fullPage: true });
     expect(pageErrors).toEqual([]);
 });

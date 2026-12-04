@@ -85,7 +85,7 @@
         <!-- ⚠️ Public claims, kept true of the code: competitor changes are found by the WEEKLY check
              (site-audit-schedule.ts), so "alerts you when", never "the moment"; and the AI lens is a
              simulation (site-audit-prompts.ts), so "are likely to read", never "read". -->
-        <p class="text-sm text-gray-600">Hire the full Mystery Shopper and it goes beyond your homepage. Every week, it compares you against up to three competitors, checks how AI assistants are likely to read your site, and alerts you when a rival changes their headline, pricing, or offer.</p>
+        <p class="text-sm text-gray-600">Hire the full Mystery Shopper and it goes beyond your homepage. Every week, it compares you against up to five competitors, checks how AI assistants are likely to read your site, and alerts you when a rival changes their headline, pricing, or offer.</p>
       </div>
       <div>
         <h3 class="text-lg font-extrabold text-gray-900 mb-2">Receipts, Not Opinions</h3>

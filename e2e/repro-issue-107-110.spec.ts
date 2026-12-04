@@ -99,7 +99,7 @@ test('#109: Settings changes the page that gets scored', async ({ page, api, sig
     const url = host.locator('[data-sa-settings] input[name="url"]');
     await expect(url).toBeVisible();
     // Named for what it is — the PAGE that gets scored, not "Your website" — and the chat names it the same way.
-    await expect(host.locator('[data-sa-settings]').getByText('The page it scores')).toBeVisible();
+    await expect(host.locator('[data-sa-settings] label', { hasText: 'Main page' })).toBeVisible();   // in "Pages it scores" (2026-12-04)
     await expect(host.locator('[data-sa-settings]').getByText(/any other page/)).toBeVisible();
     await url.fill('https://bemoreswan.com/pricing');
     await host.locator('[data-sa-settings] button[type="submit"]').click();
@@ -119,7 +119,7 @@ test('#110: the score chart never joins two pages into one line, and names each'
     // A line per page (pages first, Slice 3): the page scored now, and the page it used to score, faded.
     const legend = card.locator('[data-sa-chart-legend]');
     await expect(legend).toContainText('how-it-works');
-    await expect(legend).toContainText('bemoreswan.com (no longer scored)');
+    await expect(legend).toContainText('Homepage (no longer scored)');   // their own pages by path (2026-12-04)
     await expect(card.locator('select[data-sa-chart-page]')).toHaveCount(0);   // the drop-down went
     // The home page's three checks make its own line; the new page's one check is a point, not a drop from 90.
     await expect(card.locator('[data-sa-chart] svg path')).toHaveCount(1);
