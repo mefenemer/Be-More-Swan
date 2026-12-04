@@ -13620,7 +13620,6 @@ function _wireGoalRefreshButton() {
 
     btn.onclick = async () => {
         if (btn.disabled) return;
-        const original = btn.textContent;
         btn.disabled = true;
         btn.textContent = 'Checking…';
         try {
@@ -13635,14 +13634,23 @@ function _wireGoalRefreshButton() {
             // and the two surfaces must not be able to disagree about the same goal.
             await _fetchAndRenderGoals(_goalsAssistantId);
             btn.textContent = 'Up to date';
-            setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 2500);
+            setTimeout(() => { btn.textContent = _goalRefreshLabel(btn); btn.disabled = false; }, 2500);
         } catch {
             // Say what failed. "Check again now" silently doing nothing is the exact experience
             // this button was added to end.
             btn.textContent = 'Could not check — try again';
-            setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 3000);
+            setTimeout(() => { btn.textContent = _goalRefreshLabel(btn); btn.disabled = false; }, 3000);
         }
     };
+}
+
+/**
+ * The button's resting label, from the layout it is in NOW — not from its text when pressed: the view is reused across
+ * assistants, so a label saved at the click (or "Checking…" saved by the Mystery Shopper's layout) could be put back
+ * on the wrong assistant (review of #1066).
+ */
+function _goalRefreshLabel(btn) {
+    return btn.dataset.gmLabel ? 'Update goal progress' : 'Check again now';
 }
 
 function _renderGoalProgressCard() {
@@ -13867,7 +13875,7 @@ function _layoutGoalsAndMetrics(on) {
         wrap.after(goalsList);
         goalsList.classList.add('mb-8');
         goalsList.querySelector('[data-gm-open]')?.remove();
-        if (refreshBtn?.dataset.gmLabel) { refreshBtn.textContent = refreshBtn.dataset.gmLabel; delete refreshBtn.dataset.gmLabel; }
+        if (refreshBtn) { delete refreshBtn.dataset.gmLabel; if (!refreshBtn.disabled) refreshBtn.textContent = _goalRefreshLabel(refreshBtn); }
         document.getElementById('metrics-title')?.classList.remove(..._GM_METRICS_TITLE_ON);
         document.getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_OFF);
         if (metrics) panel.insertBefore(metrics, goalsList);
@@ -13894,9 +13902,9 @@ function _layoutGoalsAndMetrics(on) {
     if (progress) progress.style.display = 'none';
     const reviewBtn = document.getElementById('btn-review-progress');
     if (refreshBtn && reviewBtn) reviewBtn.before(refreshBtn);
-    if (refreshBtn && !refreshBtn.dataset.gmLabel) {
-        refreshBtn.dataset.gmLabel = refreshBtn.textContent;
-        refreshBtn.textContent = 'Update goal progress';
+    if (refreshBtn) {
+        refreshBtn.dataset.gmLabel = '1';
+        if (!refreshBtn.disabled) refreshBtn.textContent = _goalRefreshLabel(refreshBtn);
     }
     const list = document.getElementById('goals-list');
     if (refreshNote && list) list.after(refreshNote);

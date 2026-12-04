@@ -57,11 +57,16 @@ check('Goals & Metrics: no separate "Metrics" label; Goals open on arrival; the 
     assert.ok(fn.includes('id="results-gm-goals"') && fn.includes('id="results-gm-metrics"'));
     assert.ok(fn.includes("marker.setAttribute('data-fold-open', '')"), 'fold opens the Goals card');
     assert.ok(fn.includes('if (goalsFold) goalsFold.open = true;'), 'and opens it if already folded');
-    assert.ok(fn.includes("refreshBtn.textContent = 'Update goal progress';"));
+    assert.ok(fn.includes("refreshBtn.dataset.gmLabel = '1';"));
+    assert.ok(assistants.includes("return btn.dataset.gmLabel ? 'Update goal progress' : 'Check again now';"));
+    // The click restores from the layout it is in now, never from text saved at the click (review of #1066).
+    const wire = slice(assistants, 'function _wireGoalRefreshButton(', 'function _goalRefreshLabel(');
+    assert.ok(!wire.includes('const original'));
+    assert.strictEqual((wire.match(/btn\.textContent = _goalRefreshLabel\(btn\)/g) || []).length, 2);
     // Undone for the next assistant (the view is reused).
     const off = slice(fn, 'if (!on) {', 'wrap.remove();');
     assert.ok(off.includes("querySelector('[data-gm-open]')?.remove()"));
-    assert.ok(off.includes('refreshBtn.textContent = refreshBtn.dataset.gmLabel'));
+    assert.ok(off.includes('delete refreshBtn.dataset.gmLabel'));
     assert.ok(off.includes("getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_OFF)"));
 });
 
@@ -88,8 +93,16 @@ check('help article: new file, same title, words match the screen', () => {
     const sql = read('db/z-mystery-shopper-results-tidy-help-2026-12-04.sql');
     assert.ok(sql.includes("'Mystery Shopper: Each Page''s Score and Findings'"));
     for (const w of ['**Update goal progress**', '**Fixes and competitors.**', 'already open']) assert.ok(sql.includes(w), w);
+    assert.ok(!sql.includes('always matches'), 'no overclaim (review of #1066)');
     assert.ok(!sql.includes('**Performance Metrics.**') && !sql.includes('**Check again now**'));
     assert.strictEqual((sql.match(/;/g) || []).length, 3, 'no semicolons inside the body');
+});
+
+check('chat describes the tidied Results tab', () => {
+    const chat = read('netlify/functions/chat-orchestrator.ts');
+    const fn = slice(chat, 'function mysteryShopperSurfaces(): string {', '\n}\n');
+    assert.ok(fn.includes('"Update goal progress"') && fn.includes('"Fixes and competitors"'));
+    assert.ok(!fn.includes('"Performance Metrics"') && !fn.includes('"Check again now"'));
 });
 
 console.log(`\n${passed}/${total} passed`);
