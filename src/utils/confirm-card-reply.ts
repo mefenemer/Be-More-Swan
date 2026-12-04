@@ -136,7 +136,7 @@ function setOutInline(content: string, from: number): boolean {
     if (rest[end] === ':') return true;
     const next = rest.slice(end + 1).split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
     // A quote, list, table, heading or code block. Not a bold line: #124's "**Why warm rather than hot:**" followed a lost card.
-    return /^(?:>|[-*•]\s|\d+[.)]\s|\||#|```)/.test(next);
+    return /^(?:>|[-*•]\s|\d+[.)]\s|\||#{1,6}\s|```)/.test(next);
 }
 
 /** Said in the same sentence, before the match, the reply is offering ("I'll put it below"), not claiming. */
