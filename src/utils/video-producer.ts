@@ -1955,7 +1955,7 @@ export async function ownFootageSnapshot(db: Db, orgId: number): Promise<string>
     const vids = (await ownVideos(db, orgId)).reverse().slice(0, 15);
     if (!vids.length) return 'THEIR OWN VIDEOS: none uploaded yet. They can add one with "Use my own footage" on the "Videos" tab, or in My Content.';
     const status = new Map((await footageStatus(db, orgId, vids.map((v) => v.id))).map((x) => [x.assetId, x]));
-    return ['THEIR OWN VIDEOS (uploads; use only these ids in a footage card):', ...vids.map((v) => {
+    return ['THEIR OWN VIDEOS (uploads and screen recordings; use only these ids in a footage card or as screenAssetIds):', ...vids.map((v) => {
         const st = status.get(v.id);
         const len = st?.durationS ?? v.durationS;
         return `- video ${v.id}: "${(v.name || '').slice(0, 80)}"${len ? ` (${Math.round(len)} s)` : ''}${st?.analysed ? ` — already reviewed: ${(st.summary ?? '').slice(0, 160)}` : ' — not reviewed yet'}`;

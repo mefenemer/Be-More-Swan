@@ -1803,21 +1803,34 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     });
   }
 
-  // { type: 'video_brief_proposal', message, purpose?, lengthS?, cta?, voiceover?, allowAi?, shape? }
+  // { type: 'video_brief_proposal', message, purpose?, lengthS?, cta?, voiceover?, allowAi?, shape?, presenter?, screenAssetIds?, screenTitles? }
   // { type: 'video_replan_proposal', projectId, feedback? }
   //
   // The chat twins of "New video" and "Plan it again" on the Videos tab — the same video-projects.ts
   // actions. Both are FREE (planning is one model call). Making the video spends credits, so no card
   // can do it: that is "Make the video" on the Videos tab, which states the cost first.
-  function renderVideoBriefProposalCard(ui, esc) {
-    const clean = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
-    // A shape, not platforms: the Video Producer saves the finished video to My Content (studio plan D-S2).
-    const SHAPES = { '9:16': 'Vertical 9:16', '1:1': 'Square 1:1', '16:9': 'Wide 16:9' };
-    const ALLOW = { stock_and_ai: 'Stock first, AI where it fits', stock_only: 'Stock and your own pictures only', ai_first: 'Leans on AI' };
+  // A shape, not platforms: the Video Producer saves the finished video to My Content (studio plan D-S2).
+  const VIDEO_BRIEF_SHAPES = { '9:16': 'Vertical 9:16', '1:1': 'Square 1:1', '16:9': 'Wide 16:9' };
+  const VIDEO_BRIEF_ALLOW = { stock_and_ai: 'Stock first, AI where it fits', stock_only: 'Stock and your own pictures only', ai_first: 'Leans on AI' };
+  const cleanBriefText = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+
+  // The brief a video_brief_proposal sends to video-projects.ts 'create' — what the New video form sends
+  // (assistant-videos.js). Pure, so tests/repro-issue-126.test.ts can check it against readBrief.
+  // Prod #126: screen recordings beside a presenter, and a 2, 5 or 10-minute walkthrough, were form-only,
+  // so the chat told the owner to do it on the Videos tab. A long length needs a presenter AND screen
+  // recordings, as the server's allowsLongLength (src/lib/storyboard.ts); anything else long is 60 s, as there.
+  function videoBriefFromCard(ui) {
+    const clean = cleanBriefText;
+    const presenter = typeof ui.presenter === 'string' && /^[a-z]{2,20}$/.test(ui.presenter)
+      ? { id: ui.presenter, ...(ui.presenterThroughout === true ? { throughout: true } : {}) } : null;
+    const screens = presenter && Array.isArray(ui.screenAssetIds)
+      ? [...new Set(ui.screenAssetIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 10) : [];
+    const asked = Number(ui.lengthS);
+    const lengthS = [15, 30, 60].includes(asked) ? asked : [120, 300, 600].includes(asked) ? (screens.length ? asked : 60) : 30;
     const brief = {
       message: clean(ui.message, 1200),
       purpose: clean(ui.purpose, 60) || 'promo',
-      lengthS: [15, 30, 60].includes(Number(ui.lengthS)) ? Number(ui.lengthS) : 30,
+      lengthS,
       cta: clean(ui.cta, 200),
       voiceover: ui.voiceover !== false,
       // The server checks the voice and normalises the look (video-producer.ts readBrief); a voice it
@@ -1825,8 +1838,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ...(ui.voiceover !== false && typeof ui.voice === 'string' && ui.voice ? { voice: clean(ui.voice, 40) } : {}),
       captions: ui.captions !== false,
       ...(ui.captionStyle && typeof ui.captionStyle === 'object' ? { captionStyle: ui.captionStyle } : {}),
-      allowAi: ALLOW[ui.allowAi] ? ui.allowAi : 'stock_and_ai',
-      shape: SHAPES[ui.shape] ? ui.shape : '9:16',
+      allowAi: VIDEO_BRIEF_ALLOW[ui.allowAi] ? ui.allowAi : 'stock_and_ai',
+      shape: VIDEO_BRIEF_SHAPES[ui.shape] ? ui.shape : '9:16',
       // Who it's for and what they should do (fed to the planner); music, look and name captions are
       // left out unless asked for, so the set-up answers fill them (video-producer.ts withSetupDefaults).
       ...(clean(ui.audience, 200) ? { audience: clean(ui.audience, 200) } : {}),
@@ -1839,8 +1852,24 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       // FR#80: made from one of their published articles — the server checks it is theirs and published.
       ...(Number.isInteger(Number(ui.sourceBlogPostId)) && Number(ui.sourceBlogPostId) > 0 ? { sourceArticle: { blogPostId: Number(ui.sourceBlogPostId) } } : {}),
       // An AI presenter (A2): the server keeps it only where the workspace has the ai_presenter flag.
-      ...(typeof ui.presenter === 'string' && /^[a-z]{2,20}$/.test(ui.presenter) ? { presenter: { id: ui.presenter, ...(ui.presenterThroughout === true ? { throughout: true } : {}) }, voiceover: true } : {}),
+      ...(presenter ? { presenter, voiceover: true } : {}),
+      // Their screen recordings beside the presenter (A3): the server checks they are this workspace's own
+      // videos, and refuses them without the permission tick the card asks for (presenters.ts screenRefusal).
+      ...(screens.length ? { screenAssetIds: screens } : {}),
     };
+    return brief;
+  }
+
+  function renderVideoBriefProposalCard(ui, esc) {
+    const clean = cleanBriefText;
+    const SHAPES = VIDEO_BRIEF_SHAPES;
+    const ALLOW = VIDEO_BRIEF_ALLOW;
+    const brief = videoBriefFromCard(ui);
+    const screens = brief.screenAssetIds || [];
+    const titles = Array.isArray(ui.screenTitles) ? ui.screenTitles : [];
+    // The titles come from the model: the id beside each is the one that is sent, so a wrong pairing shows (review of #1062).
+    const screenWords = screens.map((id, i) => (clean(titles[i], 80) ? `${clean(titles[i], 80)} (video ${id})` : `video ${id}`)).join(', ');
+    const lengthWords = brief.lengthS >= 120 ? `${brief.lengthS / 60} minutes, told in chapters` : `${brief.lengthS} seconds`;
     const row = (label, v) => (v ? `<p class="text-xs text-gray-700 mt-1"><span class="font-bold">${label}:</span> ${esc(v)}</p>` : '');
     const runnable = brief.message.length >= 10;
     const el = document.createElement('div');
@@ -1848,12 +1877,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">New video · Approval needed</p>
       <p class="text-sm text-gray-900 mt-2 break-words">${runnable ? esc(brief.message) : '<span class="text-amber-700">It needs a sentence or two on what the video is about.</span>'}</p>
-      ${row('Length', `${brief.lengthS} seconds`)}
+      ${row('Length', lengthWords)}
       ${row('Kind', brief.purpose)}
       ${brief.countdown ? row('Shape of the story', 'Countdown — one scene per item, down to number 1') : ''}
       ${brief.sourceArticle ? row('Made from your article', `${clean(ui.sourceArticleTitle, 160) || 'the article you named'} — the whole article is read when the storyboard is planned`) : ''}
       ${row('Ends with', brief.cta)}
       ${brief.presenter ? row('AI presenter', `${window.PresenterPicker?.describe(brief.presenter.id) || brief.presenter.id}${brief.presenter.throughout ? ' — throughout' : ' — at the key moments'} (made by AI; uses tasks per second on screen, shown before anything is made)`) : ''}
+      ${screens.length ? row('Screen recordings beside the presenter', screenWords) : ''}
+      ${screens.length ? '<label class="flex items-start gap-1.5 text-xs text-gray-700 mt-2"><input type="checkbox" data-vdp-consent class="mt-0.5"> <span>I have permission to use the people and music in these videos</span></label>' : ''}
       ${row('Voiceover', brief.voiceover ? (brief.voice ? (window.VoicePicker?.describe(brief.voice) || brief.voice) : 'Yes, in your set-up voice') : 'No — on-screen text only')}
       ${brief.voiceover && brief.voice && window.VoicePicker ? '<button type="button" data-vdp-listen class="text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer mt-1" aria-pressed="false">&#9654; Listen to the voice</button>' : ''}
       ${brief.voiceover ? row('Captions', brief.captions ? `On${brief.captionStyle && window.CaptionStyle ? ` — ${window.CaptionStyle.describe(brief.captionStyle).toLowerCase()}` : ''}` : 'Off') : ''}
@@ -1878,12 +1909,17 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       if (listen) { window.VoicePicker.load().then(() => window.VoicePicker.play(brief.voice, listen)).catch(() => {}); return; }
       if (e.target.closest('[data-vdp-cancel]')) { setBusy(true); say('Not planned.'); return; }
       if (!e.target.closest('[data-vdp-save]')) return;
+      // Screen recordings need the same tick as on the New video form; the server refuses them without it.
+      if (screens.length && !el.querySelector('[data-vdp-consent]')?.checked) {
+        say('Tick that you have permission to use the people and music in these videos first.', 'error');
+        return;
+      }
       setBusy(true);
       say('Starting the storyboard…');
       el.dispatchEvent(new CustomEvent('video:create', {
         bubbles: true,
         detail: {
-          brief,
+          brief: screens.length ? { ...brief, footageConsent: true } : brief,
           respond({ ok, error }) {
             if (!ok) { setBusy(false); say(error || 'Could not start that — please try again.', 'error'); return; }
             say('Started. The storyboard appears on the Videos tab in about a minute.');
@@ -8534,6 +8570,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   // when the lead's state moves under it, without a second copy of the markup living there.
   window.DisruptiveUIRegistry = {
     register, has, render, escapeHtml,
+    videoBriefFromCard,
     nextStepFooterHtml: (guidance) => nextStepFooter(guidance, escapeHtml),
     meetingSourceLabel,
     meetingSourcePillHtml: (data) => meetingSourcePillHtml(data, escapeHtml),
