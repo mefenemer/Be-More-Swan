@@ -720,7 +720,8 @@ export interface PollOneOptions {
     /**
      * Poll regardless of the cadence throttle.
      *
-     * Set by the on-demand path (refresh-goal.ts), and by nothing else. The throttle exists to stop
+     * Set by the on-demand path (refresh-goal.ts) and by site-audit.ts syncScoreGoals, which re-measures the Website
+     * Score goal the moment a check moves the overall score (2026-12-04) — remove neither. The throttle exists to stop
      * an hourly cron hammering third-party APIs for every workspace; it is not a correctness rule,
      * and it must not be what stands between a user and an obviously-stale figure on their screen.
      */
