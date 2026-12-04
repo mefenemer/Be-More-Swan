@@ -733,12 +733,9 @@
     mystery_shopper: {
       // Fed by site-audits.ts `performance` (routed by metricsSource in assistants.js).
       metricsSource: 'site_audit',
+      // No "Website Score" tile: the Overall Website Score card just above it already shows the score (2026-12-04).
+      metricsTitle: 'Fixes and competitors',
       kpis: [
-        {
-          label: 'Website Score',
-          title: 'Out of 100',
-          desc: 'Your site\'s latest score, worked out from fixed checks — the same page always gets the same score.',
-        },
         {
           label: 'Needs You',
           title: 'Fixes to Decide',

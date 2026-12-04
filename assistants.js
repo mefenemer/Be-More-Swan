@@ -7523,6 +7523,9 @@ function _applyDashboardRegistry(data) {
     });
     // A role that declares fewer than four KPIs (the Video Producer has three, 2026-11-10) hides the
     // cards it doesn't fill, rather than leaving one with no label, and the row closes up.
+    // The card's title: "Performance Metrics" unless the role names what its figures are (the Mystery Shopper's
+    // are fixes and competitor changes, not performance — 2026-12-04).
+    setText('metrics-title', cfg.metricsTitle || 'Performance Metrics');
     const kpiCount = Math.min(4, (cfg.kpis || []).length) || 4;
     ['engagement', 'reach', 'ctr', 'value'].forEach((k, i) => {
         document.getElementById(`kpi-card-${k}`)?.classList.toggle('hidden', i >= kpiCount);
@@ -12718,31 +12721,23 @@ async function _loadSiteAuditMetrics(assistantId) {
         if (note) note.textContent = 'Latest check';
         const m = data.metrics || {};
 
-        // Score: null when the page could not be read — "—", never 0.
-        const hasScore = m.score !== null && m.score !== undefined;
-        valEl('engagement').textContent = hasScore ? `${m.score}/100` : '—';
-        _setKpiCard('engagement', { empty: !hasScore });
-        if (trendEl('engagement')) {
-            trendEl('engagement').textContent = hasScore && m.baseline !== null && m.baseline !== undefined && m.baseline !== m.score
-                ? `${m.score > m.baseline ? '+' : ''}${m.score - m.baseline} since first check` : '—';
-        }
-
+        // Three tiles (registry kpis): fixes to decide, fixes live, competitor changes. The score is not repeated
+        // here — the Overall Website Score card above it carries it (2026-12-04).
         // Amber, like the Brand Designer's "Needs You": a number the user is meant to bring down.
-        valEl('reach').textContent = String(m.fixesWaiting ?? 0);
-        _setKpiCard('reach', { empty: !m.fixesWaiting });
+        valEl('engagement').textContent = String(m.fixesWaiting ?? 0);
+        _setKpiCard('engagement', { empty: !m.fixesWaiting });
+        if (trendEl('engagement')) trendEl('engagement').textContent = '—';
+        if (dotEl('engagement')) dotEl('engagement').className = 'w-2 h-2 rounded-full ' + (m.fixesWaiting ? 'bg-amber-400' : 'bg-gray-200');
+
+        valEl('reach').textContent = String(m.fixesDone ?? 0);
+        _setKpiCard('reach', { empty: !m.fixesDone });
         if (trendEl('reach')) trendEl('reach').textContent = '—';
-        if (dotEl('reach')) dotEl('reach').className = 'w-2 h-2 rounded-full ' + (m.fixesWaiting ? 'bg-amber-400' : 'bg-gray-200');
+        if (dotEl('reach')) dotEl('reach').className = 'w-2 h-2 rounded-full bg-gray-200';
 
-        valEl('ctr').textContent = String(m.fixesDone ?? 0);
-        _setKpiCard('ctr', { empty: !m.fixesDone });
-        if (trendEl('ctr')) trendEl('ctr').textContent = '—';
-
-        if (valEl('value')) {
-            // No competitors saved → "—" and say why, rather than a 0 that reads as "they did nothing".
-            valEl('value').textContent = m.competitorCount ? String(m.competitorChanges ?? 0) : '—';
-            _setKpiCard('value', { empty: !m.competitorChanges });
-            if (trendEl('value')) trendEl('value').textContent = m.competitorCount ? '—' : 'Add competitors on the Website tab';
-        }
+        // No competitors saved → "—" and say why, rather than a 0 that reads as "they did nothing".
+        valEl('ctr').textContent = m.competitorCount ? String(m.competitorChanges ?? 0) : '—';
+        _setKpiCard('ctr', { empty: !m.competitorChanges });
+        if (trendEl('ctr')) trendEl('ctr').textContent = m.competitorCount ? '—' : 'Add competitors in Settings on the Website tab';
     } catch {
         if (stale()) return;
         _setMetricsEmptyState('error');
@@ -13839,7 +13834,7 @@ window._openGoalFromOverview = function (goalId) {
 /**
  * "Goals & Metrics" (owner, 2026-12-04, the Mystery Shopper — registry `goalsAndMetrics`): the Results tab as ONE
  * section, Goals first, then Metrics. Goal Progress showed the same goals as the Goals card just below it, so it is
- * hidden and its "Check again now" button and freshness note move into the Goals card; Metrics holds the role's own
+ * hidden and its "Check again now" button (here "Update goal progress", so it isn't read as checking the website) and freshness note move into the Goals card, which starts open; Metrics holds the role's own
  * score cards (#site-audit-results-host, assistant-site-audit.js puts them in #results-gm-metrics) and Performance
  * Metrics. Elements keep their ids, so everything that fills them still does.
  *
@@ -13864,6 +13859,10 @@ function _layoutGoalsAndMetrics(on) {
         if (progress) progress.style.display = '';
         wrap.after(goalsList);
         goalsList.classList.add('mb-8');
+        goalsList.querySelector('[data-gm-open]')?.remove();
+        if (refreshBtn?.dataset.gmLabel) { refreshBtn.textContent = refreshBtn.dataset.gmLabel; delete refreshBtn.dataset.gmLabel; }
+        document.getElementById('metrics-title')?.classList.remove(..._GM_METRICS_TITLE_ON);
+        document.getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_OFF);
         if (metrics) panel.insertBefore(metrics, goalsList);
         if (scoreHost) { panel.prepend(scoreHost); scoreHost.classList.add('mb-8'); }
         wrap.remove();
@@ -13876,8 +13875,7 @@ function _layoutGoalsAndMetrics(on) {
         wrap.setAttribute('aria-labelledby', 'results-gm-title');
         wrap.innerHTML = `
             <h2 id="results-gm-title" class="text-lg font-black text-gray-900 mb-4">Goals &amp; Metrics</h2>
-            <div id="results-gm-goals" class="mb-8"></div>
-            <h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Metrics</h3>
+            <div id="results-gm-goals" class="mb-4"></div>
             <div id="results-gm-metrics" class="space-y-4"></div>`;
         goalsList.before(wrap);
     }
@@ -13889,11 +13887,31 @@ function _layoutGoalsAndMetrics(on) {
     if (progress) progress.style.display = 'none';
     const reviewBtn = document.getElementById('btn-review-progress');
     if (refreshBtn && reviewBtn) reviewBtn.before(refreshBtn);
+    if (refreshBtn && !refreshBtn.dataset.gmLabel) {
+        refreshBtn.dataset.gmLabel = refreshBtn.textContent;
+        refreshBtn.textContent = 'Update goal progress';
+    }
     const list = document.getElementById('goals-list');
     if (refreshNote && list) list.after(refreshNote);
     if (scoreHost) { metricsBox.prepend(scoreHost); scoreHost.classList.remove('mb-8'); }
     if (metrics) metricsBox.appendChild(metrics);
+    // The goals are what this tab is for: open on arrival (owner 2026-12-04), unlike the closed-by-default cards
+    // below. A marker the fold reads when it wraps the card, and the card opened directly if it already has.
+    if (list && !goalsList.querySelector('[data-gm-open]')) {
+        const marker = document.createElement('span');
+        marker.hidden = true;
+        marker.setAttribute('data-gm-open', '');
+        marker.setAttribute('data-fold-open', '');
+        list.after(marker);
+    }
+    const goalsFold = goalsList.querySelector('details[data-fold]');
+    if (goalsFold) goalsFold.open = true;
+    // The metrics card's title reads as a card title, not as a third section label under "Goals & Metrics".
+    document.getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_ON);
+    document.getElementById('metrics-title')?.classList.remove(..._GM_METRICS_TITLE_OFF);
 }
+const _GM_METRICS_TITLE_ON = ['font-black', 'text-gray-900'];
+const _GM_METRICS_TITLE_OFF = ['font-bold', 'text-gray-700', 'uppercase', 'tracking-wide'];
 
 /** "Manage goals" on the Goal Progress card: open the goals list, and bring it into view — on a
  *  role whose Goal Progress card already sits in the Goals tab, switching tabs alone does nothing. */
