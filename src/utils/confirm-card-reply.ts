@@ -182,7 +182,8 @@ export function proseReplyLostItsCard(raw: string, parsed: { content: string; ui
         // so it is asked again too. A broken JSON attempt is not (it has its own fallback in parseStructuredReply).
         // Only when the model sent NO card: one the route refused is not fixed by asking again.
         const whole = parseModelJson<{ reply?: unknown; uiElement?: unknown }>(raw);
-        return !!whole && typeof whole.reply === 'string' && whole.uiElement == null && replyPointsAtCard(whole.reply);
+        // Fix pipeline #125: prose then an EMPTY envelope — the reply is the prose (parsed.content), so that is what is read.
+        return !!whole && typeof whole.reply === 'string' && whole.uiElement == null && replyPointsAtCard(whole.reply.trim() || parsed.content);
     }
     return replyPointsAtCard(parsed.content);
 }

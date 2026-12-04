@@ -553,6 +553,17 @@ function wholeJsonObject(text: string): Record<string, unknown> | null {
     }
 }
 
+/**
+ * The words written before a {"reply"…} / {"uiElement"…} envelope (fences already stripped), or ''.
+ * Fix pipeline #125 (prod 2026-12-04, Business Mentor): the whole answer as prose, then an EMPTY envelope
+ * `{"reply":"","uiElement":null}` at the end. The empty reply threw the words away and the user got the
+ * retry line (STRUCTURED_REPLY_FALLBACK). The prose before the envelope is the reply then.
+ */
+function proseBeforeEnvelope(text: string): string {
+    const at = text.search(/\{\s*"(?:reply|uiElement)"\s*:/);
+    return at > 0 ? text.slice(0, at).replace(/```[a-z]*\s*$/i, '').trim() : '';
+}
+
 export function parseStructuredReply(raw: string): { content: string; uiElement: unknown | null } {
     const stripped = stripCodeFences(raw);
 
@@ -574,7 +585,8 @@ export function parseStructuredReply(raw: string): { content: string; uiElement:
     }
     if (parsed && typeof parsed.reply === 'string') {
         const { card, extra } = firstCard(parsed);
-        const content = parsed.reply.trim();
+        // Prose then an EMPTY envelope (#125): the prose is the reply.
+        const content = parsed.reply.trim() || proseBeforeEnvelope(stripped);
         // One card per reply. Several used to be dropped together, with nothing said (below).
         return { content: extra ? `${content}\n\n${MORE_CARDS_NOTE}` : content, uiElement: card };
     }
