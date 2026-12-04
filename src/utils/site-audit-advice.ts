@@ -8,7 +8,7 @@
  * Fixed text, one line per check (site-score.ts DETERMINISTIC_CHECKS + RUBRIC): free, the same every time, and
  * it never invents a fact about the business. Where the shopper wrote a suggested fix for that check
  * (site_audit_fixes.check_id), the Website tab shows that wording instead, which quotes the page.
- * tests/site-audit-advice.test.ts fails when a check has no line here.
+ * tests/site-audit-suggest.test.ts fails when a check has no line here.
  */
 export const CHECK_ADVICE: Readonly<Record<string, string>> = {
     // ── First impression ──

@@ -87,6 +87,9 @@ check('the server sends the advice and offers both suggestions, free, saving not
     assert.match(fn, /if \(action === 'suggest_competitors'\)/);
     assert.match(fn, /groundCompetitors\(parseModelJson\(gw\.text\), gw\.searchedUrls, url, listed, want\)/);
     assert.match(fn, /deadlineMs: 20_000/);
+    // Review of #1061: rate-limited per assistant, and the site typed on the form wins over the saved one.
+    assert.match(fn, /checkRateLimit\(db, 'site_audit_suggest_competitors', `assistant:\$\{shopper\.id\}`, \{ maxAttempts: 3, windowSecs: 60 \}\)/);
+    assert.match(fn, /const url = normaliseSiteUrl\(body\.url\) \?\? audit\?\.url \?\? null;/);
     assert.match(read('src/utils/site-audit.ts'), /export const MAX_COMPETITORS = 5;/);
 });
 

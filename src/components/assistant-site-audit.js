@@ -799,7 +799,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `
       <div class="bg-green-50 border border-green-300 rounded-2xl p-5">
         <p class="text-sm font-black text-green-700">Target reached — ${esc(audit.currentScore)}/100</p>
-        <p class="text-xs text-green-700 mt-1">${esc(state.assistantName || 'Your Mystery Shopper')} keeps checking ${esc(pageName(audit.url))} every week and will tell you if a competitor's change puts it at risk.</p>
+        <p class="text-xs text-green-700 mt-1">${esc(state.assistantName || 'Your Mystery Shopper')} keeps checking ${esc(fullPageName(audit.url))} every week and will tell you if a competitor's change puts it at risk.</p>
         ${next.length ? `
           <p class="text-xs text-gray-700 mt-3">Ready for the next page? Moving on starts a fresh score for that page (its first check uses ${window.taskCost('site_audit')}), and this page stops being checked.</p>
           <div class="flex flex-wrap gap-2 mt-2">${next.map((u) => `<button type="button" data-sa-next-page="${esc(u)}" class="btn-secondary px-3 py-1.5 border text-xs font-bold rounded-lg transition">Work on ${esc(pageName(u))}</button>`).join('')}</div>` : ''}

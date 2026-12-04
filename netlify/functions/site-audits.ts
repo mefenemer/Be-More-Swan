@@ -39,7 +39,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -53,6 +53,7 @@ import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract'
 const STALLED_DAYS = 7;
 import { triggerSiteAudit } from '../../src/utils/trigger-site-audit';
 import { CHECK_ADVICE } from '../../src/utils/site-audit-advice';
+import { checkRateLimit } from '../../src/utils/rate-limit';
 import { competitorSearchPrompt, groundCompetitors, suggestPagesFrom } from '../../src/utils/site-audit-suggest';
 import { gatewayGenerateGrounded } from '../../src/lib/ai-gateway';
 import { parseModelJson } from '../../src/utils/model-json';
@@ -342,8 +343,13 @@ export default withLambda(async (event) => {
         const shopper = await requireShopper(body.assistantId);
         if (!shopper) return json(404, { error: 'Assistant not found.' });
         const audit = await auditFor(shopper.id);
-        const url = audit?.url ?? normaliseSiteUrl(body.url);
+        // The site typed on the form when it is sent (it may not be saved yet), else the saved one (review of #1061).
+        const url = normaliseSiteUrl(body.url) ?? audit?.url ?? null;
         if (!url) return json(400, { error: 'Add your website address first, so it knows what to compare.' });
+        // Each search is model calls plus web-search fees we pay: a few a minute, a fair number a day, per assistant.
+        const burst = await checkRateLimit(db, 'site_audit_suggest_competitors', `assistant:${shopper.id}`, { maxAttempts: 3, windowSecs: 60 });
+        const daily = burst.allowed ? await checkRateLimit(db, 'site_audit_suggest_competitors_day', `assistant:${shopper.id}`, { maxAttempts: 20, windowSecs: 86_400 }) : burst;
+        if (!burst.allowed || !daily.allowed) return json(429, { error: burst.allowed ? 'That\'s enough competitor searches for today. Try again tomorrow, or type them in.' : 'Give it a minute before searching again.' });
         const listed = [...(Array.isArray(audit?.competitorUrls) ? audit!.competitorUrls as string[] : []), ...(Array.isArray(body.listed) ? body.listed.filter((x): x is string => typeof x === 'string').slice(0, 20) : [])];
         const want = Math.max(1, Math.min(MAX_COMPETITORS, Number(body.want) || MAX_COMPETITORS));
         const icp = (typeof body.icp === 'string' && body.icp.trim() ? body.icp.trim() : audit?.icp ?? '').slice(0, 500);
@@ -352,7 +358,7 @@ export default withLambda(async (event) => {
             if (blocked) return blocked;
         }
         let site: SitePage | null = null;
-        if (audit) {
+        if (audit && sameSite(url, audit.url)) {
             const [row] = await db.select({ site: sql<SitePage | null>`${siteAuditRuns.pages} -> 'site'` }).from(siteAuditRuns)
                 .where(and(eq(siteAuditRuns.auditId, audit.id), eq(siteAuditRuns.status, 'done'), sql`${siteAuditRuns.pages} -> 'site' IS NOT NULL`,
                     sql`(${siteAuditRuns.pageUrl} IS NULL OR ${siteAuditRuns.pageUrl} = ${audit.url})`))
