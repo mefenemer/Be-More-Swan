@@ -320,6 +320,10 @@ export default withLambda(async (event) => {
         if (!shopper) return json(404, { error: 'Assistant not found.' });
         const audit = await auditFor(shopper.id);
         if (!audit) return json(400, { error: 'Add your website first.' });
+        // A click may read a page live (another site's server): cap it like Suggest competitors (review of #1061).
+        const burst = await checkRateLimit(db, 'site_audit_suggest_pages', `assistant:${shopper.id}`, { maxAttempts: 6, windowSecs: 60 });
+        const daily = burst.allowed ? await checkRateLimit(db, 'site_audit_suggest_pages_day', `assistant:${shopper.id}`, { maxAttempts: 60, windowSecs: 86_400 }) : burst;
+        if (!burst.allowed || !daily.allowed) return json(429, { error: burst.allowed ? 'That\'s enough page suggestions for today. Try again tomorrow, or type the pages in.' : 'Give it a minute before asking again.' });
         // The main page typed on the form (it may not be saved yet), else the saved one (review of #1061).
         const mainPage = normaliseSiteUrl(body.url) ?? audit.url;
         let links: SitePage['structure']['internalLinks'] | null = null;

@@ -102,6 +102,11 @@ check('the server sends the advice and offers both suggestions, free, saving not
     // Review of #1061: rate-limited per assistant, and the site typed on the form wins over the saved one.
     assert.match(fn, /checkRateLimit\(db, 'site_audit_suggest_competitors', `assistant:\$\{shopper\.id\}`, \{ maxAttempts: 3, windowSecs: 60 \}\)/);
     assert.match(fn, /const url = normaliseSiteUrl\(body\.url\) \?\? audit\?\.url \?\? null;/);
+    assert.match(fn, /checkRateLimit\(db, 'site_audit_suggest_pages', `assistant:\$\{shopper\.id\}`, \{ maxAttempts: 6, windowSecs: 60 \}\)/);
+    // A suggestion answered after an assistant switch is dropped, never filled into the other assistant's form.
+    const ui = read('src/components/assistant-site-audit.js');
+    assert.match(ui, /if \(seq !== state\.suggestSeq\) return;/);
+    assert.match(ui, /state\.suggestSeq \+= 1;\n\s*state\.suggesting = null;\n\s*state\.suggestNote = \{\};/);
     assert.match(read('src/utils/site-audit.ts'), /export const MAX_COMPETITORS = 5;/);
 });
 

@@ -81,6 +81,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     note: null,          // { text, tone }
     suggesting: null,      // Settings: 'pages' | 'competitors' while its "Suggest" button waits on the server
     suggestNote: {},       // Settings: what the last "Suggest" click found, by kind: { text, tone, items }
+    suggestSeq: 0,         // bumped on every init (assistant switch): a "Suggest" answer from before it is dropped
     pollTimer: null,
   };
 
@@ -1745,12 +1746,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       }
       state.suggesting = kind;
       state.suggestNote[kind] = null;
+      const seq = state.suggestSeq;
       render();
       try {
         const fd = new FormData(form);
         const data = await post(kind === 'pages'
           ? { action: 'suggest_pages', assistantId: state.assistantId, listed: typed, url: String(fd.get('url') || '') }
           : { action: 'suggest_competitors', assistantId: state.assistantId, listed: typed, url: String(fd.get('url') || ''), icp: String(fd.get('icp') || '') });
+        // They switched assistant while it waited: this answer belongs to the other one's form, so drop it.
+        if (seq !== state.suggestSeq) return;
         const found = kind === 'pages' ? (data.pages || []).map((u) => ({ url: u })) : (data.competitors || []);
         // The form was re-drawn while it waited: fill the boxes on screen now.
         const live = document.querySelector('#site-audit-host [data-sa-settings]');
@@ -1761,6 +1765,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           ? { text: `Filled ${used.length} box${used.length === 1 ? '' : 'es'}. Check ${used.length === 1 ? 'it' : 'them'}, change or clear any you don't want, then Save settings.`, items: kind === 'competitors' ? used : [] }
           : { text: data.message || 'Nothing new to suggest.', tone: 'error' };
       } catch (err) {
+        if (seq !== state.suggestSeq) return;
         state.suggestNote[kind] = { text: err.message, tone: 'error' };
       }
       state.suggesting = null;
@@ -2075,6 +2080,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       state.loaded = false;
       state.rendered = false;
       state.settingsOpen = false;
+      state.suggestSeq += 1;
+      state.suggesting = null;
+      state.suggestNote = {};
       state.tab = 'review';
       state.page = 'all';
       state.chartShow = new Set(['overall']);
