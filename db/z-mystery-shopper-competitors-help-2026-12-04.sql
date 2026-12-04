@@ -115,10 +115,10 @@ The Results tab is one section, **Goals & Metrics**. First come your **Goals**, 
 - **Overall website score.** The average of your pages' latest scores, with how far it is from your target, and how many **Pages on target**.
 - **Your pages.** One row for each page, weakest first: its score, whether it is on target, the change since its last check and a small line of its recent scores. Click a row (**Open →**) to open that page on the Website tab.
 - **Website score over time.** It starts with the bold **Overall** line only. Click a page's name above the chart to add its line, and again to take it away. A page it no longer scores is marked **(no longer scored)**. Pick **Month**, **Quarter** or **Year**. Hover over the chart to read a check. **Show as a table** lists every check, with the overall score after each one.
-- **Fixes and competitors.** Fixes waiting for you to decide, fixes a later check confirmed are live, and the changes your competitors made in the last 30 days. **See the changes** opens **Your competitors**.
 - **Your competitors**, with **Edit competitors**. Your main page beside each competitor's, as the last check read them: the headline, the main button, the prices shown and the proof shown. Under it, **Where they're ahead of you** lists the checks you fail against them that are waiting for you. Click one to open it on the Website tab, with how to fix it. Then **What they changed**: every change to each competitor's headline, buttons, prices, proof or offer in the last 30 days, newest first, with the day it was spotted.
+- **Fixes and competitors.** Fixes waiting for you to decide, fixes a later check confirmed are live, and the changes your competitors made in the last 30 days. **See the changes** opens **Your competitors**, the card above it.
 
-With one page, the Metrics show the score and its three parts, one line over time, **Fixes and competitors** and **Your competitors**.
+With one page, the Metrics show the score and its three parts, one line over time, **Your competitors** and **Fixes and competitors**.
 
 ## What a check costs
 
