@@ -51,7 +51,19 @@ function stubShopper(api: ApiStub) {
         const b = (body || {}) as Record<string, unknown>;
         if (b.action === 'save') { saves.push(b); return { audit: { ...data.audit, url: b.url }, started: false }; }
         if (b.action === 'performance') return { hasData: true, score: 55, waiting: 0, done: 0, competitorChanges: 2, competitorCount: 2 };
-        return data;
+        // The Results tab's "Your competitors" card (2026-12-04): 30 days of changes and the side by side.
+        const facts = (headline: string, prices: string[]) => ({ headline, button: 'Book a call', priceCount: prices.length, prices, proofCount: 0, proof: [] });
+        return {
+            ...data,
+            competitors: {
+                days: 30, readAt: day(0), you: facts('Your AI team', []),
+                competitors: [
+                    { url: 'https://rival.example', changeCount: 2, weekCount: 1, changes: [{ at: day(0), text: 'Starting price dropped to £19' }, { at: day(9), text: 'Headline now: "Hire an AI team in a day"' }], facts: facts('Hire an AI team in a day', ['From £19']) },
+                    { url: 'https://other.example', changeCount: 0, weekCount: 0, changes: [], facts: facts('Other things', []) },
+                    { url: 'https://new.example', changeCount: 0, weekCount: 0, changes: [], facts: null },
+                ],
+            },
+        };
     });
     return { saves };
 }
@@ -76,17 +88,31 @@ test('#107: opening "Why your score isn\'t higher" shows every reason with its b
     expect(pageErrors).toEqual([]);
 });
 
-test('#108: the competitor changes from the last check are on the Checks tab', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+test('#108: the competitor changes are on the Results tab, with the side by side and a pointer from the Website tab', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
     stubShopper(api);
     await openWebsiteTab(page);
-    const host = page.locator('#site-audit-host');
-    // Cards on these tabs start closed (fold.js); the heading opens it.
-    await host.getByText('What your competitors changed').click();
-    await expect(host.getByText('Starting price dropped to £19')).toBeVisible();
-    await expect(host.getByText('rival.example').first()).toBeVisible();
-    const item = (name: string) => host.locator('li', { hasText: name }).first();
-    await expect(item('other.example')).toContainText('no change spotted');   // read, nothing changed
-    await expect(item('new.example')).toContainText('added since the last check'); // not read yet (review of #987)
+    const site = page.locator('#site-audit-host');
+    // Moved off the foot of the Website tab (2026-12-04); a line at the top points to it when one changed this week.
+    await expect(site.locator('h3', { hasText: 'Your competitors' })).toHaveCount(0);
+    await expect(site.locator('[data-sa-competitor-note]')).toContainText('rival.example made 1 change this week');
+    await site.locator('[data-sa-goto-competitors]').click();
+    await expect(page.locator('#maintab-btn-goals')).toHaveAttribute('aria-selected', 'true');
+    const res = page.locator('#site-audit-results-host');
+    await expect(res.getByText('Starting price dropped to £19')).toBeVisible();   // opened by the link
+    await expect(res.getByText('Headline now: "Hire an AI team in a day"')).toBeVisible();   // 9 days ago: still listed
+    const table = res.locator('[data-sa-competitor-table]');
+    await expect(table).toContainText('Your AI team');
+    await expect(table).toContainText('From £19');
+    const item = (name: string) => res.locator('[data-sa-competitor-changes] > div', { hasText: name }).first();
+    await expect(item('other.example')).toContainText('no change in the last 30 days');
+    await expect(item('new.example')).toContainText('added since the last check');   // not read yet (review of #987)
+    await res.locator('[data-sa-competitors]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/repro-issue-108.png' });
+    // A check they're ahead on opens its card on the Website tab.
+    await expect(res.locator('[data-sa-competitor-behind]')).toContainText('A price or starting price is shown');
+    await res.locator('[data-sa-competitor-behind] button').first().click();
+    await expect(page.locator('#maintab-btn-website')).toHaveAttribute('aria-selected', 'true');
+    await expect(site.locator('[data-sa-item^="failed:"][data-sa-item$="|price-visible"]')).toBeVisible();
     expect(pageErrors).toEqual([]);
 });
 
@@ -125,8 +151,8 @@ test('#110: the score chart never joins two pages into one line, and names each'
     await expect(card.locator('[data-sa-chart] svg path')).toHaveCount(1);
     await expect(card.locator('[data-sa-chart] svg path')).toHaveAttribute('stroke-dasharray', '4 3');
     await card.getByText('Show as a table').click();
-    await expect(card.locator('table tbody tr')).toHaveCount(4);
-    await expect(card.locator('table tbody tr').first()).toContainText('how-it-works');
+    await expect(card.locator('table:not([data-sa-competitor-table]) tbody tr')).toHaveCount(4);   // not the competitors' table
+    await expect(card.locator('table:not([data-sa-competitor-table]) tbody tr').first()).toContainText('how-it-works');
     await page.screenshot({ path: 'test-results/repro-issue-110.png' });
     expect(pageErrors).toEqual([]);
 });

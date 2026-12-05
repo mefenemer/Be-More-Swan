@@ -149,7 +149,7 @@ console.log('\nThe score on the Results tab (owner, 2026-10-21)');
 check('the score card lives in the Results tab; the Website tab\'s header keeps Check my site now and Settings', () => {
     const tab = read('src/components/assistant-site-audit.js');
     assert.match(tab, /host\.id = 'site-audit-results-host';[\s\S]{0,120}panel\.prepend\(host\);/);
-    assert.match(tab, /host\.innerHTML = card\(scoreBlock\(audit, latest\)\) \+ \(multiPage\(\) \? card\(pagesBlock\(\)\) : ''\) \+ card\(trendCardHtml\(audit\)\);/);
+    assert.match(tab, /host\.innerHTML = card\(scoreBlock\(audit, latest\)\) \+ \(multiPage\(\) \? card\(pagesBlock\(\)\) : ''\) \+ card\(trendCardHtml\(audit\)\) \+ card\(competitorsCard\(audit\)\);/);
     // Pages first (2026-12-03): the old Checks sub-tab's buttons are the tab's header (headerBlock).
     const checks = tab.slice(tab.indexOf('function headerBlock('), tab.indexOf('function render()'));
     assert.ok(!checks.includes('scoreBlock('), 'the score card is not on Checks any more');
@@ -195,12 +195,13 @@ check('competitors are edited in Settings, which Needs attention opens at them',
     const tab = read('src/components/assistant-site-audit.js');
     // 2026-10-21 the Competitors card left Checks; it took the only view of what competitors CHANGED with it.
     // #108 (owner, 2026-12-01) brought the changes back: a read-only card, still edited only in Settings.
-    const block = tab.slice(tab.indexOf('function competitorsBlock('), tab.indexOf('function headerBlock('));
-    assert.ok(block.includes('What your competitors changed') && block.includes('competitorChanges'), 'the changes are shown on Checks (#108)');
+    // 2026-12-04 the card moved to the Results tab as "Your competitors", with 30 days of changes (state.data.competitors).
+    const block = tab.slice(tab.indexOf('function competitorsCard('), tab.indexOf('function competitorNote('));
+    assert.ok(block.includes('Your competitors') && block.includes('state.data?.competitors'), 'the changes are shown (#108)');
     assert.ok(!/<input|<textarea|<select/.test(block), 'the card shows changes; the addresses are edited in Settings');
     assert.match(tab, /data-sa-edit-competitors[^>]*>Edit competitors</);
     assert.match(tab, /name="competitor"/);
-    assert.match(tab, /t\('\[data-sa-edit-competitors\]'\)[\s\S]{0,120}state\.settingsOpen = true;/);
+    assert.match(tab, /t\('\[data-sa-edit-competitors\]'\)[\s\S]{0,300}state\.settingsOpen = true;/);
 });
 
 check('My Assistants has no dead "Orchestrations (coming soon)" link', () => {

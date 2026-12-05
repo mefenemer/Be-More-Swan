@@ -39,7 +39,7 @@ import { aiAssistants, contentRules, siteAuditBriefs, siteAuditCheckWork, siteAu
 import { requireTenant } from '../../src/utils/tenant';
 import { enforcePromptModeration } from '../../src/utils/moderation';
 import { MYSTERY_SHOPPER_ROLE_KEY } from '../../src/constants/roles';
-import { auditPageList, failAuditRun, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, samePage, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
+import { auditPageList, failAuditRun, SITE_KEY, fetchSitePageLive, keyHistoryPages, latestRunPerPage, MAX_COMPETITORS, MAX_EXTRA_PAGES, normaliseSiteUrl, requestAuditRun, samePage, sameSite, sweepStuckAuditRuns } from '../../src/utils/site-audit';
 import { CONVERSION_GOALS, saveSiteAuditSettings, WEEKDAYS } from '../../src/utils/site-audit-setup';
 import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
@@ -53,6 +53,7 @@ import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract'
 const STALLED_DAYS = 7;
 import { triggerSiteAudit } from '../../src/utils/trigger-site-audit';
 import { CHECK_ADVICE } from '../../src/utils/site-audit-advice';
+import { COMPETITOR_HISTORY_DAYS, competitorsPayload } from '../../src/utils/site-audit-competitors';
 import { checkRateLimit } from '../../src/utils/rate-limit';
 import { competitorSearchPrompt, groundCompetitors, suggestPagesFrom } from '../../src/utils/site-audit-suggest';
 import { gatewayGenerateGrounded } from '../../src/lib/ai-gateway';
@@ -105,6 +106,22 @@ export default withLambda(async (event) => {
             sql`(${aiAssistants.configuration} ->> 'type') = ${MYSTERY_SHOPPER_ROLE_KEY}`,
         )).limit(1);
         return a ?? null;
+    }
+
+    /**
+     * Competitor changes from the last 30 days, for the "Your competitors" card AND the "Changes spotted" tile — one
+     * read, so the tile and the card it links to can't disagree (review of #1067: the tile summed every run,
+     * including competitors since removed). Only runs that recorded a change: extra pages' checks record none and
+     * would otherwise use up the limit.
+     */
+    async function competitorChangeRows(auditId: number) {
+        return db.select({ at: siteAuditRuns.createdAt, changes: siteAuditRuns.changes }).from(siteAuditRuns).where(and(
+            eq(siteAuditRuns.auditId, auditId),
+            eq(siteAuditRuns.status, 'done'),
+            sql`${siteAuditRuns.changes} IS NOT NULL AND jsonb_typeof(${siteAuditRuns.changes}) = 'array'`,
+            sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${siteAuditRuns.changes}) c WHERE jsonb_typeof(c->'changes') = 'array' AND jsonb_array_length(c->'changes') > 0)`,
+            sql`${siteAuditRuns.createdAt} > now() - make_interval(days => ${COMPETITOR_HISTORY_DAYS})`,
+        )).orderBy(desc(siteAuditRuns.id)).limit(60);
     }
 
     async function auditFor(assistantId: number) {
@@ -282,11 +299,28 @@ export default withLambda(async (event) => {
             .filter((w) => w.status === 'accepted' && new Date(w.updatedAt).getTime() < checksStalledBefore)
             .map((w) => w.id);
 
+        // The Results tab's "Your competitors" card (site-audit-competitors.ts): every change the main page's checks
+        // recorded in the last 30 days — the same window as the "Changes spotted" tile — and a side-by-side from the
+        // latest main-page check's reading of each page. One small read each; `pages` for one run only.
+        const competitorUrls = Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [];
+        let competitors = null;
+        if (competitorUrls.length) {
+            const changeRows = await competitorChangeRows(audit.id);
+            const [read] = latest
+                ? await db.select({ pages: siteAuditRuns.pages }).from(siteAuditRuns).where(eq(siteAuditRuns.id, latest.id)).limit(1)
+                : [];
+            competitors = competitorsPayload({
+                urls: competitorUrls, rows: changeRows, siteKey: SITE_KEY,
+                pages: (read?.pages ?? null) as Record<string, SitePage> | null,
+                readAt: latest ? (latest.finishedAt ?? latest.createdAt) : null, now: new Date(),
+            });
+        }
+
         const { lastHashes: _h, pageHashes: _p, ...auditOut } = audit;
         return json(200, {
             audit: auditOut, runs, latest: latest ?? null, fixes, vocab, team, stalled, nextCheck, nextPages,
             pastIdeas, latestRunIds, pages, briefs, briefsAvailable, scoreHistory,
-            checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper,
+            checkWork, checkWorkAvailable, stalledChecks, itemChecks, websiteHelper, competitors,
         });
     }
 
@@ -431,15 +465,13 @@ export default withLambda(async (event) => {
         }).from(siteAuditFixes)
             .innerJoin(siteAuditRuns, eq(siteAuditRuns.id, siteAuditFixes.runId))
             .where(and(eq(siteAuditFixes.auditId, audit.id), eq(siteAuditRuns.status, 'done')));
-        // Competitor changes seen in the last 30 days: one line per changed field, per run.
-        const [changes] = await db.select({
-            n: sql<number>`COALESCE(SUM((SELECT COALESCE(SUM(jsonb_array_length(c->'changes')), 0) FROM jsonb_array_elements(${siteAuditRuns.changes}) c)), 0)::int`,
-        }).from(siteAuditRuns).where(and(
-            eq(siteAuditRuns.auditId, audit.id),
-            eq(siteAuditRuns.status, 'done'),
-            sql`${siteAuditRuns.changes} IS NOT NULL AND jsonb_typeof(${siteAuditRuns.changes}) = 'array'`,
-            sql`${siteAuditRuns.createdAt} > now() - interval '30 days'`,
-        ));
+        // Competitor changes in the last 30 days, for the competitors saved now — the same count the "Your competitors"
+        // card shows (competitorsPayload), so the tile and the card it links to agree.
+        const competitorUrls = Array.isArray(audit.competitorUrls) ? (audit.competitorUrls as string[]) : [];
+        const competitorChanges = competitorUrls.length
+            ? competitorsPayload({ urls: competitorUrls, rows: await competitorChangeRows(audit.id), pages: null, readAt: null, siteKey: SITE_KEY })
+                .competitors.reduce((n, c) => n + c.changeCount, 0)
+            : 0;
         return json(200, {
             hasData: true,
             metrics: {
@@ -448,8 +480,8 @@ export default withLambda(async (event) => {
                 target: audit.targetScore,
                 fixesDone: Number(counts?.done ?? 0),
                 fixesWaiting: Number(counts?.waiting ?? 0),
-                competitorChanges: Number(changes?.n ?? 0),
-                competitorCount: Array.isArray(audit.competitorUrls) ? audit.competitorUrls.length : 0,
+                competitorChanges,
+                competitorCount: competitorUrls.length,
             },
         });
     }

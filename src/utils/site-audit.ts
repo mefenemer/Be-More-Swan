@@ -821,7 +821,7 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
                 competitor: {
                     site: new URL(first.url).host,
                     change: first.changes[0],
-                    more: moved.reduce((n, c) => n + c.changes.length, 0) > 1 ? 'More changes are listed on the Website tab.' : '',
+                    more: moved.reduce((n, c) => n + c.changes.length, 0) > 1 ? 'More changes are listed on the Results tab.' : '',
                 },
             });
         }

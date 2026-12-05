@@ -330,7 +330,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
             ASSISTANT_NAME,
             v('competitor.site', 'Competitor website', 'rival-agency.co.uk'),
             v('competitor.change', 'The first change, in words', 'Headline changed from "Bookkeeping for agencies" to "Agency bookkeeping — or your first month free"'),
-            v('competitor.more', 'Sentence when there is more, or empty', 'More changes are listed on the Website tab.'),
+            v('competitor.more', 'Sentence when there is more, or empty', 'More changes are listed on the Results tab.'),
         ],
     },
     {
