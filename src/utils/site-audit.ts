@@ -18,7 +18,7 @@
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { aiAssistants, siteAuditFixes, siteAuditRuns, siteAudits } from '../../db/schema';
+import { aiAssistants, goals, siteAuditFixes, siteAuditRuns, siteAudits } from '../../db/schema';
 import { loadAssistantRulesBlock } from './assistant-rules-prompt';
 import { resolveBaseUrl } from './base-url';
 import { sendTemplatedEmail } from './email';
@@ -549,7 +549,33 @@ export async function refreshOverallScore(db: Db, auditId: number): Promise<numb
     }
     const overall = overallScoreOf(scores);
     await db.update(siteAudits).set({ overallScore: overall }).where(eq(siteAudits.id, auditId));
+    await syncScoreGoals(db, audit);
     return overall;
+}
+
+/**
+ * The "Website Score" goal reads the overall score (poll-goal-telemetry.ts site_health_score), but only on the
+ * hourly sweep — so straight after a check, or after a page was added or taken off, the goal on the Results tab
+ * and the score card under it disagreed for up to an hour (owner 2026-12-04: the goal said 84, the card 64, after
+ * four new pages were scored). Re-measured here instead, the moment the overall score moves. Never throws: the
+ * goal catching up later is the old behaviour, not a failed check.
+ */
+async function syncScoreGoals(db: Db, audit: { aiAssistantId: number | null; organisationId: number | null }): Promise<void> {
+    if (!audit.aiAssistantId || !audit.organisationId) return;
+    try {
+        const rows = await db.select().from(goals).where(and(
+            eq(goals.assistantId, audit.aiAssistantId), eq(goals.organisationId, audit.organisationId),
+            eq(goals.metricKey, 'site_health_score'), eq(goals.isActive, true),
+        ));
+        if (!rows.length) return;
+        // Loaded only when there is a goal to move: the poller brings the whole telemetry module with it.
+        const { pollOneGoal } = await import('../../netlify/functions/poll-goal-telemetry');
+        for (const goal of rows) {
+            await pollOneGoal(db, goal, { conns: { byService: new Map(), li: null }, cadenceMs: 0, force: true });
+        }
+    } catch (err) {
+        console.warn('[site-audit] website score goal not updated; the hourly sweep will', err instanceof Error ? err.message : err);
+    }
 }
 
 /** One page's check. Returns the page it read (so the next page can follow), or null when it never got that far. */
@@ -795,7 +821,7 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
                 competitor: {
                     site: new URL(first.url).host,
                     change: first.changes[0],
-                    more: moved.reduce((n, c) => n + c.changes.length, 0) > 1 ? 'More changes are listed on the Website tab.' : '',
+                    more: moved.reduce((n, c) => n + c.changes.length, 0) > 1 ? 'More changes are listed on the Results tab.' : '',
                 },
             });
         }

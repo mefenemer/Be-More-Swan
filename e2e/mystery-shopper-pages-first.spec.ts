@@ -380,6 +380,15 @@ test('round 3: Suggest fills empty boxes, one merged list with how to fix it, Go
     const goalsTop = await gm.locator('#results-gm-goals').evaluate((x) => x.getBoundingClientRect().top);
     const metricsTop = await gm.locator('#results-gm-metrics').evaluate((x) => x.getBoundingClientRect().top);
     expect(goalsTop).toBeLessThan(metricsTop);
+    // Tidy (2026-12-04): Goals open on arrival, its button says what it checks, no separate "Metrics" label, and the
+    // metrics card is "Fixes and competitors" with three tiles — the score is not repeated.
+    await expect(gm.locator('#tab-goals details[data-fold]').first()).toHaveAttribute('open', '');
+    await expect(gm.getByText('Increase Website Score')).toBeVisible();
+    await expect(page.locator('#btn-refresh-goals')).toHaveText('Update goal progress');
+    await expect(gm.locator('h3', { hasText: /^Metrics$/ })).toHaveCount(0);
+    await expect(page.locator('#metrics-title')).toHaveText('Fixes and competitors');
+    await expect(page.locator('#kpi-card-value')).toBeHidden();
+    await expect(page.locator('#kpi-1-label')).toHaveText('Needs You');
     await page.screenshot({ path: 'test-results/round3-results.png', fullPage: true });
     expect(pageErrors).toEqual([]);
 });
