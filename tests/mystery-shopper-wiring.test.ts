@@ -93,7 +93,7 @@ check('dashboard entry: own tab, own metrics, no social modules, no post queue o
     assert.match(entry, /calendarItems: 'checks'/);
     assert.match(entry, /rulesScope: 'audit'/);
     assert.ok(!/primaryAction/.test(entry.replace(/\/\/.*$/gm, '')), 'no primary action — the button lives on the tab');
-    assert.strictEqual((entry.match(/label: '/g) || []).length, 5, 'four KPI cards + the tab label');
+    assert.strictEqual((entry.match(/label: '/g) || []).length, 4, 'three KPI cards (no score tile, 2026-12-04) + the tab label');
 });
 
 check('the page has the tab, its panel, the script, and every branch that routes to them', () => {
