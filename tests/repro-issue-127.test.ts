@@ -50,7 +50,7 @@ const vpSrc = readFileSync(new URL('../src/utils/video-producer.ts', import.meta
 check('buildVideosSnapshot puts the presenter line on each video and says the list is the storyboard', () => {
     const body = vpSrc.slice(vpSrc.indexOf('export async function buildVideosSnapshot'));
     assert.ok(body.includes('presenterWords(brief, sb)'), 'the presenter line is not in the video list');
-    assert.ok(body.includes('never say you cannot see a storyboard'), 'nothing tells the chat it can see the storyboard');
+    assert.ok(body.includes('never say you cannot see a storyboard that is listed'), 'nothing tells the chat it can see the storyboard');
 });
 
 const tabSrc = readFileSync(new URL('../src/components/assistant-videos.js', import.meta.url), 'utf8');
