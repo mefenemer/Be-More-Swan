@@ -7,10 +7,12 @@
 //   Threads or LinkedIn, and its caption must hold a numbered list of at least 2 items.
 //
 // ── What it does ──────────────────────────────────────────────────────────────────────────────────
-// Reads the numbered items already in the caption (top-lists.ts carouselSlideTexts — no AI call,
-// so a slide can never say something the post doesn't), renders a cover brand card plus one card
-// per item, attaches them as the post's slides and switches the row to its platform's carousel
-// format. The caption is left as it is: it still carries the full list for anyone who reads it.
+// Reads the numbered items already in the caption (top-lists.ts carouselSlideTexts), then has the
+// model write the slides as a carousel (src/utils/carousel-copy.ts, prod #128): a cover that hooks,
+// one slide per item with a headline and a supporting line from that item's own words, and a closing
+// slide with the caption's call to action. Checked against the caption; anything off falls back to
+// the items' first sentences. Renders them as brand cards, attaches them as the post's slides and
+// switches the row to its platform's carousel format. The caption is left as it is.
 //
 // ── Which rows ────────────────────────────────────────────────────────────────────────────────────
 // A cross-post is one post on several platforms. The carousel goes on every row of the group whose
@@ -37,6 +39,7 @@ import { resolvePostMediaList } from '../../src/utils/social-publish';
 import { writePostSlides } from '../../src/utils/post-slides';
 import { carouselFormatFor, carouselSlideTexts } from '../../src/utils/top-lists';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from '../../src/utils/work-metering';
+import { writeCarouselCopy } from '../../src/utils/carousel-copy';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({
@@ -97,20 +100,21 @@ export default withLambda(async (event) => {
 
     if (!await hasTaskCapacity(db, orgId)) return json(402, { error: TASK_LIMIT_MESSAGE });
 
-    const [kit, [org]] = await Promise.all([
+    const [kit, [org], copy] = await Promise.all([
         resolveBrandKitForOrg(db, orgId, new Date()),
         db.select({ name: organisations.name }).from(organisations).where(eq(organisations.id, orgId)).limit(1),
+        writeCarouselCopy(String(post.caption ?? ''), texts, { workspaceId: orgId, userId, assistantId: post.assistantId ?? null }),
     ]);
 
     // One after another, not all at once: each render holds a canvas in memory, and a 10-item list
     // rendered in parallel is the one way this could run out. Seeded by the post id plus the slide's
     // place, so the cover and items alternate light/bold like consecutive posts do.
-    const words = [texts.cover, ...texts.items];
+    const slidesToDraw = copy.slides;
     const assetIds: number[] = [];
     try {
-        for (let i = 0; i < words.length; i++) {
+        for (let i = 0; i < slidesToDraw.length; i++) {
             assetIds.push(await renderAndPersistBrandCard(db, {
-                orgId, userId, headline: words[i], kit, aspectRatio: CAROUSEL_ASPECT,
+                orgId, userId, headline: slidesToDraw[i].headline, subline: slidesToDraw[i].subline ?? null, kit, aspectRatio: CAROUSEL_ASPECT,
                 seed: post.id + i, orgName: org?.name ?? null,
             }));
         }
@@ -137,5 +141,6 @@ export default withLambda(async (event) => {
         postIds: targets.map((t) => t.id),
         formats,
         slideCount: assetIds.length,
+        written: copy.written,
     });
 });

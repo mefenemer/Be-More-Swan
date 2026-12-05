@@ -142,6 +142,8 @@ const DIMENSIONS: Record<AspectRatio, { width: number; height: number }> = {
 
 /** Longest headline worth setting as display type; past this the card stops being a card. */
 export const MAX_HEADLINE_CHARS = 120;
+/** A smaller supporting line under the headline (a carousel slide's explanation, prod #128). */
+export const MAX_SUBLINE_CHARS = 160;
 
 /**
  * Reduce a caption to a single card-sized line.
@@ -303,6 +305,8 @@ export interface BrandCardResult {
     height: number;
     variant: CardVariant;
     headline: string;
+    /** The supporting line drawn under the headline ('' when none). */
+    subline: string;
     /** The layout actually used, post-normalisation — what the caller should store. */
     layout: CardLayout;
     /** Drawn geometry, so the editor can put its drag handles exactly where the render put the
@@ -316,6 +320,8 @@ export interface BrandCardResult {
  */
 export async function renderBrandCard(opts: {
     headline: string;
+    /** Optional smaller line under the headline — a carousel slide's explanation (prod #128). */
+    subline?: string | null;
     kit: BrandKit;
     aspectRatio?: AspectRatio;
     variant?: CardVariant;
@@ -329,6 +335,7 @@ export async function renderBrandCard(opts: {
 }): Promise<BrandCardResult> {
     const headline = opts.headline.trim();
     if (!headline) throw new Error('Brand card needs a headline.');
+    const subline = String(opts.subline ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_SUBLINE_CHARS);
 
     const aspectRatio = opts.aspectRatio ?? '1:1';
     const { width, height } = DIMENSIONS[aspectRatio] ?? DIMENSIONS['1:1'];
@@ -469,15 +476,25 @@ export async function renderBrandCard(opts: {
     // the only thing that actually makes the words fit.
     const maxHeadlineHeight = height - pad * 2;
     const minHeadlineSize = Math.round(width * 0.03);
+    // The supporting line (prod #128) is sized from the headline and shrinks with it, so the pair
+    // is fitted as one block. Without one, every term below is 0 and the card is exactly as before.
+    const sublineSizeFor = (hs: number) => Math.max(Math.round(width * 0.03), Math.round(hs * 0.42));
+    const sublineGapFor = (hs: number) => (subline ? Math.round(hs * 0.45) : 0);
+    const sublineHeightFor = (hs: number) => {
+        if (!subline) return 0;
+        const size = sublineSizeFor(hs);
+        return Math.round(estimateWrappedLines(subline, Math.max(1, Math.floor(rail / (size * 0.5)))) * size * 1.3);
+    };
+    const blockWithSubline = (lines: number, hs: number) => blockHeight(lines, hs) + sublineGapFor(hs) + sublineHeightFor(hs);
     let headlineSize = headlineFontSize(headline.length, width);
     let perLine = charsPerLine(headlineSize);
     let wrapped = estimateWrappedLines(headline, perLine);
-    while (headlineSize > minHeadlineSize && blockHeight(wrapped, headlineSize) > maxHeadlineHeight) {
+    while (headlineSize > minHeadlineSize && blockWithSubline(wrapped, headlineSize) > maxHeadlineHeight) {
         headlineSize = Math.max(minHeadlineSize, Math.round(headlineSize * 0.94));
         perLine = charsPerLine(headlineSize);
         wrapped = estimateWrappedLines(headline, perLine);
     }
-    const headlineHeight = Math.min(maxHeadlineHeight, blockHeight(wrapped, headlineSize));
+    const headlineHeight = Math.min(maxHeadlineHeight, blockWithSubline(wrapped, headlineSize));
     // `free` is simply "has this ever been dragged": a drag writes both axes at once (see
     // _pceDragEnd), so a non-null x is the reliable marker that the reviewer placed this element
     // themselves — and therefore that the safe-area clamp should not overrule them.
@@ -500,7 +517,15 @@ export async function renderBrandCard(opts: {
             lineHeight: 1.14, fontWeight: 800, color: palette.headline,
             // Long single words (a URL-ish product name) would otherwise print past the edge.
             overflow: 'hidden',
-        }, headline),
+        }, subline
+            ? [
+                el({ display: 'flex', textAlign: headlinePlace.free ? 'left' : layout.headline.align }, headline),
+                el({
+                    display: 'flex', marginTop: sublineGapFor(headlineSize), fontSize: sublineSizeFor(headlineSize),
+                    lineHeight: 1.3, fontWeight: 500, textAlign: headlinePlace.free ? 'left' : layout.headline.align,
+                }, subline),
+            ]
+            : headline),
     ];
 
     const elements: BrandCardResult['elements'] = {
@@ -553,5 +578,5 @@ export async function renderBrandCard(opts: {
     );
 
     const png = Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng());
-    return { png, width, height, variant, headline, layout, elements };
+    return { png, width, height, variant, headline, subline, layout, elements };
 }
