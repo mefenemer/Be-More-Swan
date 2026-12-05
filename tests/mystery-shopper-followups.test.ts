@@ -12,6 +12,7 @@ import { goalDeadlineOutcome } from '../src/utils/goal-deadline';
 import { checkForChange, competitorsPayload, CHECK_FOR_CHANGE } from '../src/utils/site-audit-competitors';
 import { describeChanges, type SiteChange } from '../src/utils/site-extract';
 import { DETERMINISTIC_CHECKS } from '../src/utils/site-score';
+import { summariseGoals } from '../src/utils/goal-summary';
 
 let passed = 0;
 let total = 0;
@@ -82,6 +83,31 @@ check('screens: every status label and the review banner go through _goalShownSt
     assert.ok(js.includes('const status = _goalShownStatus(data.goal);'));
     const step = slice(js, 'function _goalNextStep(', 'window._buildAssistantCardGoals');
     assert.ok(step.includes("h.deadlineOutcome === 'missed'") && step.includes('open the goal to set a new one'));
+});
+
+check('the counts under a headline say the same as the cards: a deadline-over goal is counted as how it ended (review of #1071)', () => {
+    const s = summariseGoals([
+        { status: 'on_track', deadlineOutcome: 'missed' },
+        { status: 'on_track', deadlineOutcome: 'reached' },
+        { status: 'at_risk' },
+        { status: 'pending', deadlineOutcome: null },
+    ]);
+    assert.deepStrictEqual(
+        { onTrack: s.onTrack, atRisk: s.atRisk, reached: s.reached, deadlinePassed: s.deadlinePassed, pending: s.pending, assessed: s.assessed },
+        { onTrack: 0, atRisk: 1, reached: 1, deadlinePassed: 1, pending: 1, assessed: true },
+    );
+    assert.strictEqual(summariseGoals([{ status: 'pending', deadlineOutcome: 'missed' }]).assessed, true);
+    for (const f of ['netlify/functions/get-assistants.ts', 'netlify/functions/manage-goals.ts']) {
+        assert.match(read(f), /summariseGoals\([^\n]*deadlineOutcome: goalDeadlineOutcome\(/, f);
+    }
+    const js = read('assistants.js');
+    assert.ok(js.includes('${gs.reached} target reached') && js.includes('${gs.deadlinePassed} deadline passed'));
+});
+
+check('chat gives the same word as the cards once the deadline is over (review of #1071)', () => {
+    const chat = read('src/utils/chat-goals.ts');
+    assert.ok(chat.includes("const s = goalDeadlineOutcome(g, m?.direction) ?? g.status; return GOAL_STATUS_WORDS[s] ?? s;"));
+    assert.ok(chat.includes('reached: \'deadline passed, target reached') && chat.includes('missed: \'deadline passed, target not reached'));
 });
 
 // ── 2. A change names the check that compares its field ─────────────────────────────────────

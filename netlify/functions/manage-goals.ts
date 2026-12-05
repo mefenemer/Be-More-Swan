@@ -310,7 +310,7 @@ export default withLambda(async (event) => {
             // on paid tiers, daily on entry). The client states the cadence to the user, and must read
             // it from here: a hardcoded "hourly" in the UI becomes a lie the moment a tier changes.
             pollCadenceHours: pollCadenceHours(tierKey),
-            goalSummary: summariseGoals(rows as any[]),
+            goalSummary: summariseGoals((rows as any[]).map((g) => ({ ...g, deadlineOutcome: goalDeadlineOutcome(g, getGoalMetric(g.metricKey)?.direction) }))),
             autonomousGoalSeeking: assistant.autonomousGoalSeeking,
             autonomousMediaEnabled: assistant.autonomousMediaEnabled,
             autonomousMediaMonthlyCap: assistant.autonomousMediaMonthlyCap,

@@ -263,6 +263,9 @@ window._buildAssistantCardGoals = function (assistant) {
         gs.onTrack  ? `<span class="inline-flex items-center gap-1 text-green-600"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>${gs.onTrack} on track</span>` : '',
         gs.atRisk   ? `<span class="inline-flex items-center gap-1 text-amber-600"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>${gs.atRisk} at risk</span>` : '',
         gs.offTrack ? `<span class="inline-flex items-center gap-1 text-red-600"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>${gs.offTrack} off track</span>` : '',
+        // Deadline over: counted as how it ended, the way the headline and the goal cards say it (review of #1071).
+        gs.reached ? `<span class="inline-flex items-center gap-1 text-emerald-600"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>${gs.reached} target reached</span>` : '',
+        gs.deadlinePassed ? `<span class="inline-flex items-center gap-1 text-gray-600"><span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span>${gs.deadlinePassed} deadline passed</span>` : '',
     ].filter(Boolean).join('');
     const pillsHtml = (total > 1 && gs.assessed && pills) ? `
         <div class="flex items-center gap-3 flex-wrap text-[11px] font-semibold mt-2">

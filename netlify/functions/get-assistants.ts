@@ -267,7 +267,7 @@ export default withLambda(async (event) => {
             const head = pickHeadlineGoal(rows);
             const metric = head ? getGoalMetric(head.metricKey) : undefined;
             goalBlock.set(assistantId, {
-                summary: summariseGoals(rows),
+                summary: summariseGoals(rows.map((r: any) => ({ ...r, deadlineOutcome: goalDeadlineOutcome(r, getGoalMetric(r.metricKey)?.direction) }))),
                 // Everything the card needs to draw one bar, resolved here so the client never has to
                 // look a metric up — its catalog copy is only ever the metrics you may pick TODAY.
                 headline: head ? {
