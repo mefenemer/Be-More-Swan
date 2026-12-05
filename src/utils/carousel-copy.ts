@@ -23,7 +23,6 @@ export interface CarouselCopy { slides: CarouselSlide[]; written: boolean }
 
 /** Every carousel format takes at most 20 slides. */
 const MAX_SLIDES = 20;
-const COVER_MAX = 90;
 const ITEM_HEADLINE_MAX = 60;
 /** What the model is asked for; a little over is trimmed (fitLine), only far over is refused. */
 const SUBLINE_MAX = 140;
@@ -33,13 +32,12 @@ const CLOSE_MAX = 90;
 export function carouselCopyPrompt(caption: string, itemCount: number): { system: string; user: string } {
     return {
         system: [
-            'You turn a social media caption that holds a numbered list into the words for a swipeable carousel (Instagram, LinkedIn).',
+            'You turn a social media caption that holds a numbered list into the words for a swipeable carousel (Instagram, LinkedIn). The cover slide is the caption\'s opening line and is already done; you write the rest.',
             'Write it as a designer would lay out a carousel, not by cutting the caption into pieces:',
-            `- "cover": the hook that makes people swipe — the caption's promise in at most ${COVER_MAX} characters, keeping the real count of items if it names one.`,
             `- "slides": EXACTLY ${itemCount} entries, one per numbered item, in order. Each has "headline" (at most ${ITEM_HEADLINE_MAX} characters: the point itself, punchy, no number — numbers are added for you) and "subline" (at most ${SUBLINE_MAX} characters: why it matters, in plain words, from what that item says).`,
             `- "close": a last slide in at most ${CLOSE_MAX} characters with the caption's call to action (what to do next), or "" if the caption has none.`,
             'Use ONLY what the caption says: the same facts, offer and promises, in the writer\'s voice (British English, same person — "I", "we" or "you" as they wrote it). Never add a fact, number, price, claim, emoji or hashtag that is not in the caption. Each slide must read on its own.',
-            'Reply with JSON only: {"cover": "...", "slides": [{"headline": "...", "subline": "..."}], "close": "..."}',
+            'Reply with JSON only: {"slides": [{"headline": "...", "subline": "..."}], "close": "..."}',
         ].join('\n'),
         user: `The caption (${itemCount} numbered items):\n\n${caption.slice(0, 4000)}`,
     };
@@ -68,13 +66,14 @@ const words = (t: string) => new Set((t.toLowerCase().match(/[a-zÀ-ɏ']{4,}/g) 
  * slides, a line too long for a card, or an item slide sharing no word with its own item (a sign it
  * wrote about something else). Numbers each item slide "1. …". Pure.
  */
-export function readCarouselCopy(text: string, items: string[]): CarouselSlide[] | null {
+export function readCarouselCopy(text: string, items: string[], cover: string): CarouselSlide[] | null {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
-    let raw: { cover?: unknown; slides?: unknown; close?: unknown };
+    let raw: { slides?: unknown; close?: unknown };
     try { raw = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
-    const cover = fitLine(clean(raw.cover), COVER_MAX);
+    // The cover stays the caption's own opening line with its count corrected (carouselSlideTexts), so it
+    // matches the LinkedIn document title (linkedInDocumentTitle) and the real number of items (review of #1070).
     if (!cover) return null;
     if (!Array.isArray(raw.slides) || raw.slides.length !== items.length) return null;
     const out: CarouselSlide[] = [{ headline: cover }];
@@ -98,15 +97,20 @@ export function verbatimSlides(texts: CarouselSlideTexts): CarouselSlide[] {
     return [texts.cover, ...texts.items].map((headline) => ({ headline }));
 }
 
+/** The model call, replaceable in tests. */
+type Generate = (req: Parameters<typeof gatewayGenerate>[0]) => Promise<{ text: string }>;
+
 /**
  * The carousel's slides, written by the model from the caption, else the verbatim ones. Never throws.
- * `deadlineMs` keeps it inside the synchronous function's time (make-carousel renders after this).
+ * `deadlineMs` is a HARD cap (review of #1070): the gateway's deadline is per attempt and the SDK retries,
+ * so a slow model could pass the 26 s synchronous limit; the call is raced against a timer instead.
  */
 export async function writeCarouselCopy(
     caption: string,
     texts: CarouselSlideTexts,
     usage: { workspaceId: number; userId: number; assistantId: number | null },
     deadlineMs = 12_000,
+    generate: Generate = gatewayGenerate,
 ): Promise<CarouselCopy> {
     const fallback = { slides: verbatimSlides(texts), written: false };
     const fixed = fixCaptionListCount(caption);
@@ -114,11 +118,16 @@ export async function writeCarouselCopy(
     if (items.length !== texts.items.length) return fallback;
     try {
         const p = carouselCopyPrompt(fixed, items.length);
-        const gw = await gatewayGenerate({
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), deadlineMs); });
+        const call = generate({
             system: p.system, messages: [{ role: 'user', content: p.user }], maxTokens: 1500, deadlineMs,
             usage: { workspaceId: usage.workspaceId, userId: usage.userId, assistantId: usage.assistantId },
         });
-        const slides = readCarouselCopy(gw.text || '', items);
+        call.catch(() => undefined);   // a late failure after the timer won must not surface as unhandled
+        const gw = await Promise.race([call, timeout]).finally(() => clearTimeout(timer));
+        if (!gw) { console.warn(`[carousel-copy] no answer within ${deadlineMs} ms; using the caption's own lines`); return fallback; }
+        const slides = readCarouselCopy(gw.text || '', items, texts.cover);
         if (!slides) console.warn('[carousel-copy] reply failed the checks; using the caption\'s own lines');
         return slides ? { slides, written: true } : fallback;
     } catch (err) {

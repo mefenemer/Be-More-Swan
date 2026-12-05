@@ -503,7 +503,9 @@ export async function renderBrandCard(opts: {
     // longest line (not the whole string) is what stops a two-word headline being clamped as though
     // it were a paragraph, which would stop it reaching the right-hand side of the card at all.
     const longestLine = headline.split('\n').reduce((n, l) => Math.max(n, Math.min(l.length, perLine)), 0);
-    const headlinePlace = place(layout.headline.x, textWidth(' '.repeat(longestLine), headlineSize, 0.52));
+    // With a supporting line the block gets the full rail's width even when dragged: its height was
+    // estimated against the rail, so a narrower box would cut its last lines off (review of #1070).
+    const headlinePlace = place(layout.headline.x, subline ? rail : textWidth(' '.repeat(longestLine), headlineSize, 0.52));
 
     const children: unknown[] = [
         el({

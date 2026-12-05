@@ -58,16 +58,20 @@ const goodReply = JSON.stringify({
     close: 'Book a Top of the List Session — link in bio',
 });
 
+const COVER = carouselSlideTexts(caption)!.cover;
+
 const modPath = new URL('../src/utils/carousel-copy.ts', import.meta.url);
 
 (async () => {
     await check('the slides carry each item\'s reason, a hook cover and the call to action', async () => {
         assert.ok(existsSync(modPath), 'no carousel-copy.ts: the slides are still each item\'s first sentence, nothing else');
         const { readCarouselCopy } = await import('../src/utils/carousel-copy');
-        const slides = readCarouselCopy(goodReply, items);
+        const slides = readCarouselCopy(goodReply, items, COVER);
         assert.ok(slides, 'a good reply was refused');
         assert.strictEqual(slides!.length, 5, 'cover + 3 items + close');
         assert.strictEqual(slides![1].headline, '1. A set time that belongs to you');
+        // The cover stays the caption's opening line, so it matches LinkedIn's document title (review of #1070).
+        assert.strictEqual(slides![0].headline, COVER);
         assert.match(slides![1].subline ?? '', /calendar/);
         assert.match(slides![4].headline, /Top of the List Session/);
     });
@@ -76,10 +80,10 @@ const modPath = new URL('../src/utils/carousel-copy.ts', import.meta.url);
         assert.ok(existsSync(modPath), 'carousel-copy.ts missing');
         const { readCarouselCopy } = await import('../src/utils/carousel-copy');
         const two = JSON.parse(goodReply); two.slides = two.slides.slice(0, 2);
-        assert.strictEqual(readCarouselCopy(JSON.stringify(two), items), null);
+        assert.strictEqual(readCarouselCopy(JSON.stringify(two), items, COVER), null);
         const off = JSON.parse(goodReply); off.slides[1] = { headline: 'Buy our premium bundle', subline: 'Half price today only.' };
-        assert.strictEqual(readCarouselCopy(JSON.stringify(off), items), null);
-        assert.strictEqual(readCarouselCopy('Sorry, I cannot help.', items), null);
+        assert.strictEqual(readCarouselCopy(JSON.stringify(off), items, COVER), null);
+        assert.strictEqual(readCarouselCopy('Sorry, I cannot help.', items, COVER), null);
     });
 
     await check('a supporting line a little over the limit is trimmed, not a reason to fall back (real reply, 5 Dec)', async () => {
@@ -88,9 +92,21 @@ const modPath = new URL('../src/utils/carousel-copy.ts', import.meta.url);
         const long = JSON.parse(goodReply);
         long.slides[1].subline = 'Someone who listens, notices what you keep circling back to, and helps you hear the answers that have been in there all along, week after week.';
         assert.ok(long.slides[1].subline.length > 140);
-        const slides = readCarouselCopy(JSON.stringify(long), items);
+        const slides = readCarouselCopy(JSON.stringify(long), items, COVER);
         assert.ok(slides, 'a slightly long line threw away the whole written carousel');
         assert.ok((slides![2].subline ?? '').length <= 160);
+    });
+
+    await check('a model that never answers falls back within the deadline (review of #1070)', async () => {
+        assert.ok(existsSync(modPath), 'carousel-copy.ts missing');
+        const { writeCarouselCopy } = await import('../src/utils/carousel-copy');
+        const texts = carouselSlideTexts(caption)!;
+        const t0 = Date.now();
+        const copy = await writeCarouselCopy(caption, texts, { workspaceId: 1, userId: 1, assistantId: null }, 200, () => new Promise(() => undefined));
+        assert.strictEqual(copy.written, false);
+        assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+        const ok = await writeCarouselCopy(caption, texts, { workspaceId: 1, userId: 1, assistantId: null }, 200, async () => ({ text: goodReply }));
+        assert.strictEqual(ok.written, true);
     });
 
     await check('the fallback is the old slides exactly, so the button never fails because of the model', async () => {
