@@ -1885,7 +1885,7 @@ export async function buildVideosSnapshot(db: Db, orgId: number, assistantId: nu
     };
     const costs = await getTaskCosts();
     // Prod #127: the chat said it "can't see the storyboard" with every scene listed here.
-    return ['YOUR VIDEOS (newest first; use only these ids). This is what their "Videos" tab shows: a video's AI presenter, and — once its storyboard is written (planned, ready, rendering or failed) — every scene with its picture source, are listed under it. Answer from here and never say you cannot see a storyboard that is listed; while one is still being written or made, its scenes are not listed yet, so say that instead of guessing them:', ...rows.map((r) => {
+    return ['YOUR VIDEOS (newest first; use only these ids). This is what their "Videos" tab shows: each video\'s AI presenter, and — once its storyboard is written (planned, ready, rendering or failed) — every scene with its picture source, are listed under it. Answer from here and never say you cannot see a storyboard that is listed; while one is still being written or made, its scenes are not listed yet, so say that instead of guessing them:', ...rows.map((r) => {
         const sb = r.storyboard as Storyboard | null;
         const brief = r.brief as VideoBrief;
         // An AI clip on its own (ai-clip.ts): no storyboard to talk through — its frame, then the clip.
