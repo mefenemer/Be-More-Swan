@@ -34,7 +34,7 @@ const json = (statusCode: number, body: unknown) => ({
 
 const KIT_FIELDS = ['primaryColor', 'backgroundColor', 'textColor', 'fontFamily', 'wordmark', 'website', 'logoUrl'] as const;
 
-interface StoredRenderParams { kind?: string; headline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown }
+interface StoredRenderParams { kind?: string; headline?: string; subline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown }
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -151,13 +151,14 @@ export default withLambda(async (event) => {
 
     let card;
     try {
-        card = await renderBrandCard({ headline, kit, aspectRatio, variant, layout, orgName });
+        // A carousel slide's supporting line (prod #128) has no field in the editor: it is kept as rendered.
+        card = await renderBrandCard({ headline, subline: stored.subline ?? null, kit, aspectRatio, variant, layout, orgName });
     } catch (err) {
         console.error('[edit-brand-card] render failed:', err instanceof Error ? err.message : err);
         return json(500, { error: 'Could not render that card.' });
     }
 
-    const renderParams = { kind: 'brand_card', headline: card.headline, variant: card.variant, kit, layout: card.layout };
+    const renderParams = { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit, layout: card.layout };
 
     if (body.preview === true) {
         // `elements` carries the drawn geometry (and which elements the org has anything to draw

@@ -137,7 +137,7 @@ export function carouselSlideTexts(caption: string, fallbackTitle?: string | nul
 
 /**
  * The title LinkedIn shows above a document carousel: the cover slide's words (the same line the cover
- * card shows), else the caption's first line, else "Carousel". At most 200 characters. Pure.
+ * card shows — make-carousel keeps that cover even when the model writes the other slides, prod #128), else the caption's first line, else "Carousel". At most 200 characters. Pure.
  */
 export function linkedInDocumentTitle(caption: string | null | undefined): string {
     const texts = carouselSlideTexts(String(caption ?? ''));

@@ -237,6 +237,8 @@ export async function renderAndPersistBrandCard(db: Db, params: {
     orgId: number;
     userId: number;
     headline: string;
+    /** Optional supporting line under the headline (a carousel slide, prod #128). Kept in render_params so a re-edit keeps it. */
+    subline?: string | null;
     kit: BrandKit;
     aspectRatio: AspectRatio;
     /** Post id — alternates the card's polarity and keeps a re-render identical. */
@@ -250,6 +252,7 @@ export async function renderAndPersistBrandCard(db: Db, params: {
 
     const card = await renderBrandCard({
         headline: params.headline,
+        subline: params.subline ?? null,
         kit: params.kit,
         aspectRatio: params.aspectRatio,
         variant: params.variant,
@@ -278,7 +281,7 @@ export async function renderAndPersistBrandCard(db: Db, params: {
         // and re-rendering a card the user already approved must not silently restyle it.
         // `layout` rides along so the review-time editor seeds its toggles and drag handles from
         // what this card was actually drawn with, not from the defaults.
-        renderParams: { kind: 'brand_card', headline: card.headline, variant: card.variant, kit: params.kit, layout: card.layout },
+        renderParams: { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit: params.kit, layout: card.layout },
         status: 'pending',
     }).returning({ id: contentAssets.id });
 
