@@ -1838,6 +1838,19 @@ async function presentersSnapshot(orgId: number): Promise<string> {
 }
 
 /**
+ * Who presents a video and in which scenes, for the chat's video list. Prod #127: the list never named the presenter,
+ * so the chat told the owner the brief had no presenter yet and that it couldn't see the storyboard. Pure.
+ */
+export function presenterWords(brief: Pick<VideoBrief, 'presenter'>, sb: Pick<Storyboard, 'scenes'> | null): string {
+    const bp = readBriefPresenter(brief.presenter);
+    if (!bp) return '';
+    const name = presenterById(bp.id)?.name ?? bp.id;
+    const on = (sb?.scenes ?? []).map((s, i) => (s.source === 'ai_presenter' ? i + 1 : 0)).filter(Boolean);
+    const scenes = sb ? ` — on screen in ${on.length ? `scene${on.length === 1 ? '' : 's'} ${on.join(', ')} of ${sb.scenes.length}` : 'no scene'}` : '';
+    return `AI presenter: ${name} (${bp.throughout ? 'throughout — in most scenes, with pictures where they say more' : 'at the key moments'})${scenes}`;
+}
+
+/**
  * What the chat may know about this assistant's videos, per turn — ids it may name in a card, and
  * nothing it could mistake for a promise (no thumbnails, no URLs). Newest first, at most 10.
  */
@@ -1871,7 +1884,8 @@ export async function buildVideosSnapshot(db: Db, orgId: number, assistantId: nu
         failed: 'stopped', cancelled: 'cancelled', draft: 'not started',
     };
     const costs = await getTaskCosts();
-    return ['YOUR VIDEOS (newest first; use only these ids):', ...rows.map((r) => {
+    // Prod #127: the chat said it "can't see the storyboard" with every scene listed here.
+    return ['YOUR VIDEOS (newest first; use only these ids). This is what their "Videos" tab shows: each storyboard\'s scenes, its picture source per scene and its AI presenter are listed under it, so answer from here and never say you cannot see a storyboard:', ...rows.map((r) => {
         const sb = r.storyboard as Storyboard | null;
         const brief = r.brief as VideoBrief;
         // An AI clip on its own (ai-clip.ts): no storyboard to talk through — its frame, then the clip.
@@ -1902,6 +1916,7 @@ export async function buildVideosSnapshot(db: Db, orgId: number, assistantId: nu
             : '';
         const shapeTxt = ` · ${SHAPE_LABELS[(brief.shape ?? '9:16') as VideoShape] ?? brief.shape}${brief.shapeOf ? ` (another shape of video ${brief.shapeOf})` : ''}`;
         const extras = [
+            presenterWords(brief, sb),
             brief.audience ? `for: ${brief.audience.slice(0, 100)}` : '',
             brief.goal ? `they should: ${brief.goal.slice(0, 100)}` : '',
             `music: ${MUSIC_LABELS[readMusicChoice(brief.musicMood)]}${sb?.music ? ` ("${sb.music.title}")` : ''}${isMusicLevel(brief.musicLevel) && brief.musicLevel !== 'normal' ? `, volume ${MUSIC_LEVEL_LABELS[brief.musicLevel].toLowerCase()}` : ''}`,
