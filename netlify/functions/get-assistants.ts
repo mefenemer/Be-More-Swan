@@ -14,6 +14,7 @@ import { getGoalMetric } from '../../src/config/goal-metrics';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { ensureMentor } from '../../src/utils/mentor-provision';
 import { awaitingReview, reviewCardKey } from '../../src/utils/awaiting-review';
+import { goalDeadlineOutcome } from '../../src/utils/goal-deadline';
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'GET') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -88,6 +89,7 @@ export default withLambda(async (event) => {
                     metricKey: goals.metricKey,
                     title: goals.title,
                     targetValue: goals.targetValue,
+                    targetDate: goals.targetDate,
                     latestValue: goals.latestValue,
                     status: goals.status,
                     isPrimary: goals.isPrimary,
@@ -280,6 +282,9 @@ export default withLambda(async (event) => {
                     targetValue: head.targetValue,
                     latestValue: head.latestValue,
                     status: head.status,
+                    targetDate: head.targetDate,
+                    // 'reached' | 'missed' once the deadline has gone by — shown instead of the pace verdict.
+                    deadlineOutcome: goalDeadlineOutcome(head, metric?.direction),
                     isPrimary: head.isPrimary,
                     isManual: metric?.source === 'manual',
                 } : null,

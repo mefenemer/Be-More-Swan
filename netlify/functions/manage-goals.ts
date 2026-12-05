@@ -40,6 +40,7 @@ import { computeGoalProgress } from '../../src/utils/goal-progress';
 import { assembleBlueprint } from '../../src/utils/blueprint';
 import { summariseGoals, pickHeadlineGoal } from '../../src/utils/goal-summary';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { goalDeadlineOutcome } from '../../src/utils/goal-deadline';
 
 const json = (statusCode: number, payload: unknown) => ({
     statusCode,
@@ -298,6 +299,9 @@ export default withLambda(async (event) => {
                     // Last measurement of ANY source — what the Goal Progress card's freshness line
                     // is computed from. null means this goal has never been measured.
                     lastMeasuredAt: lastMeasuredByGoal.get(g.id)?.toISOString() ?? null,
+                    // 'reached' | 'missed' once the deadline has gone by (src/utils/goal-deadline.ts): the
+                    // cards show it in place of a pace verdict about a date already behind it.
+                    deadlineOutcome: goalDeadlineOutcome(g, m?.direction),
                 };
             }),
             availableMetrics: availableMetricsForRole(roleKey, services),
