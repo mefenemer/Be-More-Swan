@@ -37,6 +37,8 @@ export function isAttentionStatus(status: string): boolean {
 /** The minimum a goal row needs for ranking and counting. */
 export interface SummarisableGoal {
     status: string;
+    /** 'reached' | 'missed' once the deadline day is over (goal-deadline.ts): counted as that, not as its pace verdict. */
+    deadlineOutcome?: string | null;
     isPrimary?: boolean | null;
     createdAt?: Date | string | null;
 }
@@ -48,6 +50,9 @@ export interface GoalSummary {
     atRisk: number;
     offTrack: number;
     pending: number;
+    // Deadline over (goal-deadline.ts) — what the goal cards show in place of a pace verdict.
+    reached: number;
+    deadlinePassed: number;
     // Measurement gaps — rendered muted, never as a performance verdict.
     awaitingUpdate: number;
     dataDisconnected: number;
@@ -60,11 +65,14 @@ export interface GoalSummary {
 export function summariseGoals(goals: readonly SummarisableGoal[]): GoalSummary {
     const s: GoalSummary = {
         total: goals.length,
-        onTrack: 0, atRisk: 0, offTrack: 0, pending: 0,
+        onTrack: 0, atRisk: 0, offTrack: 0, pending: 0, reached: 0, deadlinePassed: 0,
         awaitingUpdate: 0, dataDisconnected: 0, needsAttention: 0,
         assessed: false,
     };
     for (const g of goals) {
+        // The same goal must not read "Deadline Passed" in the headline and "1 on track" in the counts (review of #1071).
+        if (g.deadlineOutcome === 'reached') { s.reached++; continue; }
+        if (g.deadlineOutcome === 'missed') { s.deadlinePassed++; continue; }
         switch (g.status) {
             case 'on_track':          s.onTrack++; break;
             case 'at_risk':           s.atRisk++; break;
@@ -76,7 +84,7 @@ export function summariseGoals(goals: readonly SummarisableGoal[]): GoalSummary 
         }
     }
     s.needsAttention = s.awaitingUpdate + s.dataDisconnected;
-    s.assessed = s.onTrack + s.atRisk + s.offTrack > 0;
+    s.assessed = s.onTrack + s.atRisk + s.offTrack + s.reached + s.deadlinePassed > 0;
     return s;
 }
 
