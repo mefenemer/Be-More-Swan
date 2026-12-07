@@ -1878,6 +1878,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">New video · Approval needed</p>
       <p class="text-sm text-gray-900 mt-2 break-words">${runnable ? esc(brief.message) : '<span class="text-amber-700">It needs a sentence or two on what the video is about.</span>'}</p>
       ${row('Length', lengthWords)}
+      ${/* Prod #127: the chat promised 2 minutes; without a screen recording the card sends 60 seconds — say so. */ ''}
+      ${[120, 300, 600].includes(Number(ui.lengthS)) && brief.lengthS < 120 ? `<p class="text-[11px] text-amber-800 mt-0.5">${esc(`${Number(ui.lengthS) / 60} minutes needs an AI presenter walking through one of your screen recordings, so this one is ${brief.lengthS} seconds.`)}</p>` : ''}
       ${row('Kind', brief.purpose)}
       ${brief.countdown ? row('Shape of the story', 'Countdown — one scene per item, down to number 1') : ''}
       ${brief.sourceArticle ? row('Made from your article', `${clean(ui.sourceArticleTitle, 160) || 'the article you named'} — the whole article is read when the storyboard is planned`) : ''}

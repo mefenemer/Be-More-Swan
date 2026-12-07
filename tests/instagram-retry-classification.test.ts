@@ -28,6 +28,8 @@
 // Run:  npx tsx tests/instagram-retry-classification.test.ts
 
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isRetryable, isThrottle, waitForContainerReady } from '../netlify/functions/publish-instagram';
 
 let passed = 0;
@@ -256,6 +258,14 @@ checkAsync('a container that never finishes times out, and the timeout retries',
     // Retryable on purpose: a container still encoding says nothing bad about the post.
     assert.equal(r.ok === false && r.reason.isRetryable, true);
     assert.match(r.ok === false ? r.reason.errorMessage : '', /Image processing timed out after 1s/);
+});
+
+check('carousels wait for their slides AND their parent before publishing (prod post 5775)', () => {
+    const src = readFileSync(join(__dirname, '../netlify/functions/publish-instagram.ts'), 'utf8');
+    assert.equal(src.includes('if (!isCarousel) {'), false, 'the parent must not skip the readiness check');
+    assert.ok(src.includes('isCarousel ? CAROUSEL_POLL'), 'the parent uses the carousel profile');
+    const slideLoop = src.slice(src.indexOf('is_carousel_item: true'), src.indexOf("media_type: 'CAROUSEL'"));
+    assert.ok(slideLoop.includes('childIds.map(id => waitForContainerReady('), 'every slide is checked, together, before assembly');
 });
 
 void Promise.all(checks).then(() => console.log(`\n${passed} passed\n`));

@@ -7672,7 +7672,25 @@ function renderPlatformMockup(post) {
     // frame. With NO media there is nothing to letterbox — the black was just a hole in the page —
     // so the empty frame carries the dropzone's own background instead.
     const frameBg = frameClass ? (_mediaUrl ? 'bg-black overflow-hidden' : 'overflow-hidden') : '';
-    const media = `<div class="relative ${frameClass} ${frameBg}" data-media-host>${mediaInner}${overlayLayer}</div>`;
+    // Back / forward on the preview itself, the way the platform's own carousel works. The thumbnails
+    // in the slides strip below were the only way to move between slides, so looking through a
+    // carousel meant looking away from it. Same selection as the strip (_pceSelectSlide), so the two
+    // never disagree. data-slide-nav keeps these clicks from selecting the picture (_pceCanvasClick)
+    // or being taken as a part pick in chat's Select mode (_pceChatPartAt).
+    const _slideAt = _slide ? Math.min(_pceSlideIndex, _slides.length - 1) : 0;
+    const _navBtn = (dir, show) => show
+        ? `<button type="button" data-slide-nav="${dir}" aria-label="${dir < 0 ? 'Previous slide' : 'Next slide'}" title="${dir < 0 ? 'Previous slide' : 'Next slide'}"
+             style="${dir < 0 ? 'left' : 'right'}:.5rem" class="absolute top-1/2 -translate-y-1/2 z-30 w-8 h-8 rounded-full bg-white/90 hover:bg-white shadow text-gray-800 flex items-center justify-center cursor-pointer">
+             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="${dir < 0 ? 'M15 19l-7-7 7-7' : 'M9 5l7 7-7 7'}"/></svg>
+           </button>`
+        : '';
+    const slideNav = _slide
+        ? _navBtn(-1, _slideAt > 0) + _navBtn(1, _slideAt < _slides.length - 1)
+          + `<span data-slide-nav="count" style="top:.5rem;right:.5rem" class="absolute z-30 px-2 py-0.5 rounded-full bg-gray-900/70 text-white text-[11px] font-semibold pointer-events-none">${_slideAt + 1}/${_slides.length}</span>`
+          + `<div data-slide-nav="dots" class="absolute bottom-2 inset-x-0 z-30 flex justify-center gap-1 pointer-events-none">${
+              _slides.map((_, i) => `<span class="w-1.5 h-1.5 rounded-full bg-white" style="opacity:${i === _slideAt ? 1 : .5}"></span>`).join('')}</div>`
+        : '';
+    const media = `<div class="relative ${frameClass} ${frameBg}" data-media-host>${mediaInner}${overlayLayer}${slideNav}</div>`;
 
     const caption  = post.caption ? `<p class="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">${_rqEsc(post.caption)}</p>` : '';
     const hashtags = post.hashtags ? `<p class="text-sm text-blue-600 mt-1.5">${_rqEsc(post.hashtags)}</p>` : '';
@@ -13358,6 +13376,8 @@ function _pceMountCanvas() {
 function _pceCanvasClick(ev) {
     if (ev.target.closest('.pce-handle')) return;   // handles select themselves on pointerdown
     if (ev.target.closest('a')) return;             // a link in the caption is still a link
+    const nav = ev.target.closest('[data-slide-nav]');
+    if (nav) { const d = Number(nav.dataset.slideNav); if (d) _pceStepSlide(d); return; }
     if (ev.target.closest('[data-caption-host]')) {
         _pceSelect('caption');
         // The Dictate button on the empty caption: open the editor AND start listening, so speaking
@@ -14864,6 +14884,31 @@ async function _pceSelectSlide(i) {
     // Re-render the mock-up so the canvas follows the selection, then repaint overlays onto it.
     _rqReviewRenderActive();
 }
+
+/** Back (-1) or forward (+1) one slide from the preview's arrows or the arrow keys. Stops at the
+ *  ends, as the platforms' own carousels do. */
+function _pceStepSlide(dir) {
+    const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
+    const n = _pceSlides(post).length;
+    if (n < 2) return;
+    const next = Math.min(n - 1, Math.max(0, Math.min(_pceSlideIndex, n - 1) + dir));
+    if (next === _pceSlideIndex) return;
+    _pceSelectSlide(next);
+    _pceRenderSlides();   // move the highlight in the thumbnail strip too
+}
+
+// Left / right arrow keys page through the carousel while the post is open — unless you are typing,
+// where the arrows move the caret.
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (document.getElementById('post-review-modal')?.classList.contains('hidden')) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest?.('[role="dialog"]:not(#post-review-modal)'))) return;
+    if (!document.querySelector('#post-review-body [data-slide-nav]')) return;
+    e.preventDefault();
+    _pceStepSlide(e.key === 'ArrowLeft' ? -1 : 1);
+});
 
 /**
  * Land a card edit still on its way BEFORE a slide change reads the order or moves the selection
@@ -22268,6 +22313,7 @@ function _pceChatSetSelecting(on) {
 }
 function _pceChatToggleSelect() { _pceChatSetSelecting(!_pceChatSelecting); }
 function _pceChatPartAt(target) {
+    if (target.closest?.('[data-slide-nav]')) return null;   // the carousel arrows, not a part
     const box = target.closest?.('[data-overlay-layer] > *');
     if (box) return { kind: 'text', id: box.dataset.id || null };
     if (target.closest?.('[data-caption-host]')) return { kind: 'caption' };

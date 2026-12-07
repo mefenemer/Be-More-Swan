@@ -1394,8 +1394,19 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${behind.length > 6 ? `<p class="text-[11px] text-gray-500 mt-1">and ${esc(behind.length - 6)} more on the Website tab.</p>` : ''}
       </div>` : '';
 
-    // What each one changed, newest first.
+    // What each one changed, newest first. A change in a field one of the checks above compares (server: checkId,
+    // src/utils/site-audit-competitors.ts CHECK_FOR_CHANGE) names that check when your pages still miss it, and opens
+    // it — the same check by id, never a guess at what the change "means".
     const fmt = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const missedBy = new Map();
+    for (const x of behind) { const list = missedBy.get(x.o.id) || []; list.push(x); missedBy.set(x.o.id, list); }
+    const linkFor = (x) => {
+      const hits = x.checkId ? missedBy.get(x.checkId) : null;
+      if (!hits || !hits.length) return '';
+      const first = hits[0];
+      const where = multiPage() ? `, missed on ${hits.length === 1 ? esc(pageName(first.page)) : `${esc(hits.length)} of your pages`}` : '';
+      return ` <button type="button" data-sa-change-check="${esc(x.checkId)}" data-sa-open-item="${esc(`failed:${first.page}|${first.o.id}`)}" data-sa-open-page="${esc(first.page)}" class="text-left text-[11px] font-bold text-emerald-800 hover:underline">Compared in “${esc(first.o.label)}”${where} →</button>`;
+    };
     const changes = `
       <div class="mt-4 space-y-3" data-sa-competitor-changes>
         <p class="text-xs font-bold text-gray-700">What they changed</p>
@@ -1409,7 +1420,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             : c.changeCount ? `<span class="text-gray-500"> — ${esc(c.changeCount)} change${c.changeCount === 1 ? '' : 's'}</span>`
             : `<span class="text-gray-500"> — no change in the last ${esc(days)} days</span>`;
           return `<div><p class="text-xs text-gray-700"><span class="font-bold">${esc(host(c.url))}</span>${status}</p>
-            ${c.changes?.length ? `<ul class="mt-1 space-y-1 pl-3 border-l-2 border-gray-100">${c.changes.map((x) => `<li class="text-xs text-gray-700"><span class="text-gray-500 whitespace-nowrap">${esc(fmt(x.at))}</span> · ${esc(x.text)}</li>`).join('')}</ul>` : ''}
+            ${c.changes?.length ? `<ul class="mt-1 space-y-1 pl-3 border-l-2 border-gray-100">${c.changes.map((x) => `<li class="text-xs text-gray-700"><span class="text-gray-500 whitespace-nowrap">${esc(fmt(x.at))}</span> · ${esc(x.text)}${linkFor(x)}</li>`).join('')}</ul>` : ''}
             ${c.changeCount > (c.changes?.length || 0) ? `<p class="text-[11px] text-gray-500 mt-1 pl-3">and ${esc(c.changeCount - c.changes.length)} earlier.</p>` : ''}</div>`;
         }).join('')}
       </div>`;

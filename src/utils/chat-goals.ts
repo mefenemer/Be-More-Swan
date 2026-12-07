@@ -27,6 +27,7 @@ import { aiAssistants, goals, masterAssistants } from '../../db/schema';
 import { GOAL_METRICS, assessGoalRealism, availableMetricsForRole, getGoalMetric, isManualMetric, type GoalMetric } from '../config/goal-metrics';
 import { connectedServices } from './goal-connections';
 import { teamState } from './mentor-snapshot';
+import { goalDeadlineOutcome } from './goal-deadline';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -41,6 +42,8 @@ const LIST_MAX = 10;
 const GOAL_STATUS_WORDS: Record<string, string> = {
     pending: 'no figures yet', on_track: 'on track', at_risk: 'at risk', off_track: 'off track',
     data_disconnected: 'not being measured — its connection has stopped', awaiting_update: 'waiting for the user to enter this month’s figure',
+    // Once the deadline day is over (src/utils/goal-deadline.ts) — what every goal card shows too.
+    reached: 'deadline passed, target reached (shown as "Target Reached")', missed: 'deadline passed, target not reached (shown as "Deadline Passed") — offer to set a new date or target',
 };
 
 const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
@@ -74,7 +77,7 @@ export async function buildGoalsBlock(db: Db, organisationId: number, aiAssistan
             const m = getGoalMetric(g.metricKey);
             const name = g.title?.trim() || m?.label || g.metricKey;
             const now = g.latestValue != null ? `${fmt(num(g.latestValue), m)} now` : 'no figure yet';
-            return `- #${g.id}${g.isPrimary ? ' (main goal)' : ''} ${name} [${g.metricKey}]: ${now}, target ${fmt(num(g.targetValue), m)} by ${dayOf(g.targetDate)} — ${GOAL_STATUS_WORDS[g.status] ?? g.status}.`;
+            return `- #${g.id}${g.isPrimary ? ' (main goal)' : ''} ${name} [${g.metricKey}]: ${now}, target ${fmt(num(g.targetValue), m)} by ${dayOf(g.targetDate)} — ${(() => { const s = goalDeadlineOutcome(g, m?.direction) ?? g.status; return GOAL_STATUS_WORDS[s] ?? s; })()}.`;
         });
         const metricLine = (m: GoalMetric) => `"${m.key}" — ${m.label} (${m.unit || 'number'})${m.source === 'manual' ? ', a figure the user enters themselves (never a main goal)' : ''}`;
         return [

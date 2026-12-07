@@ -195,6 +195,13 @@ window._resolveAssistantBadge = function(data, opSignals) {
  * the Goals tab, where the goal can be changed or its figure updated. Nothing when on track or unmeasured.
  */
 function _goalNextStep(h, latest, target, goalsTab) {
+    if (h && h.deadlineOutcome === 'missed') {
+        return `
+            <button type="button" onclick="${goalsTab}" class="link text-[11px] font-semibold mt-1 text-left">
+                The deadline has passed — open the goal to set a new one →
+            </button>`;
+    }
+    if (h && h.deadlineOutcome === 'reached') return '';
     if (!h || (h.status !== 'off_track' && h.status !== 'at_risk') || latest == null || !(target > 0)) return '';
     const down = h.direction === 'decrease';
     const gap = down ? latest - target : target - latest;
@@ -225,7 +232,7 @@ window._buildAssistantCardGoals = function (assistant) {
 
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const h = assistant.headlineGoal;
-    const meta = (h && _GOAL_STATUS_META[h.status]) || _GOAL_STATUS_META.pending;
+    const meta = (h && _GOAL_STATUS_META[_goalShownStatus(h)]) || _GOAL_STATUS_META.pending;
 
     // ── Headline goal ────────────────────────────────────────────────────────
     let headlineHtml = '';
@@ -256,6 +263,9 @@ window._buildAssistantCardGoals = function (assistant) {
         gs.onTrack  ? `<span class="inline-flex items-center gap-1 text-green-600"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>${gs.onTrack} on track</span>` : '',
         gs.atRisk   ? `<span class="inline-flex items-center gap-1 text-amber-600"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>${gs.atRisk} at risk</span>` : '',
         gs.offTrack ? `<span class="inline-flex items-center gap-1 text-red-600"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>${gs.offTrack} off track</span>` : '',
+        // Deadline over: counted as how it ended, the way the headline and the goal cards say it (review of #1071).
+        gs.reached ? `<span class="inline-flex items-center gap-1 text-emerald-600"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>${gs.reached} target reached</span>` : '',
+        gs.deadlinePassed ? `<span class="inline-flex items-center gap-1 text-gray-600"><span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span>${gs.deadlinePassed} deadline passed</span>` : '',
     ].filter(Boolean).join('');
     const pillsHtml = (total > 1 && gs.assessed && pills) ? `
         <div class="flex items-center gap-3 flex-wrap text-[11px] font-semibold mt-2">
@@ -13454,7 +13464,15 @@ const _GOAL_STATUS_META = {
     // Manual metrics only. Amber, not red: the goal is fine, we're just waiting on this period's
     // number. Deliberately worded as a prompt to the user rather than as a fault in the assistant.
     awaiting_update:    { label: 'Update Due',     dot: 'bg-amber-400',  text: 'text-amber-600'  },
+    // Once the deadline has gone by (server field `deadlineOutcome`, src/utils/goal-deadline.ts) a pace
+    // verdict is about a date already behind the goal, so the card says how it ended instead.
+    reached:            { label: 'Target Reached', dot: 'bg-emerald-500', text: 'text-emerald-600' },
+    missed:             { label: 'Deadline Passed', dot: 'bg-gray-400',   text: 'text-gray-600'   },
 };
+/** The key into _GOAL_STATUS_META / _REVIEW_BANNER: how the goal ended once its deadline is over, else its status. */
+function _goalShownStatus(g) {
+    return (g && (g.deadlineOutcome === 'reached' || g.deadlineOutcome === 'missed')) ? g.deadlineOutcome : g?.status;
+}
 
 function _goalMetricLabel(key) {
     const m = _goalMetrics.find(x => x.key === key);
@@ -13792,7 +13810,7 @@ function _renderGoalFreshnessNote() {
 
 /** One goal as a compact Overview tile: name, status, bar, progress figures, deadline. */
 function _buildGoalProgressTile(g) {
-    const meta = _GOAL_STATUS_META[g.status] || _GOAL_STATUS_META.pending;
+    const meta = _GOAL_STATUS_META[_goalShownStatus(g)] || _GOAL_STATUS_META.pending;
     const { label, unit } = _goalLabel(g);
     const target = Number(g.targetValue);
     const latest = g.latestValue != null ? Number(g.latestValue) : null;
@@ -13878,7 +13896,7 @@ function _layoutGoalsAndMetrics(on) {
         if (refreshBtn) { delete refreshBtn.dataset.gmLabel; if (!refreshBtn.disabled) refreshBtn.textContent = _goalRefreshLabel(refreshBtn); }
         document.getElementById('metrics-title')?.classList.remove(..._GM_METRICS_TITLE_ON);
         document.getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_OFF);
-        if (metrics) panel.insertBefore(metrics, goalsList);
+        if (metrics) { metrics.classList.remove(..._GM_METRICS_CARD); metrics.classList.add('mb-8'); panel.insertBefore(metrics, goalsList); }
         if (scoreHost) { panel.prepend(scoreHost); scoreHost.classList.add('mb-8'); }
         wrap.remove();
         return;
@@ -13909,7 +13927,9 @@ function _layoutGoalsAndMetrics(on) {
     const list = document.getElementById('goals-list');
     if (refreshNote && list) list.after(refreshNote);
     if (scoreHost) { metricsBox.prepend(scoreHost); scoreHost.classList.remove('mb-8'); }
-    if (metrics) metricsBox.appendChild(metrics);
+    // Framed like the cards around it (owner review 2026-12-05): unframed, its tiles floated between the score
+    // card and "Your competitors". Other roles keep the plain block — the class list is undone above.
+    if (metrics) { metrics.classList.remove('mb-8'); metrics.classList.add(..._GM_METRICS_CARD); metricsBox.appendChild(metrics); }
     // The goals are what this tab is for: open on arrival (owner 2026-12-04), unlike the closed-by-default cards
     // below. A marker the fold reads when it wraps the card, and the card opened directly if it already has.
     if (list && !goalsList.querySelector('[data-gm-open]')) {
@@ -13925,6 +13945,7 @@ function _layoutGoalsAndMetrics(on) {
     document.getElementById('metrics-title')?.classList.add(..._GM_METRICS_TITLE_ON);
     document.getElementById('metrics-title')?.classList.remove(..._GM_METRICS_TITLE_OFF);
 }
+const _GM_METRICS_CARD = ['bg-white', 'rounded-2xl', 'border', 'border-gray-200', 'shadow-sm', 'p-6'];
 const _GM_METRICS_TITLE_ON = ['font-black', 'text-gray-900'];
 const _GM_METRICS_TITLE_OFF = ['font-bold', 'text-gray-700', 'uppercase', 'tracking-wide'];
 
@@ -14040,7 +14061,7 @@ function _syncGoalPrimaryGate(isManual) {
 }
 
 function _buildGoalCard(g) {
-    const meta = _GOAL_STATUS_META[g.status] || _GOAL_STATUS_META.pending;
+    const meta = _GOAL_STATUS_META[_goalShownStatus(g)] || _GOAL_STATUS_META.pending;
     const { label, unit } = _goalLabel(g);
     const target = Number(g.targetValue);
     const latest = g.latestValue != null ? Number(g.latestValue) : null;
@@ -14416,6 +14437,8 @@ const _REVIEW_BANNER = {
     data_disconnected: { tone: 'gray',    text: 'We lost connection to the data source. Re-authenticate to resume tracking.' },
     // Not a fault — this goal tracks a figure only you can supply, and one is due.
     awaiting_update:   { tone: 'gray',    text: 'Waiting on your latest figure. Add it on the Goals tab to bring this up to date.' },
+    reached:           { tone: 'emerald', text: 'The deadline has passed and you reached your target. Edit the goal to set a new target or deadline.' },
+    missed:            { tone: 'gray',    text: 'The deadline has passed before the target was reached. Edit the goal to set a new deadline or target.' },
 };
 const _REVIEW_TONE_CLS = {
     emerald: 'bg-emerald-50 border-emerald-200 text-emerald-800',
@@ -14456,7 +14479,7 @@ window._renderReviewChart = async function (goalId) {
     } catch { /* handled below */ }
     if (!data) { chart.innerHTML = '<span class="text-sm text-red-500">Could not load telemetry.</span>'; return; }
 
-    const status = data.goal.status;
+    const status = _goalShownStatus(data.goal);
     const b = _REVIEW_BANNER[status] || _REVIEW_BANNER.pending;
     if (banner) {
         banner.innerHTML = `<div class="flex items-start gap-2 text-sm font-medium border rounded-lg px-3 py-2.5 ${_REVIEW_TONE_CLS[b.tone]}">
