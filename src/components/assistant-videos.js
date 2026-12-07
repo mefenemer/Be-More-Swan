@@ -998,6 +998,21 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return `${FOOTAGE_API}?frame=${encodeURIComponent(assetId)}&t=${encodeURIComponent(Number(t) || 0)}`;
   }
 
+  /**
+   * An AI presenter's scene before it is made: the chosen presenter's face and name, not a grey "AI presenter" box —
+   * prod #127: the owner couldn't see that Daniel was in the storyboard. Empty for any other scene.
+   */
+  function presenterSceneMediaHtml(v, s) {
+    const id = s.source === 'ai_presenter' && v.brief && v.brief.presenter && v.brief.presenter.id;
+    if (!id || !window.PresenterPicker) return '';
+    const p = window.PresenterPicker.presenter(id);
+    const name = (p && p.name) || String(id).charAt(0).toUpperCase() + String(id).slice(1);
+    return `<div data-vid-presenter-scene="${esc(id)}" class="relative w-14 h-24 rounded-md bg-gray-100 shrink-0 overflow-hidden" title="${esc(name)}, AI presenter, speaks this scene">
+        <img src="${esc(window.PresenterPicker.files(id).thumb)}" alt="${esc(name)}, AI presenter" class="absolute inset-0 w-full h-full object-cover">
+        <span class="absolute inset-x-0 bottom-0 bg-black/60 text-white text-[9px] font-bold text-center leading-tight py-0.5 truncate px-0.5">${esc(name)}</span>
+      </div>`;
+  }
+
   function sceneHtml(v, s, i) {
     const editable = v.status === 'planned' || v.status === 'failed';
     const thumb = v.sceneThumbs && v.sceneThumbs[s.id];
@@ -1005,7 +1020,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const at = s.source === 'own_video' && s.inS != null ? `#t=${Number(s.inS)}` : '';
     const media = thumb
       ? (isVideo ? `<video src="${esc(thumb)}${at}"${s.source === 'own_video' && s.assetId ? ` poster="${esc(footagePosterUrl(s.assetId, s.inS))}"` : ''} muted playsinline loop preload="metadata" data-vid-hoverplay title="Moving footage — point at it, or tap, to play" class="w-14 h-24 object-cover rounded-md bg-gray-100 shrink-0 cursor-pointer"></video>` : `<img src="${esc(thumb)}" alt="" class="w-14 h-24 object-cover rounded-md bg-gray-100 shrink-0">`)
-      : `<div class="w-14 h-24 rounded-md bg-gray-100 shrink-0 flex items-center justify-center text-[10px] text-gray-400 text-center px-1">${esc(SOURCE[s.source] || s.source)}</div>`;
+      : presenterSceneMediaHtml(v, s) || `<div class="w-14 h-24 rounded-md bg-gray-100 shrink-0 flex items-center justify-center text-[10px] text-gray-400 text-center px-1">${esc(SOURCE[s.source] || s.source)}</div>`;
     const editing = state.editing && state.editing.id === v.id && state.editing.sceneId === s.id;
     if (editing) {
       return `
@@ -1057,7 +1072,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
             ${media}
             <div class="min-w-0">
               <p class="text-[10px] font-bold uppercase tracking-wide text-gray-400">Picture</p>
-              <p class="text-xs text-gray-700 mt-0.5">${esc(SOURCE[s.source] || s.source)}${s.source === 'own_video' && s.inS != null ? ` ${esc(ownName(v, s.assetId))} ${mmss(s.inS)}–${mmss(s.outS)}` : ''}</p>
+              <p class="text-xs text-gray-700 mt-0.5">${esc(SOURCE[s.source] || s.source)}${s.source === 'ai_presenter' && v.brief && v.brief.presenter ? ` — ${esc((window.PresenterPicker?.presenter(v.brief.presenter.id) || {}).name || v.brief.presenter.id)}` : ''}${s.source === 'own_video' && s.inS != null ? ` ${esc(ownName(v, s.assetId))} ${mmss(s.inS)}–${mmss(s.outS)}` : ''}</p>
               ${/* Moving or still — a paused first frame looked exactly like a picture (owner, 2026-11-10). */ ''}
               <span class="inline-block mt-0.5 text-[10px] font-bold rounded px-1.5 py-0.5 ${MOVING.includes(s.source) ? 'bg-indigo-50 text-indigo-700' : 'bg-gray-100 text-gray-600'}">${MOVING.includes(s.source) ? '▶ Moving' : 'Still'}</span>
               ${s.keywords || s.prompt ? `<p class="text-xs text-gray-500 mt-0.5 break-words">${esc(s.keywords || s.prompt)}</p>` : ''}
