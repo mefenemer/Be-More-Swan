@@ -108,6 +108,14 @@ async function graphJson<T>(res: Response): Promise<T> {
  */
 const VIDEO_POLL = { firstDelayMs: 5_000, intervalMs: 5_000, timeoutMs: 120_000, what: 'Video processing' } as const;
 const IMAGE_POLL = { firstDelayMs: 0, intervalMs: 1_000, timeoutMs: 30_000, what: 'Image processing' } as const;
+/**
+ * A carousel's parent container is asynchronous too. The old comment here said it "is not what a
+ * CAROUSEL container reports" and skipped the check — Meta's docs say otherwise, and prod post 5775
+ * (2026-12-07, 7 pictures) failed all 3 attempts with #9007 because media_publish went out the
+ * instant the parent existed. Checked immediately like an image, but given a little longer: Meta
+ * assembles every slide before it reports FINISHED.
+ */
+const CAROUSEL_POLL = { firstDelayMs: 0, intervalMs: 2_000, timeoutMs: 45_000, what: 'Carousel processing' } as const;
 
 /**
  * Wait for a media container to report FINISHED before publishing it.
@@ -369,6 +377,13 @@ export default withLambda(async () => {
                         };
                         break;
                     }
+                    // Each slide is its own asynchronous container. Assembling the parent from a
+                    // slide that is still processing is the same race as #9007, one level down.
+                    const childReady = await waitForContainerReady({ containerId: childData.id, token, ...IMAGE_POLL });
+                    if (!childReady.ok) {
+                        childFailure = { ...childReady.reason, errorMessage: `Slide ${i + 1}: ${childReady.reason.errorMessage}` };
+                        break;
+                    }
                     childIds.push(childData.id);
                 }
 
@@ -442,13 +457,12 @@ export default withLambda(async () => {
             }
             await db.update(scheduledPosts).set({ containerId, updatedAt: new Date() }).where(eq(scheduledPosts.id, post.id));
 
-            // Wait for the container to report FINISHED. Never for a carousel: its parent is
-            // assembled from children that are already ready, and status_code is not what a CAROUSEL
-            // container reports.
-            if (!isCarousel) {
+            // Wait for the container to report FINISHED — every kind, carousels included (see
+            // CAROUSEL_POLL: skipping the parent burned prod post 5775 on all 3 attempts).
+            {
                 const wait = await waitForContainerReady({
                     containerId, token,
-                    ...(isVideo ? VIDEO_POLL : IMAGE_POLL),
+                    ...(isCarousel ? CAROUSEL_POLL : isVideo ? VIDEO_POLL : IMAGE_POLL),
                 });
                 if (!wait.ok) {
                     await handlePublishFailure(db, post, wait.reason, now);
