@@ -30,7 +30,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isRetryable, isThrottle, waitForContainerReady, decideResume, containerFingerprint, storeContainer, parseStoredContainer } from '../netlify/functions/publish-instagram';
+import { isRetryable, isThrottle, waitForContainerReady, decideResume, containerFingerprint, storeContainer, parseStoredContainer, findPublishedMediaId } from '../netlify/functions/publish-instagram';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -323,6 +323,12 @@ check('one run stays well inside the ~30s scheduled-function limit', () => {
     assert.ok(src.includes('content_asset_ids, link_url, cta_text, container_id`'), 'the claim returns the stored container');
     assert.ok(src.indexOf('parseStoredContainer(post.container_id)') < src.indexOf("media_type: 'CAROUSEL'"), 'resume is checked before building');
     assert.ok(src.includes('containerId: storeContainer(containerId, fingerprint)'), 'the container is stored with its fingerprint');
+});
+
+check('an already-published post is found by caption, whitespace aside, newest first', () => {
+    const media = [{ id: '3', caption: 'Other post' }, { id: '2', caption: 'Seven ways\r\n\n1. Want ' }, { id: '1', caption: 'Seven ways\n\n1. Want' }];
+    assert.equal(findPublishedMediaId(media, 'Seven ways\n\n1. Want'), '2');
+    assert.equal(findPublishedMediaId(media, 'Not there'), null);
 });
 
 void Promise.all(checks).then(() => console.log(`\n${passed} passed\n`));

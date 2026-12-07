@@ -133,6 +133,16 @@ const CAROUSEL_POLL = { firstDelayMs: 0, intervalMs: 2_000, timeoutMs: 8_000, wh
 export function containerFingerprint(parts: { caption: string; assetIds: number[]; isVideo: boolean }): string {
     return createHash('sha256').update(JSON.stringify([parts.caption, parts.assetIds, parts.isVideo])).digest('hex').slice(0, 16);
 }
+/**
+ * The live media a cut-off run published, found by caption among the account's newest media
+ * (newest first, as Graph returns them). Whitespace is normalised because Instagram can read a
+ * caption back with different line endings or spacing; the newest match wins.
+ */
+export function findPublishedMediaId(media: { id: string; caption?: string }[], caption: string): string | null {
+    const norm = (v: string) => v.replace(/\s+/g, ' ').trim();
+    const want = norm(caption);
+    return media.find(m => norm(m.caption ?? '') === want)?.id ?? null;
+}
 export function storeContainer(id: string, fingerprint: string): string {
     return `${id}:${fingerprint}`;
 }
@@ -438,8 +448,11 @@ export default withLambda(async () => {
                         const mr = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${igUserId}/media?fields=id,caption&limit=10&access_token=${encodeURIComponent(token)}`,
                             { signal: AbortSignal.timeout(4000) });
                         const mj = await graphJson<{ data?: { id: string; caption?: string }[] }>(mr);
-                        mediaId = mj.data?.find(m => (m.caption ?? '').trim() === fullCaption.trim())?.id ?? null;
+                        mediaId = findPublishedMediaId(mj.data ?? [], fullCaption);
                     } catch { /* published without a link */ }
+                    // Without an id the post's stats are never collected and the notification has no
+                    // link — say so in the log, so the id can be filled in by hand.
+                    if (!mediaId) console.warn(`[publish-instagram] post ${post.id} was already published (container ${stored.id}) but its media id was not found by caption — platform_post_id left empty`);
                     await finishPublished(mediaId);
                     return;
                 }
