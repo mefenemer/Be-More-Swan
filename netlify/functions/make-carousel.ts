@@ -39,7 +39,10 @@ import { resolvePostMediaList } from '../../src/utils/social-publish';
 import { writePostSlides } from '../../src/utils/post-slides';
 import { carouselFormatFor, carouselSlideTexts } from '../../src/utils/top-lists';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from '../../src/utils/work-metering';
-import { writeCarouselCopy } from '../../src/utils/carousel-copy';
+import {
+    writeCarouselCopy, carouselCopyDeadlineMs, mapWithConcurrency, settlesWithin,
+    CARD_RENDER_CONCURRENCY, CAROUSEL_RETURN_BY_MS,
+} from '../../src/utils/carousel-copy';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({
@@ -49,8 +52,20 @@ const json = (statusCode: number, body: unknown) => ({
 /** Every live carousel format accepts 4:5 (post-formats.ts), and it is the taller, better-read one. */
 const CAROUSEL_ASPECT = '4:5' as const;
 
+/**
+ * A model call the timer gave up on keeps running and is still billed; the gateway records its cost when
+ * it finishes, but a function frozen at its return never gets there (memory: usage-log-writes-lost). So
+ * wait for it — normally it has long finished during the renders — but never past CAROUSEL_RETURN_BY_MS.
+ */
+async function waitForLateModelCost(settled: Promise<void>, startedAt: number): Promise<void> {
+    if (!await settlesWithin(settled, CAROUSEL_RETURN_BY_MS - (Date.now() - startedAt))) {
+        console.warn('[make-carousel] the slide writer is still running at the time limit; its cost may go unrecorded');
+    }
+}
+
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
+    const startedAt = Date.now();
 
     const db = getDb();
     const ctx = await requireTenant(event, db);
@@ -103,23 +118,26 @@ export default withLambda(async (event) => {
     const [kit, [org], copy] = await Promise.all([
         resolveBrandKitForOrg(db, orgId, new Date()),
         db.select({ name: organisations.name }).from(organisations).where(eq(organisations.id, orgId)).limit(1),
-        writeCarouselCopy(String(post.caption ?? ''), texts, { workspaceId: orgId, userId, assistantId: post.assistantId ?? null }),
+        // The model's deadline shrinks with the list (cover + items + close), so a slow answer plus every
+        // render stays well inside the 26 s synchronous limit (review of #1070).
+        writeCarouselCopy(String(post.caption ?? ''), texts, { workspaceId: orgId, userId, assistantId: post.assistantId ?? null },
+            carouselCopyDeadlineMs(texts.items.length + 2)),
     ]);
 
-    // One after another, not all at once: each render holds a canvas in memory, and a 10-item list
-    // rendered in parallel is the one way this could run out. Seeded by the post id plus the slide's
+    // A few at a time, not all at once and not one by one (review of #1070): each render holds a canvas
+    // in memory, so a 20-slide list all in parallel is the one way this could run out — but one by one,
+    // after a slow model answer, 15+ slides could pass 26 s. Seeded by the post id plus the slide's
     // place, so the cover and items alternate light/bold like consecutive posts do.
     const slidesToDraw = copy.slides;
-    const assetIds: number[] = [];
+    let assetIds: number[];
     try {
-        for (let i = 0; i < slidesToDraw.length; i++) {
-            assetIds.push(await renderAndPersistBrandCard(db, {
-                orgId, userId, headline: slidesToDraw[i].headline, subline: slidesToDraw[i].subline ?? null, kit, aspectRatio: CAROUSEL_ASPECT,
-                seed: post.id + i, orgName: org?.name ?? null,
-            }));
-        }
+        assetIds = await mapWithConcurrency(slidesToDraw, CARD_RENDER_CONCURRENCY, (_slide, i) => renderAndPersistBrandCard(db, {
+            orgId, userId, headline: slidesToDraw[i].headline, subline: slidesToDraw[i].subline ?? null, kit, aspectRatio: CAROUSEL_ASPECT,
+            seed: post.id + i, orgName: org?.name ?? null,
+        }));
     } catch (err) {
-        console.error('[make-carousel] slide render failed', { postId, slide: assetIds.length, message: err instanceof Error ? err.message : String(err) });
+        console.error('[make-carousel] slide render failed', { postId, message: err instanceof Error ? err.message : String(err) });
+        await waitForLateModelCost(copy.settled, startedAt);
         return json(502, { error: 'The slides couldn’t be made just now, so nothing was changed. Please try again.' });
     }
 
@@ -135,6 +153,7 @@ export default withLambda(async (event) => {
     await recordCompletedWork(db, orgId, 'carousel', { ref: post.id, assistantId: post.assistantId ?? null });
 
     const slides = await resolvePostMediaList(db, assetIds);
+    await waitForLateModelCost(copy.settled, startedAt);
     return json(200, {
         ok: true,
         slides: slides.map(s => ({ assetId: s.assetId, url: s.url, kind: s.kind })),

@@ -317,6 +317,9 @@ export default withLambda(async (event) => {
         // rather than one per draft — this only drives whether an "Edit card" button appears, and
         // it must not cost 50 round-trips to find out.
         const brandCards = new Map<number, { assetId: number; headline: string | null; renderParams: unknown }>();
+        // The same cards by ASSET: a carousel of cards (make-carousel) has one per slide, and each slide
+        // opens in the card editor on its own (edit-brand-card's assetId).
+        const cardsByAsset = new Map<number, { assetId: number; headline: string | null; renderParams: unknown }>();
         if (drafts.length) {
             try {
                 const rows = await db
@@ -332,7 +335,11 @@ export default withLambda(async (event) => {
                         inArray(scheduledPostAssets.scheduledPostId, drafts.map((d) => d.id)),
                         eq(contentAssets.provider, 'brand_card'),
                     ));
-                for (const r of rows) brandCards.set(r.postId, { assetId: r.assetId, headline: r.headline, renderParams: r.renderParams });
+                for (const r of rows) {
+                    const card = { assetId: r.assetId, headline: r.headline, renderParams: r.renderParams };
+                    brandCards.set(r.postId, card);
+                    cardsByAsset.set(r.assetId, card);
+                }
             } catch (err) {
                 // A missing render_params column (migration not yet applied) must degrade to "no
                 // edit button", never to an empty review queue.
@@ -486,11 +493,11 @@ export default withLambda(async (event) => {
             // populate a queue whose cards show one thumbnail each; the single-media case, which is
             // almost every post, keeps costing exactly one presign.
             const slideIds = Array.isArray(contentAssetIds) ? (contentAssetIds as number[]) : [];
-            let slides: Array<{ assetId: number; url: string; kind: string }> = [];
+            let slides: Array<{ assetId: number; url: string; kind: string; card: { assetId: number; headline: string | null; renderParams: unknown } | null }> = [];
             if (slideIds.length > 1) {
                 try {
                     slides = (await resolvePostMediaList(db, slideIds))
-                        .map(s => ({ assetId: s.assetId, url: s.url, kind: s.kind }));
+                        .map(s => ({ assetId: s.assetId, url: s.url, kind: s.kind, card: cardsByAsset.get(s.assetId) ?? null }));
                 } catch { /* a carousel that won't resolve still renders as its thumbnail */ }
             }
             // Archive countdown: rejected posts are kept 30 days from rejectedAt, then auto-deleted.

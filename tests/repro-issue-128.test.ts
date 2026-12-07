@@ -20,7 +20,7 @@
 
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
-import { carouselSlideTexts } from '../src/utils/top-lists';
+import { captionAfterList, carouselSlideTexts } from '../src/utils/top-lists';
 
 let passed = 0;
 async function check(name: string, fn: () => Promise<void> | void): Promise<void> {
@@ -66,7 +66,7 @@ const modPath = new URL('../src/utils/carousel-copy.ts', import.meta.url);
     await check('the slides carry each item\'s reason, a hook cover and the call to action', async () => {
         assert.ok(existsSync(modPath), 'no carousel-copy.ts: the slides are still each item\'s first sentence, nothing else');
         const { readCarouselCopy } = await import('../src/utils/carousel-copy');
-        const slides = readCarouselCopy(goodReply, items, COVER);
+        const slides = readCarouselCopy(goodReply, items, COVER, captionAfterList(caption));
         assert.ok(slides, 'a good reply was refused');
         assert.strictEqual(slides!.length, 5, 'cover + 3 items + close');
         assert.strictEqual(slides![1].headline, '1. A set time that belongs to you');
@@ -130,7 +130,7 @@ const modPath = new URL('../src/utils/carousel-copy.ts', import.meta.url);
         assert.strictEqual(card.subline, 'Protected on the calendar, so it doesn\'t fade.', 'renderBrandCard has no supporting line');
         assert.ok(card.png.length > 1000);
         const edit = readFileSync(new URL('../netlify/functions/edit-brand-card.ts', import.meta.url), 'utf8');
-        assert.ok(edit.includes('subline: stored.subline'), 'editing a slide would drop its supporting line');
+        assert.ok(edit.includes('String(stored.subline ?? \'\')'), 'editing a slide would drop its supporting line');
     });
 
     console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

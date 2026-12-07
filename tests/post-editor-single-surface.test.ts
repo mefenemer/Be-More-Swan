@@ -680,9 +680,10 @@ check('a branded card is offered where you look for a picture, and only once', (
     // R4: the standalone button duplicated the Post Style chooser directly above it.
     assert.ok(!workspace.includes('id="insp-make-card"'),
         'Post Style already offers Branded Card — the panel had two doors to one place');
-    // Not on a video, and not while replacing an existing card.
+    // Not on a video, not while replacing an existing card, and not on a carousel (its slides are
+    // changed one at a time — carousel-slide-editor.test.ts).
     const open = workspace.slice(landmark(workspace, 'function _pceOpenMediaPicker()'));
-    assert.match(open.slice(0, 2200), /const cardable = !_pcePostIsVideo\(post\) && _pceSwapCardFor !== post\.id;/,
+    assert.match(open.slice(0, 2400), /const cardable = !_pcePostIsVideo\(post\) && _pceSwapCardFor !== post\.id && !_pceIsCarousel\(post\);/,
         'a card is a still, and offering another one mid-replacement is the opposite of the ask');
 });
 
