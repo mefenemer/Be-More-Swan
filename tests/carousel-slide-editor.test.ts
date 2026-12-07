@@ -1,0 +1,112 @@
+// tests/carousel-slide-editor.test.ts
+//
+// Each slide of a carousel of branded cards (make-carousel, prod #128) opens in the card editor on its
+// own. Before this, get-social-drafts sent no post-level brandCard for a post with several slides (one
+// card can't stand for them all), so the editor never opened on a carousel and a slide's words and
+// smaller line could not be changed at all.
+//
+// Run:  npx tsx tests/carousel-slide-editor.test.ts
+
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+let passed = 0;
+function check(name: string, fn: () => void): void {
+    try { fn(); passed++; console.log(`  ✓ ${name}`); }
+    catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+}
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
+const ws = read('../workspace.html');
+const edit = read('../netlify/functions/edit-brand-card.ts');
+const drafts = read('../netlify/functions/get-social-drafts.ts');
+
+/** A top-level function of workspace.html, by name, as source. */
+function fnSource(name: string): string {
+    const start = ws.search(new RegExp(`\\n(?:async )?function ${name}\\(`));
+    assert.ok(start >= 0, `${name} not found`);
+    const next = ws.slice(start + 1).search(/\n(?:async )?function |\n\/\*\*|\n\/\/ /);
+    return ws.slice(start + 1, next < 0 ? undefined : start + 1 + next);
+}
+
+console.log('\nthe server');
+check('get-social-drafts sends each slide\'s card with the slide', () => {
+    assert.ok(drafts.includes('cardsByAsset.set(r.assetId, card);'), 'cards are not indexed by asset');
+    assert.ok(drafts.includes('card: cardsByAsset.get(s.assetId) ?? null'), 'a slide carries no card');
+    assert.ok(drafts.includes('brandCard: slideIds.length > 1 ? null :'), 'a carousel must still have no post-level card');
+});
+check('edit-brand-card edits ONE slide, found through this post\'s own slides', () => {
+    assert.ok(edit.includes('const slideAssetId = body.assetId === undefined || body.assetId === null ? null : Number(body.assetId);'));
+    assert.ok(edit.includes("Number.isInteger(slideAssetId) && slideAssetId > 0"), 'a junk assetId is not refused');
+    // The id narrows the junction lookup scoped to postId (itself tenant-checked); it never replaces it.
+    const lookup = edit.slice(edit.indexOf('.innerJoin(scheduledPostAssets, eq(scheduledPostAssets.contentAssetId, contentAssets.id))'));
+    assert.ok(/eq\(scheduledPostAssets\.scheduledPostId, postId\), eq\(contentAssets\.provider, 'brand_card'\),\s*\.\.\.\(slideAssetId !== null \? \[eq\(contentAssets\.id, slideAssetId\)\] : \[\]\)/.test(lookup),
+        'the slide is not looked up through this post');
+    assert.ok(edit.includes("body.create === true && slideAssetId === null"), 'an assetId could create a card');
+});
+check('a card shared with a version of the post that has gone out can\'t be re-rendered', () => {
+    assert.ok(edit.includes("inArray(scheduledPosts.status, ['publishing', 'published'])"));
+    assert.ok(edit.includes('eq(scheduledPosts.organisationId, ctx.organisationId)'));
+    assert.ok(edit.includes('ne(scheduledPosts.id, postId)'));
+    assert.ok(edit.indexOf('if (live.length) return json(409') < edit.indexOf('await renderBrandCard('), 'checked after rendering');
+});
+
+console.log('\nthe editor');
+check('_pceCardOf: the post\'s own card, else the SELECTED slide\'s card on a carousel', () => {
+    const ctx: Record<string, unknown> = { _pceSlideIndex: 0 };
+    vm.createContext(ctx);
+    vm.runInContext(`${fnSource('_pceCardOf')}\n${fnSource('_pceCardSlideAssetId')}`, ctx);
+    const run = (code: string) => vm.runInContext(code, ctx);
+    const single = { brandCard: { assetId: 9, headline: 'Hi' }, slides: [] };
+    const carousel = { brandCard: null, slides: [
+        { assetId: 1, card: { assetId: 1, headline: 'Cover' } },
+        { assetId: 2, card: null },
+        { assetId: 3, card: { assetId: 3, headline: '2. Two' } },
+    ] };
+    ctx.single = single; ctx.carousel = carousel;
+    assert.strictEqual(run('_pceCardOf(single).assetId'), 9);
+    assert.strictEqual(run('_pceCardSlideAssetId(single)'), null, 'a single card needs no assetId');
+    assert.strictEqual(run('_pceCardOf(carousel).headline'), 'Cover');
+    assert.strictEqual(run('_pceCardSlideAssetId(carousel)'), 1);
+    ctx._pceSlideIndex = 1;
+    assert.strictEqual(run('_pceCardOf(carousel)'), null, 'a photo slide is not a card');
+    ctx._pceSlideIndex = 2;
+    assert.strictEqual(run('_pceCardSlideAssetId(carousel)'), 3);
+    ctx._pceSlideIndex = 99;
+    assert.strictEqual(run('_pceCardSlideAssetId(carousel)'), 3, 'an index past the end is the last slide');
+    assert.strictEqual(run('_pceCardOf({ brandCard: null, slides: [{ assetId: 4, card: { assetId: 4 } }] })'), null, 'one slide is not a carousel');
+});
+check('the editor mounts on the slide\'s card and says which slide it is', () => {
+    const sync = ws.slice(ws.indexOf('    const card = _pceCardOf(post);\n    // Only a card is mounted'), ws.indexOf('// The two-column stage only earns'));
+    assert.ok(sync.includes('const hasCard = !!card && _pceMountCanvas();'));
+    assert.ok(sync.includes('const slideAssetId = _pceCardSlideAssetId(post);'));
+    assert.ok(sync.includes('if (_pceState.postId !== post.id || slideChanged) {'), 'switching slides keeps the last slide\'s handles');
+    assert.ok(sync.includes('_pceState.assetId = slideAssetId;'));
+    assert.ok(sync.includes('!slideChanged && _pceCardSavePending()'));
+    assert.ok(sync.includes('`Slide ${Math.min(_pceSlideIndex, _pceSlides(post).length - 1) + 1}: branded card`'));
+});
+check('every preview and save names the slide (assetId)', () => {
+    const values = fnSource('_pceValues');
+    assert.ok(values.includes('if (_pceState.assetId) v.assetId = _pceState.assetId;'));
+    assert.ok(fnSource('_pceRefreshPreview').includes('..._pceValues()'));
+    assert.ok(fnSource('_pceSaveCardNow').includes('..._pceValues()'));
+});
+check('switching slides lands a pending card edit first', () => {
+    const sel = fnSource('_pceSelectSlide');
+    assert.ok(sel.startsWith('async function _pceSelectSlide('));
+    assert.ok(sel.indexOf('await _pceFlushCardSave()') < sel.indexOf('_pceSlideIndex = Math.max(0, i);'), 'the edit is lost when the slide changes');
+});
+check('a card slide carries no text-box layer; "Edit the words" works on a slide', () => {
+    assert.ok(ws.includes('const overlayCapable = !!post.thumbnailUrl && !_pceCardOf(post);'));
+    assert.ok(fnSource('_pceEditCardWording').includes('if (!_pceCardOf(post))'));
+});
+check('the chat sees and changes the card of the slide on screen (GUI + chat parity)', () => {
+    assert.ok(ws.includes("` (slide ${Math.min(_pceSlideIndex, _pceSlides(post).length - 1) + 1} of the carousel)`"), 'the chat is not told which slide');
+    const h = ws.slice(ws.indexOf("document.addEventListener('post:textEdit'"));
+    const handler = h.slice(0, h.indexOf("document.addEventListener('post:pictureAsk'"));
+    assert.ok(handler.includes('const card = _pceCardOf(post);'));
+    assert.ok(handler.includes('Number(_pceState.assetId || 0) === Number(_pceCardSlideAssetId(post) || 0)'), 'the chat could save into a different slide than the one it was told about');
+    assert.ok(!handler.includes('post.brandCard'), 'the chat still only reaches a single card');
+});
+
+console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

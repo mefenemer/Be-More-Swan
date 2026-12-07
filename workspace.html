@@ -7610,7 +7610,7 @@ function renderPlatformMockup(post) {
     // present the media is shown UNCROPPED (h-auto, not object-cover): the layer is inset-0 over the
     // media host, so its percentage geometry only agrees with the editor and the render when the box
     // IS the whole frame.
-    const overlayCapable = !!post.thumbnailUrl && !post.brandCard;
+    const overlayCapable = !!post.thumbnailUrl && !_pceCardOf(post);
     const hasOverlays = overlayCapable && Array.isArray(post.overlays) && post.overlays.length > 0;
     // Frame the canvas to the CHOSEN FORMAT's ratio — a Reel previews 9:16, a feed post 4:5 — so the
     // mock-up shows the crop the platform will actually apply.
@@ -12990,7 +12990,28 @@ function rqReviewSwitchPlatform(id) {
 // server's "fall back to the org's brand kit" resolution was overwritten by monochrome before it
 // could ever be seen, so a pink card opened grey and saving baked it. Until the server has told us
 // what this card's kit actually IS, we send no colours at all and let it decide.
-const _pceState = { postId: null, base: null, busy: false, token: 0, layout: null, geo: null, kitSeeded: false };
+// assetId: the slide being edited on a carousel of cards (make-carousel), sent as edit-brand-card's
+// assetId; null for a post's single card, which the server finds on its own.
+const _pceState = { postId: null, assetId: null, base: null, busy: false, token: 0, layout: null, geo: null, kitSeeded: false };
+
+/**
+ * The branded card the editor works on for this post: its own card, or — on a carousel of cards — the
+ * SELECTED slide's (get-social-drafts sends each slide's card). A post with several slides has no
+ * post-level brandCard (one card can't stand for them all), so without this a carousel's slides could
+ * not be edited at all (prod #128 follow-up).
+ */
+function _pceCardOf(post) {
+    if (!post) return null;
+    if (post.brandCard) return post.brandCard;
+    const slides = Array.isArray(post.slides) ? post.slides : [];
+    if (slides.length < 2) return null;
+    return slides[Math.min(_pceSlideIndex, slides.length - 1)]?.card || null;
+}
+/** Which slide's card that is, for edit-brand-card's assetId; null for a single-card post. */
+function _pceCardSlideAssetId(post) {
+    const card = _pceCardOf(post);
+    return card && !post.brandCard ? (Number(card.assetId) || null) : null;
+}
 
 const _PCE_KIT_FIELDS = ['primaryColor', 'backgroundColor', 'textColor', 'fontFamily'];
 
@@ -14826,7 +14847,10 @@ function _pceRenderSlides() {
     if (!_pceEl('pce-slide-library')?.classList.contains('hidden')) _pceRenderSlideLibrary();
 }
 
-function _pceSelectSlide(i) {
+async function _pceSelectSlide(i) {
+    // A card edit still on its way belongs to the slide it was made on: land it before switching, or
+    // the reseed for the next slide would discard it (each slide of a carousel can be its own card).
+    if (_pceCardSavePending()) await _pceFlushCardSave();
     _pceSlideIndex = Math.max(0, i);
     // Re-render the mock-up so the canvas follows the selection, then repaint overlays onto it.
     _rqReviewRenderActive();
@@ -18076,6 +18100,8 @@ function _pceValues() {
         variant: _pceEl('pce-headline')?.dataset.variant || 'light',
         layout: _pceState.layout || _pceDefaultLayout(),
     };
+    // Which slide, on a carousel of cards; the server checks it is one of this post's own.
+    if (_pceState.assetId) v.assetId = _pceState.assetId;
     // Colours only once we know what this card's kit really is — see _pceState.kitSeeded. Sending
     // the inputs' pre-seed contents would override the server's resolution with a guess.
     if (_pceState.kitSeeded) {
@@ -18473,7 +18499,7 @@ function _pceSyncForPost(post) {
     _pceHiddenReset(post && post.id != null ? post.id : _rqReviewPostId);
     _pceSetStageWide(true, _pcePostIsVideo(post));
 
-    const card = post.brandCard;
+    const card = _pceCardOf(post);
     // Only a card is mounted as an editable canvas. A photo has nothing to drag yet (that is
     // Phase 3), and stripping its object-cover crop would change the mock-up for no gain.
     const hasCard = !!card && _pceMountCanvas();
@@ -18508,7 +18534,9 @@ function _pceSyncForPost(post) {
     // The "Make a branded card" button these two lines used to show/hide is gone — the Post Style
     // chooser above and the media picker modal are the two places that offer a card now, and each
     // does its own capability check.
-    _PCE_INSP_TITLES.media.title = hasCard ? 'Branded card' : (isVideo ? 'Video' : 'Picture');
+    _PCE_INSP_TITLES.media.title = hasCard
+        ? (post.brandCard ? 'Branded card' : `Slide ${Math.min(_pceSlideIndex, _pceSlides(post).length - 1) + 1}: branded card`)
+        : (isVideo ? 'Video' : 'Picture');
     _PCE_INSP_TITLES.overlays.title = isVideo ? 'Text on video' : 'Text on image';
     // Selecting a box drives the per-box timing controls; default to the first box so the timing
     // panel has something to show the moment you open the overlays layer on a video.
@@ -18528,6 +18556,7 @@ function _pceSyncForPost(post) {
 
     if (!hasCard) {
         _pceState.postId = null;
+        _pceState.assetId = null;
         _pceState.geo = null;
         _pceSelect('caption');
         return;
@@ -18535,14 +18564,18 @@ function _pceSyncForPost(post) {
 
     const rp = card.renderParams || {};
     const kit = rp.kit || {};
+    // On a carousel of cards, each slide is its own card: switching slides is switching cards.
+    const slideAssetId = _pceCardSlideAssetId(post);
+    const slideChanged = _pceState.assetId !== slideAssetId;
     // Geometry belongs to whichever card was last previewed — drop it, or this post's handles get
     // drawn on the previous post's boxes until the first render comes back.
-    if (_pceState.postId !== post.id) {
+    if (_pceState.postId !== post.id || slideChanged) {
         _pceState.geo = null;
         const img = _pceEl('pce-preview');
         if (img) img.removeAttribute('src');
     }
     _pceState.postId = post.id;
+    _pceState.assetId = slideAssetId;
     // A card that recorded its own kit seeds from it directly. One that did not (drafted before
     // render_params existed) stays UNSEEDED: the server resolves it from the org's brand kit and
     // the first preview response fills these in. Inventing colours here is what previously turned
@@ -18554,7 +18587,7 @@ function _pceSyncForPost(post) {
     // with the value they just changed away from, and the card would snap back to the original brand
     // style. Only skipped for the same post: a genuine post switch must reseed, pending or not
     // (_pceFlushCardSave has already been given the chance to land it).
-    const sameCardStillPending = _pceState.postId === post.id && _pceCardSavePending();
+    const sameCardStillPending = _pceState.postId === post.id && !slideChanged && _pceCardSavePending();
     if (!sameCardStillPending) {
         _pceState.base = {
             headline: rp.headline || card.headline || '',
@@ -20420,7 +20453,7 @@ async function rqReviewReschedule() {
  */
 function _pceEditCardWording() {
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
-    if (!post?.brandCard) { window.showToast?.('This post has no branded card to edit.', { icon: '⚠️' }); return; }
+    if (!_pceCardOf(post)) { window.showToast?.('This post has no branded card to edit.', { icon: '⚠️' }); return; }
     // The editor is positioned from the geometry the SERVER reported drawing. Until the first
     // preview lands there is nothing to position against — a moment on a fresh card, and the one
     // time somebody is most likely to press this.
@@ -22188,8 +22221,10 @@ function _pceChatPick(ev) {
         // Its words go with it (FR#6/7, 2026-11-10): told only "the picture", the assistant could not see
         // or change the words on it. A branded card's words are its own; a photo's are its text boxes.
         const boxes = (post.overlays || []).map((o) => String(o?.text || '').trim()).filter(Boolean);
-        const words = post.brandCard
-            ? ` It is a branded card; its words are “${String(post.brandCard.headline || '').trim()}”.${post.brandCard.renderParams?.subline ? ` Its smaller line under them is “${String(post.brandCard.renderParams.subline).trim()}”.` : ''}`
+        const card = _pceCardOf(post);
+        const slideNote = card && !post.brandCard ? ` (slide ${Math.min(_pceSlideIndex, _pceSlides(post).length - 1) + 1} of the carousel)` : '';
+        const words = card
+            ? ` It is a branded card${slideNote}; its words are “${String(card.renderParams?.headline || card.headline || '').trim()}”.${card.renderParams?.subline ? ` Its smaller line under them is “${String(card.renderParams.subline).trim()}”.` : ''}`
             : boxes.length ? ` Its text boxes: ${boxes.map((t) => `“${t}”`).join('; ')}.`
             : ` It has no text boxes; any words in it are part of the ${noun} itself.`;
         ref = { label: `The ${noun}`, message: `About this part of my post #${post.id}: the ${noun}.${words}` };
@@ -22226,11 +22261,14 @@ document.addEventListener('post:textEdit', async (e) => {
     const head = _pceEl('pce-headline');
     // Its smaller line (prod #128 follow-up) is changed the same way, through the same field the editor shows.
     const sub = _pceEl('pce-subline');
-    const cardOpen = !ov && d.replace && post.brandCard && head && Number(_pceState.postId) === Number(post.id);
-    const onSub = cardOpen && sub && !!String(sub.value || post.brandCard.renderParams?.subline || '').trim()
-        && (_pceChatSameText(sub.value, d.find) || _pceChatSameText(post.brandCard.renderParams?.subline || '', d.find));
+    // On a carousel of cards: the card of the slide on screen (_pceCardOf), the one the chat was told about.
+    const card = _pceCardOf(post);
+    const cardOpen = !ov && d.replace && card && head && Number(_pceState.postId) === Number(post.id)
+        && Number(_pceState.assetId || 0) === Number(_pceCardSlideAssetId(post) || 0);
+    const onSub = cardOpen && sub && !!String(sub.value || card.renderParams?.subline || '').trim()
+        && (_pceChatSameText(sub.value, d.find) || _pceChatSameText(card.renderParams?.subline || '', d.find));
     const field = onSub ? sub : head;
-    if (cardOpen && (onSub || _pceChatSameText(head.value, d.find) || _pceChatSameText(post.brandCard.headline, d.find))) {
+    if (cardOpen && (onSub || _pceChatSameText(head.value, d.find) || _pceChatSameText(card.renderParams?.headline || card.headline, d.find))) {
         const max = onSub ? 160 : 120;
         if (d.replace.length > max) { d.respond({ ok: false, error: `A card’s ${onSub ? 'smaller line' : 'words'} can be at most ${max} characters — ask for something shorter.` }); return; }
         const before = field.value;
@@ -22248,7 +22286,7 @@ document.addEventListener('post:textEdit', async (e) => {
             : 'Done — the card’s words are changed.' });
         return;
     }
-    if (!ov && !d.replace && post.brandCard) { d.respond({ ok: false, error: 'A branded card’s colours and font are set in its own card editor, not here.' }); return; }
+    if (!ov && !d.replace && card) { d.respond({ ok: false, error: 'A branded card’s colours and font are set in its own card editor, not here.' }); return; }
     if (!ov) { d.respond({ ok: false, error: 'That text box has changed since — select it again and ask once more.' }); return; }
     // Words, look (issue #95: outline, background, font colour, font), or both — the same fields the
     // editor's own "Font, colour, outline and background" controls write, saved by the same call.

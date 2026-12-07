@@ -238,7 +238,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         const h = ws.slice(ws.indexOf("document.addEventListener('post:textEdit'"));
         const handler = h.slice(0, h.indexOf("document.addEventListener('post:pictureAsk'"));
         assert.ok(handler.includes("const sub = _pceEl('pce-subline');"), 'the chat\'s text edit cannot reach the smaller line');
-        assert.ok(handler.includes('post.brandCard.renderParams?.subline'));
+        assert.ok(handler.includes('card.renderParams?.subline'));
         assert.ok(ws.includes('Its smaller line under them is'), 'the chat is not told the smaller line\'s words');
         const chat = read('../netlify/functions/chat-orchestrator.ts');
         assert.ok(chat.includes('or its smaller line under them) EXACTLY as listed'), 'the chat prompt does not know about the smaller line');

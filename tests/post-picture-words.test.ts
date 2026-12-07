@@ -17,7 +17,8 @@ const ws = read('workspace.html');
 check('selecting the picture tells the assistant its words', () => {
     const at = ws.indexOf('function _pceChatPick(');
     const pick = ws.slice(at, ws.indexOf('_pceChatSync().then', at));
-    assert.ok(pick.includes('It is a branded card; its words are'));
+    // On a carousel of cards it names the slide (carousel-slide-editor.test.ts).
+    assert.ok(pick.includes('It is a branded card${slideNote}; its words are'));
     assert.ok(pick.includes('Its text boxes:'));
     assert.ok(pick.includes('any words in it are part of the'));
 });
@@ -25,9 +26,10 @@ check('selecting the picture tells the assistant its words', () => {
 check('the text-edit handler redraws a branded card through its own save', () => {
     const at = ws.indexOf("document.addEventListener('post:textEdit'");
     const h = ws.slice(at, ws.indexOf("document.addEventListener('post:pictureAsk'", at));
-    assert.ok(h.includes('post.brandCard') && h.includes("_pceEl('pce-headline')"));
+    // The card on screen: the post's own, or a carousel slide's (_pceCardOf).
+    assert.ok(h.includes('const card = _pceCardOf(post);') && h.includes("_pceEl('pce-headline')"));
     assert.ok(h.includes('_pceFlushCardSave()'));
-    assert.ok(h.indexOf('post.brandCard') < h.indexOf("That text box has changed since"), 'card checked before the text-box refusal');
+    assert.ok(h.indexOf('const card = _pceCardOf(post);') < h.indexOf("That text box has changed since"), 'card checked before the text-box refusal');
     // 120 for the card's words, 160 for its smaller line (prod #128 follow-up).
     assert.ok(h.includes('const max = onSub ? 160 : 120;') && h.includes('d.replace.length > max'));
     // The Wording box beside the picture shows the new words, not the old ones (staging check 2026-11-10).

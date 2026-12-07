@@ -6,6 +6,8 @@
 //            wordmark?, website?, logoUrl?,
 //            layout?: { wordmark: {show,align,y}, website: {show,align,y} },
 //            resetKit?: true   // discard this card's stored style, re-resolve from Brand Assets }
+//   assetId?: which card, for a carousel of cards (one per slide, make-carousel). Absent = the post's
+//            card. It is looked up THROUGH the post's own slides, so it can only name this post's card.
 //   Auth: aura_session cookie; the post must belong to the caller's organisation.
 //
 // WHY SERVER-SIDE: the published image has to be the image the user approved. The existing text
@@ -17,7 +19,7 @@
 // so tuning one post never silently restyles every future post — the org-wide setting lives on
 // Business Information → Brand style.
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { contentAssets, organisations, scheduledPosts, scheduledPostAssets } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
@@ -49,6 +51,9 @@ export default withLambda(async (event) => {
 
     const postId = Number(body.postId);
     if (!Number.isInteger(postId)) return json(400, { error: 'postId required.' });
+    // One slide of a carousel of cards. Absent = the post's (single) card, as before.
+    const slideAssetId = body.assetId === undefined || body.assetId === null ? null : Number(body.assetId);
+    if (slideAssetId !== null && !(Number.isInteger(slideAssetId) && slideAssetId > 0)) return json(400, { error: 'assetId must be a card on this post.' });
 
     // Tenant check on the POST, then find its card among the attached assets. Scoping the asset
     // lookup through the junction (rather than trusting an assetId from the client) is what stops
@@ -79,8 +84,29 @@ export default withLambda(async (event) => {
         })
         .from(contentAssets)
         .innerJoin(scheduledPostAssets, eq(scheduledPostAssets.contentAssetId, contentAssets.id))
-        .where(and(eq(scheduledPostAssets.scheduledPostId, postId), eq(contentAssets.provider, 'brand_card')))
+        .where(and(
+            eq(scheduledPostAssets.scheduledPostId, postId), eq(contentAssets.provider, 'brand_card'),
+            ...(slideAssetId !== null ? [eq(contentAssets.id, slideAssetId)] : []),
+        ))
         .limit(1);
+
+    // A carousel's cards are shared by every platform row of the cross-post (make-carousel renders them
+    // once). If another row has already gone out, re-rendering the shared card would change the image
+    // of a live post that nobody re-uploads — the same reason this post's own published state is refused.
+    if (existing) {
+        const live = await db
+            .select({ id: scheduledPosts.id })
+            .from(scheduledPostAssets)
+            .innerJoin(scheduledPosts, eq(scheduledPosts.id, scheduledPostAssets.scheduledPostId))
+            .where(and(
+                eq(scheduledPostAssets.contentAssetId, existing.id),
+                eq(scheduledPosts.organisationId, ctx.organisationId),
+                ne(scheduledPosts.id, postId),
+                inArray(scheduledPosts.status, ['publishing', 'published']),
+            ))
+            .limit(1);
+        if (live.length) return json(409, { error: 'This card is also on a version of the post that has already gone out, so it can no longer be changed.' });
+    }
 
     // ── Creating a card, not just editing one ───────────────────────────────────────────────────
     // Until now a branded card could only exist if an autonomous drafter had made one: this endpoint
@@ -92,7 +118,7 @@ export default withLambda(async (event) => {
     // card whose stored params are empty, which is exactly the path a pre-render_params card already
     // takes. The aspect ratio comes from the post's platform, since there is no asset to inherit one
     // from and a 1:1 card on a Reel would be letterboxed.
-    const creating = !existing && body.create === true;
+    const creating = !existing && body.create === true && slideAssetId === null;
     if (!existing && !creating) return json(404, { error: 'This post does not have a branded text card to edit.' });
 
     const asset = existing ?? {
