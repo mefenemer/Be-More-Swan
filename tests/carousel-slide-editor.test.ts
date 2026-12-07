@@ -102,6 +102,7 @@ check('reordering, removing or adding slides keeps each slide\'s card, and lands
     const persist = fnSource('_pcePersistSlides');
     assert.ok(persist.indexOf('await _pceFlushCardSave()') < persist.indexOf("fetch('/.netlify/functions/set-post-slides'"), 'an edit typed before a reorder is dropped');
     assert.ok(persist.indexOf('const post = _rqPostCache[postId];') > persist.indexOf('await _pceFlushCardSave()'), 'the post is read before the save replaces it in the cache');
+    assert.ok(persist.indexOf('_pceSlidesBusy = true;') < persist.indexOf('await _pceFlushCardSave()'), 'the strip is unlocked while the pending edit lands, so two moves can race');
     assert.ok(persist.includes('const cardOf = new Map(_pceSlides(post).filter(s => s.card).map(s => [Number(s.assetId), s.card]));'));
     assert.ok(persist.includes('card: s.card ?? cardOf.get(Number(s.assetId)) ?? null'), 'slides lose their card after set-post-slides');
     // Run the carry-over itself: set-post-slides answers without cards.
@@ -122,6 +123,35 @@ check('the chat sees and changes the card of the slide on screen (GUI + chat par
     assert.ok(handler.includes('const card = _pceCardOf(post);'));
     assert.ok(handler.includes('Number(_pceState.assetId || 0) === Number(_pceCardSlideAssetId(post) || 0)'), 'the chat could save into a different slide than the one it was told about');
     assert.ok(!handler.includes('post.brandCard'), 'the chat still only reaches a single card');
+});
+
+console.log('\nthe Post Style chooser on a carousel');
+check('it says what the slide on screen is, and offers nothing that acts on the whole post', () => {
+    const style = fnSource('_pceRenderStyle');
+    const carousel = style.indexOf('if (_pceIsCarousel(post)) {');
+    assert.ok(carousel > 0 && carousel < style.indexOf('const isCard = !!post.brandCard;'), 'a carousel still gets the two post-wide tiles');
+    assert.ok(style.includes('Carousel · ${slides.length} slides') && style.includes('Slide ${i + 1} is ${kind}'));
+    assert.ok(!style.slice(carousel, style.indexOf('const isCard = !!post.brandCard;')).includes('onclick'), 'the carousel summary must not be a button');
+});
+check('choosing a style, the picker and making a card all leave a carousel alone', () => {
+    assert.ok(fnSource('_pceChooseStyle').includes('if (_pceIsCarousel(post)) return;'));
+    const create = fnSource('_pceCreateBrandCard');
+    assert.ok(create.indexOf('if (_pceIsCarousel(post))') < create.indexOf("fetch('/.netlify/functions/edit-brand-card'"), 'a card could still be made on a carousel');
+    assert.ok(ws.includes("_pceSwapCardFor !== post.id && !_pceIsCarousel(post);"), 'the picker still offers a branded card on a carousel');
+    const ctx: Record<string, unknown> = {};
+    vm.createContext(ctx);
+    vm.runInContext(fnSource('_pceIsCarousel'), ctx);
+    ctx.p = { slides: [{}, {}] }; ctx.q = { slides: [{}] }; ctx.r = {};
+    assert.strictEqual(vm.runInContext('JSON.stringify([_pceIsCarousel(p), _pceIsCarousel(q), _pceIsCarousel(r), _pceIsCarousel(null)])', ctx), '[true,false,false,false]');
+});
+check('the Media step names a carousel, not "Photo"', () => {
+    assert.ok(ws.includes("if (_pceIsCarousel(post)) return `Carousel · ${_pceSlides(post).length} slides`;"));
+});
+check('edit-brand-card refuses "make a card" on a carousel instead of re-rendering slide 1', () => {
+    const guard = edit.indexOf('if (body.create === true && slideAssetId === null && slideCount > 1) {');
+    assert.ok(guard > 0, 'no server guard');
+    assert.ok(guard < edit.indexOf('const creating = '), 'the guard runs after the create decision');
+    assert.ok(edit.includes('contentAssetIds: scheduledPosts.contentAssetIds'), 'the post\'s slides are not read');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

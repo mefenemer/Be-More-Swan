@@ -13007,6 +13007,10 @@ function _pceCardOf(post) {
     if (slides.length < 2) return null;
     return slides[Math.min(_pceSlideIndex, slides.length - 1)]?.card || null;
 }
+/** A post with several slides: its media is chosen slide by slide, not as one Post Style. */
+function _pceIsCarousel(post) {
+    return !!post && Array.isArray(post.slides) && post.slides.length > 1;
+}
 /** Which slide's card that is, for edit-brand-card's assetId; null for a single-card post. */
 function _pceCardSlideAssetId(post) {
     const card = _pceCardOf(post);
@@ -13544,7 +13548,8 @@ function _pceOpenMediaPicker() {
 
     // A card is a still, so it is not on offer for a video post — and while an existing card is being
     // replaced, offering to make another one is the opposite of what the user asked for.
-    const cardable = !_pcePostIsVideo(post) && _pceSwapCardFor !== post.id;
+    // Nor on a carousel, whose slides are chosen one at a time (_pceRenderStyle).
+    const cardable = !_pcePostIsVideo(post) && _pceSwapCardFor !== post.id && !_pceIsCarousel(post);
     document.getElementById('pce-media-modal-card')?.classList.toggle('hidden', !cardable);
     const msg = document.getElementById('pce-media-modal-msg');
     if (msg) msg.textContent = '';
@@ -14277,6 +14282,8 @@ function _railSub(key, post) {
             if (post.mediaMissing) return 'Deleted — needs replacing';
             if (post.renderStatus === 'pending' || post.renderStatus === 'rendering') return 'Rendering text…';
             if (post.renderStatus === 'failed') return 'Render failed';
+            // A carousel is several pieces of media, not "a photo" (same reason as _pceRenderStyle).
+            if (_pceIsCarousel(post)) return `Carousel · ${_pceSlides(post).length} slides`;
             return _pcePostIsVideo(post) ? 'Video · ready' : 'Photo · ready';
         }
         case 'write': {
@@ -14857,6 +14864,7 @@ async function _pceSelectSlide(i) {
 }
 
 async function _pceMoveSlide(i, dir) {
+    if (_pceSlidesBusy) return;   // a change is still landing; this one would work from the old order
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     const ids = _pceSlideIds(post);
     const j = i + dir;
@@ -14867,6 +14875,7 @@ async function _pceMoveSlide(i, dir) {
 }
 
 async function _pceRemoveSlide(i) {
+    if (_pceSlidesBusy) return;   // a change is still landing; this one would work from the old order
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     const ids = _pceSlideIds(post);
     if (i < 0 || i >= ids.length) return;
@@ -15037,16 +15046,18 @@ async function _pceAddSlides(fileList) {
 /** The single write path: hand the server the whole ordered list and re-render from what it returns. */
 async function _pcePersistSlides(assetIds) {
     const postId = _rqReviewPostId;
-    if (postId == null || !_rqPostCache[postId]) return;
+    if (postId == null || !_rqPostCache[postId] || _pceSlidesBusy) return;
+    // Locked FIRST: landing the pending card edit below takes a render and an upload, and a second
+    // Move/Remove in that time would work from the old order and race this one.
+    _pceSlidesBusy = true;
+    _pceRenderSlides();
     // A card edit still on its way belongs to the slide it was typed on: land it before the slides
     // move, or the re-render after the reorder reseeds the editor and the edit is dropped.
     if (_pceCardSavePending()) await _pceFlushCardSave();
     // Read AFTER that save: it refetches the post group, which replaces the cached post object, and the
     // new slide order written to the old one would never show.
     const post = _rqPostCache[postId];
-    if (!post) return;
-    _pceSlidesBusy = true;
-    _pceRenderSlides();
+    if (!post) { _pceSlidesBusy = false; _pceRenderSlides(); return; }
     try {
         const res = await fetch('/.netlify/functions/set-post-slides', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -15825,6 +15836,24 @@ function _pceRenderStyle() {
     if (!host) return;
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     if (!post) { host.innerHTML = ''; return; }
+    // A carousel has no single style: each slide is a photo, a video or a branded card of its own. The
+    // two tiles used to describe the POST — "Photo or video" lit up on a carousel of cards, and pressing
+    // "Branded card" re-rendered slide 1 with the caption's first line. So on a carousel this says what
+    // the slide on screen is, and offers nothing that would act on the whole post.
+    if (_pceIsCarousel(post)) {
+        const slides = _pceSlides(post);
+        const i = Math.min(_pceSlideIndex, slides.length - 1);
+        const kind = _pceCardOf(post) ? 'a branded card' : (slides[i]?.kind === 'video' ? 'a video' : 'a photo');
+        host.innerHTML = `<div data-carousel-style class="flex-1 rounded-lg border border-emerald-500 bg-emerald-50 px-2 py-1.5 text-center">
+            <span class="block text-[11px] font-bold text-emerald-700">Carousel · ${slides.length} slides</span>
+            <span class="block text-[9px] text-gray-500 leading-tight">Slide ${i + 1} is ${kind}</span>
+          </div>`;
+        const msg = _pceEl('pce-style-msg');
+        if (msg) msg.textContent = _pceCardOf(post)
+            ? 'Each slide is set on its own. This slide’s words, smaller line and colours are edited below; add, move or remove slides under Slides.'
+            : 'Each slide is set on its own: pick a slide under Slides to work on it, or add more with +.';
+        return;
+    }
     const isCard = !!post.brandCard;
     const isVideo = _pcePostIsVideo(post);
     // A branded card is a still. That makes it impossible two ways: on a post that already carries a
@@ -15859,6 +15888,8 @@ function _pceRenderStyle() {
 function _pceChooseStyle(key) {
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     if (!post) return;
+    // No post-wide style on a carousel (see _pceRenderStyle): never turn its slides into one card.
+    if (_pceIsCarousel(post)) return;
     const isCard = !!post.brandCard;
     // Awaited so the tile repaints as busy and stays that way until the card exists. Fire-and-forget
     // left the chooser looking idle through the whole render — this is the "Branded card" people
@@ -16694,6 +16725,9 @@ async function _pceCreateBrandCard() {
     const msg = _pceEl('pce-media-modal-msg') || _pceEl('pce-style-msg');
     const say = (t, kind) => { if (msg) { msg.textContent = t || ''; msg.className = 'block mt-1.5 text-[11px] font-semibold ' + (kind === 'error' ? 'text-red-600' : kind === 'ok' ? 'text-emerald-700' : 'text-gray-500'); } };
     if (!post || _pceCardBusy) return;
+    // A carousel's slides are edited one at a time; making "a card" here would re-render one of its
+    // slides with the caption's first line (edit-brand-card refuses it too).
+    if (_pceIsCarousel(post)) { say('This post is a carousel: pick a slide under Slides to change it.', 'error'); return; }
     const seed = String(post.caption || '').split('\n').map(s => s.trim()).filter(Boolean)[0] || 'Your headline here';
     say('Making the card…');
     _pceCardBusy = true;

@@ -101,6 +101,13 @@ export default withLambda(async (event) => {
     // card whose stored params are empty, which is exactly the path a pre-render_params card already
     // takes. The aspect ratio comes from the post's platform, since there is no asset to inherit one
     // from and a 1:1 card on a Reel would be letterboxed.
+    // "Make a branded card" on a carousel: there is no one card to make. Without this, the lookup above
+    // finds the carousel's first card and re-renders slide 1 with whatever headline was sent (the caption's
+    // first line, from the Post Style chooser). Slides are edited one at a time, by assetId.
+    const slideCount = Array.isArray(post.contentAssetIds) ? (post.contentAssetIds as unknown[]).length : 0;
+    if (body.create === true && slideAssetId === null && slideCount > 1) {
+        return json(409, { error: 'This post is a carousel, so its slides are changed one at a time. Pick a slide to change it.' });
+    }
     const creating = !existing && body.create === true && slideAssetId === null;
     if (!existing && !creating) return json(404, { error: 'This post does not have a branded text card to edit.' });
 
