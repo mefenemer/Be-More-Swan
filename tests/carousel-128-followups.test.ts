@@ -179,6 +179,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         assert.ok(!/for \(let i = 0; i < slidesToDraw\.length; i\+\+\)/.test(src), 'still rendering in series');
     });
 
+    await check('a carousel fetches its logo once, not once per card (review of #1073)', async () => {
+        const { inlineLogo } = await import('../src/lib/brand-card');
+        const realFetch = globalThis.fetch;
+        let calls = 0;
+        globalThis.fetch = (async () => { calls++; await sleep(40); return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'content-type': 'image/png' } }); }) as typeof fetch;
+        try {
+            const url = `https://logo.example/${Date.now()}.png`;
+            const t0 = Date.now();
+            const got = await mapWithConcurrency(Array.from({ length: 20 }, () => url), CARD_RENDER_CONCURRENCY, () => inlineLogo(url));
+            assert.strictEqual(calls, 1, `the logo was fetched ${calls} times for 20 cards`);
+            assert.ok(got.every((g) => g?.startsWith('data:image/png;base64,')));
+            assert.ok(Date.now() - t0 < 400, 'cards waited on separate logo fetches');
+        } finally { globalThis.fetch = realFetch; }
+    });
+
     console.log('\n4. a slide\'s smaller line in the card editor, and from the chat');
     const ws = read('../workspace.html');
     const edit = read('../netlify/functions/edit-brand-card.ts');

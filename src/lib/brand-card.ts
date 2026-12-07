@@ -270,9 +270,30 @@ export function estimateWrappedLines(text: string, perLine: number): number {
     return lines;
 }
 
+/**
+ * Logos fetched in the last minute, by URL (review of #1073). A carousel draws up to 20 cards, 4 at a
+ * time, all with the same logo: fetched per card, a slow logo host (up to the 4 s timeout each) could
+ * push a 20-slide carousel past the 26 s synchronous limit. Shared as a PROMISE so the cards of one wave
+ * wait on one fetch. Short-lived and small, so a logo the org changes shows within a minute.
+ */
+const LOGO_CACHE_MS = 60_000;
+const LOGO_CACHE_MAX = 50;
+const logoCache = new Map<string, { at: number; p: Promise<string | null> }>();
+
 /** Fetch a logo and inline it as a data URI. Returns null on any failure — the card falls back to
  *  the wordmark rather than failing, and a slow host must never hold a generation job open. */
-export async function inlineLogo(url: string): Promise<string | null> {
+export function inlineLogo(url: string): Promise<string | null> {
+    const now = Date.now();
+    const hit = logoCache.get(url);
+    if (hit && now - hit.at < LOGO_CACHE_MS) return hit.p;
+    for (const [k, v] of logoCache) if (now - v.at >= LOGO_CACHE_MS) logoCache.delete(k);
+    if (logoCache.size >= LOGO_CACHE_MAX) logoCache.delete(logoCache.keys().next().value as string);
+    const p = fetchLogo(url);
+    logoCache.set(url, { at: now, p });
+    return p;
+}
+
+async function fetchLogo(url: string): Promise<string | null> {
     try {
         const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
         if (!res.ok) return null;
