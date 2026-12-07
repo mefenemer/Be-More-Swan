@@ -48,7 +48,9 @@ check('a card shared with a version of the post that has gone out can\'t be re-r
     assert.ok(edit.includes("inArray(scheduledPosts.status, ['publishing', 'published'])"));
     assert.ok(edit.includes('eq(scheduledPosts.organisationId, ctx.organisationId)'));
     assert.ok(edit.includes('ne(scheduledPosts.id, postId)'));
-    assert.ok(edit.indexOf('if (live.length) return json(409') < edit.indexOf('await renderBrandCard('), 'checked after rendering');
+    // Saves only (review of #1075): a refused PREVIEW blanked the card on a sibling row still in review.
+    assert.ok(edit.indexOf('if (live.length) return json(409') > edit.indexOf('if (body.preview === true) {'), 'previews are refused too');
+    assert.ok(edit.indexOf('if (live.length) return json(409') < edit.indexOf('await persistBufferToR2('), 'checked after the new image is stored');
 });
 
 console.log('\nthe editor');
@@ -95,6 +97,19 @@ check('switching slides lands a pending card edit first', () => {
     const sel = fnSource('_pceSelectSlide');
     assert.ok(sel.startsWith('async function _pceSelectSlide('));
     assert.ok(sel.indexOf('await _pceFlushCardSave()') < sel.indexOf('_pceSlideIndex = Math.max(0, i);'), 'the edit is lost when the slide changes');
+});
+check('reordering, removing or adding slides keeps each slide\'s card, and lands a pending edit first', () => {
+    const persist = fnSource('_pcePersistSlides');
+    assert.ok(persist.indexOf('await _pceFlushCardSave()') < persist.indexOf("fetch('/.netlify/functions/set-post-slides'"), 'an edit typed before a reorder is dropped');
+    assert.ok(persist.indexOf('const post = _rqPostCache[postId];') > persist.indexOf('await _pceFlushCardSave()'), 'the post is read before the save replaces it in the cache');
+    assert.ok(persist.includes('const cardOf = new Map(_pceSlides(post).filter(s => s.card).map(s => [Number(s.assetId), s.card]));'));
+    assert.ok(persist.includes('card: s.card ?? cardOf.get(Number(s.assetId)) ?? null'), 'slides lose their card after set-post-slides');
+    // Run the carry-over itself: set-post-slides answers without cards.
+    const old = [{ assetId: 1, card: { assetId: 1 } }, { assetId: 2, card: null }, { assetId: 3, card: { assetId: 3 } }];
+    const reply = [{ assetId: 3, url: 'u3', kind: 'image' }, { assetId: 1, url: 'u1', kind: 'image' }, { assetId: 9, url: 'u9', kind: 'image' }];
+    const cardOf = new Map(old.filter((x) => x.card).map((x) => [Number(x.assetId), x.card]));
+    const next = reply.map((x: Record<string, unknown>) => ({ ...x, card: (x.card as unknown) ?? cardOf.get(Number(x.assetId)) ?? null }));
+    assert.deepStrictEqual(next.map((x) => (x.card as { assetId: number } | null)?.assetId ?? null), [3, 1, null]);
 });
 check('a card slide carries no text-box layer; "Edit the words" works on a slide', () => {
     assert.ok(ws.includes('const overlayCapable = !!post.thumbnailUrl && !_pceCardOf(post);'));

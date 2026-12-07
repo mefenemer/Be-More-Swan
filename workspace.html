@@ -15037,7 +15037,13 @@ async function _pceAddSlides(fileList) {
 /** The single write path: hand the server the whole ordered list and re-render from what it returns. */
 async function _pcePersistSlides(assetIds) {
     const postId = _rqReviewPostId;
-    const post = postId != null ? _rqPostCache[postId] : null;
+    if (postId == null || !_rqPostCache[postId]) return;
+    // A card edit still on its way belongs to the slide it was typed on: land it before the slides
+    // move, or the re-render after the reorder reseeds the editor and the edit is dropped.
+    if (_pceCardSavePending()) await _pceFlushCardSave();
+    // Read AFTER that save: it refetches the post group, which replaces the cached post object, and the
+    // new slide order written to the old one would never show.
+    const post = _rqPostCache[postId];
     if (!post) return;
     _pceSlidesBusy = true;
     _pceRenderSlides();
@@ -15048,7 +15054,11 @@ async function _pcePersistSlides(assetIds) {
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || 'Could not save the slides.');
-        post.slides = d.slides || [];
+        // set-post-slides answers with assetId/url/kind only. Each slide's branded card (_pceCardOf) comes
+        // from get-social-drafts, so it is carried over by asset id — or a reordered carousel of cards
+        // would stop being editable until the post was fetched again.
+        const cardOf = new Map(_pceSlides(post).filter(s => s.card).map(s => [Number(s.assetId), s.card]));
+        post.slides = (d.slides || []).map(s => ({ ...s, card: s.card ?? cardOf.get(Number(s.assetId)) ?? null }));
         post.contentAssetIds = (d.slides || []).map(s => s.assetId);
         // The first slide is the post's thumbnail everywhere else (queue cards, siblings), so it has
         // to move when slide 1 does — otherwise reordering looks like it did nothing in the queue.

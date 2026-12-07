@@ -90,23 +90,6 @@ export default withLambda(async (event) => {
         ))
         .limit(1);
 
-    // A carousel's cards are shared by every platform row of the cross-post (make-carousel renders them
-    // once). If another row has already gone out, re-rendering the shared card would change the image
-    // of a live post that nobody re-uploads — the same reason this post's own published state is refused.
-    if (existing) {
-        const live = await db
-            .select({ id: scheduledPosts.id })
-            .from(scheduledPostAssets)
-            .innerJoin(scheduledPosts, eq(scheduledPosts.id, scheduledPostAssets.scheduledPostId))
-            .where(and(
-                eq(scheduledPostAssets.contentAssetId, existing.id),
-                eq(scheduledPosts.organisationId, ctx.organisationId),
-                ne(scheduledPosts.id, postId),
-                inArray(scheduledPosts.status, ['publishing', 'published']),
-            ))
-            .limit(1);
-        if (live.length) return json(409, { error: 'This card is also on a version of the post that has already gone out, so it can no longer be changed.' });
-    }
 
     // ── Creating a card, not just editing one ───────────────────────────────────────────────────
     // Until now a branded card could only exist if an autonomous drafter had made one: this endpoint
@@ -199,6 +182,26 @@ export default withLambda(async (event) => {
             elements: card.elements,
             canvas: { width: card.width, height: card.height },
         });
+    }
+
+    // A carousel's cards are shared by every platform row of the cross-post (make-carousel renders them
+    // once). If another row has already gone out, re-rendering the shared card would change the image
+    // of a live post that nobody re-uploads — the same reason this post's own published state is refused.
+    // Saves only: a preview changes nothing, and refusing it would blank the card on a row still being
+    // reviewed (review of #1075).
+    if (existing) {
+        const live = await db
+            .select({ id: scheduledPosts.id })
+            .from(scheduledPostAssets)
+            .innerJoin(scheduledPosts, eq(scheduledPosts.id, scheduledPostAssets.scheduledPostId))
+            .where(and(
+                eq(scheduledPostAssets.contentAssetId, existing.id),
+                eq(scheduledPosts.organisationId, ctx.organisationId),
+                ne(scheduledPosts.id, postId),
+                inArray(scheduledPosts.status, ['publishing', 'published']),
+            ))
+            .limit(1);
+        if (live.length) return json(409, { error: 'This card is also on a version of the post that has already gone out, so it can no longer be changed.' });
     }
 
     if (!r2IsConfigured()) return json(503, { error: 'Media storage is not configured, so the card cannot be saved.' });
