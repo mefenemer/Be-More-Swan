@@ -13661,6 +13661,9 @@ async function _pceCanvasAttachFiles(fileList) {
         return _pceAttachClips(files);
     }
 
+    // Another slide change still landing: say so BEFORE switching the format, or the post would become
+    // a carousel with nothing added (_pceAddSlides refuses to start while one is landing).
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return; }
     if (!fmt || fmt.max < files.length) {
         // The narrowest live format that fits: on Instagram that is the Carousel. Never a format that is
         // only used when the post says so (ap: false — LinkedIn's Document carousel goes out as a PDF;
@@ -14978,6 +14981,13 @@ async function _pceOpenSlideLibrary() {
     panel.classList.remove('hidden');
     grid.innerHTML = '<p class="text-[11px] text-gray-400 py-3">Loading your media…</p>';
     _pceRenderSlideLibraryFoot();
+    await _pceReloadSlideLibrary();
+}
+
+/** Fetch the library into the open picker's grid. */
+async function _pceReloadSlideLibrary() {
+    const grid = _pceEl('pce-slide-library-grid');
+    if (!grid) return;
     try {
         // Re-fetched on every open rather than cached: a file uploaded through the footer's own
         // upload button is in the library the moment it lands, and a stale list would hide it.
@@ -15071,6 +15081,27 @@ async function _pceAddSlidesFromLibrary() {
     else _pceRenderSlideLibrary();
 }
 
+/**
+ * After a slide save failed, the files just uploaded are still in the library: say so, and make the
+ * retry one click (review of #1078). With the picker open, its grid is fetched again (it was loaded
+ * when it opened, before these existed) and they come back TICKED in upload order; from a canvas drop,
+ * where no picker is open, the message says where to find them.
+ */
+async function _pceOfferUploadedAgain(uploadedIds) {
+    const panel = _pceEl('pce-slide-library');
+    const open = panel && !panel.classList.contains('hidden');
+    const why = _pceEl('pce-slides-msg')?.textContent || 'The slides couldn’t be saved.';
+    if (open) {
+        await _pceReloadSlideLibrary();
+        // The library's own id values, so the grid's tick test (indexOf) matches them exactly.
+        _pceSlidePick = uploadedIds.map(id => _pceSlideLib.find(a => Number(a.id) === Number(id))?.id).filter(v => v != null);
+        _pceRenderSlideLibrary();
+        _pceSetSlidesMsg(`${why} Your files are saved in your library and ticked below — press Add to try again.`, 'error');
+    } else {
+        _pceSetSlidesMsg(`${why} Your files are saved in your library — add them with + when you’re ready.`, 'error');
+    }
+}
+
 /** Upload one or more files and append them as slides, in the order they were chosen. */
 async function _pceAddSlides(fileList) {
     const files = Array.from(fileList || []);
@@ -15099,9 +15130,8 @@ async function _pceAddSlides(fileList) {
             ids.push(asset.id);
         }
         _pceSlidesBusy = false;
-        // The files are in the library either way; they are on the POST only if this took. On a failure
-        // _pcePersistSlides has said why, and the picker stays open so they can be picked from there.
-        if (!await _pcePersistSlides(ids)) return;
+        // The files are in the library either way; they are on the POST only if this took.
+        if (!await _pcePersistSlides(ids)) { await _pceOfferUploadedAgain(ids.slice(-take.length)); return; }
         _pceCloseSlideLibrary();   // the picker's own upload button led here; its job is done
         // AFTER the save, or its own "Slides updated." would overwrite this and the dropped files
         // would vanish without a word — the user picked 5, got 2, and nothing said so.
