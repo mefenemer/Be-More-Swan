@@ -15103,17 +15103,20 @@ async function _pceOfferUploadedAgain(uploadedIds) {
         _pceSetSlidesMsg(`${why} Your files are saved in your library — add them with + when you’re ready.`, 'error');
         return;
     }
+    const reopen = `${why} Your files are saved in your library — close this and open it again to add them.`;
     if (!await _pceReloadSlideLibrary()) {
         // The grid now says "Could not load your library." Ticks made before the upload must not survive
         // behind it, or Add would still offer them — and add those instead of the uploads (review of #1082).
         _pceSlidePick = [];
         _pceRenderSlideLibraryFoot();
-        _pceSetSlidesMsg(`${why} Your files are saved in your library — close this and open it again to add them.`, 'error');
+        _pceSetSlidesMsg(reopen, 'error');
         return;
     }
     // The library's own id values, so the grid's tick test (indexOf) matches them exactly.
     _pceSlidePick = uploadedIds.map(id => _pceSlideLib.find(a => Number(a.id) === Number(id))?.id).filter(v => v != null);
     _pceRenderSlideLibrary();
+    // None of them listed yet: nothing is ticked and Add is disabled, so "ticked below" would be untrue.
+    if (!_pceSlidePick.length) { _pceSetSlidesMsg(reopen, 'error'); return; }
     // "Ticked below" for every upload only when every upload IS ticked (review of #1080). Fewer: say
     // which are, without sending the user to + (it would close this picker — review of #1082).
     _pceSetSlidesMsg(_pceSlidePick.length === uploadedIds.length

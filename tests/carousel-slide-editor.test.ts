@@ -223,6 +223,9 @@ const asyncChecks: Array<[string, () => Promise<void>]> = [
         const partial = await offerAgain({ open: true, loads: true, lib: [201], uploaded: [201, 202], msg: 'Could not save the slides.', kind: 'error', picked: [7] });
         assert.strictEqual(partial.picked, '[201]');
         assert.ok(!partial.said.includes('with +') && partial.said.includes('the ones listed so far are ticked below'), partial.said);
+        const none = await offerAgain({ open: true, loads: true, lib: [7], uploaded: [201], msg: 'Could not save the slides.', kind: 'error', picked: [7] });
+        assert.strictEqual(none.picked, '[]');
+        assert.ok(!none.said.includes('ticked below') && none.said.includes('close this and open it again'), 'nothing ticked, yet the message says ticked below');
     }],
     ['review of #1080: progress text is never quoted as the reason', async () => {
         const r = await offerAgain({ open: false, loads: true, lib: [], uploaded: [201, 202], msg: 'Uploading 2 files…', kind: '' });
