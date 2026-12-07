@@ -377,14 +377,19 @@ export default withLambda(async () => {
                         };
                         break;
                     }
-                    // Each slide is its own asynchronous container. Assembling the parent from a
-                    // slide that is still processing is the same race as #9007, one level down.
-                    const childReady = await waitForContainerReady({ containerId: childData.id, token, ...IMAGE_POLL });
-                    if (!childReady.ok) {
-                        childFailure = { ...childReady.reason, errorMessage: `Slide ${i + 1}: ${childReady.reason.errorMessage}` };
-                        break;
-                    }
                     childIds.push(childData.id);
+                }
+
+                // Each slide is its own asynchronous container. Assembling the parent from a slide
+                // that is still processing is the same race as #9007, one level down. Checked all at
+                // once, so the wait is the slowest slide, not every slide added up.
+                if (!childFailure) {
+                    const ready = await Promise.all(childIds.map(id => waitForContainerReady({ containerId: id, token, ...IMAGE_POLL })));
+                    const bad = ready.findIndex(r => !r.ok);
+                    const badResult = ready[bad];
+                    if (badResult && !badResult.ok) {
+                        childFailure = { ...badResult.reason, errorMessage: `Slide ${bad + 1}: ${badResult.reason.errorMessage}` };
+                    }
                 }
 
                 // One bad slide fails the whole post. A carousel missing a slide is not a lesser

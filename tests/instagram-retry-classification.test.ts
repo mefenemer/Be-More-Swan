@@ -265,7 +265,7 @@ check('carousels wait for their slides AND their parent before publishing (prod 
     assert.equal(src.includes('if (!isCarousel) {'), false, 'the parent must not skip the readiness check');
     assert.ok(src.includes('isCarousel ? CAROUSEL_POLL'), 'the parent uses the carousel profile');
     const slideLoop = src.slice(src.indexOf('is_carousel_item: true'), src.indexOf("media_type: 'CAROUSEL'"));
-    assert.ok(slideLoop.includes('waitForContainerReady({ containerId: childData.id'), 'each slide is checked before assembly');
+    assert.ok(slideLoop.includes('childIds.map(id => waitForContainerReady('), 'every slide is checked, together, before assembly');
 });
 
 void Promise.all(checks).then(() => console.log(`\n${passed} passed\n`));
