@@ -28,7 +28,31 @@ export interface PageFacts {
     proof: string[];
 }
 
-export interface CompetitorChange { at: string; text: string }
+/**
+ * The "Against competitors" check that compares the very field a change was recorded in (2026-12-05). Exact, not a
+ * guess: a change line starts with its field's label (site-extract.ts FIELD_LABEL / describeChanges), and each of
+ * these checks (site-score.ts) reads only that field — proof_vs counts proofSnippets, pricing_vs pricingSignals,
+ * schema_vs schemaTypes, cta_vs the primary buttons. Headline, title, description and section-heading changes feed
+ * no check, so they get none. tests/mystery-shopper-followups.test.ts keeps the labels and ids in step.
+ */
+export const CHECK_FOR_CHANGE: ReadonlyArray<readonly [prefix: string, checkId: string]> = [
+    ['Proof ', 'proof_vs'],
+    ['Pricing ', 'pricing_vs'],
+    ['Structured data ', 'schema_vs'],
+    ['Main button ', 'cta_vs'],
+];
+
+export function checkForChange(text: string): string | null {
+    for (const [prefix, id] of CHECK_FOR_CHANGE) if (text.startsWith(prefix)) return id;
+    return null;
+}
+
+export interface CompetitorChange {
+    at: string;
+    text: string;
+    /** The competitor check that compares this field (CHECK_FOR_CHANGE); absent when none does. */
+    checkId?: string;
+}
 
 export interface CompetitorView {
     url: string;
@@ -100,7 +124,12 @@ export function competitorsPayload(input: {
             if (!c || !Array.isArray(c.changes) || !c.changes.length) continue;
             const k = keyOf(c.url);
             const list = byKey.get(k) ?? [];
-            for (const text of c.changes) { const t = words(text); if (t) list.push({ at, text: clip(t, 240) }); }
+            for (const text of c.changes) {
+                const t = words(text);
+                if (!t) continue;
+                const checkId = checkForChange(t);
+                list.push(checkId ? { at, text: clip(t, 240), checkId } : { at, text: clip(t, 240) });
+            }
             byKey.set(k, list);
         }
     }

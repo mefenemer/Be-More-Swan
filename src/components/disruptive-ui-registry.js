@@ -1878,6 +1878,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">New video · Approval needed</p>
       <p class="text-sm text-gray-900 mt-2 break-words">${runnable ? esc(brief.message) : '<span class="text-amber-700">It needs a sentence or two on what the video is about.</span>'}</p>
       ${row('Length', lengthWords)}
+      ${/* Prod #127: the chat promised 2 minutes; without a screen recording the card sends 60 seconds — say so. */ ''}
+      ${[120, 300, 600].includes(Number(ui.lengthS)) && brief.lengthS < 120 ? `<p class="text-[11px] text-amber-800 mt-0.5">${esc(`${Number(ui.lengthS) / 60} minutes needs an AI presenter walking through one of your screen recordings, so this one is ${brief.lengthS} seconds.`)}</p>` : ''}
       ${row('Kind', brief.purpose)}
       ${brief.countdown ? row('Shape of the story', 'Countdown — one scene per item, down to number 1') : ''}
       ${brief.sourceArticle ? row('Made from your article', `${clean(ui.sourceArticleTitle, 160) || 'the article you named'} — the whole article is read when the storyboard is planned`) : ''}
@@ -6145,7 +6147,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${ui.timeText ? '<p class="text-sm text-gray-700 mt-1"><span class="font-bold">Text:</span> each text box is timed to when its words are said</p>' : ''}
         <p class="text-xs text-gray-600 mt-2">Free. Captions are added when the video is made.</p>` : ''}
       ${!blocked && ui.action === 'time_text' ? '<p class="text-xs text-gray-600 mt-3">Each text box on the post shows while its words are being said. A box whose words are never said keeps its timing. Free.</p>' : ''}
-      ${!blocked && ui.action === 'carousel' ? `<p class="text-xs text-gray-600 mt-3">A cover slide plus one branded slide per numbered item, made from the words already in the post. Its caption stays as it is${labels.length ? ` and it becomes a ${esc(labels.join(' and '))} carousel` : ''}; any picture on it is replaced by the slides. Uses ${window.taskCost('carousel')}.</p>` : ''}
+      ${!blocked && ui.action === 'carousel' ? `<p class="text-xs text-gray-600 mt-3">Your opening line as the cover, one branded slide per numbered item (its point plus a line on why it matters) and a closing slide with your call to action — written from what the post already says, nothing added. Its caption stays as it is${labels.length ? ` and it becomes a ${esc(labels.join(' and '))} carousel` : ''}; any picture on it is replaced by the slides. Uses ${window.taskCost('carousel')}.</p>` : ''}
       ${!blocked && ui.action === 'video_version' ? '<p class="text-xs text-gray-600 mt-3">Your Video Producer plans a short video saying what this post says — free. You check the storyboard on its Videos tab before anything is made; the cost of making it is shown there first. This post stays as it is.</p>' : ''}
       ${!blocked && (ui.action === 'shorter' || ui.action === 'longer') ? `<p class="text-xs text-gray-600 mt-3">${ui.action === 'shorter' ? 'About half the length — same message, nothing new added.' : 'About half as long again — it develops what the post already says, with no invented facts.'} Each platform’s caption is rewritten and saved. It stays where it is in your queue.</p>` : ''}
       ${!blocked && ui.action === 'retry' && ui.when ? `<p class="text-sm text-gray-700 mt-3"><span class="font-bold">Try again at:</span> ${esc(ui.when)}</p>

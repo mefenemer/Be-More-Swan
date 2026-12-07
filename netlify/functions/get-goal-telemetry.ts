@@ -12,6 +12,7 @@ import { goals, goalTelemetry } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { getGoalMetric } from '../../src/config/goal-metrics';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { goalDeadlineOutcome } from '../../src/utils/goal-deadline';
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'GET') return { statusCode: 405, body: JSON.stringify({ error: 'Method Not Allowed' }) };
@@ -57,6 +58,7 @@ export default withLambda(async (event) => {
                 startValue,
                 latestValue: goal.latestValue != null ? Number(goal.latestValue) : null,
                 status: goal.status,
+                deadlineOutcome: goalDeadlineOutcome(goal, metric?.direction),
             },
             actual,
             trajectory,
