@@ -96,6 +96,24 @@ export function captionListItems(caption: string): string[] {
     return items.length >= MIN_LIST_ITEMS ? items : [];
 }
 
+/**
+ * What the caption says AFTER its numbered list (where its call to action lives), or '' when it has no
+ * list or nothing follows it. The list is the same run captionListItems reads. Pure.
+ */
+export function captionAfterList(caption: string): string {
+    const lines = String(caption || '').split(/\r?\n/);
+    let found = 0;
+    let lastItemLine = -1;
+    for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(ITEM_LINE);
+        if (!m) continue;
+        if (Number(m[1]) === found + 1) { found++; lastItemLine = i; }
+        else if (found) break;
+    }
+    if (found < MIN_LIST_ITEMS) return '';
+    return lines.slice(lastItemLine + 1).join('\n').trim();
+}
+
 /** Cut text to `max` characters at a word boundary, adding an ellipsis when anything was cut. */
 function clip(text: string, max: number): string {
     const t = text.replace(/\s+/g, ' ').trim();

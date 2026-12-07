@@ -2,7 +2,7 @@
 //
 // POST { postId, preview: true, ...edits } → { dataUrl, renderParams }   renders, saves nothing
 // POST { postId, ...edits }                → { assetId, imageUrl, renderParams }  re-renders + saves
-//   edits: { headline?, variant?, primaryColor?, backgroundColor?, textColor?, fontFamily?,
+//   edits: { headline?, subline?, variant?, primaryColor?, backgroundColor?, textColor?, fontFamily?,
 //            wordmark?, website?, logoUrl?,
 //            layout?: { wordmark: {show,align,y}, website: {show,align,y} },
 //            resetKit?: true   // discard this card's stored style, re-resolve from Brand Assets }
@@ -21,7 +21,7 @@ import { and, eq } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { contentAssets, organisations, scheduledPosts, scheduledPostAssets } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
-import { renderBrandCard, normalizeCardLayout, MAX_HEADLINE_CHARS, type CardVariant } from '../../src/lib/brand-card';
+import { renderBrandCard, normalizeCardLayout, MAX_HEADLINE_CHARS, MAX_SUBLINE_CHARS, type CardVariant } from '../../src/lib/brand-card';
 import { persistBufferToR2, r2IsConfigured } from '../../src/lib/media-persist';
 import { normalizeBrandKit, resolveCardEditorKit, type BrandKit } from '../../src/utils/brand-kit';
 import type { AspectRatio } from '../../src/lib/fal-gateway';
@@ -143,6 +143,10 @@ export default withLambda(async (event) => {
 
     const headline = String(body.headline ?? baseHeadline).trim().slice(0, MAX_HEADLINE_CHARS);
     if (!headline) return json(400, { error: 'A card needs some wording.' });
+    // The smaller line under the words (a carousel slide's supporting line, prod #128; the editor's
+    // "Smaller line" box). Absent = keep what the card had; '' = take it off.
+    const subline = (typeof body.subline === 'string' ? body.subline : String(stored.subline ?? ''))
+        .replace(/\s+/g, ' ').trim().slice(0, MAX_SUBLINE_CHARS);
     const variant: CardVariant = body.variant === 'bold' || body.variant === 'light' ? body.variant : baseVariant;
     const aspectRatio = (asset.aspectRatio || '1:1') as AspectRatio;
     // Placement/visibility of the company name and website. Absent from the request = keep what the
@@ -151,8 +155,7 @@ export default withLambda(async (event) => {
 
     let card;
     try {
-        // A carousel slide's supporting line (prod #128) has no field in the editor: it is kept as rendered.
-        card = await renderBrandCard({ headline, subline: stored.subline ?? null, kit, aspectRatio, variant, layout, orgName });
+        card = await renderBrandCard({ headline, subline: subline || null, kit, aspectRatio, variant, layout, orgName });
     } catch (err) {
         console.error('[edit-brand-card] render failed:', err instanceof Error ? err.message : err);
         return json(500, { error: 'Could not render that card.' });

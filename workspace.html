@@ -1755,6 +1755,16 @@ window.showComplianceModals = function showComplianceModals(force) {
                    hidden caption field — so there is still one place the value lives. -->
               <textarea id="pce-headline" rows="3" maxlength="120" class="hidden" aria-hidden="true"></textarea>
 
+              <!-- The smaller line under the words: a carousel slide's "why it matters" (prod #128), or
+                   anything a single card wants under its headline. A visible box, unlike the headline:
+                   it sits inside the headline's own band on the canvas, so there is no separate place
+                   on the card to click. Empty = no smaller line. Saved like every other field. -->
+              <div class="mb-3">
+                <label for="pce-subline" class="block text-xs font-bold text-gray-600 mb-1">Smaller line under the words <span class="font-normal text-gray-500">(optional)</span></label>
+                <textarea id="pce-subline" rows="2" maxlength="160" placeholder="e.g. why it matters, in a sentence"
+                  class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white resize-none focus:ring-2 focus:ring-emerald-600 outline-none"></textarea>
+              </div>
+
               <div>
                 <span class="block text-xs font-bold text-gray-600 mb-1">Style</span>
                 <div class="inline-flex rounded-lg border border-gray-300 overflow-hidden">
@@ -18062,6 +18072,7 @@ function _pceSetMsg(text, tone) {
 function _pceValues() {
     const v = {
         headline: _pceEl('pce-headline')?.value ?? '',
+        subline: _pceEl('pce-subline')?.value ?? '',
         variant: _pceEl('pce-headline')?.dataset.variant || 'light',
         layout: _pceState.layout || _pceDefaultLayout(),
     };
@@ -18142,6 +18153,7 @@ function _pcePaintVariant(variant) {
 
 function _pceFill(v) {
     if (_pceEl('pce-headline')) _pceEl('pce-headline').value = v.headline ?? '';
+    if (_pceEl('pce-subline')) _pceEl('pce-subline').value = v.subline ?? '';
     for (const f of ['primaryColor', 'backgroundColor', 'textColor']) {
         if (_pceEl('pce-' + f) && v[f]) _pceEl('pce-' + f).value = v[f];
     }
@@ -18546,6 +18558,7 @@ function _pceSyncForPost(post) {
     if (!sameCardStillPending) {
         _pceState.base = {
             headline: rp.headline || card.headline || '',
+            subline: rp.subline || '',
             variant: rp.variant === 'bold' ? 'bold' : 'light',
             primaryColor: kit.primaryColor || '',
             backgroundColor: kit.backgroundColor || '',
@@ -18748,7 +18761,7 @@ window.addEventListener('resize', () => _pceApplyStageSplit());
         for (const btn of document.querySelectorAll('.pce-variant')) {
             btn.addEventListener('click', () => { _pcePaintVariant(btn.dataset.variant); _pceSchedulePreview(); _pceScheduleCardSave(); });
         }
-        for (const id of ['pce-headline', 'pce-primaryColor', 'pce-backgroundColor', 'pce-textColor', 'pce-fontFamily']) {
+        for (const id of ['pce-headline', 'pce-subline', 'pce-primaryColor', 'pce-backgroundColor', 'pce-textColor', 'pce-fontFamily']) {
             _pceEl(id)?.addEventListener('input', () => { _pceSchedulePreview(); _pceScheduleCardSave(); });
         }
         // A <select> fires `change`, not `input`, in older engines — belt and braces on the one
@@ -22176,7 +22189,7 @@ function _pceChatPick(ev) {
         // or change the words on it. A branded card's words are its own; a photo's are its text boxes.
         const boxes = (post.overlays || []).map((o) => String(o?.text || '').trim()).filter(Boolean);
         const words = post.brandCard
-            ? ` It is a branded card; its words are “${String(post.brandCard.headline || '').trim()}”.`
+            ? ` It is a branded card; its words are “${String(post.brandCard.headline || '').trim()}”.${post.brandCard.renderParams?.subline ? ` Its smaller line under them is “${String(post.brandCard.renderParams.subline).trim()}”.` : ''}`
             : boxes.length ? ` Its text boxes: ${boxes.map((t) => `“${t}”`).join('; ')}.`
             : ` It has no text boxes; any words in it are part of the ${noun} itself.`;
         ref = { label: `The ${noun}`, message: `About this part of my post #${post.id}: the ${noun}.${words}` };
@@ -22211,15 +22224,21 @@ document.addEventListener('post:textEdit', async (e) => {
     // A branded card's own words (FR#6/7): redrawn by the card editor's own save (edit-brand-card), so the
     // card and the stored image stay one thing. The card editor is mounted for the open post.
     const head = _pceEl('pce-headline');
-    if (!ov && d.replace && post.brandCard && head && Number(_pceState.postId) === Number(post.id)
-        && (_pceChatSameText(head.value, d.find) || _pceChatSameText(post.brandCard.headline, d.find))) {
-        if (d.replace.length > 120) { d.respond({ ok: false, error: 'A card’s words can be at most 120 characters — ask for something shorter.' }); return; }
-        const before = head.value;
-        head.value = d.replace;
+    // Its smaller line (prod #128 follow-up) is changed the same way, through the same field the editor shows.
+    const sub = _pceEl('pce-subline');
+    const cardOpen = !ov && d.replace && post.brandCard && head && Number(_pceState.postId) === Number(post.id);
+    const onSub = cardOpen && sub && !!String(sub.value || post.brandCard.renderParams?.subline || '').trim()
+        && (_pceChatSameText(sub.value, d.find) || _pceChatSameText(post.brandCard.renderParams?.subline || '', d.find));
+    const field = onSub ? sub : head;
+    if (cardOpen && (onSub || _pceChatSameText(head.value, d.find) || _pceChatSameText(post.brandCard.headline, d.find))) {
+        const max = onSub ? 160 : 120;
+        if (d.replace.length > max) { d.respond({ ok: false, error: `A card’s ${onSub ? 'smaller line' : 'words'} can be at most ${max} characters — ask for something shorter.` }); return; }
+        const before = field.value;
+        field.value = d.replace;
         _pceScheduleCardSave();
         await _pceFlushCardSave();
         if (_pceEl('pce-msg')?.dataset.tone === 'error') {
-            const h = _pceEl('pce-headline'); if (h) h.value = before;
+            field.value = before;
             d.respond({ ok: false, error: _pceEl('pce-msg')?.textContent || 'The card couldn’t be saved just now.' });
             return;
         }
