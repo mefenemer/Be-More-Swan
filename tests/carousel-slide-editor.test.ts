@@ -174,11 +174,52 @@ check('review of #1078: a failed upload save offers the files again, ticked in a
     const add = fnSource('_pceAddSlides');
     assert.ok(add.includes('if (!await _pcePersistSlides(ids)) { await _pceOfferUploadedAgain(ids.slice(-take.length)); return; }'));
     const offer = fnSource('_pceOfferUploadedAgain');
-    assert.ok(offer.indexOf('await _pceReloadSlideLibrary();') < offer.indexOf('_pceSlidePick = '), 'the grid is not reloaded before the files are ticked');
+    assert.ok(offer.indexOf('await _pceReloadSlideLibrary()') < offer.indexOf('_pceSlidePick = '), 'the grid is not reloaded before the files are ticked');
     assert.ok(offer.includes('add them with + when you’re ready'), 'a canvas drop (no picker) is not told where the files went');
     assert.ok(fnSource('_pceOpenSlideLibrary').includes('await _pceReloadSlideLibrary();'), 'two copies of the library fetch');
     assert.ok(fnSource('_pceReloadSlideLibrary').includes("fetch('/.netlify/functions/content-assets')"));
 });
+check('review of #1080: the library fetch says whether it loaded; the message reason is only ever an error', () => {
+    const reload = fnSource('_pceReloadSlideLibrary');
+    assert.ok(reload.includes('return true;') && reload.includes('return false;'), 'the caller cannot tell a failed load');
+    assert.ok(reload.includes("if (!res.ok) throw new Error("), 'a failed response loads an empty library as if it worked');
+    assert.ok(fnSource('_pceSetSlidesMsg').includes("el.dataset.kind = kind || '';"), 'the message does not record its kind');
+});
+
+/** _pceOfferUploadedAgain run for real against a stub DOM: which message, which ticks. */
+async function offerAgain(o: { open: boolean; loads: boolean; lib: number[]; uploaded: number[]; msg: string; kind: string }) {
+    const els: Record<string, any> = {
+        'pce-slide-library': { classList: { contains: (c: string) => c === 'hidden' && !o.open } },
+        'pce-slides-msg': { textContent: o.msg, dataset: { kind: o.kind } },
+    };
+    const ctx: any = {
+        _pceSlideLib: [], _pceSlidePick: [], said: null as null | string,
+        _pceEl: (id: string) => els[id],
+        _pceRenderSlideLibrary: () => {},
+        _pceReloadSlideLibrary: async () => { if (o.loads) ctx._pceSlideLib = o.lib.map(id => ({ id })); return o.loads; },
+        _pceSetSlidesMsg: (t: string) => { ctx.said = t; },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(fnSource('_pceOfferUploadedAgain'), ctx);
+    await vm.runInContext(`_pceOfferUploadedAgain(${JSON.stringify(o.uploaded)})`, ctx);
+    return { said: String(ctx.said), picked: JSON.stringify(Array.from(ctx._pceSlidePick)) };
+}
+const asyncChecks: Array<[string, () => Promise<void>]> = [
+    ['review of #1080: "ticked below" only when every upload is ticked', async () => {
+        const ok = await offerAgain({ open: true, loads: true, lib: [7, 201, 202], uploaded: [201, 202], msg: 'Could not save the slides.', kind: 'error' });
+        assert.strictEqual(ok.picked, '[201,202]');
+        assert.ok(ok.said.startsWith('Could not save the slides. ') && ok.said.includes('ticked below'), ok.said);
+        const failed = await offerAgain({ open: true, loads: false, lib: [], uploaded: [201], msg: 'Could not save the slides.', kind: 'error' });
+        assert.ok(!failed.said.includes('ticked below') && failed.said.includes('add them with +'), 'a library that failed to load is said to have the files ticked');
+        const missing = await offerAgain({ open: true, loads: true, lib: [201], uploaded: [201, 202], msg: 'Could not save the slides.', kind: 'error' });
+        assert.ok(!missing.said.includes('ticked below'), 'a library missing one upload is said to have them all ticked');
+    }],
+    ['review of #1080: progress text is never quoted as the reason', async () => {
+        const r = await offerAgain({ open: false, loads: true, lib: [], uploaded: [201, 202], msg: 'Uploading 2 files…', kind: '' });
+        assert.ok(!r.said.includes('Uploading') && r.said.startsWith('The slides couldn’t be saved. '), r.said);
+    }],
+];
+
 check('review of #1078: a canvas drop checks for a change still landing BEFORE switching the format', () => {
     const at = ws.indexOf('    // Another slide change still landing: say so BEFORE switching the format');
     assert.ok(at > 0, 'the canvas drop has no busy check');
@@ -201,4 +242,10 @@ check('edit-brand-card refuses "make a card" on a carousel instead of re-renderi
     assert.ok(edit.includes('contentAssetIds: scheduledPosts.contentAssetIds'), 'the post\'s slides are not read');
 });
 
-console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
+(async () => {
+    for (const [name, fn] of asyncChecks) {
+        try { await fn(); passed++; console.log(`  ✓ ${name}`); }
+        catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+    }
+    console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
+})();
