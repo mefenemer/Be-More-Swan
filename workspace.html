@@ -13953,11 +13953,13 @@ window._pceOwnUseAsSlides = async function () {
     const wanted = existing.concat(additions);
     if (!additions.length || wanted.length > slides.max) return;
     _pceClipAddMode = false;
-    await _pcePersistSlides(wanted);
-    // _pcePersistSlides reports its own failure and leaves the post as it was. It took only if the
-    // post's slides are now exactly the list we sent, in that order.
-    const now = _pceSlideIds(post);
-    if (now.length === wanted.length && now.every((id, i) => id === wanted[i])) {
+    // _pcePersistSlides says why it didn't take (a failure, or another change still landing) and leaves
+    // the post as it was. It took only if it says so AND the post's slides are now exactly the list we
+    // sent, in that order — read from the CACHE again, because a pending card save refetches the group
+    // and replaces the cached post, so the old object would read as "not added".
+    const took = await _pcePersistSlides(wanted);
+    const now = _pceSlideIds(_rqPostCache[_rqReviewPostId]);
+    if (took && now.length === wanted.length && now.every((id, i) => id === wanted[i])) {
         _pceOwnPicked = [];
         _pceSyncOwnSelection();
         _pceCloseMediaPicker();
@@ -14908,8 +14910,29 @@ document.addEventListener('keydown', (e) => {
     _pceStepSlide(e.key === 'ArrowLeft' ? -1 : 1);
 });
 
+/**
+ * Land a card edit still on its way BEFORE a slide change reads the order or moves the selection
+ * (review of #1076). Done after, the save's own refetch re-rendered with the selection already moved
+ * but the old order, so the editor opened the neighbouring slide's card for a moment. The strip is
+ * locked meanwhile so a second click can't start from the old order. False when a change is landing.
+ */
+async function _pceLandCardEditFirst() {
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return false; }
+    if (!_pceCardSavePending()) return true;
+    _pceSlidesBusy = true;
+    _pceRenderSlides();
+    try { await _pceFlushCardSave(); } finally { _pceSlidesBusy = false; }
+    return true;
+}
+/** A slide change asked for while another is still landing: said, not silently dropped. */
+function _pceSayStillSaving() {
+    const text = 'Still saving the last change — try again in a moment.';
+    _pceSetSlidesMsg(text, 'error');
+    window.showToast?.(text, { icon: '⏳' });
+}
+
 async function _pceMoveSlide(i, dir) {
-    if (_pceSlidesBusy) return;   // a change is still landing; this one would work from the old order
+    if (!await _pceLandCardEditFirst()) return;   // a change is still landing; this one would work from the old order
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     const ids = _pceSlideIds(post);
     const j = i + dir;
@@ -14920,7 +14943,7 @@ async function _pceMoveSlide(i, dir) {
 }
 
 async function _pceRemoveSlide(i) {
-    if (_pceSlidesBusy) return;   // a change is still landing; this one would work from the old order
+    if (!await _pceLandCardEditFirst()) return;   // a change is still landing; this one would work from the old order
     const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
     const ids = _pceSlideIds(post);
     if (i < 0 || i >= ids.length) return;
@@ -15040,12 +15063,11 @@ async function _pceAddSlidesFromLibrary() {
     const picked = _pceSlidePick.slice();
     _pceSlideLibBusy = true;
     _pceRenderSlideLibraryFoot();
-    await _pcePersistSlides(_pceSlideIds(post).concat(picked));
+    const took = await _pcePersistSlides(_pceSlideIds(post).concat(picked));
     _pceSlideLibBusy = false;
-    // Close only if the save actually took. _pcePersistSlides reports its own failures and leaves
-    // the post untouched, so on failure the picker stays open with the selection intact to retry.
-    const now = new Set(_pceSlideIds(post));
-    if (picked.every(id => now.has(id))) _pceCloseSlideLibrary();
+    // Close only if the save actually took. _pcePersistSlides says why it didn't (a failure, or another
+    // change still landing) and leaves the post untouched, so the picker stays open to retry.
+    if (took) _pceCloseSlideLibrary();
     else _pceRenderSlideLibrary();
 }
 
@@ -15053,6 +15075,9 @@ async function _pceAddSlidesFromLibrary() {
 async function _pceAddSlides(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    // Another slide change still landing: say so. Taking the lock here would let this upload's save
+    // work from the old order and quietly undo that change (review of #1076).
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return; }
     const postId = _rqReviewPostId;
     const post = postId != null ? _rqPostCache[postId] : null;
     if (!post) return;
@@ -15074,7 +15099,9 @@ async function _pceAddSlides(fileList) {
             ids.push(asset.id);
         }
         _pceSlidesBusy = false;
-        await _pcePersistSlides(ids);
+        // The files are in the library either way; they are on the POST only if this took. On a failure
+        // _pcePersistSlides has said why, and the picker stays open so they can be picked from there.
+        if (!await _pcePersistSlides(ids)) return;
         _pceCloseSlideLibrary();   // the picker's own upload button led here; its job is done
         // AFTER the save, or its own "Slides updated." would overwrite this and the dropped files
         // would vanish without a word — the user picked 5, got 2, and nothing said so.
@@ -15089,9 +15116,11 @@ async function _pceAddSlides(fileList) {
 }
 
 /** The single write path: hand the server the whole ordered list and re-render from what it returns. */
+/** Save the slide list. True when it took; false when it failed or another change was still landing (both said). */
 async function _pcePersistSlides(assetIds) {
     const postId = _rqReviewPostId;
-    if (postId == null || !_rqPostCache[postId] || _pceSlidesBusy) return;
+    if (postId == null || !_rqPostCache[postId]) return false;
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return false; }
     // Locked FIRST: landing the pending card edit below takes a render and an upload, and a second
     // Move/Remove in that time would work from the old order and race this one.
     _pceSlidesBusy = true;
@@ -15102,7 +15131,7 @@ async function _pcePersistSlides(assetIds) {
     // Read AFTER that save: it refetches the post group, which replaces the cached post object, and the
     // new slide order written to the old one would never show.
     const post = _rqPostCache[postId];
-    if (!post) { _pceSlidesBusy = false; _pceRenderSlides(); return; }
+    if (!post) { _pceSlidesBusy = false; _pceRenderSlides(); return false; }
     try {
         const res = await fetch('/.netlify/functions/set-post-slides', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -15132,10 +15161,12 @@ async function _pcePersistSlides(assetIds) {
         _pceSlidesBusy = false;
         _rqReviewRenderActive();
         _pceSetSlidesMsg('Slides updated.', 'ok');
+        return true;
     } catch (err) {
         _pceSlidesBusy = false;
         _pceRenderSlides();
         _pceSetSlidesMsg(err.message || 'Could not save the slides.', 'error');
+        return false;
     }
 }
 
@@ -18658,7 +18689,10 @@ function _pceSyncForPost(post) {
     const slideChanged = _pceState.assetId !== slideAssetId;
     // Geometry belongs to whichever card was last previewed — drop it, or this post's handles get
     // drawn on the previous post's boxes until the first render comes back.
-    if (_pceState.postId !== post.id || slideChanged) {
+    // Kept before it is overwritten below: the "same card, save still pending" test compares against
+    // it, and read after the assignment it was always the same post (review of #1076).
+    const prevPostId = _pceState.postId;
+    if (prevPostId !== post.id || slideChanged) {
         _pceState.geo = null;
         const img = _pceEl('pce-preview');
         if (img) img.removeAttribute('src');
@@ -18676,7 +18710,7 @@ function _pceSyncForPost(post) {
     // with the value they just changed away from, and the card would snap back to the original brand
     // style. Only skipped for the same post: a genuine post switch must reseed, pending or not
     // (_pceFlushCardSave has already been given the chance to land it).
-    const sameCardStillPending = _pceState.postId === post.id && !slideChanged && _pceCardSavePending();
+    const sameCardStillPending = prevPostId === post.id && !slideChanged && _pceCardSavePending();
     if (!sameCardStillPending) {
         _pceState.base = {
             headline: rp.headline || card.headline || '',

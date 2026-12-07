@@ -47,12 +47,12 @@ check('"Use these" ADDS after the existing slides (never replaces), in tick orde
     assert.ok(fn.includes('const additions = picked.filter(id => !existing.includes(id));'), 'no duplicates');
     assert.ok(fn.includes('const wanted = existing.concat(additions);'), 'existing slides kept, additions after');
     assert.ok(fn.includes('wanted.length > slides.max) return;'), 'never sends more than the format holds');
-    assert.ok(fn.includes('await _pcePersistSlides(wanted);'));
+    assert.ok(fn.includes('const took = await _pcePersistSlides(wanted);'));
 });
 
 check('ticks are cleared and the picker closes only when the save really took, in order', () => {
     const fn = between('window._pceOwnUseAsSlides = async function () {', 'window._pceOwnReplace = async function');
-    const save = fn.indexOf('await _pcePersistSlides(wanted);');
+    const save = fn.indexOf('const took = await _pcePersistSlides(wanted);');
     const clear = fn.indexOf('_pceOwnPicked = [];');
     assert.ok(save > 0 && clear > save, 'selection kept until after the save');
     assert.ok(fn.includes('now.every((id, i) => id === wanted[i])'), 'order checked, not just presence');
