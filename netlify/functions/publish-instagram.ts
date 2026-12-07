@@ -19,6 +19,7 @@ import { markPostMediaPosted } from '../../src/utils/release-post-media';
 import { resolvePostMediaList } from '../../src/utils/social-publish';
 import { composePostText } from '../../src/utils/post-link';
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { createHash } from 'node:crypto';
 import { isMetaAppBlocked, APP_BLOCK_HOLD_MS, recordMetaAppBlock, clearMetaAppBlock } from '../../src/utils/meta-app-block';
 
 const BATCH = 100;
@@ -107,7 +108,7 @@ async function graphJson<T>(res: Response): Promise<T> {
  * and only the unlucky case waits at all.
  */
 const VIDEO_POLL = { firstDelayMs: 5_000, intervalMs: 5_000, timeoutMs: 120_000, what: 'Video processing' } as const;
-const IMAGE_POLL = { firstDelayMs: 0, intervalMs: 1_000, timeoutMs: 30_000, what: 'Image processing' } as const;
+const IMAGE_POLL = { firstDelayMs: 0, intervalMs: 1_000, timeoutMs: 8_000, what: 'Image processing' } as const;
 /**
  * A carousel's parent container is asynchronous too. The old comment here said it "is not what a
  * CAROUSEL container reports" and skipped the check — Meta's docs say otherwise, and prod post 5775
@@ -115,7 +116,64 @@ const IMAGE_POLL = { firstDelayMs: 0, intervalMs: 1_000, timeoutMs: 30_000, what
  * instant the parent existed. Checked immediately like an image, but given a little longer: Meta
  * assembles every slide before it reports FINISHED.
  */
-const CAROUSEL_POLL = { firstDelayMs: 0, intervalMs: 2_000, timeoutMs: 45_000, what: 'Carousel processing' } as const;
+const CAROUSEL_POLL = { firstDelayMs: 0, intervalMs: 2_000, timeoutMs: 8_000, what: 'Carousel processing' } as const;
+
+// ⚠️ Why the image and carousel waits are SHORT (8s): this runs as a scheduled function, which
+// Netlify stops at ~30s. #1072 waited up to 45s for a carousel, and the 7-picture retry of prod post
+// 5775 (2026-12-07 15:11) was killed mid-wait — left in 'publishing', saving nothing. A container
+// that is not ready in time is now left for the NEXT run, which resumes it (decideResume) instead
+// of building it again.
+
+/**
+ * What the stored container_id holds: `<container id>:<fingerprint>`. The fingerprint is of exactly
+ * what the container was built from, so a post edited after a failed attempt is never published
+ * from its OLD container. A bare id (written before this change) has no fingerprint, so it is only
+ * trusted for the one question that needs no fingerprint: was it already published?
+ */
+export function containerFingerprint(parts: { caption: string; assetIds: number[]; isVideo: boolean }): string {
+    return createHash('sha256').update(JSON.stringify([parts.caption, parts.assetIds, parts.isVideo])).digest('hex').slice(0, 16);
+}
+/**
+ * The live media a cut-off run published, found by caption among the account's newest media
+ * (newest first, as Graph returns them). Whitespace is normalised because Instagram can read a
+ * caption back with different line endings or spacing; the newest match wins.
+ */
+export function findPublishedMediaId(media: { id: string; caption?: string }[], caption: string): string | null {
+    const norm = (v: string) => v.replace(/\s+/g, ' ').trim();
+    const want = norm(caption);
+    return media.find(m => norm(m.caption ?? '') === want)?.id ?? null;
+}
+export function storeContainer(id: string, fingerprint: string): string {
+    return `${id}:${fingerprint}`;
+}
+export function parseStoredContainer(v: string | null | undefined): { id: string; fingerprint: string | null } | null {
+    if (!v) return null;
+    const i = v.indexOf(':');
+    return i < 0 ? { id: v, fingerprint: null } : { id: v.slice(0, i), fingerprint: v.slice(i + 1) || null };
+}
+
+/**
+ * A retry with a container already on Instagram: what to do with it.
+ *
+ *   published — Instagram already published it (the run that did so was cut off before it could
+ *               say so). Mark the post published. NEVER build again: that is a double post. This
+ *               wins even without a fingerprint match, because the post IS live either way.
+ *   publish   — same content, ready: publish it now, no rebuilding, no waiting.
+ *   wait      — same content, still processing, or Graph could not be reached: next run.
+ *   rebuild   — expired, rejected, unknown, or the post changed since: build afresh.
+ */
+export function decideResume(
+    stored: { id: string; fingerprint: string | null },
+    currentFingerprint: string,
+    read: { status: number | null; status_code?: string },
+): 'published' | 'publish' | 'wait' | 'rebuild' {
+    if (read.status_code === 'PUBLISHED') return 'published';
+    if (read.status == null || read.status === 429 || read.status >= 500) return 'wait';
+    if (stored.fingerprint !== currentFingerprint) return 'rebuild';
+    if (read.status_code === 'FINISHED') return 'publish';
+    if (read.status_code === 'IN_PROGRESS') return 'wait';
+    return 'rebuild';
+}
 
 /**
  * Wait for a media container to report FINISHED before publishing it.
@@ -236,6 +294,7 @@ export default withLambda(async () => {
         hashtags: string | null; platform_post_id: string | null; connection_id: number | null;
         attempt_count: number; publish_date: string; post_format: string; assistant_id: number | null;
         content_asset_ids: unknown; link_url: string | null; cta_text: string | null;
+        container_id: string | null;
     }>(
         `UPDATE scheduled_posts SET status = 'publishing', updated_at = now()
          WHERE id IN (
@@ -253,7 +312,7 @@ export default withLambda(async () => {
            FOR UPDATE SKIP LOCKED)
          RETURNING id, user_id, organisation_id, caption, hashtags, platform_post_id,
                 connection_id, attempt_count, publish_date, post_format, assistant_id,
-                content_asset_ids, link_url, cta_text`
+                content_asset_ids, link_url, cta_text, container_id`
     );
 
     if (!posts.length) {
@@ -328,9 +387,91 @@ export default withLambda(async () => {
             const slides = await resolvePostMediaList(db, post.content_asset_ids).catch(() => []);
             const isCarousel = slides.length > 1;
 
+            const fingerprint = containerFingerprint({
+                caption: fullCaption,
+                assetIds: slides.length ? slides.map(sl => sl.assetId)
+                    : (Array.isArray(post.content_asset_ids) ? post.content_asset_ids.map(Number) : []),
+                isVideo,
+            });
+
+            // Everything that happens once Instagram has published — shared by a fresh publish and
+            // by a resumed one whose earlier run was cut off after Instagram published it.
+            const finishPublished = async (instagramPostId: string | null) => {
+                // The post's public address. An Instagram media id is opaque — the permalink has to be
+                // asked for. Best effort and bounded: a published post must never be reported as failed,
+                // or held up, because we could not learn its URL (the notification then opens it in the app).
+                let liveUrl: string | null = null;
+                if (instagramPostId) try {
+                    const pr = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${instagramPostId}?fields=permalink&access_token=${encodeURIComponent(token)}`,
+                        { signal: AbortSignal.timeout(4000) });
+                    const pj = pr.ok ? await pr.json() : null;
+                    if (pj && typeof pj.permalink === 'string' && /^https:\/\/(www\.)?instagram\.com\//.test(pj.permalink)) liveUrl = pj.permalink;
+                } catch { /* no URL — the notification falls back to opening the post in the app */ }
+                const idSql = instagramPostId && /^\d+$/.test(instagramPostId) ? `'${instagramPostId}'` : 'NULL';
+                await db.execute(
+                    `UPDATE scheduled_posts SET status = 'published', platform_post_id = ${idSql}, published_at = now(), updated_at = now()${liveUrl ? `, platform_post_url = '${liveUrl.replace(/'/g, "''")}'` : ''} WHERE id = ${post.id}`
+                );
+
+                // US2 AC2.5: burn any Pexels asset on this post so it is never reused (idempotent).
+                await recordPostedAssets(db, { orgId: post.organisation_id, userId: post.user_id, scheduledPostId: post.id })
+                    .catch(e => console.warn(`[publish-instagram] recordPostedAssets failed for post ${post.id}:`, e?.message || e));
+
+                // Media has gone live — start its 30-day retention clock so content-retention.ts can
+                // reclaim the R2 bytes. Instagram fetched its own copy from the URL we handed the Graph
+                // API, so the published post does not depend on ours surviving.
+                await markPostMediaPosted(db, [post.id])
+                    .catch(e => console.warn(`[publish-instagram] markPostMediaPosted failed for post ${post.id}:`, e?.message || e));
+
+                await createNotification(db, 'post_published_instagram', {
+                    userId: post.user_id,
+                    metadata: { postId: post.id, platform: 'instagram', instagramPostId, postUrl: liveUrl, assistantId: post.assistant_id },
+                });
+
+                succeeded++;
+            };
+
+            // ── Resume a container an earlier run already built ─────────────────────────────────
+            let resumeContainerId: string | null = null;
+            const stored = parseStoredContainer(post.container_id);
+            if (stored) {
+                const read = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${stored.id}?fields=status_code&access_token=${encodeURIComponent(token)}`,
+                    { signal: AbortSignal.timeout(5000) })
+                    .then(async r => ({ status: r.status as number | null, ...(await graphJson<{ status_code?: string }>(r)) }))
+                    .catch(() => ({ status: null as number | null, status_code: undefined as string | undefined }));
+                const decision = decideResume(stored, fingerprint, read);
+                console.log(`[publish-instagram] post ${post.id} resume ${stored.id}: ${read.status} ${read.status_code ?? '-'} → ${decision}`);
+                if (decision === 'published') {
+                    // The media id is not on the container; find it among the account's newest media
+                    // by caption. Not found = still published, just without a link.
+                    let mediaId: string | null = null;
+                    try {
+                        const mr = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${igUserId}/media?fields=id,caption&limit=10&access_token=${encodeURIComponent(token)}`,
+                            { signal: AbortSignal.timeout(4000) });
+                        const mj = await graphJson<{ data?: { id: string; caption?: string }[] }>(mr);
+                        mediaId = findPublishedMediaId(mj.data ?? [], fullCaption);
+                    } catch { /* published without a link */ }
+                    // Without an id the post's stats are never collected and the notification has no
+                    // link — say so in the log, so the id can be filled in by hand.
+                    if (!mediaId) console.warn(`[publish-instagram] post ${post.id} was already published (container ${stored.id}) but its media id was not found by caption — platform_post_id left empty`);
+                    await finishPublished(mediaId);
+                    return;
+                }
+                if (decision === 'wait') {
+                    await handlePublishFailure(db, post, {
+                        httpStatus: read.status, errorCode: null,
+                        errorMessage: 'Instagram is still preparing this post.',
+                        isRetryable: true,
+                    }, now);
+                    return;
+                }
+                if (decision === 'publish') resumeContainerId = stored.id;
+            }
+
             let containerId: string;
 
-            if (isCarousel) {
+            if (resumeContainerId) {
+                containerId = resumeContainerId;
+            } else if (isCarousel) {
                 // Video SLIDES are deliberately refused for now. Instagram requires each video child
                 // container to reach FINISHED before the parent is assembled, and shipping that
                 // polling untested would fail at publish time — on a post the reviewer had already
@@ -349,7 +490,9 @@ export default withLambda(async () => {
                 const childIds: string[] = [];
                 let childFailure: FailureReason | null = null;
 
-                for (let i = 0; i < slides.length; i++) {
+                // Built all at once: one after another, 7 slides used most of the ~30s run on
+                // their own.
+                const built = await Promise.all(slides.map(async (_slide, i): Promise<{ id: string } | { failure: FailureReason }> => {
                     const slideIsVideo = slides[i].kind === 'video';
                     const childBody: Record<string, string | boolean> = {
                         is_carousel_item: true,
@@ -368,16 +511,19 @@ export default withLambda(async () => {
                     const childData = await graphJson<{ id?: string; error?: { code: number; message: string; error_subcode?: number } }>(childRes);
                     if (!childData.id) {
                         const err = childData.error;
-                        childFailure = {
+                        return { failure: {
                             httpStatus: childRes.status,
                             errorCode: err?.code ?? null,
                             errorMessage: `Slide ${i + 1}: ${err?.message ?? `could not be prepared (${childRes.status})`}`,
                             errorSubcode: err?.error_subcode,
                             isRetryable: isRetryable(childRes.status, err?.code ?? null),
-                        };
-                        break;
+                        } };
                     }
-                    childIds.push(childData.id);
+                    return { id: childData.id };
+                }));
+                for (const b of built) {
+                    if ('failure' in b) { childFailure = b.failure; break; }
+                    childIds.push(b.id);
                 }
 
                 // Each slide is its own asynchronous container. Assembling the parent from a slide
@@ -460,7 +606,8 @@ export default withLambda(async () => {
 
             containerId = mediaData.id;
             }
-            await db.update(scheduledPosts).set({ containerId, updatedAt: new Date() }).where(eq(scheduledPosts.id, post.id));
+            if (!resumeContainerId) {
+            await db.update(scheduledPosts).set({ containerId: storeContainer(containerId, fingerprint), updatedAt: new Date() }).where(eq(scheduledPosts.id, post.id));
 
             // Wait for the container to report FINISHED — every kind, carousels included (see
             // CAROUSEL_POLL: skipping the parent burned prod post 5775 on all 3 attempts).
@@ -474,6 +621,7 @@ export default withLambda(async () => {
                     if (!wait.reason.isRetryable) failed++;
                     return;
                 }
+            }
             }
 
             // Step 2: publish the container
@@ -496,38 +644,7 @@ export default withLambda(async () => {
                 return;
             }
 
-            // Success
-            const instagramPostId = publishData.id;
-            // The post's public address. An Instagram media id is opaque — the permalink has to be
-            // asked for. Best effort and bounded: a published post must never be reported as failed,
-            // or held up, because we could not learn its URL (the notification then opens it in the app).
-            let liveUrl: string | null = null;
-            try {
-                const pr = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${instagramPostId}?fields=permalink&access_token=${encodeURIComponent(token)}`,
-                    { signal: AbortSignal.timeout(4000) });
-                const pj = pr.ok ? await pr.json() : null;
-                if (pj && typeof pj.permalink === 'string' && /^https:\/\/(www\.)?instagram\.com\//.test(pj.permalink)) liveUrl = pj.permalink;
-            } catch { /* no URL — the notification falls back to opening the post in the app */ }
-            await db.execute(
-                `UPDATE scheduled_posts SET status = 'published', platform_post_id = '${instagramPostId}', published_at = now(), updated_at = now()${liveUrl ? `, platform_post_url = '${liveUrl.replace(/'/g, "''")}'` : ''} WHERE id = ${post.id}`
-            );
-
-            // US2 AC2.5: burn any Pexels asset on this post so it is never reused (idempotent).
-            await recordPostedAssets(db, { orgId: post.organisation_id, userId: post.user_id, scheduledPostId: post.id })
-                .catch(e => console.warn(`[publish-instagram] recordPostedAssets failed for post ${post.id}:`, e?.message || e));
-
-            // Media has gone live — start its 30-day retention clock so content-retention.ts can
-            // reclaim the R2 bytes. Instagram fetched its own copy from the URL we handed the Graph
-            // API, so the published post does not depend on ours surviving.
-            await markPostMediaPosted(db, [post.id])
-                .catch(e => console.warn(`[publish-instagram] markPostMediaPosted failed for post ${post.id}:`, e?.message || e));
-
-            await createNotification(db, 'post_published_instagram', {
-                userId: post.user_id,
-                metadata: { postId: post.id, platform: 'instagram', instagramPostId, postUrl: liveUrl, assistantId: post.assistant_id },
-            });
-
-            succeeded++;
+            await finishPublished(publishData.id);
 
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);

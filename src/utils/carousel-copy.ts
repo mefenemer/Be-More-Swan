@@ -16,10 +16,74 @@
 
 import { gatewayGenerate } from '../lib/ai-gateway';
 import { MAX_HEADLINE_CHARS, MAX_SUBLINE_CHARS } from '../lib/brand-card';
-import { captionListItems, fixCaptionListCount, type CarouselSlideTexts } from './top-lists';
+import { captionAfterList, captionListItems, fixCaptionListCount, type CarouselSlideTexts } from './top-lists';
 
 export interface CarouselSlide { headline: string; subline?: string }
-export interface CarouselCopy { slides: CarouselSlide[]; written: boolean }
+export interface CarouselCopy {
+    slides: CarouselSlide[];
+    written: boolean;
+    /**
+     * Settles once the model call has finished, however late (review of #1070). When the timer wins, the
+     * call keeps running and is still billed; gatewayGenerate writes its ai_usage_log row before it
+     * resolves, but only while the function is alive — Netlify can freeze it at its return and the write
+     * is lost (memory: usage-log-writes-lost). The caller waits on this, bounded, before it returns.
+     * Never rejects.
+     */
+    settled: Promise<void>;
+}
+
+/**
+ * The 26 s synchronous limit, shared out (review of #1070). make-carousel renders this many cards at
+ * once; each wave of renders is given CARD_WAVE_BUDGET_MS — measured 2026-12-07 at ~100 ms per warm
+ * render locally (~1.9 s for the first, which loads the fonts), plus an R2 upload, an insert and the
+ * logo fetch (capped at 4 s by inlineLogo, but in parallel within a wave) on Lambda.
+ */
+export const CARD_RENDER_CONCURRENCY = 4;
+export const CARD_WAVE_BUDGET_MS = 2_000;
+/** By this long after the request started, make-carousel stops waiting for a late model call's cost. */
+export const CAROUSEL_RETURN_BY_MS = 22_000;
+/** What the model and the renders share; the rest is auth, reads, the slide writes and the reply. */
+const MODEL_AND_RENDER_BUDGET_MS = 18_000;
+const MAX_DEADLINE_MS = 12_000;
+const MIN_DEADLINE_MS = 5_000;
+
+/**
+ * How long the model may take to write a carousel of `slideCount` slides: what is left of the shared
+ * budget once every wave of card renders has its share, between 5 and 12 s. 20 slides → 8 s. Pure.
+ */
+export function carouselCopyDeadlineMs(slideCount: number): number {
+    const waves = Math.ceil(Math.max(1, slideCount) / CARD_RENDER_CONCURRENCY);
+    return Math.max(MIN_DEADLINE_MS, Math.min(MAX_DEADLINE_MS, MODEL_AND_RENDER_BUDGET_MS - waves * CARD_WAVE_BUDGET_MS));
+}
+
+/**
+ * `fn` over `items` with at most `limit` running at once; results in input order. After a failure no new
+ * work starts, and the work already running is let FINISH before the first error is thrown (re-review of
+ * #1073): a caller that answers at once would leave renders uploading after its reply, or frozen halfway.
+ */
+export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+    const out = new Array<R>(items.length);
+    let next = 0;
+    let firstError: { err: unknown } | null = null;
+    const worker = async () => {
+        while (!firstError && next < items.length) {
+            const i = next++;
+            try { out[i] = await fn(items[i], i); } catch (err) { firstError ??= { err }; }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+    if (firstError) throw (firstError as { err: unknown }).err;
+    return out;
+}
+
+/** Wait for `p` at most `ms`; true when it settled in time. Never rejects. */
+export async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+    if (ms <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+    const done = p.then(() => true as const, () => true as const);
+    return Promise.race([done, late]).finally(() => clearTimeout(timer));
+}
 
 /** Every carousel format takes at most 20 slides. */
 const MAX_SLIDES = 20;
@@ -60,13 +124,19 @@ function fitLine(t: string, max: number): string | null {
 }
 
 const words = (t: string) => new Set((t.toLowerCase().match(/[a-zÀ-ɏ']{4,}/g) ?? []).map((w) => w.replace(/'s$/, '')));
+/** Words too common to show a closing line is about the caption's own call to action. */
+const COMMON = new Set(['your', 'you\'re', 'with', 'this', 'that', 'what', 'have', 'from', 'more', 'just', 'will', 'them', 'they', 'their', 'about', 'into', 'here', 'there', 'than', 'then', 'when', 'were', 'been', 'only', 'also', 'some', 'want', 'need']);
 
 /**
  * The model's reply as slides, or null when it can't be trusted: not JSON, the wrong number of item
  * slides, a line too long for a card, or an item slide sharing no word with its own item (a sign it
- * wrote about something else). Numbers each item slide "1. …". Pure.
+ * wrote about something else). Numbers each item slide "1. …".
+ *
+ * The closing slide must share a word (not a common one) with `after`, what the caption says after its
+ * list — its call to action (review of #1070). One that doesn't, or is far too long, is DROPPED and the
+ * rest kept: a doubtful last slide is no reason to throw away good item slides. Pure.
  */
-export function readCarouselCopy(text: string, items: string[], cover: string): CarouselSlide[] | null {
+export function readCarouselCopy(text: string, items: string[], cover: string, after = ''): CarouselSlide[] | null {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
@@ -87,8 +157,10 @@ export function readCarouselCopy(text: string, items: string[], cover: string): 
         out.push({ headline: `${i + 1}. ${headline}`, ...(subline ? { subline } : {}) });
     }
     const close = fitLine(clean(raw.close), CLOSE_MAX);
-    if (close === null) return null;
-    if (close && out.length < MAX_SLIDES) out.push({ headline: close });
+    const cta = words(after);
+    const closeFromCaption = !!close && [...words(close)].some((w) => !COMMON.has(w) && cta.has(w));
+    if (close && !closeFromCaption) console.warn('[carousel-copy] closing slide is not the caption\'s call to action; left off');
+    if (close && closeFromCaption && out.length < MAX_SLIDES) out.push({ headline: close });
     return out.every((s) => s.headline.length <= MAX_HEADLINE_CHARS) ? out : null;
 }
 
@@ -112,10 +184,11 @@ export async function writeCarouselCopy(
     deadlineMs = 12_000,
     generate: Generate = gatewayGenerate,
 ): Promise<CarouselCopy> {
-    const fallback = { slides: verbatimSlides(texts), written: false };
+    let settled: Promise<void> = Promise.resolve();
+    const fallback = () => ({ slides: verbatimSlides(texts), written: false, settled });
     const fixed = fixCaptionListCount(caption);
     const items = captionListItems(fixed).slice(0, MAX_SLIDES - 2);
-    if (items.length !== texts.items.length) return fallback;
+    if (items.length !== texts.items.length) return fallback();
     try {
         const p = carouselCopyPrompt(fixed, items.length);
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -124,14 +197,15 @@ export async function writeCarouselCopy(
             system: p.system, messages: [{ role: 'user', content: p.user }], maxTokens: 1500, deadlineMs,
             usage: { workspaceId: usage.workspaceId, userId: usage.userId, assistantId: usage.assistantId },
         });
-        call.catch(() => undefined);   // a late failure after the timer won must not surface as unhandled
+        // Also what stops a late failure after the timer won surfacing as unhandled.
+        settled = call.then(() => undefined, () => undefined);
         const gw = await Promise.race([call, timeout]).finally(() => clearTimeout(timer));
-        if (!gw) { console.warn(`[carousel-copy] no answer within ${deadlineMs} ms; using the caption's own lines`); return fallback; }
-        const slides = readCarouselCopy(gw.text || '', items, texts.cover);
+        if (!gw) { console.warn(`[carousel-copy] no answer within ${deadlineMs} ms; using the caption's own lines`); return fallback(); }
+        const slides = readCarouselCopy(gw.text || '', items, texts.cover, captionAfterList(fixed));
         if (!slides) console.warn('[carousel-copy] reply failed the checks; using the caption\'s own lines');
-        return slides ? { slides, written: true } : fallback;
+        return slides ? { slides, written: true, settled } : fallback();
     } catch (err) {
         console.warn('[carousel-copy] model call failed; using the caption\'s own lines', err instanceof Error ? err.message : err);
-        return fallback;
+        return fallback();
     }
 }
