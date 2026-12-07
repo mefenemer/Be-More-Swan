@@ -30,7 +30,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isRetryable, isThrottle, waitForContainerReady } from '../netlify/functions/publish-instagram';
+import { isRetryable, isThrottle, waitForContainerReady, decideResume, containerFingerprint, storeContainer, parseStoredContainer } from '../netlify/functions/publish-instagram';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -266,6 +266,63 @@ check('carousels wait for their slides AND their parent before publishing (prod 
     assert.ok(src.includes('isCarousel ? CAROUSEL_POLL'), 'the parent uses the carousel profile');
     const slideLoop = src.slice(src.indexOf('is_carousel_item: true'), src.indexOf("media_type: 'CAROUSEL'"));
     assert.ok(slideLoop.includes('childIds.map(id => waitForContainerReady('), 'every slide is checked, together, before assembly');
+});
+
+// ── Resuming a container an earlier run built (prod post 5775, 2026-12-07 15:11) ──────────────
+const FP = containerFingerprint({ caption: 'Seven ways', assetIds: [1, 2, 3], isVideo: false });
+
+check('a container Instagram already PUBLISHED is marked published, never rebuilt (no double post)', () => {
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 200, status_code: 'PUBLISHED' }), 'published');
+    // Even a bare id from before fingerprints, and even if the post changed since: it IS live.
+    assert.equal(decideResume({ id: 'c', fingerprint: null }, FP, { status: 200, status_code: 'PUBLISHED' }), 'published');
+    assert.equal(decideResume({ id: 'c', fingerprint: 'other' }, FP, { status: 200, status_code: 'PUBLISHED' }), 'published');
+});
+
+check('same content and ready: publish it straight away', () => {
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 200, status_code: 'FINISHED' }), 'publish');
+});
+
+check('same content still processing, or Graph unreachable: leave it for the next run', () => {
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 200, status_code: 'IN_PROGRESS' }), 'wait');
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 503 }), 'wait');
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: null }), 'wait');
+});
+
+check('a post edited since its container was built is NEVER published from the old container', () => {
+    const edited = containerFingerprint({ caption: 'Seven ways (edited)', assetIds: [1, 2, 3], isVideo: false });
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, edited, { status: 200, status_code: 'FINISHED' }), 'rebuild');
+    const reordered = containerFingerprint({ caption: 'Seven ways', assetIds: [3, 2, 1], isVideo: false });
+    assert.notEqual(reordered, FP, 'slide order is part of the post');
+});
+
+check('a bare id (no fingerprint) that is not published is rebuilt', () => {
+    assert.equal(decideResume({ id: 'c', fingerprint: null }, FP, { status: 200, status_code: 'FINISHED' }), 'rebuild');
+});
+
+check('expired, rejected or unreadable containers are rebuilt', () => {
+    for (const status_code of ['EXPIRED', 'ERROR', undefined]) {
+        assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 200, status_code }), 'rebuild', String(status_code));
+    }
+    assert.equal(decideResume({ id: 'c', fingerprint: FP }, FP, { status: 400 }), 'rebuild', 'gone (#100)');
+});
+
+check('stored container round-trips; a bare id parses with no fingerprint', () => {
+    assert.deepEqual(parseStoredContainer(storeContainer('18180092629477283', FP)), { id: '18180092629477283', fingerprint: FP });
+    assert.deepEqual(parseStoredContainer('18180092629477283'), { id: '18180092629477283', fingerprint: null });
+    assert.equal(parseStoredContainer(null), null);
+});
+
+check('one run stays well inside the ~30s scheduled-function limit', () => {
+    const src = readFileSync(join(__dirname, '../netlify/functions/publish-instagram.ts'), 'utf8');
+    for (const name of ['IMAGE_POLL', 'CAROUSEL_POLL']) {
+        const line = src.split('\n').find(l => l.startsWith(`const ${name} =`)) ?? '';
+        const ms = Number((line.match(/timeoutMs: ([\d_]+)/)?.[1] ?? 'NaN').replace(/_/g, ''));
+        assert.ok(ms <= 10_000, `${name} waits ${ms}ms`);
+    }
+    assert.ok(src.includes('const built = await Promise.all(slides.map('), 'slides are built at the same time');
+    assert.ok(src.includes('content_asset_ids, link_url, cta_text, container_id`'), 'the claim returns the stored container');
+    assert.ok(src.indexOf('parseStoredContainer(post.container_id)') < src.indexOf("media_type: 'CAROUSEL'"), 'resume is checked before building');
+    assert.ok(src.includes('containerId: storeContainer(containerId, fingerprint)'), 'the container is stored with its fingerprint');
 });
 
 void Promise.all(checks).then(() => console.log(`\n${passed} passed\n`));
