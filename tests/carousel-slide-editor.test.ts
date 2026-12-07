@@ -168,7 +168,22 @@ check('re-review of #1076: uploading files is the third add path, and it waits i
     const add = fnSource('_pceAddSlides');
     const busy = add.indexOf('if (_pceSlidesBusy) { _pceSayStillSaving(); return; }');
     assert.ok(busy > 0 && busy < add.indexOf('_pceSlidesBusy = true;'), 'an upload takes the lock from a change still landing');
-    assert.ok(add.includes('if (!await _pcePersistSlides(ids)) return;'), 'the picker closes even when the save failed');
+    assert.ok(add.includes('if (!await _pcePersistSlides(ids)) {'), 'the picker closes even when the save failed');
+});
+check('review of #1078: a failed upload save offers the files again, ticked in a freshly loaded picker', () => {
+    const add = fnSource('_pceAddSlides');
+    assert.ok(add.includes('if (!await _pcePersistSlides(ids)) { await _pceOfferUploadedAgain(ids.slice(-take.length)); return; }'));
+    const offer = fnSource('_pceOfferUploadedAgain');
+    assert.ok(offer.indexOf('await _pceReloadSlideLibrary();') < offer.indexOf('_pceSlidePick = '), 'the grid is not reloaded before the files are ticked');
+    assert.ok(offer.includes('add them with + when you’re ready'), 'a canvas drop (no picker) is not told where the files went');
+    assert.ok(fnSource('_pceOpenSlideLibrary').includes('await _pceReloadSlideLibrary();'), 'two copies of the library fetch');
+    assert.ok(fnSource('_pceReloadSlideLibrary').includes("fetch('/.netlify/functions/content-assets')"));
+});
+check('review of #1078: a canvas drop checks for a change still landing BEFORE switching the format', () => {
+    const at = ws.indexOf('    // Another slide change still landing: say so BEFORE switching the format');
+    assert.ok(at > 0, 'the canvas drop has no busy check');
+    const after = ws.slice(at);
+    assert.ok(after.indexOf('if (_pceSlidesBusy) { _pceSayStillSaving(); return; }') < after.indexOf('await _pceChooseFormat(target.k);'), 'the format switches before the busy check');
 });
 check('review of #1076: "same card, save still pending" compares the PREVIOUS post id', () => {
     const sync = ws.slice(ws.indexOf('    const card = _pceCardOf(post);\n    // Only a card is mounted'), ws.indexOf('// The two-column stage only earns'));
