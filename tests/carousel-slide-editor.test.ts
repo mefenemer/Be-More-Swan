@@ -82,7 +82,7 @@ check('the editor mounts on the slide\'s card and says which slide it is', () =>
     const sync = ws.slice(ws.indexOf('    const card = _pceCardOf(post);\n    // Only a card is mounted'), ws.indexOf('// The two-column stage only earns'));
     assert.ok(sync.includes('const hasCard = !!card && _pceMountCanvas();'));
     assert.ok(sync.includes('const slideAssetId = _pceCardSlideAssetId(post);'));
-    assert.ok(sync.includes('if (_pceState.postId !== post.id || slideChanged) {'), 'switching slides keeps the last slide\'s handles');
+    assert.ok(sync.includes('if (prevPostId !== post.id || slideChanged) {'), 'switching slides keeps the last slide\'s handles');
     assert.ok(sync.includes('_pceState.assetId = slideAssetId;'));
     assert.ok(sync.includes('!slideChanged && _pceCardSavePending()'));
     assert.ok(sync.includes('`Slide ${Math.min(_pceSlideIndex, _pceSlides(post).length - 1) + 1}: branded card`'));
@@ -143,6 +143,32 @@ check('choosing a style, the picker and making a card all leave a carousel alone
     vm.runInContext(fnSource('_pceIsCarousel'), ctx);
     ctx.p = { slides: [{}, {}] }; ctx.q = { slides: [{}] }; ctx.r = {};
     assert.strictEqual(vm.runInContext('JSON.stringify([_pceIsCarousel(p), _pceIsCarousel(q), _pceIsCarousel(r), _pceIsCarousel(null)])', ctx), '[true,false,false,false]');
+});
+check('review of #1076: Move/Remove land a pending card edit BEFORE reading the order or moving the selection', () => {
+    for (const name of ['_pceMoveSlide', '_pceRemoveSlide']) {
+        const f = fnSource(name);
+        const land = f.indexOf('if (!await _pceLandCardEditFirst()) return;');
+        assert.ok(land > 0, `${name} does not land the pending edit first`);
+        assert.ok(land < f.indexOf('_pceSlideIds(post)'), `${name} reads the order before the edit lands`);
+        assert.ok(land < f.indexOf('_pceSlideIndex'), `${name} moves the selection before the edit lands`);
+    }
+    const land = fnSource('_pceLandCardEditFirst');
+    assert.ok(land.indexOf('_pceSlidesBusy = true;') < land.indexOf('await _pceFlushCardSave()'), 'a second click could start while the edit lands');
+    assert.ok(land.includes('finally { _pceSlidesBusy = false; }'));
+});
+check('review of #1076: a slide change while another is landing is SAID, and the add paths go by the save\'s answer', () => {
+    const persist = fnSource('_pcePersistSlides');
+    assert.ok(persist.includes('if (_pceSlidesBusy) { _pceSayStillSaving(); return false; }'), 'a busy strip still drops the change silently');
+    assert.ok(persist.includes('return true;') && persist.includes('return false;'));
+    assert.ok(fnSource('_pceSayStillSaving').includes("_pceSetSlidesMsg(text, 'error')"));
+    assert.ok(fnSource('_pceAddSlidesFromLibrary').includes('const took = await _pcePersistSlides('), 'the library picker judges success from a post object the save may have replaced');
+    assert.ok(ws.includes('const now = _pceSlideIds(_rqPostCache[_rqReviewPostId]);') && ws.includes('if (took && now.length === wanted.length'), 'the media picker judges success from a post object the save may have replaced');
+});
+check('review of #1076: "same card, save still pending" compares the PREVIOUS post id', () => {
+    const sync = ws.slice(ws.indexOf('    const card = _pceCardOf(post);\n    // Only a card is mounted'), ws.indexOf('// The two-column stage only earns'));
+    const prev = sync.indexOf('const prevPostId = _pceState.postId;');
+    assert.ok(prev > 0 && prev < sync.indexOf('_pceState.postId = post.id;'), 'the previous id is read after it is overwritten');
+    assert.ok(sync.includes('const sameCardStillPending = prevPostId === post.id && !slideChanged && _pceCardSavePending();'));
 });
 check('the Media step names a carousel, not "Photo"', () => {
     assert.ok(ws.includes("if (_pceIsCarousel(post)) return `Carousel · ${_pceSlides(post).length} slides`;"));
