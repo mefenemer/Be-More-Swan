@@ -274,10 +274,13 @@ export function estimateWrappedLines(text: string, perLine: number): number {
  * Logos fetched in the last minute, by URL (review of #1073). A carousel draws up to 20 cards, 4 at a
  * time, all with the same logo: fetched per card, a slow logo host (up to the 4 s timeout each) could
  * push a 20-slide carousel past the 26 s synchronous limit. Shared as a PROMISE so the cards of one wave
- * wait on one fetch. Short-lived and small, so a logo the org changes shows within a minute.
+ * wait on one fetch. Short-lived and small, so a logo the org changes shows within a minute. A fetch
+ * that comes back empty (timeout, error) is shared only while it runs, then forgotten: one slow answer
+ * must not draw a minute of cards with the wordmark instead of the logo (re-review of #1073).
  */
 const LOGO_CACHE_MS = 60_000;
-const LOGO_CACHE_MAX = 50;
+/** Each entry can be a ~2.7 MB data URI, and design-render takes any logo URL: kept small. */
+const LOGO_CACHE_MAX = 10;
 const logoCache = new Map<string, { at: number; p: Promise<string | null> }>();
 
 /** Fetch a logo and inline it as a data URI. Returns null on any failure — the card falls back to
@@ -288,9 +291,10 @@ export function inlineLogo(url: string): Promise<string | null> {
     if (hit && now - hit.at < LOGO_CACHE_MS) return hit.p;
     for (const [k, v] of logoCache) if (now - v.at >= LOGO_CACHE_MS) logoCache.delete(k);
     if (logoCache.size >= LOGO_CACHE_MAX) logoCache.delete(logoCache.keys().next().value as string);
-    const p = fetchLogo(url);
-    logoCache.set(url, { at: now, p });
-    return p;
+    const entry = { at: now, p: fetchLogo(url) };
+    logoCache.set(url, entry);
+    void entry.p.then((src) => { if (!src && logoCache.get(url) === entry) logoCache.delete(url); });
+    return entry.p;
 }
 
 async function fetchLogo(url: string): Promise<string | null> {

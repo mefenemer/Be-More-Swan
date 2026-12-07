@@ -56,18 +56,23 @@ export function carouselCopyDeadlineMs(slideCount: number): number {
     return Math.max(MIN_DEADLINE_MS, Math.min(MAX_DEADLINE_MS, MODEL_AND_RENDER_BUDGET_MS - waves * CARD_WAVE_BUDGET_MS));
 }
 
-/** `fn` over `items` with at most `limit` running at once; results in input order. Rejects on the first failure. */
+/**
+ * `fn` over `items` with at most `limit` running at once; results in input order. After a failure no new
+ * work starts, and the work already running is let FINISH before the first error is thrown (re-review of
+ * #1073): a caller that answers at once would leave renders uploading after its reply, or frozen halfway.
+ */
 export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
     const out = new Array<R>(items.length);
     let next = 0;
-    let failed = false;
+    let firstError: { err: unknown } | null = null;
     const worker = async () => {
-        while (!failed && next < items.length) {
+        while (!firstError && next < items.length) {
             const i = next++;
-            try { out[i] = await fn(items[i], i); } catch (err) { failed = true; throw err; }
+            try { out[i] = await fn(items[i], i); } catch (err) { firstError ??= { err }; }
         }
     };
     await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+    if (firstError) throw (firstError as { err: unknown }).err;
     return out;
 }
 

@@ -172,6 +172,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
         }), /render failed/);
         assert.ok(started < 20, `kept starting renders after a failure (${started})`);
     });
+    await check('after a failure, the renders already running finish before the error comes back', async () => {
+        let finished = 0;
+        await assert.rejects(mapWithConcurrency([0, 1, 2, 3], 4, async (n) => {
+            if (n === 0) throw new Error('render failed');
+            await sleep(40);
+            finished++;
+            return n;
+        }), /render failed/);
+        assert.strictEqual(finished, 3, 'the error came back while renders were still uploading');
+    });
     await check('make-carousel renders with the limit and passes the shrinking deadline', () => {
         const src = read('../netlify/functions/make-carousel.ts');
         assert.ok(src.includes('mapWithConcurrency(slidesToDraw, CARD_RENDER_CONCURRENCY,'), 'cards are not rendered a few at a time');
@@ -191,6 +201,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
             assert.strictEqual(calls, 1, `the logo was fetched ${calls} times for 20 cards`);
             assert.ok(got.every((g) => g?.startsWith('data:image/png;base64,')));
             assert.ok(Date.now() - t0 < 400, 'cards waited on separate logo fetches');
+        } finally { globalThis.fetch = realFetch; }
+    });
+    await check('a logo fetch that fails is not remembered: the next card tries again', async () => {
+        const { inlineLogo } = await import('../src/lib/brand-card');
+        const realFetch = globalThis.fetch;
+        let calls = 0;
+        globalThis.fetch = (async () => { calls++; return new Response('nope', { status: 503 }); }) as typeof fetch;
+        try {
+            const url = `https://logo.example/fail-${Date.now()}.png`;
+            assert.strictEqual(await inlineLogo(url), null);
+            await sleep(0);
+            assert.strictEqual(await inlineLogo(url), null);
+            assert.strictEqual(calls, 2, 'a failed logo fetch was cached');
         } finally { globalThis.fetch = realFetch; }
     });
 
