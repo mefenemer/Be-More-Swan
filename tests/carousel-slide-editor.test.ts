@@ -164,6 +164,12 @@ check('review of #1076: a slide change while another is landing is SAID, and the
     assert.ok(fnSource('_pceAddSlidesFromLibrary').includes('const took = await _pcePersistSlides('), 'the library picker judges success from a post object the save may have replaced');
     assert.ok(ws.includes('const now = _pceSlideIds(_rqPostCache[_rqReviewPostId]);') && ws.includes('if (took && now.length === wanted.length'), 'the media picker judges success from a post object the save may have replaced');
 });
+check('re-review of #1076: uploading files is the third add path, and it waits its turn and goes by the save\'s answer', () => {
+    const add = fnSource('_pceAddSlides');
+    const busy = add.indexOf('if (_pceSlidesBusy) { _pceSayStillSaving(); return; }');
+    assert.ok(busy > 0 && busy < add.indexOf('_pceSlidesBusy = true;'), 'an upload takes the lock from a change still landing');
+    assert.ok(add.includes('if (!await _pcePersistSlides(ids)) return;'), 'the picker closes even when the save failed');
+});
 check('review of #1076: "same card, save still pending" compares the PREVIOUS post id', () => {
     const sync = ws.slice(ws.indexOf('    const card = _pceCardOf(post);\n    // Only a card is mounted'), ws.indexOf('// The two-column stage only earns'));
     const prev = sync.indexOf('const prevPostId = _pceState.postId;');

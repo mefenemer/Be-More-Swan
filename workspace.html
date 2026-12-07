@@ -15030,6 +15030,9 @@ async function _pceAddSlidesFromLibrary() {
 async function _pceAddSlides(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    // Another slide change still landing: say so. Taking the lock here would let this upload's save
+    // work from the old order and quietly undo that change (review of #1076).
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return; }
     const postId = _rqReviewPostId;
     const post = postId != null ? _rqPostCache[postId] : null;
     if (!post) return;
@@ -15051,7 +15054,9 @@ async function _pceAddSlides(fileList) {
             ids.push(asset.id);
         }
         _pceSlidesBusy = false;
-        await _pcePersistSlides(ids);
+        // The files are in the library either way; they are on the POST only if this took. On a failure
+        // _pcePersistSlides has said why, and the picker stays open so they can be picked from there.
+        if (!await _pcePersistSlides(ids)) return;
         _pceCloseSlideLibrary();   // the picker's own upload button led here; its job is done
         // AFTER the save, or its own "Slides updated." would overwrite this and the dropped files
         // would vanish without a word — the user picked 5, got 2, and nothing said so.
