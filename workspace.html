@@ -14813,6 +14813,8 @@ function _pceSetSlidesMsg(text, kind) {
     const el = _pceEl('pce-slides-msg');
     if (!el) return;
     el.textContent = text || '';
+    // Kept so a later message can tell an error it may quote from progress text ("Uploading 2 files…").
+    el.dataset.kind = kind || '';
     el.className = 'text-[10px] mt-1 '
         + (kind === 'error' ? 'text-red-600 font-semibold' : kind === 'ok' ? 'text-emerald-700 font-semibold' : 'text-gray-400');
 }
@@ -14984,20 +14986,23 @@ async function _pceOpenSlideLibrary() {
     await _pceReloadSlideLibrary();
 }
 
-/** Fetch the library into the open picker's grid. */
+/** Fetch the library into the open picker's grid. True when it loaded and the grid shows it. */
 async function _pceReloadSlideLibrary() {
     const grid = _pceEl('pce-slide-library-grid');
-    if (!grid) return;
+    if (!grid) return false;
     try {
         // Re-fetched on every open rather than cached: a file uploaded through the footer's own
         // upload button is in the library the moment it lands, and a stale list would hide it.
         const res = await fetch('/.netlify/functions/content-assets');
-        const data = res.ok ? await res.json() : { assets: {} };
+        if (!res.ok) throw new Error('library ' + res.status);
+        const data = await res.json();
         _pceSlideLib = Object.values(data.assets || {}).flat().filter(a =>
             ['image', 'video'].includes(String(a.assetType || '').toLowerCase()) && !a.purgedAt);
         _pceRenderSlideLibrary();
+        return true;
     } catch {
         grid.innerHTML = '<p class="text-[11px] text-red-600 py-3">Could not load your library.</p>';
+        return false;
     }
 }
 
@@ -15090,16 +15095,33 @@ async function _pceAddSlidesFromLibrary() {
 async function _pceOfferUploadedAgain(uploadedIds) {
     const panel = _pceEl('pce-slide-library');
     const open = panel && !panel.classList.contains('hidden');
-    const why = _pceEl('pce-slides-msg')?.textContent || 'The slides couldn’t be saved.';
-    if (open) {
-        await _pceReloadSlideLibrary();
-        // The library's own id values, so the grid's tick test (indexOf) matches them exactly.
-        _pceSlidePick = uploadedIds.map(id => _pceSlideLib.find(a => Number(a.id) === Number(id))?.id).filter(v => v != null);
-        _pceRenderSlideLibrary();
-        _pceSetSlidesMsg(`${why} Your files are saved in your library and ticked below — press Add to try again.`, 'error');
-    } else {
+    // Only an ERROR is quoted as the reason: one way out of _pcePersistSlides sets no message, and the
+    // line would still say "Uploading 2 files…" (review of #1080).
+    const msgEl = _pceEl('pce-slides-msg');
+    const why = (msgEl?.dataset.kind === 'error' && msgEl.textContent.trim()) || 'The slides couldn’t be saved.';
+    if (!open) {
         _pceSetSlidesMsg(`${why} Your files are saved in your library — add them with + when you’re ready.`, 'error');
+        return;
     }
+    const reopen = `${why} Your files are saved in your library — close this and open it again to add them.`;
+    if (!await _pceReloadSlideLibrary()) {
+        // The grid now says "Could not load your library." Ticks made before the upload must not survive
+        // behind it, or Add would still offer them — and add those instead of the uploads (review of #1082).
+        _pceSlidePick = [];
+        _pceRenderSlideLibraryFoot();
+        _pceSetSlidesMsg(reopen, 'error');
+        return;
+    }
+    // The library's own id values, so the grid's tick test (indexOf) matches them exactly.
+    _pceSlidePick = uploadedIds.map(id => _pceSlideLib.find(a => Number(a.id) === Number(id))?.id).filter(v => v != null);
+    _pceRenderSlideLibrary();
+    // None of them listed yet: nothing is ticked and Add is disabled, so "ticked below" would be untrue.
+    if (!_pceSlidePick.length) { _pceSetSlidesMsg(reopen, 'error'); return; }
+    // "Ticked below" for every upload only when every upload IS ticked (review of #1080). Fewer: say
+    // which are, without sending the user to + (it would close this picker — review of #1082).
+    _pceSetSlidesMsg(_pceSlidePick.length === uploadedIds.length
+        ? `${why} Your files are saved in your library and ticked below — press Add to try again.`
+        : `${why} Your files are saved in your library; the ones listed so far are ticked below — press Add to try again.`, 'error');
 }
 
 /** Upload one or more files and append them as slides, in the order they were chosen. */
