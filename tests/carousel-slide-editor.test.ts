@@ -187,22 +187,23 @@ check('review of #1080: the library fetch says whether it loaded; the message re
 });
 
 /** _pceOfferUploadedAgain run for real against a stub DOM: which message, which ticks. */
-async function offerAgain(o: { open: boolean; loads: boolean; lib: number[]; uploaded: number[]; msg: string; kind: string }) {
+async function offerAgain(o: { open: boolean; loads: boolean; lib: number[]; uploaded: number[]; msg: string; kind: string; picked?: number[] }) {
     const els: Record<string, any> = {
         'pce-slide-library': { classList: { contains: (c: string) => c === 'hidden' && !o.open } },
         'pce-slides-msg': { textContent: o.msg, dataset: { kind: o.kind } },
     };
     const ctx: any = {
-        _pceSlideLib: [], _pceSlidePick: [], said: null as null | string,
+        _pceSlideLib: [], _pceSlidePick: o.picked ?? [], said: null as null | string,
         _pceEl: (id: string) => els[id],
-        _pceRenderSlideLibrary: () => {},
+        _pceRenderSlideLibrary: () => {}, footDrawn: 0,
+        _pceRenderSlideLibraryFoot: () => { ctx.footDrawn++; },
         _pceReloadSlideLibrary: async () => { if (o.loads) ctx._pceSlideLib = o.lib.map(id => ({ id })); return o.loads; },
         _pceSetSlidesMsg: (t: string) => { ctx.said = t; },
     };
     vm.createContext(ctx);
     vm.runInContext(fnSource('_pceOfferUploadedAgain'), ctx);
     await vm.runInContext(`_pceOfferUploadedAgain(${JSON.stringify(o.uploaded)})`, ctx);
-    return { said: String(ctx.said), picked: JSON.stringify(Array.from(ctx._pceSlidePick)) };
+    return { said: String(ctx.said), picked: JSON.stringify(Array.from(ctx._pceSlidePick)), footDrawn: ctx.footDrawn as number };
 }
 const asyncChecks: Array<[string, () => Promise<void>]> = [
     ['review of #1080: "ticked below" only when every upload is ticked', async () => {
@@ -210,9 +211,21 @@ const asyncChecks: Array<[string, () => Promise<void>]> = [
         assert.strictEqual(ok.picked, '[201,202]');
         assert.ok(ok.said.startsWith('Could not save the slides. ') && ok.said.includes('ticked below'), ok.said);
         const failed = await offerAgain({ open: true, loads: false, lib: [], uploaded: [201], msg: 'Could not save the slides.', kind: 'error' });
-        assert.ok(!failed.said.includes('ticked below') && failed.said.includes('add them with +'), 'a library that failed to load is said to have the files ticked');
+        assert.ok(!failed.said.includes('ticked below'), 'a library that failed to load is said to have the files ticked');
         const missing = await offerAgain({ open: true, loads: true, lib: [201], uploaded: [201, 202], msg: 'Could not save the slides.', kind: 'error' });
-        assert.ok(!missing.said.includes('ticked below'), 'a library missing one upload is said to have them all ticked');
+        assert.ok(!missing.said.includes('saved in your library and ticked below'), 'a library missing one upload is said to have them all ticked');
+    }],
+    ['review of #1082: a failed reload clears earlier ticks and redraws Add; a partial reload never points at +', async () => {
+        const failed = await offerAgain({ open: true, loads: false, lib: [], uploaded: [201], msg: 'Could not save the slides.', kind: 'error', picked: [7, 8] });
+        assert.strictEqual(failed.picked, '[]', 'ticks made before the upload survive behind "Could not load your library."');
+        assert.ok(failed.footDrawn > 0, 'the Add button still counts the old ticks');
+        assert.ok(failed.said.includes('close this and open it again'), failed.said);
+        const partial = await offerAgain({ open: true, loads: true, lib: [201], uploaded: [201, 202], msg: 'Could not save the slides.', kind: 'error', picked: [7] });
+        assert.strictEqual(partial.picked, '[201]');
+        assert.ok(!partial.said.includes('with +') && partial.said.includes('the ones listed so far are ticked below'), partial.said);
+        const none = await offerAgain({ open: true, loads: true, lib: [7], uploaded: [201], msg: 'Could not save the slides.', kind: 'error', picked: [7] });
+        assert.strictEqual(none.picked, '[]');
+        assert.ok(!none.said.includes('ticked below') && none.said.includes('close this and open it again'), 'nothing ticked, yet the message says ticked below');
     }],
     ['review of #1080: progress text is never quoted as the reason', async () => {
         const r = await offerAgain({ open: false, loads: true, lib: [], uploaded: [201, 202], msg: 'Uploading 2 files…', kind: '' });
