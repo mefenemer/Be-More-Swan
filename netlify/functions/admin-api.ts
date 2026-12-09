@@ -58,7 +58,8 @@ import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
 import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX, readRoleChangeRequest } from '../../src/utils/platform-config';
 import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
-import { WORKSPACE_SUMMARY_SQL, mapWorkspaceSummaryRow, INACTIVE_DAYS } from '../../src/utils/admin-workspaces';
+import { WORKSPACE_SUMMARY_SQL, mapWorkspaceSummaryRow, INACTIVE_DAYS, applyStripeBilling } from '../../src/utils/admin-workspaces';
+import { readTermsForList, readSubscriptionTerms } from '../../src/utils/admin-workspace-stripe';
 import { loadWorkspaceDetail } from '../../src/utils/admin-workspace-detail';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
@@ -300,8 +301,16 @@ export default withLambda(async (event) => {
             if (denied) return denied;
             const now = new Date();
             const rows = await db.execute(WORKSPACE_SUMMARY_SQL);
-            const workspaces = [...rows].map((r) => mapWorkspaceSummaryRow(r as Record<string, unknown>, now));
-            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS }) };
+            const mapped = [...rows].map((r) => mapWorkspaceSummaryRow(r as Record<string, unknown>, now));
+            // "Paying" = Stripe bills more than £0 after discounts, so 100%-off comps don't count.
+            const subIds = mapped.map((w) => w.stripeSubscriptionId).filter((x): x is string => !!x);
+            const terms = process.env.STRIPE_SECRET_KEY && subIds.length
+                ? await readTermsForList(new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-05-27.dahlia' }), subIds)
+                : null;
+            const workspaces = applyStripeBilling(mapped, terms).map(({ stripeSubscriptionId: _s, ...w }) => w);
+            // Checked = Stripe answered for at least one subscription (or there were none to ask about).
+            const stripeChecked = !subIds.length || (terms != null && terms.size > 0);
+            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS, stripeChecked }) };
         }
 
         // ── GET: Admin → Workspaces → one workspace (business, people, billing, usage, support) ───
@@ -311,7 +320,11 @@ export default withLambda(async (event) => {
             const orgId = parseInt(qs.id || '');
             if (!orgId) return { statusCode: 400, body: JSON.stringify({ error: 'id required.' }) };
             const stripeLive = (process.env.STRIPE_SECRET_KEY || '').startsWith('sk_live');
-            const detail = await loadWorkspaceDetail((q) => db.execute(q) as any, orgId, { stripeLive });
+            const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-05-27.dahlia' }) : null;
+            const detail = await loadWorkspaceDetail((q) => db.execute(q) as any, orgId, {
+                stripeLive,
+                subscriptionTerms: stripe ? (subId) => readSubscriptionTerms(stripe, subId) : undefined,
+            });
             if (!detail) return { statusCode: 404, body: JSON.stringify({ error: 'Workspace not found.' }) };
             return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(detail) };
         }

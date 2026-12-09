@@ -5997,7 +5997,7 @@ async function ppRetryPost(postId) {
 // ── Admin → Workspaces ────────────────────────────────────────────────────────
 // Owner, plan, members, assistants, last sign-in and flags per workspace (admin-api?resource=workspaces-summary,
 // built in src/utils/admin-workspaces.ts). Every customer-written value goes through _wsEsc.
-const _ws = { rows: [], q: '', filter: 'all', sort: 'created', dir: -1, inactiveDays: 30 };
+const _ws = { rows: [], q: '', filter: 'all', sort: 'created', dir: -1, inactiveDays: 30, stripeChecked: true };
 const _wsEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WS_FLAGS = {
   billing_review:     { label: 'Billing review', cls: 'bg-red-100 text-red-700',       tip: 'The same payment card is on another workspace' },
@@ -6011,7 +6011,10 @@ const WS_FLAGS = {
 const WS_LIVE = ['active', 'past_due', 'cancelling', 'downgrading'];
 // Free, card-less plans go by plan_type (FREE_PLAN_TYPES in src/config/beta-plan.ts), not by name: admins can rename them.
 const WS_FREE_TYPES = ['beta', 'trial'];
-const _wsPaying = (w) => WS_LIVE.includes(w.planStatus) && !WS_FREE_TYPES.includes(w.planType) && !/^free/i.test(w.planName || '');
+// "Paying" comes from the server: Stripe bills more than £0 after discounts (a 100%-off comp is not paying).
+// The plan-based rule is only a fallback for an older response without `paying`.
+const _wsPaying = (w) => typeof w.paying === 'boolean' ? w.paying
+  : WS_LIVE.includes(w.planStatus) && !WS_FREE_TYPES.includes(w.planType) && !/^free/i.test(w.planName || '');
 const WS_FILTERS = [
   ['all',      'All',              () => true],
   ['paying',   'Paying',           _wsPaying],
@@ -6036,7 +6039,22 @@ function _wsPlanBadge(w) {
     : st === 'past_due' ? 'bg-orange-100 text-orange-700'
     : st === 'cancelling' || st === 'downgrading' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-500';
   return `<span class="font-medium text-gray-900">${_wsEsc(w.planName)}</span>
-    <span class="ml-1 text-[11px] font-bold px-1.5 py-0.5 rounded-full ${cls}">${_wsEsc(String(st || '—').replace(/_/g, ' '))}</span>`;
+    <span class="ml-1 text-[11px] font-bold px-1.5 py-0.5 rounded-full ${cls}">${_wsEsc(String(st || '—').replace(/_/g, ' '))}</span>${_wsBilledLine(w)}`;
+}
+// Under the plan: what Stripe actually bills, so a 100%-off comp reads as free.
+function _wsBilledLine(w) {
+  if (w.billingSource === 'stripe' && w.stripeStatus === 'trialing') {
+    return `<div class="text-[11px] text-blue-700 font-semibold">Stripe trial${w.trialEndsAt ? ` until ${_wsDate(w.trialEndsAt)}` : ''}: nothing billed yet</div>`;
+  }
+  if (w.billingSource === 'stripe' && !['active', 'past_due'].includes(w.stripeStatus)) {
+    return `<div class="text-[11px] text-red-700 font-semibold" title="Our plan says live but Stripe does not: check the subscription">Stripe says ${_wsEsc(String(w.stripeStatus || 'unknown').replace(/_/g, ' '))}</div>`;
+  }
+  if (w.billingSource === 'stripe') {
+    const amt = Number(w.billedMonthlyGbp) > 0 ? `${_wsMoney(Number(w.billedMonthlyGbp), 'GBP')}/mo` : 'Free (£0 billed)';
+    return `<div class="text-[11px] ${Number(w.billedMonthlyGbp) > 0 ? 'text-gray-500' : 'text-amber-700 font-semibold'}">${amt}${w.billingDiscount ? ` · ${_wsEsc(w.billingDiscount)}` : ''}</div>`;
+  }
+  if (w.billingSource === 'unchecked') return `<div class="text-[11px] text-gray-400" title="Stripe did not answer for this subscription; counted as paying from its plan">Not checked with Stripe</div>`;
+  return '';
 }
 
 function loadWorkspaces() {
@@ -6057,6 +6075,7 @@ function _wsFetchList() {
     .then((d) => {
       _ws.rows = d.workspaces || [];
       _ws.inactiveDays = d.inactiveDays || 30;
+      _ws.stripeChecked = d.stripeChecked !== false;
       _wsRender();
       // A refreshed or shared ?workspace=N link draws the detail before the list (and its flags) arrives.
       const host = document.getElementById('ws-detail');
@@ -6096,7 +6115,7 @@ function _wsRender() {
   const totals = document.getElementById('ws-totals');
   if (totals) totals.innerHTML =
       card('Workspaces', all.length, `${newThisWeek} new this week`, 'all')
-    + card('Paying', count('paying'), '', 'paying')
+    + card('Paying', count('paying'), _ws.stripeChecked ? 'billed more than £0 in Stripe' : 'Stripe not reachable: counted by plan', 'paying')
     + card('Past due', count('past_due'), '', 'past_due')
     + card('Needs a look', count('flagged'), 'billing review, past due, no owner', 'flagged')
     + card('Inactive', count('inactive'), `no sign-in for ${_ws.inactiveDays}+ days`, 'inactive');
@@ -6237,6 +6256,36 @@ function _wsStatusPill(st) {
     : 'bg-gray-100 text-gray-500';
   return _wsPill(s.replace(/_/g, ' '), cls);
 }
+// Renewal comes from Stripe (plans.expires_at stays empty while a subscription runs).
+function _wsRenewalField(plan) {
+  if (['canceled', 'incomplete_expired'].includes(plan.stripeStatus)) return _wsField('Ended', _wsDate(plan.endsAt || plan.cancelledAt));
+  if (plan.endsAt) return _wsField('Ends', `${_wsDate(plan.endsAt)} ${_wsPill('cancelling', 'bg-amber-50 text-amber-700')}`);
+  if (plan.renewsAt) return _wsField('Renews', _wsDate(plan.renewsAt));
+  if (plan.cancelledAt) return _wsField('Cancelled', _wsDate(plan.cancelledAt));
+  if (plan.expiresAt) return _wsField('Ends', _wsDate(plan.expiresAt));
+  if (plan.hasSubscription && !plan.stripeChecked) return _wsField('Renews', _wsMuted('Could not read from Stripe'));
+  return _wsField('Renews', _wsMuted(plan.hasSubscription ? '—' : 'No Stripe subscription'));
+}
+function _wsBilledDetail(plan) {
+  if (!plan.stripeChecked) return _wsMuted('Could not read from Stripe');
+  if (['canceled', 'incomplete_expired'].includes(plan.stripeStatus)) return _wsMuted('Nothing billed (ended)');
+  if (plan.stripeStatus === 'trialing') return _wsPill(`Trial${plan.trialEndsAt ? ` until ${_wsDate(plan.trialEndsAt)}` : ''}: nothing billed yet`, 'bg-blue-50 text-blue-700');
+  if (plan.stripeStatus && !['active', 'past_due'].includes(plan.stripeStatus)) return _wsPill(`Stripe says ${String(plan.stripeStatus).replace(/_/g, ' ')}`, 'bg-red-50 text-red-700');
+  const n = Number(plan.billedMonthlyGbp);
+  const amt = n > 0 ? `${_wsMoney(n, 'GBP')}/mo${plan.billingInterval === 'year' ? ' (billed yearly)' : ''}` : _wsPill('Free · £0 billed', 'bg-amber-50 text-amber-700');
+  return `${amt}${plan.billingDiscount ? ` <span class="text-xs text-gray-500">· ${_wsEsc(plan.billingDiscount)}</span>` : ''}`;
+}
+// Token expiry, only where someone must act. The server decides the state (expiryState in admin-workspace-detail.ts).
+function _wsExpiry(x, at) {
+  switch (x.expiryState) {
+    case 'auto_renews': return _wsMuted('Renews automatically');
+    case 'no_expiry':   return _wsMuted('Never expires');
+    case 'expired':     return `<span title="Active, but the token has expired: posting fails until it is reconnected">${_wsPill(`Expired ${_wsDate(at)}`, 'bg-red-50 text-red-700')}</span>`;
+    case 'expiring':    return `<span title="Reconnect needed soon">${_wsPill(_wsDate(at), 'bg-amber-50 text-amber-700')}</span>`;
+    case 'ok':          return _wsDate(at);
+    default:            return _wsMuted('—');
+  }
+}
 function _wsTable(headers, rows, empty) {
   if (!rows.length) return `<p class="text-sm text-gray-400">${empty}</p>`;
   return `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-[11px] uppercase tracking-wider text-gray-400 border-b border-gray-100">
@@ -6292,7 +6341,8 @@ function _wsDetailHtml(d) {
       ${_wsField('Plan', `${_wsEsc(plan.name || '—')} ${_wsStatusPill(plan.status)}`)}
       ${_wsField('Type', _wsEsc(plan.type || '—'))}
       ${_wsField('Started', _wsDate(plan.startedAt))}
-      ${_wsField(plan.cancelledAt ? 'Cancelled' : 'Renews / ends', plan.cancelledAt ? _wsDate(plan.cancelledAt) : (plan.expiresAt ? _wsDate(plan.expiresAt) : _wsMuted('—')))}
+      ${_wsRenewalField(plan)}
+      ${plan.hasSubscription ? _wsField('Billed', _wsBilledDetail(plan)) : ''}
       ${plan.gracePeriodEndsAt ? _wsField('Grace period ends', _wsDate(plan.gracePeriodEndsAt)) : ''}
       ${_wsField('Stripe customer', plan.stripeCustomerId ? `<span class="font-mono text-xs">${_wsEsc(plan.stripeCustomerId)}</span>` : _wsMuted('None'))}
       ${_wsField('Bonus assistants', String(Number(w.bonusAssistants)))}
@@ -6333,7 +6383,7 @@ function _wsDetailHtml(d) {
     `<span class="font-medium text-gray-900">${_wsEsc(x.provider.replace(/_/g, ' '))}</span>`,
     _wsEsc(x.accountName || ''),
     _wsStatusPill(x.status),
-    x.expiresAt ? _wsDate(x.expiresAt) : _wsMuted('—'),
+    _wsExpiry(x, x.expiresAt),
   ]);
   const siteList = d.sites.length
     ? `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Websites</p>${d.sites.map((s) => `<div class="text-sm text-gray-700">${s.url ? _wsLink(s.url) : _wsMuted('(no address)')} ${_wsStatusPill(s.status)}${s.ownDomain && s.ownDomain.status !== 'live' ? ` <span class="text-xs text-gray-400">· ${_wsEsc(s.ownDomain.domain)} ${_wsEsc(String(s.ownDomain.status).replace(/_/g, ' '))}</span>` : ''}</div>`).join('')}`
@@ -6342,12 +6392,12 @@ function _wsDetailHtml(d) {
     `<span class="font-medium text-gray-900">${_wsEsc(x.service.replace(/_/g, ' '))}</span>`,
     _wsEsc(x.assistantName || '—'),
     _wsStatusPill(x.status),
-    x.tokenExpiresAt ? _wsDate(x.tokenExpiresAt) : _wsMuted('—'),
+    _wsExpiry(x, x.tokenExpiresAt),
   ]);
   const connections = _wsCard('Connections', `<p class="text-xs font-bold text-gray-500 mb-1">Social accounts</p>`
-    + _wsTable(['Platform', 'Assistant', 'Status', 'Token expires'], socialRows, 'No social accounts connected.')
+    + _wsTable(['Platform', 'Assistant', 'Status', 'Reconnect by'], socialRows, 'No social accounts connected.')
     + `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Other services</p>`
-    + _wsTable(['Service', 'Account', 'Status', 'Token expires'], connRows, 'Nothing else connected.') + siteList);
+    + _wsTable(['Service', 'Account', 'Status', 'Reconnect by'], connRows, 'Nothing else connected.') + siteList);
 
   // Support
   const s = d.support;
