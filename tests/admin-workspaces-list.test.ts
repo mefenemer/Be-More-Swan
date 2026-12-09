@@ -88,6 +88,11 @@ check('the page reads the new endpoint and escapes every customer-written value'
     assert.doesNotMatch(js, /\$\{(w|r)\.(name|ownerName|ownerEmail|planName|websiteUrl|slug)\s*(\}|\|\|)/);
 });
 
+check('Paying leaves out free plans by plan_type, not only by name', () => {
+    assert.match(A, /const WS_FREE_TYPES = \['beta', 'trial'\];/);
+    assert.match(A, /!WS_FREE_TYPES\.includes\(w\.planType\)/);
+});
+
 check('the view has search, filters and totals', () => {
     assert.match(A, /<input id="ws-q" type="search"/);
     assert.match(A, /<div id="ws-filters"/);

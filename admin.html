@@ -5996,7 +5996,9 @@ const WS_FLAGS = {
   beta:               { label: 'Beta',           cls: 'bg-blue-100 text-blue-700',     tip: 'Has beta access' },
 };
 const WS_LIVE = ['active', 'past_due', 'cancelling', 'downgrading'];
-const _wsPaying = (w) => WS_LIVE.includes(w.planStatus) && w.planType !== 'beta' && !/^free/i.test(w.planName || '');
+// Free, card-less plans go by plan_type (FREE_PLAN_TYPES in src/config/beta-plan.ts), not by name: admins can rename them.
+const WS_FREE_TYPES = ['beta', 'trial'];
+const _wsPaying = (w) => WS_LIVE.includes(w.planStatus) && !WS_FREE_TYPES.includes(w.planType) && !/^free/i.test(w.planName || '');
 const WS_FILTERS = [
   ['all',      'All',              () => true],
   ['paying',   'Paying',           _wsPaying],
