@@ -31,22 +31,33 @@ const coupon = (c: Record<string, unknown>, code: string | null = null) => ({ pr
 console.log('\nWhat a subscription actually bills per month');
 
 check('no discount: the list price', () => {
-    assert.deepStrictEqual(billedMonthlyFromSubscription(sub(2900, 'month')), { monthlyGbp: 29, discount: null, interval: 'month' });
+    assert.deepStrictEqual(billedMonthlyFromSubscription(sub(2900, 'month')), { monthly: 29, currency: 'GBP', discount: null, interval: 'month' });
 });
 
 check('a 100%-off comp bills £0, not £79', () => {
     const r = billedMonthlyFromSubscription(sub(7900, 'month', [coupon({ name: 'Free Access', percent_off: 100, duration: 'forever' }, 'DDREOG55')]));
-    assert.strictEqual(r.monthlyGbp, 0);
+    assert.strictEqual(r.monthly, 0);
     assert.strictEqual(r.discount, 'DDREOG55 100% off');
 });
 
 check('a founding member on 30% off bills £20.30', () => {
-    assert.strictEqual(billedMonthlyFromSubscription(sub(2900, 'month', [coupon({ name: 'Founding member', percent_off: 30, duration: 'repeating' }, 'FOUNDER30')])).monthlyGbp, 20.3);
+    assert.strictEqual(billedMonthlyFromSubscription(sub(2900, 'month', [coupon({ name: 'Founding member', percent_off: 30, duration: 'repeating' }, 'FOUNDER30')])).monthly, 20.3);
+});
+
+check('the amount keeps the Stripe price\'s currency (a USD plan is not £)', () => {
+    const r = billedMonthlyFromSubscription({ items: { data: [{ quantity: 1, price: { unit_amount: 2900, currency: 'usd', recurring: { interval: 'month' } } }] }, discounts: [] });
+    assert.deepStrictEqual([r.monthly, r.currency], [29, 'USD']);
+});
+
+check('the COGS dashboard converts a non-GBP subscription instead of calling it GBP', () => {
+    const api = read('netlify/functions/admin-api.ts');
+    assert.ok(api.includes("? { amount: b.monthly, currency: b.currency, source: 'stripe', discount: b.discount }"));
+    assert.ok(api.includes("const mrrGbp = planCurrency === 'GBP' ? mrrRaw : mrrRaw * (fxRates[planCurrency] || 1);"));
 });
 
 check('an annual plan counts as a twelfth of the year', () => {
     const r = billedMonthlyFromSubscription(sub(27600, 'year'));
-    assert.strictEqual(r.monthlyGbp, 23);
+    assert.strictEqual(r.monthly, 23);
     assert.strictEqual(r.interval, 'year');
 });
 

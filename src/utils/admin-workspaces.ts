@@ -21,8 +21,10 @@ export interface WorkspaceSummaryRow {
     planStatus: string | null;
     /** Stripe subscription behind the current plan, if any. Used server-side to read what is billed. */
     stripeSubscriptionId: string | null;
-    /** What Stripe bills per month after discounts; null when not read (no subscription, or Stripe unavailable). */
-    billedMonthlyGbp: number | null;
+    /** What Stripe bills per month after discounts, in billingCurrency; null when not read. */
+    billedMonthly: number | null;
+    /** Currency of billedMonthly (the Stripe price's), e.g. GBP or USD. */
+    billingCurrency: string | null;
     /** e.g. "LAUNCH100 100% off"; null with no discount. */
     billingDiscount: string | null;
     /** 'stripe' = read from Stripe; 'unchecked' = has a subscription Stripe did not answer for; 'none' = no live paid plan. */
@@ -90,7 +92,8 @@ export function mapWorkspaceSummaryRow(r: Record<string, unknown>, now: Date = n
         planType: (r.plan_type as string | null) ?? null,
         planStatus: (r.plan_status as string | null) ?? null,
         stripeSubscriptionId: (r.stripe_subscription_id as string | null) ?? null,
-        billedMonthlyGbp: null,
+        billedMonthly: null,
+        billingCurrency: null,
         billingDiscount: null,
         billingSource: 'none' as const,
         stripeStatus: null,
@@ -129,18 +132,19 @@ const STRIPE_CHARGING = ['active', 'past_due'];
  */
 export function applyStripeBilling(rows: WorkspaceSummaryRow[], terms: Map<string, SubscriptionTerms> | null): WorkspaceSummaryRow[] {
     return rows.map((w) => {
-        const none = { billedMonthlyGbp: null, billingDiscount: null, stripeStatus: null, trialEndsAt: null };
+        const none = { billedMonthly: null, billingCurrency: null, billingDiscount: null, stripeStatus: null, trialEndsAt: null };
         if (!onPaidPlan(w) || !w.stripeSubscriptionId) return { ...w, ...none, billingSource: 'none', paying: false };
         const t = terms?.get(w.stripeSubscriptionId);
         if (!t) return { ...w, ...none, billingSource: 'unchecked', paying: true };
         return {
             ...w,
-            billedMonthlyGbp: t.billed.monthlyGbp,
+            billedMonthly: t.billed.monthly,
+            billingCurrency: t.billed.currency,
             billingDiscount: t.billed.discount,
             stripeStatus: t.status,
             trialEndsAt: t.trialEndsAt,
             billingSource: 'stripe',
-            paying: STRIPE_CHARGING.includes(t.status) && t.billed.monthlyGbp > 0,
+            paying: STRIPE_CHARGING.includes(t.status) && t.billed.monthly > 0,
         };
     });
 }

@@ -29,9 +29,9 @@ const dialect = new PgDialect();
 
 const now = new Date('2026-12-09T12:00:00Z');
 const row = (o: Record<string, unknown>) => mapWorkspaceSummaryRow({ id: 1, name: 'W', plan_status: 'active', plan_type: 'subscription', plan_name: 'The Busywork Buster', ...o }, now);
-const billed = (monthlyGbp: number, discount: string | null = null) => ({ monthlyGbp, discount, interval: 'month' as const });
-const terms = (monthlyGbp: number, discount: string | null = null, status = 'active', trialEndsAt: string | null = null): SubscriptionTerms =>
-    ({ status, renewsAt: null, endsAt: null, trialEndsAt, billed: billed(monthlyGbp, discount) });
+const billed = (monthly: number, discount: string | null = null, currency = 'GBP') => ({ monthly, currency, discount, interval: 'month' as const });
+const terms = (monthly: number, discount: string | null = null, status = 'active', trialEndsAt: string | null = null): SubscriptionTerms =>
+    ({ status, renewsAt: null, endsAt: null, trialEndsAt, billed: billed(monthly, discount) });
 
 // ── 1. Paying ────────────────────────────────────────────────────────────────
 check('a 100%-off comp is not paying; a billed plan is', () => {
@@ -39,8 +39,24 @@ check('a 100%-off comp is not paying; a billed plan is', () => {
         [row({ id: 40, stripe_subscription_id: 'sub_comp' }), row({ id: 43, stripe_subscription_id: 'sub_pay' })],
         new Map([['sub_comp', terms(0, 'LAUNCH 100% off')], ['sub_pay', terms(29)]]),
     );
-    assert.deepStrictEqual([comp.paying, comp.billingSource, comp.billedMonthlyGbp, comp.billingDiscount], [false, 'stripe', 0, 'LAUNCH 100% off']);
-    assert.deepStrictEqual([pays.paying, pays.billingSource, pays.billedMonthlyGbp], [true, 'stripe', 29]);
+    assert.deepStrictEqual([comp.paying, comp.billingSource, comp.billedMonthly, comp.billingDiscount], [false, 'stripe', 0, 'LAUNCH 100% off']);
+    assert.deepStrictEqual([pays.paying, pays.billingSource, pays.billedMonthly], [true, 'stripe', 29]);
+});
+
+check('a subscription in another currency keeps its currency; paying does not depend on it', () => {
+    const [usd] = applyStripeBilling([row({ stripe_subscription_id: 'sub_usd' })],
+        new Map([['sub_usd', { status: 'active', renewsAt: null, endsAt: null, trialEndsAt: null, billed: billed(29, null, 'USD') }]]));
+    assert.deepStrictEqual([usd.billedMonthly, usd.billingCurrency, usd.paying], [29, 'USD', true]);
+    const r = subscriptionTerms({ status: 'active', items: { data: [{ current_period_end: Date.UTC(2027, 0, 1) / 1000, quantity: 1, price: { unit_amount: 2900, currency: 'usd', recurring: { interval: 'month' } } }] } });
+    assert.deepStrictEqual([r.billed.monthly, r.billed.currency], [29, 'USD']);
+});
+
+check('the page formats billed amounts in their own currency, never a hard-coded £', () => {
+    const a = read('admin.html');
+    assert.match(a, /_wsMoney\(n, w\.billingCurrency \|\| 'GBP'\)/);
+    assert.match(a, /const cur = plan\.billingCurrency \|\| 'GBP';/);
+    const block = a.slice(a.indexOf('function _wsBilledLine(w)'), a.indexOf('function loadWorkspaces()'));
+    assert.ok(!/£0|'GBP'\)\}\/mo/.test(block.replace(/\|\| 'GBP'/g, '')), 'a £ amount is hard-coded in _wsBilledLine');
 });
 
 check('beta, trial, expired and subscription-less plans are never paying', () => {
@@ -57,7 +73,7 @@ check('beta, trial, expired and subscription-less plans are never paying', () =>
 check('when Stripe does not answer, the plan decides and the row says it was not checked', () => {
     const [a] = applyStripeBilling([row({ stripe_subscription_id: 'sub_x' })], null);
     const [b] = applyStripeBilling([row({ stripe_subscription_id: 'sub_y' })], new Map());
-    for (const w of [a, b]) assert.deepStrictEqual([w.paying, w.billingSource, w.billedMonthlyGbp], [true, 'unchecked', null]);
+    for (const w of [a, b]) assert.deepStrictEqual([w.paying, w.billingSource, w.billedMonthly], [true, 'unchecked', null]);
 });
 
 check('Stripe says canceled / unpaid while our plan is live → not paying, and the row shows Stripe\'s status', () => {
@@ -110,7 +126,7 @@ const T = Date.UTC(2027, 0, 1) / 1000;
 
 check('a running subscription renews at its period end', () => {
     const r = subscriptionTerms({ status: 'active', ...item(T) });
-    assert.deepStrictEqual([r.renewsAt, r.endsAt, r.billed.monthlyGbp], ['2027-01-01T00:00:00.000Z', null, 29]);
+    assert.deepStrictEqual([r.renewsAt, r.endsAt, r.billed.monthly], ['2027-01-01T00:00:00.000Z', null, 29]);
 });
 
 check('set to cancel: it ends, it does not renew', () => {
@@ -162,7 +178,7 @@ check('the detail page asks Stripe for the current subscription and shows renewa
     }), 40, { stripeLive: true, subscriptionTerms: async (id) => { asked.push(id); return t; } });
     assert.deepStrictEqual(asked, ['sub_k']);
     assert.deepStrictEqual(
-        [d?.plan?.stripeChecked, d?.plan?.renewsAt, d?.plan?.endsAt, d?.plan?.billedMonthlyGbp, d?.plan?.billingDiscount],
+        [d?.plan?.stripeChecked, d?.plan?.renewsAt, d?.plan?.endsAt, d?.plan?.billedMonthly, d?.plan?.billingDiscount],
         [true, '2027-01-01T00:00:00.000Z', null, 0, 'LAUNCH 100% off'],
     );
 });
@@ -191,7 +207,7 @@ check('the page reads Renews / Ends from Stripe, never a blank "Renews / ends"',
 check('the list counts Paying from the server answer', () => {
     const a = read('admin.html');
     assert.match(a, /const _wsPaying = \(w\) => typeof w\.paying === 'boolean' \? w\.paying/);
-    assert.match(a, /'billed more than £0 in Stripe'/);
+    assert.match(a, /'billed more than 0 in Stripe, after discounts'/);
 });
 
 // ── 3. Connection expiry ─────────────────────────────────────────────────────

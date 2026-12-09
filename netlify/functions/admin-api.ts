@@ -1347,7 +1347,7 @@ export default withLambda(async (event) => {
                     if (p.planType === 'beta' || p.planType === 'trial') { planMrrMap[p.orgId] = { amount: 0, currency: 'GBP', source: 'beta', discount: null }; return; }
                     const b = p.stripeSubscriptionId ? billed.get(p.stripeSubscriptionId) : undefined;
                     planMrrMap[p.orgId] = b
-                        ? { amount: b.monthlyGbp, currency: 'GBP', source: 'stripe', discount: b.discount }
+                        ? { amount: b.monthly, currency: b.currency, source: 'stripe', discount: b.discount }
                         : { amount: parseFloat(String(p.monthlyPriceGbp || '0')), currency: 'GBP', source: 'list', discount: null };
                 });
             }

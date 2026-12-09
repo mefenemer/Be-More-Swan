@@ -6050,8 +6050,9 @@ function _wsBilledLine(w) {
     return `<div class="text-[11px] text-red-700 font-semibold" title="Our plan says live but Stripe does not: check the subscription">Stripe says ${_wsEsc(String(w.stripeStatus || 'unknown').replace(/_/g, ' '))}</div>`;
   }
   if (w.billingSource === 'stripe') {
-    const amt = Number(w.billedMonthlyGbp) > 0 ? `${_wsMoney(Number(w.billedMonthlyGbp), 'GBP')}/mo` : 'Free (£0 billed)';
-    return `<div class="text-[11px] ${Number(w.billedMonthlyGbp) > 0 ? 'text-gray-500' : 'text-amber-700 font-semibold'}">${amt}${w.billingDiscount ? ` · ${_wsEsc(w.billingDiscount)}` : ''}</div>`;
+    const n = Number(w.billedMonthly);
+    const amt = n > 0 ? `${_wsMoney(n, w.billingCurrency || 'GBP')}/mo` : `Free (${_wsMoney(0, w.billingCurrency || 'GBP')} billed)`;
+    return `<div class="text-[11px] ${n > 0 ? 'text-gray-500' : 'text-amber-700 font-semibold'}">${amt}${w.billingDiscount ? ` · ${_wsEsc(w.billingDiscount)}` : ''}</div>`;
   }
   if (w.billingSource === 'unchecked') return `<div class="text-[11px] text-gray-400" title="Stripe did not answer for this subscription; counted as paying from its plan">Not checked with Stripe</div>`;
   return '';
@@ -6115,7 +6116,7 @@ function _wsRender() {
   const totals = document.getElementById('ws-totals');
   if (totals) totals.innerHTML =
       card('Workspaces', all.length, `${newThisWeek} new this week`, 'all')
-    + card('Paying', count('paying'), _ws.stripeChecked ? 'billed more than £0 in Stripe' : 'Stripe not reachable: counted by plan', 'paying')
+    + card('Paying', count('paying'), _ws.stripeChecked ? 'billed more than 0 in Stripe, after discounts' : 'Stripe not reachable: counted by plan', 'paying')
     + card('Past due', count('past_due'), '', 'past_due')
     + card('Needs a look', count('flagged'), 'billing review, past due, no owner', 'flagged')
     + card('Inactive', count('inactive'), `no sign-in for ${_ws.inactiveDays}+ days`, 'inactive');
@@ -6271,8 +6272,9 @@ function _wsBilledDetail(plan) {
   if (['canceled', 'incomplete_expired'].includes(plan.stripeStatus)) return _wsMuted('Nothing billed (ended)');
   if (plan.stripeStatus === 'trialing') return _wsPill(`Trial${plan.trialEndsAt ? ` until ${_wsDate(plan.trialEndsAt)}` : ''}: nothing billed yet`, 'bg-blue-50 text-blue-700');
   if (plan.stripeStatus && !['active', 'past_due'].includes(plan.stripeStatus)) return _wsPill(`Stripe says ${String(plan.stripeStatus).replace(/_/g, ' ')}`, 'bg-red-50 text-red-700');
-  const n = Number(plan.billedMonthlyGbp);
-  const amt = n > 0 ? `${_wsMoney(n, 'GBP')}/mo${plan.billingInterval === 'year' ? ' (billed yearly)' : ''}` : _wsPill('Free · £0 billed', 'bg-amber-50 text-amber-700');
+  const n = Number(plan.billedMonthly);
+  const cur = plan.billingCurrency || 'GBP';
+  const amt = n > 0 ? `${_wsMoney(n, cur)}/mo${plan.billingInterval === 'year' ? ' (billed yearly)' : ''}` : _wsPill(`Free · ${_wsMoney(0, cur)} billed`, 'bg-amber-50 text-amber-700');
   return `${amt}${plan.billingDiscount ? ` <span class="text-xs text-gray-500">· ${_wsEsc(plan.billingDiscount)}</span>` : ''}`;
 }
 // Token expiry, only where someone must act. The server decides the state (expiryState in admin-workspace-detail.ts).
