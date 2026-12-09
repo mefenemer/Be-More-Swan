@@ -169,4 +169,13 @@ check('the detail view escapes every customer-written value', () => {
     assert.strictEqual(raw, null, `unescaped: ${raw}`);
 });
 
+check('ai_usage_log (workspace_id, created_at) is indexed for the 30-day AI cost, built without locking the table', () => {
+    const f = read('db/z-ai-usage-log-workspace-created-index.sql');
+    const statements = f.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim();
+    assert.match(statements, /^CREATE INDEX CONCURRENTLY IF NOT EXISTS ai_usage_log_workspace_created_idx ON ai_usage_log \(workspace_id, created_at\) WHERE workspace_id IS NOT NULL;?$/,
+        'one statement only: CONCURRENTLY cannot run in a transaction, and db-migrate.mjs sends the file as one query');
+    assert.ok(/index\("ai_usage_log_workspace_created_idx"\)\.on\(t\.workspaceId, t\.createdAt\)\.where\(sql`workspace_id IS NOT NULL`\)/.test(read('db/schema.ts')), 'schema.ts and the SQL file disagree');
+    assert.match(read('src/utils/admin-workspace-detail.ts'), /FROM ai_usage_log WHERE workspace_id = \$\{orgId\} AND created_at >= /, 'the detail query no longer reads by workspace + date (the index would be unused)');
+});
+
 Promise.all(pending).then(() => console.log(`\n${passed} checks passed`));
