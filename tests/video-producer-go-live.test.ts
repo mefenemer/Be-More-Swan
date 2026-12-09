@@ -45,11 +45,11 @@ check('three bodies, safe to paste into a web SQL editor', () => {
     }
 });
 
-check('inserted unpublished, and a re-run never touches is_published', () => {
+check('inserted unpublished, and a re-run never changes an existing article', () => {
     for (const [, , published] of bodies) assert.strictEqual(published, 'FALSE');
-    const onConflict = HELP.slice(HELP.indexOf('ON CONFLICT (title) DO UPDATE SET'), HELP.indexOf('COMMIT;'));
-    assert.ok(onConflict.length > 0);
-    assert.doesNotMatch(onConflict, /is_published/);
+    // DO UPDATE here wiped ~20 later appends on 30 Nov 2026 (both DBs). A re-run must only insert a missing article.
+    assert.match(HELP, /^ON CONFLICT \(title\) DO NOTHING;$/m);
+    assert.doesNotMatch(HELP, /^ON CONFLICT[^\n]*DO UPDATE/m);
     assert.match(HELP, /-- UPDATE help_articles SET is_published = TRUE/, 'the publish statement is at the foot, commented out');
 });
 

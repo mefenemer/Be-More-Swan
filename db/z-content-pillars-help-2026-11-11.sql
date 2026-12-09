@@ -48,12 +48,15 @@ Your assistant writes posts a few weeks ahead, so a change to your pillars only 
 
 **Results ▸ Posts by pillar** shows how many posts went under each pillar in the last 60 days. A post sent to several platforms counts once. A pillar you renamed keeps its count.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-11T03:54:49Z'
 RETURNING title, is_published;
 
 COMMIT;

@@ -79,12 +79,15 @@ Each assistant has a specific role. The current roles available are:
    as soon as you finish, with nothing to wait for.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Getting Started', 20, 'Your Dashboard Overview',
@@ -132,12 +135,15 @@ Use the left-hand sidebar to move between sections:
 If you are on a free trial, a countdown badge appears at the top of every page showing how many days remain. When your trial expires, a full-page gate appears — choose a paid plan to restore access.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Getting Started', 30, 'Setting Up Your First Assistant',
@@ -207,12 +213,15 @@ Leads left undecided in Outreach for 30 days move to the Deleted section of the 
 you are warned three days beforehand, nothing is destroyed, and one button puts a lead back.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Your Assistants', 10, 'How Lead Scoring Works (And How to Trust It)',
@@ -280,12 +289,15 @@ grouped on **Profile ▸ Rules**, where you can see what you have been rejecting
 the reasons that support it, exclude that company's domain from future searches.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Your Assistants', 20, 'Finding Leads: How a Search Works',
@@ -338,12 +350,15 @@ If a run finished and found little, the queries are usually the reason. Edit the
 narrower one: the assistant is only ever as good as the description of who you want.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Your Assistants', 30, 'Publishing Your Blog to Your Own Website',
@@ -474,12 +489,15 @@ rather than retyping it.
 disappears from your site immediately.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Lead Management', 10, 'Why Can''t This Lead Be Emailed?',
@@ -532,12 +550,15 @@ before anything is scored, including a company's blog post and its home page arr
 hits. There is no merge queue to work through.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Lead Management', 20, 'Sending Outreach and Handling Replies',
@@ -599,12 +620,15 @@ also send the next chaser early, stop the cadence, add a note, or record how the
 > next will not know what you said.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Lead Management', 30, 'The Found Leads Tab: Working a Lead Up',
@@ -661,12 +685,15 @@ have no discovery history, so **Look again** does not apply to them — use **Se
 enrichment**, which can work from the website on the record itself.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Lead Management', 40, 'Exporting Leads and Recording Outcomes',
@@ -716,12 +743,15 @@ All four read the last 90 days, because a B2B cycle runs in weeks and months.
 > company nobody ever contacted, and files the complaint where no search can learn from it.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
 ('Integrations & Connections', 10, 'Connecting Apps & Integrations',
@@ -778,12 +808,15 @@ Each workspace tier has a limit on the number of active connections. If you reac
 Disconnecting an integration does not delete your data in that external app — it only removes Be More Swan's access.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 -- ── Billing & Your Plan ──────────────────────────────────────────────────────
 
@@ -822,12 +855,15 @@ If a payment fails, your plan enters a **Past Due** state. Your assistants conti
 You can cancel at any time from **Settings → Billing → Cancel Subscription**. Your access continues until the end of your current billing period — you will not be charged again after cancellation.
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 -- ── Troubleshooting & Quick Fixes ────────────────────────────────────────────
 
@@ -859,12 +895,15 @@ Use this table to diagnose common problems quickly. Find your symptom in the lef
 > Email: [hello@bemoreswan.com](mailto:hello@bemoreswan.com)
 $$,
 TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-06-16T06:05:59+01:00';
 
 -- Archive the legacy troubleshooting article if it exists
 UPDATE help_articles SET is_published = FALSE, updated_at = NOW()
@@ -890,5 +929,13 @@ WHERE title IN (
   'How Automated Data Enrichment Works',
   'Exporting Leads: CRM Sync vs. CSV Download'
 );
+
+-- Re-run guard (2026-12-09): 'The Found Leads Tab: Working a Lead Up' was renamed later to 'The All Leads Tab: Working a Lead Up'.
+-- On a database that already has the renamed article, a re-run would add the old title back as a
+-- duplicate. This removes only that copy: created_at = now() matches rows made in THIS transaction.
+DELETE FROM help_articles
+ WHERE title = 'The Found Leads Tab: Working a Lead Up'
+   AND created_at = now()
+   AND EXISTS (SELECT 1 FROM help_articles WHERE title = 'The All Leads Tab: Working a Lead Up');
 
 COMMIT;

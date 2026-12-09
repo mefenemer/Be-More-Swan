@@ -45,12 +45,15 @@ In **Blog setup** ▸ **Default feature image**, click **Remove the default**. A
 
 Ask your Blog Writing Assistant, for example "use the feature image from my article about spring gardening on every article" or "remove the default feature image". It shows a card with the picture and how many articles it affects, and nothing changes until you click it. It can only pick a picture that is already used in one of your articles. For any other picture, choose it yourself in **Blog setup** ▸ **Default feature image**.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-12-03T08:23:07Z'
 RETURNING title, is_published;
 
 COMMIT;

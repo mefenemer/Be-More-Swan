@@ -77,11 +77,14 @@ Your Lead Generator can do these from chat too. Ask it to redraft a reply, mark 
 - Read the community's rules before you reply. Many subreddits ban self-promotion or only allow a little. The most useful answer, with your business mentioned once, works best everywhere.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-30T05:06:12Z'
 RETURNING title, is_published, length(content_md);
 
 -- Check (expect 1 row, published):

@@ -47,11 +47,14 @@ You can also ask any assistant in chat to re-read your site or leave a page out.
 Reading your website never uses any of your tasks.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-31T05:58:10Z';
 
 COMMIT;

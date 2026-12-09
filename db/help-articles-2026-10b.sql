@@ -340,11 +340,14 @@ Find your symptom, read the most likely cause, and follow the quick fix.
 Go to **Help & Support**. Use **Report an Issue** if something is broken (add a screenshot), or **Support Tickets** for a question. You'll get a reply within 1–2 business days.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-11T05:40:05+01:00';
 
 COMMIT;

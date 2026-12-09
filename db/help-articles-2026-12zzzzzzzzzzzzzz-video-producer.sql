@@ -11,6 +11,10 @@
 -- put copy ahead of the product. Publish them when the role's status goes Live, with the statement at
 -- the foot of this file. A re-run never changes is_published, so it can't unpublish them after that.
 --
+-- ⚠️ A re-run never changes an existing article at all (ON CONFLICT DO NOTHING, see the foot). The bodies
+-- below are the 31 Oct text plus the 30 Nov hand-over wording, NOT the live articles. Never edit them to
+-- change live copy: write a new file.
+--
 -- Written from the code, not the plan:
 --   New video form, buttons, captions copy — src/components/assistant-videos.js, workspace.html
 --   15 / 30 / 60 s, 3–8 scenes, at most 3 AI clips, no words in AI pictures, own product photos only —
@@ -146,11 +150,12 @@ Your Social Media Assistant can ask for one: press **Make a video version** on a
 Your Campaign Assistant can ask for one with **Commission a video** in a campaign plan, using 2 of the campaign's tasks. The storyboard is marked **For a campaign**. When the video is finished it is sent back to the campaign, and it's also in **My Content**.
 $$, FALSE)
 
-ON CONFLICT (title) DO UPDATE SET
-  category = EXCLUDED.category,
-  sort_order = EXCLUDED.sort_order,
-  content_md = EXCLUDED.content_md,
-  updated_at = now();
+-- ⚠️ DO NOTHING, not DO UPDATE (2026-12-09). These articles have been changed since by later files
+-- (about 20 appends and rewordings, 2 Nov to 2 Dec). Re-running this file with DO UPDATE on 30 Nov reset
+-- "Making a Video" and "Meet Your Video Producer" to the text below and wiped all of them, on both
+-- databases. To change these articles, write a NEW db file (REPLACE / append, guarded) instead of editing
+-- the bodies here: a re-run now only inserts an article that is missing.
+ON CONFLICT (title) DO NOTHING;
 
 COMMIT;
 

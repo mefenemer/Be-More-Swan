@@ -70,12 +70,15 @@ Use **From** to see one assistant, or Be More Swan's own notices, and **Group by
 
 Choose which notifications you get under **My Account ▸ Notification Preferences**, or for one assistant under **Assistant Profile ▸ Notifications**.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-23T05:32:45+01:00'
 RETURNING title, is_published;
 
 COMMIT;

@@ -65,12 +65,15 @@ Tell any assistant something is broken, that you need help, or that you have an 
 
 The button at the top of Help & Support (or ⌘K anywhere) asks your assistants directly. It's often the quickest answer to "how do I…?".
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-12T06:55:56Z';
 
 -- "Still stuck?" endings that name the two retired tabs.
 UPDATE help_articles

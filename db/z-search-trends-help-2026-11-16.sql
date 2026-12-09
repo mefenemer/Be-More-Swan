@@ -49,12 +49,15 @@ When one of your terms has a busy spell starting in the next month or two, your 
 
 Ask your Business Mentor or Blog Writing Assistant things like "when do people search for boiler servicing most?" or "track heat pumps". To change the list, it shows a card, and nothing changes until you press the card's button.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-16T06:28:33Z'
 RETURNING title, is_published;
 
 COMMIT;

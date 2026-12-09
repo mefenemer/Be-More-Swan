@@ -164,11 +164,14 @@ At the end of the week, mark each one **Done**, **Missed** or **Drop**. A missed
 The **Track record** panel on the Overview tab lists the suggestions you accepted and what has changed **since**. It says "since", not "because", because many things change in a week. When it's too early or the numbers are too small, it says that plainly.
 $$, FALSE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
-  updated_at = now();
+  updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-26T12:08:44Z';
 
 COMMIT;
 

@@ -52,11 +52,14 @@ When a free month is ready, the **Your free months** card on Refer a Friend show
 If you are a Be More Swan **partner**, people you invite earn you **cash commission** instead of free months. Your link and earnings are on your **Partner** page.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-20T11:58:48+01:00';
 
 COMMIT;
