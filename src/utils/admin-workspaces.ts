@@ -85,7 +85,7 @@ export function mapWorkspaceSummaryRow(r: Record<string, unknown>, now: Date = n
 }
 
 // The plan shown is the workspace's current one: a live status first (active, past_due,
-// cancelling, trialing), then the newest. The owner is the earliest-joined 'owner' member.
+// cancelling, downgrading), then the newest. The owner is the earliest-joined 'owner' member.
 export const WORKSPACE_SUMMARY_SQL = sql`
     SELECT
         o.id, o.name, o.slug, o.website_url, o.created_at,
@@ -112,7 +112,7 @@ export const WORKSPACE_SUMMARY_SQL = sql`
         SELECT pl.plan_name, pl.plan_type, pl.status
         FROM plans pl
         WHERE pl.organisation_id = o.id
-        ORDER BY (pl.status IN ('active', 'past_due', 'cancelling', 'trialing')) DESC, pl.created_at DESC
+        ORDER BY (pl.status IN ('active', 'past_due', 'cancelling', 'downgrading')) DESC, pl.created_at DESC
         LIMIT 1
     ) p ON TRUE
     ORDER BY o.created_at DESC NULLS LAST, o.id DESC

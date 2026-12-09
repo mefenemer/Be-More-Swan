@@ -5992,10 +5992,10 @@ const WS_FLAGS = {
   no_owner:           { label: 'No owner',       cls: 'bg-red-50 text-red-600',        tip: 'Nobody has the owner role' },
   setup_unfinished:   { label: 'Set-up unfinished', cls: 'bg-amber-50 text-amber-700', tip: 'Onboarding not finished' },
   terms_not_accepted: { label: 'Agreement not accepted', cls: 'bg-amber-50 text-amber-700', tip: 'AI-usage / data-processing agreement not accepted' },
-  inactive:           { label: 'Inactive',       cls: 'bg-gray-100 text-gray-600',     tip: 'No sign-in for 30+ days' },
+  inactive:           { label: 'Inactive',       cls: 'bg-gray-100 text-gray-600',     tip: 'No sign-in for 30+ days (counts email-link and invite sign-ins since 20 Oct 2026; switching workspace is not counted)' },
   beta:               { label: 'Beta',           cls: 'bg-blue-100 text-blue-700',     tip: 'Has beta access' },
 };
-const WS_LIVE = ['active', 'past_due', 'cancelling', 'trialing'];
+const WS_LIVE = ['active', 'past_due', 'cancelling', 'downgrading'];
 const _wsPaying = (w) => WS_LIVE.includes(w.planStatus) && w.planType !== 'beta' && !/^free/i.test(w.planName || '');
 const WS_FILTERS = [
   ['all',      'All',              () => true],
@@ -6017,9 +6017,9 @@ function _wsAgo(iso) {
 function _wsPlanBadge(w) {
   if (!w.planName) return '<span class="text-gray-400">No plan</span>';
   const st = w.planStatus;
-  const cls = st === 'active' || st === 'trialing' ? 'bg-emerald-50 text-emerald-700'
+  const cls = st === 'active' ? 'bg-emerald-50 text-emerald-700'
     : st === 'past_due' ? 'bg-orange-100 text-orange-700'
-    : st === 'cancelling' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-500';
+    : st === 'cancelling' || st === 'downgrading' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-500';
   return `<span class="font-medium text-gray-900">${_wsEsc(w.planName)}</span>
     <span class="ml-1 text-[11px] font-bold px-1.5 py-0.5 rounded-full ${cls}">${_wsEsc(String(st || '—').replace(/_/g, ' '))}</span>`;
 }
