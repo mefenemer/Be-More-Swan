@@ -6258,6 +6258,7 @@ function _wsStatusPill(st) {
 }
 // Renewal comes from Stripe (plans.expires_at stays empty while a subscription runs).
 function _wsRenewalField(plan) {
+  if (['canceled', 'incomplete_expired'].includes(plan.stripeStatus)) return _wsField('Ended', _wsDate(plan.endsAt || plan.cancelledAt));
   if (plan.endsAt) return _wsField('Ends', `${_wsDate(plan.endsAt)} ${_wsPill('cancelling', 'bg-amber-50 text-amber-700')}`);
   if (plan.renewsAt) return _wsField('Renews', _wsDate(plan.renewsAt));
   if (plan.cancelledAt) return _wsField('Cancelled', _wsDate(plan.cancelledAt));

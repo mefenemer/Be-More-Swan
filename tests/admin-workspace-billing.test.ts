@@ -129,6 +129,9 @@ check('the page says trial / ended / Stripe-says, never an ongoing charge for th
     const a = read('admin.html');
     assert.match(a, /if \(\['canceled', 'incomplete_expired'\]\.includes\(plan\.stripeStatus\)\) return _wsMuted\('Nothing billed \(ended\)'\);/);
     assert.match(a, /: nothing billed yet/);
+    // An ended subscription reads "Ended <date>", not "Ends <past date> · cancelling".
+    const fn = a.slice(a.indexOf('function _wsRenewalField(plan)'), a.indexOf('function _wsBilledDetail(plan)'));
+    assert.ok(fn.indexOf("_wsField('Ended'") > 0 && fn.indexOf("_wsField('Ended'") < fn.indexOf('if (plan.endsAt)'), 'ended must be checked before endsAt');
     assert.match(a, /Stripe says \$\{_wsEsc\(String\(w\.stripeStatus/);
 });
 
