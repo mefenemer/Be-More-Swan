@@ -5992,7 +5992,7 @@ const WS_FLAGS = {
   no_owner:           { label: 'No owner',       cls: 'bg-red-50 text-red-600',        tip: 'Nobody has the owner role' },
   setup_unfinished:   { label: 'Set-up unfinished', cls: 'bg-amber-50 text-amber-700', tip: 'Onboarding not finished' },
   terms_not_accepted: { label: 'Agreement not accepted', cls: 'bg-amber-50 text-amber-700', tip: 'AI-usage / data-processing agreement not accepted' },
-  inactive:           { label: 'Inactive',       cls: 'bg-gray-100 text-gray-600',     tip: 'No sign-in for 30+ days (counts email-link and invite sign-ins since 20 Oct 2026; switching workspace is not counted)' },
+  inactive:           { label: 'Inactive',       cls: 'bg-gray-100 text-gray-600',     tip: 'No member has signed in for 30+ days (sign-ins are recorded since 20 Oct 2026)' },
   beta:               { label: 'Beta',           cls: 'bg-blue-100 text-blue-700',     tip: 'Has beta access' },
 };
 const WS_LIVE = ['active', 'past_due', 'cancelling', 'downgrading'];
@@ -6121,7 +6121,7 @@ function _wsRender() {
       <td class="py-2 pr-4 whitespace-nowrap" data-label="Plan">${_wsPlanBadge(w)}</td>
       <td class="py-2 pr-4 text-gray-700" data-label="Members">${Number(w.members)}</td>
       <td class="py-2 pr-4 text-gray-700" data-label="Assistants">${Number(w.activeAssistants)}</td>
-      <td class="py-2 pr-4 text-gray-600 whitespace-nowrap" data-label="Last sign-in">${_wsAgo(w.lastSignInAt)}</td>
+      <td class="py-2 pr-4 text-gray-600 whitespace-nowrap" data-label="Last member sign-in">${_wsAgo(w.lastSignInAt)}</td>
       <td class="py-2 pr-4 text-gray-500 whitespace-nowrap" data-label="Created">${_wsDate(w.createdAt)}</td>
       <td class="py-2 pr-4" data-label="Flags">${flags || '<span class="text-gray-300">—</span>'}</td>
     </tr>`;
@@ -6129,7 +6129,7 @@ function _wsRender() {
   el.innerHTML = `<p class="text-xs text-gray-400 mb-2">Showing ${rows.length} of ${all.length}</p>
     <div class="overflow-x-auto"><table class="w-full text-sm admin-responsive-table">
       <thead><tr class="text-left text-xs text-gray-500 border-b border-gray-200">
-        ${th('name', 'Workspace')}${th('owner', 'Owner')}${th('plan', 'Plan')}${th('members', 'Members')}${th('assistants', 'Assistants')}${th('lastSignIn', 'Last sign-in')}${th('created', 'Created')}<th class="pb-2 pr-4">Flags</th>
+        ${th('name', 'Workspace')}${th('owner', 'Owner')}${th('plan', 'Plan')}${th('members', 'Members')}${th('assistants', 'Assistants')}${th('lastSignIn', 'Last member sign-in')}${th('created', 'Created')}<th class="pb-2 pr-4">Flags</th>
       </tr></thead>
       <tbody>${body || '<tr><td colspan="8" class="py-8 text-center text-gray-400">No workspaces match.</td></tr>'}</tbody>
     </table></div>`;

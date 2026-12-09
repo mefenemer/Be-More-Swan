@@ -98,7 +98,12 @@ export const WORKSPACE_SUMMARY_SQL = sql`
         (SELECT COUNT(*)::int FROM user_organisations uo WHERE uo.organisation_id = o.id) AS members,
         (SELECT COUNT(*)::int FROM ai_assistants a
             WHERE a.organisation_id = o.id AND a.is_active AND a.archived_at IS NULL) AS active_assistants,
-        (SELECT MAX(le.created_at) FROM login_events le WHERE le.organisation_id = o.id) AS last_sign_in_at
+        -- Any current member's latest sign-in, wherever it landed: a magic-link sign-in is saved
+        -- against the user's active workspace only, so a member of two workspaces would otherwise
+        -- leave the second one looking unused. Uses login_events (user_id, created_at).
+        (SELECT MAX(le.created_at) FROM user_organisations uo
+            JOIN login_events le ON le.user_id = uo.user_id
+            WHERE uo.organisation_id = o.id) AS last_sign_in_at
     FROM organisations o
     LEFT JOIN LATERAL (
         SELECT uo.user_id, u.first_name, u.last_name, u.email

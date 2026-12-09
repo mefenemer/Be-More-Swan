@@ -93,6 +93,11 @@ check('Paying leaves out free plans by plan_type, not only by name', () => {
     assert.match(A, /!WS_FREE_TYPES\.includes\(w\.planType\)/);
 });
 
+check('last sign-in counts any member, not only sign-ins saved against this workspace', () => {
+    const src = read('src/utils/admin-workspaces.ts');
+    assert.match(src, /FROM user_organisations uo\s+JOIN login_events le ON le\.user_id = uo\.user_id\s+WHERE uo\.organisation_id = o\.id\) AS last_sign_in_at/);
+});
+
 check('the view has search, filters and totals', () => {
     assert.match(A, /<input id="ws-q" type="search"/);
     assert.match(A, /<div id="ws-filters"/);
