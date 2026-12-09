@@ -6,6 +6,7 @@
 // GET  /admin-api?resource=users[&q=&page=]                  → paginated user list
 // GET  /admin-api?resource=user&id=N                         → single user detail (+ emailDelivery)
 // GET  /admin-api?resource=email-delivery-problems[&days=30] → addresses Resend is not delivering to
+// GET  /admin-api?resource=workspaces-summary                →  Admin → Workspaces list (view_workspaces)
 // PATCH /admin-api?resource=user&id=N                        → edit user (status, role, name)
 // DELETE /admin-api?resource=user&id=N                       → delete user account
 // POST  /admin-api?resource=send-login-link&id=N             → email passwordless link to user (US6 Sc2)
@@ -57,6 +58,7 @@ import { loadDeliveryMetrics } from '../../src/utils/delivery-metrics';
 import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX, readRoleChangeRequest } from '../../src/utils/platform-config';
 import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
+import { WORKSPACE_SUMMARY_SQL, mapWorkspaceSummaryRow, INACTIVE_DAYS } from '../../src/utils/admin-workspaces';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
 const FROM_EMAIL = process.env.FROM_EMAIL || 'hello@bemoreswan.com';
@@ -289,6 +291,16 @@ export default withLambda(async (event) => {
                 .from(organisations)
                 .orderBy(organisations.name);
             return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rows) };
+        }
+
+        // ── GET: Admin → Workspaces list — owner, plan, members, last sign-in, flags ───
+        if (event.httpMethod === 'GET' && resource === 'workspaces-summary') {
+            const denied = requirePermission(adminRole, 'view_workspaces');
+            if (denied) return denied;
+            const now = new Date();
+            const rows = await db.execute(WORKSPACE_SUMMARY_SQL);
+            const workspaces = [...rows].map((r) => mapWorkspaceSummaryRow(r as Record<string, unknown>, now));
+            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS }) };
         }
 
         // ── GET: single user detail ───────────────────────────────────────────

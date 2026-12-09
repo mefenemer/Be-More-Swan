@@ -2157,11 +2157,17 @@
       </div>
 
       <section id="view-workspaces" class="admin-view hidden">
-        <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
+        <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
           <div>
             <h2 class="text-lg font-extrabold text-gray-900">Workspaces</h2>
-            <p class="text-sm text-gray-500 mt-0.5">All registered organisations on the platform</p>
+            <p class="text-sm text-gray-500 mt-0.5">Every workspace: who owns it, its plan, when someone last signed in, and what needs a look.</p>
           </div>
+        </div>
+        <div id="ws-totals" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4"></div>
+        <div class="flex items-center gap-3 flex-wrap mb-4">
+          <input id="ws-q" type="search" placeholder="Search name, owner, email, website…" aria-label="Search workspaces"
+            class="w-full sm:w-80 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-200">
+          <div id="ws-filters" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter workspaces"></div>
         </div>
         <div id="workspaces-list" class="text-gray-500 text-sm">Loading…</div>
       </section>
@@ -5975,27 +5981,158 @@ async function ppRetryPost(postId) {
   } catch { window.showToast?.('Network error', { icon: '⚠️' }); }
 }
 
+// ── Admin → Workspaces ────────────────────────────────────────────────────────
+// Owner, plan, members, assistants, last sign-in and flags per workspace (admin-api?resource=workspaces-summary,
+// built in src/utils/admin-workspaces.ts). Every customer-written value goes through _wsEsc.
+const _ws = { rows: [], q: '', filter: 'all', sort: 'created', dir: -1, inactiveDays: 30 };
+const _wsEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WS_FLAGS = {
+  billing_review:     { label: 'Billing review', cls: 'bg-red-100 text-red-700',       tip: 'The same payment card is on another workspace' },
+  past_due:           { label: 'Past due',       cls: 'bg-orange-100 text-orange-700', tip: 'Last payment failed' },
+  no_owner:           { label: 'No owner',       cls: 'bg-red-50 text-red-600',        tip: 'Nobody has the owner role' },
+  setup_unfinished:   { label: 'Set-up unfinished', cls: 'bg-amber-50 text-amber-700', tip: 'Onboarding not finished' },
+  terms_not_accepted: { label: 'Agreement not accepted', cls: 'bg-amber-50 text-amber-700', tip: 'AI-usage / data-processing agreement not accepted' },
+  inactive:           { label: 'Inactive',       cls: 'bg-gray-100 text-gray-600',     tip: 'No member has signed in for 30+ days (sign-ins are recorded since 20 Oct 2026)' },
+  beta:               { label: 'Beta',           cls: 'bg-blue-100 text-blue-700',     tip: 'Has beta access' },
+};
+const WS_LIVE = ['active', 'past_due', 'cancelling', 'downgrading'];
+// Free, card-less plans go by plan_type (FREE_PLAN_TYPES in src/config/beta-plan.ts), not by name: admins can rename them.
+const WS_FREE_TYPES = ['beta', 'trial'];
+const _wsPaying = (w) => WS_LIVE.includes(w.planStatus) && !WS_FREE_TYPES.includes(w.planType) && !/^free/i.test(w.planName || '');
+const WS_FILTERS = [
+  ['all',      'All',              () => true],
+  ['paying',   'Paying',           _wsPaying],
+  ['free',     'Free / no plan',   (w) => !_wsPaying(w)],
+  ['past_due', 'Past due',         (w) => w.flags.includes('past_due')],
+  ['flagged',  'Needs a look',     (w) => w.flags.some((f) => ['billing_review', 'past_due', 'no_owner'].includes(f))],
+  ['inactive', 'Inactive',         (w) => w.flags.includes('inactive')],
+  ['setup',    'Set-up unfinished',(w) => w.flags.includes('setup_unfinished')],
+];
+
+function _wsDate(iso) { return iso ? fmt(iso) : '—'; }
+function _wsAgo(iso) {
+  if (!iso) return '<span class="text-gray-400">Never</span>';
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  const txt = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 60 ? `${days} days ago` : fmt(iso);
+  return `<span title="${_wsEsc(fmtDateTime(iso))}">${txt}</span>`;
+}
+function _wsPlanBadge(w) {
+  if (!w.planName) return '<span class="text-gray-400">No plan</span>';
+  const st = w.planStatus;
+  const cls = st === 'active' ? 'bg-emerald-50 text-emerald-700'
+    : st === 'past_due' ? 'bg-orange-100 text-orange-700'
+    : st === 'cancelling' || st === 'downgrading' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-500';
+  return `<span class="font-medium text-gray-900">${_wsEsc(w.planName)}</span>
+    <span class="ml-1 text-[11px] font-bold px-1.5 py-0.5 rounded-full ${cls}">${_wsEsc(String(st || '—').replace(/_/g, ' '))}</span>`;
+}
+
 function loadWorkspaces() {
   const el = document.getElementById('workspaces-list');
   if (!el) return;
   el.textContent = 'Loading…';
-  fetch('/.netlify/functions/admin-api?resource=organisations')
-    .then(r => r.json())
-    .then(data => {
-      const rows = Array.isArray(data) ? data : (data.organisations || data.rows || []);
-      if (!rows.length) { el.textContent = 'No workspaces found.'; return; }
-      el.innerHTML = `<div class="overflow-x-auto"><table class="w-full text-sm admin-responsive-table">
-        <thead><tr class="text-left text-xs text-gray-500 border-b border-gray-200">
-          <th class="pb-2 pr-4">ID</th><th class="pb-2 pr-4">Name</th><th class="pb-2 pr-4">Created</th>
-        </tr></thead>
-        <tbody>${rows.map(r => `<tr class="border-b border-gray-100 hover:bg-gray-50">
-          <td class="py-2 pr-4 font-mono text-xs text-gray-400">${r.id}</td>
-          <td class="py-2 pr-4 font-medium text-gray-900">${r.name || '—'}</td>
-          <td class="py-2 pr-4 text-gray-500">${r.createdAt ? fmt(r.createdAt) : '—'}</td>
-        </tr>`).join('')}</tbody>
-      </table></div>`;
+  const q = document.getElementById('ws-q');
+  if (q && !q._wsBound) {
+    q._wsBound = true;
+    q.addEventListener('input', () => { _ws.q = q.value.trim().toLowerCase(); _wsRender(); });
+  }
+  api('/.netlify/functions/admin-api?resource=workspaces-summary')
+    .then((d) => {
+      _ws.rows = d.workspaces || [];
+      _ws.inactiveDays = d.inactiveDays || 30;
+      _wsRender();
     })
-    .catch(() => { el.textContent = 'Failed to load workspaces.'; });
+    .catch((e) => { el.innerHTML = `<p class="text-sm text-red-600">Failed to load workspaces: ${_wsEsc(e.message)}</p>`; });
+}
+
+function wsSetFilter(key) { _ws.filter = key; _wsRender(); }
+function wsSort(key) {
+  if (_ws.sort === key) _ws.dir = -_ws.dir;
+  else { _ws.sort = key; _ws.dir = key === 'name' || key === 'owner' ? 1 : -1; }
+  _wsRender();
+}
+
+function _wsSortValue(w, key) {
+  switch (key) {
+    case 'name':       return (w.name || '').toLowerCase();
+    case 'owner':      return (w.ownerName || w.ownerEmail || '').toLowerCase();
+    case 'plan':       return (w.planName || '').toLowerCase();
+    case 'members':    return w.members;
+    case 'assistants': return w.activeAssistants;
+    case 'lastSignIn': return w.lastSignInAt ? new Date(w.lastSignInAt).getTime() : 0;
+    default:           return w.createdAt ? new Date(w.createdAt).getTime() : 0;
+  }
+}
+
+function _wsRender() {
+  const all = _ws.rows;
+  const weekAgo = Date.now() - 7 * 86400000;
+  const card = (label, n, sub, filter) => `<button type="button" onclick="wsSetFilter('${filter}')"
+      class="text-left bg-white border ${_ws.filter === filter ? 'border-pink-400' : 'border-gray-200'} rounded-xl p-3 cursor-pointer hover:border-pink-300">
+      <p class="text-[11px] font-bold uppercase tracking-wider text-gray-400">${label}</p>
+      <p class="text-2xl font-extrabold text-gray-900">${n}</p>${sub ? `<p class="text-[11px] text-gray-400">${sub}</p>` : ''}</button>`;
+  const count = (key) => all.filter(WS_FILTERS.find((f) => f[0] === key)[2]).length;
+  const newThisWeek = all.filter((w) => w.createdAt && new Date(w.createdAt).getTime() >= weekAgo).length;
+  const totals = document.getElementById('ws-totals');
+  if (totals) totals.innerHTML =
+      card('Workspaces', all.length, `${newThisWeek} new this week`, 'all')
+    + card('Paying', count('paying'), '', 'paying')
+    + card('Past due', count('past_due'), '', 'past_due')
+    + card('Needs a look', count('flagged'), 'billing review, past due, no owner', 'flagged')
+    + card('Inactive', count('inactive'), `no sign-in for ${_ws.inactiveDays}+ days`, 'inactive');
+
+  const chips = document.getElementById('ws-filters');
+  if (chips) chips.innerHTML = WS_FILTERS.map(([key, label]) => {
+    const on = _ws.filter === key;
+    return `<button type="button" onclick="wsSetFilter('${key}')" aria-pressed="${on}"
+      class="px-2.5 py-1 rounded-full text-xs font-bold border cursor-pointer"
+      style="${on ? 'background:#d6006b;border-color:#d6006b;color:#fff' : 'background:#fff;border-color:#e5e7eb;color:#6b7280'}">${label}</button>`;
+  }).join('');
+
+  const pass = (WS_FILTERS.find((f) => f[0] === _ws.filter) || WS_FILTERS[0])[2];
+  const q = _ws.q;
+  const rows = all.filter((w) => pass(w) && (!q || [w.name, w.slug, w.ownerName, w.ownerEmail, w.websiteUrl, String(w.id)]
+    .some((v) => String(v || '').toLowerCase().includes(q))));
+  rows.sort((x, y) => {
+    const a = _wsSortValue(x, _ws.sort), b = _wsSortValue(y, _ws.sort);
+    return (a < b ? -1 : a > b ? 1 : 0) * _ws.dir || y.id - x.id;
+  });
+
+  const el = document.getElementById('workspaces-list');
+  if (!el) return;
+  if (!all.length) { el.textContent = 'No workspaces found.'; return; }
+  const th = (key, label) => {
+    const on = _ws.sort === key;
+    return `<th class="pb-2 pr-4" aria-sort="${on ? (_ws.dir > 0 ? 'ascending' : 'descending') : 'none'}">
+      <button type="button" onclick="wsSort('${key}')" class="font-semibold hover:text-gray-900 cursor-pointer">${label}${on ? (_ws.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
+  };
+  const body = rows.map((w) => {
+    const site = w.websiteUrl && /^https?:\/\//i.test(w.websiteUrl)
+      ? `<a href="${_wsEsc(w.websiteUrl)}" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-600 hover:underline break-all">${_wsEsc(w.websiteUrl.replace(/^https?:\/\//i, '').replace(/\/$/, ''))}</a>`
+      : '';
+    const owner = w.ownerEmail
+      ? `${w.ownerName ? `<div class="font-medium text-gray-900">${_wsEsc(w.ownerName)}</div>` : ''}<div class="text-xs text-gray-500 break-all">${_wsEsc(w.ownerEmail)}</div>`
+      : '<span class="text-gray-400">—</span>';
+    const flags = w.flags.map((f) => WS_FLAGS[f]
+      ? `<span class="inline-block text-[11px] font-bold px-1.5 py-0.5 rounded-full mr-1 mb-1 ${WS_FLAGS[f].cls}" title="${_wsEsc(WS_FLAGS[f].tip)}">${WS_FLAGS[f].label}</span>` : '').join('');
+    return `<tr class="border-b border-gray-100 hover:bg-gray-50 align-top">
+      <td class="py-2 pr-4" data-label="Workspace"><div class="font-medium text-gray-900">${_wsEsc(w.name || '—')}</div>
+        <div class="text-[11px] text-gray-400 font-mono">#${Number(w.id)}</div>${site}</td>
+      <td class="py-2 pr-4" style="min-width:12rem" data-label="Owner">${owner}</td>
+      <td class="py-2 pr-4 whitespace-nowrap" data-label="Plan">${_wsPlanBadge(w)}</td>
+      <td class="py-2 pr-4 text-gray-700" data-label="Members">${Number(w.members)}</td>
+      <td class="py-2 pr-4 text-gray-700" data-label="Assistants">${Number(w.activeAssistants)}</td>
+      <td class="py-2 pr-4 text-gray-600 whitespace-nowrap" data-label="Last member sign-in">${_wsAgo(w.lastSignInAt)}</td>
+      <td class="py-2 pr-4 text-gray-500 whitespace-nowrap" data-label="Created">${_wsDate(w.createdAt)}</td>
+      <td class="py-2 pr-4" data-label="Flags">${flags || '<span class="text-gray-300">—</span>'}</td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<p class="text-xs text-gray-400 mb-2">Showing ${rows.length} of ${all.length}</p>
+    <div class="overflow-x-auto"><table class="w-full text-sm admin-responsive-table">
+      <thead><tr class="text-left text-xs text-gray-500 border-b border-gray-200">
+        ${th('name', 'Workspace')}${th('owner', 'Owner')}${th('plan', 'Plan')}${th('members', 'Members')}${th('assistants', 'Assistants')}${th('lastSignIn', 'Last member sign-in')}${th('created', 'Created')}<th class="pb-2 pr-4">Flags</th>
+      </tr></thead>
+      <tbody>${body || '<tr><td colspan="8" class="py-8 text-center text-gray-400">No workspaces match.</td></tr>'}</tbody>
+    </table></div>`;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
