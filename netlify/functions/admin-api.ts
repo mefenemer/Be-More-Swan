@@ -59,7 +59,7 @@ import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX, read
 import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
 import { WORKSPACE_SUMMARY_SQL, mapWorkspaceSummaryRow, INACTIVE_DAYS, applyStripeBilling } from '../../src/utils/admin-workspaces';
-import { readBilledForList, readSubscriptionTerms } from '../../src/utils/admin-workspace-stripe';
+import { readTermsForList, readSubscriptionTerms } from '../../src/utils/admin-workspace-stripe';
 import { loadWorkspaceDetail } from '../../src/utils/admin-workspace-detail';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
@@ -304,11 +304,13 @@ export default withLambda(async (event) => {
             const mapped = [...rows].map((r) => mapWorkspaceSummaryRow(r as Record<string, unknown>, now));
             // "Paying" = Stripe bills more than £0 after discounts, so 100%-off comps don't count.
             const subIds = mapped.map((w) => w.stripeSubscriptionId).filter((x): x is string => !!x);
-            const billed = process.env.STRIPE_SECRET_KEY && subIds.length
-                ? await readBilledForList(new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-05-27.dahlia' }), subIds)
+            const terms = process.env.STRIPE_SECRET_KEY && subIds.length
+                ? await readTermsForList(new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-05-27.dahlia' }), subIds)
                 : null;
-            const workspaces = applyStripeBilling(mapped, billed).map(({ stripeSubscriptionId: _s, ...w }) => w);
-            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS, stripeChecked: billed != null }) };
+            const workspaces = applyStripeBilling(mapped, terms).map(({ stripeSubscriptionId: _s, ...w }) => w);
+            // Checked = Stripe answered for at least one subscription (or there were none to ask about).
+            const stripeChecked = !subIds.length || (terms != null && terms.size > 0);
+            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS, stripeChecked }) };
         }
 
         // ── GET: Admin → Workspaces → one workspace (business, people, billing, usage, support) ───

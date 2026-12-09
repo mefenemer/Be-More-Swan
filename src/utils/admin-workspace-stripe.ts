@@ -8,7 +8,7 @@
 
 import type Stripe from 'stripe';
 import { DISCOUNT_EXPANDS } from './billing-doc';
-import { billedMonthlyFromSubscription, billedMonthlyBySubscription, type BilledMonthly } from './billed-mrr';
+import { billedMonthlyFromSubscription, type BilledMonthly } from './billed-mrr';
 
 /** Longest the list or detail page waits for Stripe before showing what it has. */
 export const STRIPE_READ_MS = 5000;
@@ -19,6 +19,8 @@ export interface SubscriptionTerms {
     renewsAt: string | null;
     /** When it stops (ISO): set to cancel, or already ended. */
     endsAt: string | null;
+    /** End of a Stripe trial (ISO) while status is 'trialing': nothing is billed before it. */
+    trialEndsAt: string | null;
     billed: BilledMonthly;
 }
 
@@ -30,6 +32,7 @@ export function subscriptionTerms(sub: {
     cancel_at?: number | null;
     cancel_at_period_end?: boolean | null;
     ended_at?: number | null;
+    trial_end?: number | null;
     items?: { data?: Array<{ current_period_end?: number | null } & Record<string, any>> };
     discounts?: unknown[] | null;
 }): SubscriptionTerms {
@@ -43,6 +46,7 @@ export function subscriptionTerms(sub: {
         status,
         renewsAt: ended || endsAt ? null : periodEnd,
         endsAt,
+        trialEndsAt: status === 'trialing' ? isoFromUnix(sub.trial_end) : null,
         billed: billedMonthlyFromSubscription(sub as any),
     };
 }
@@ -67,8 +71,29 @@ export async function readSubscriptionTerms(stripe: Stripe, subscriptionId: stri
     }
 }
 
-/** Billed monthly amount per subscription for the list, or null if Stripe is too slow as a whole. */
-export function readBilledForList(stripe: Stripe, subscriptionIds: string[], ms = STRIPE_READ_MS): Promise<Map<string, BilledMonthly> | null> {
-    if (!subscriptionIds.length) return Promise.resolve(new Map());
-    return withTimeout(billedMonthlyBySubscription(stripe, subscriptionIds), ms).catch(() => null);
+/** Subscriptions read at once for the list: well inside Stripe's rate limit. */
+const LIST_CONCURRENCY = 8;
+
+/**
+ * Terms for every subscription on the list, each read with its own time limit, so one slow or
+ * rate-limited read leaves only that row unchecked. The whole list also stops at `ms`: reads not
+ * started by then are skipped, so a long list never waits 5 s per batch. A subscription Stripe did
+ * not answer for is absent from the map; one it answered for is present whatever its status.
+ */
+export async function readTermsForList(stripe: Stripe, subscriptionIds: string[], ms = STRIPE_READ_MS): Promise<Map<string, SubscriptionTerms>> {
+    const ids = [...new Set(subscriptionIds)];
+    const out = new Map<string, SubscriptionTerms>();
+    const deadline = Date.now() + ms;
+    let next = 0;
+    const worker = async () => {
+        while (next < ids.length) {
+            const left = deadline - Date.now();
+            if (left <= 0) return;
+            const id = ids[next++];
+            const t = await readSubscriptionTerms(stripe, id, left);
+            if (t) out.set(id, t);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(LIST_CONCURRENCY, ids.length) }, worker));
+    return out;
 }

@@ -6043,6 +6043,12 @@ function _wsPlanBadge(w) {
 }
 // Under the plan: what Stripe actually bills, so a 100%-off comp reads as free.
 function _wsBilledLine(w) {
+  if (w.billingSource === 'stripe' && w.stripeStatus === 'trialing') {
+    return `<div class="text-[11px] text-blue-700 font-semibold">Stripe trial${w.trialEndsAt ? ` until ${_wsDate(w.trialEndsAt)}` : ''}: nothing billed yet</div>`;
+  }
+  if (w.billingSource === 'stripe' && !['active', 'past_due'].includes(w.stripeStatus)) {
+    return `<div class="text-[11px] text-red-700 font-semibold" title="Our plan says live but Stripe does not: check the subscription">Stripe says ${_wsEsc(String(w.stripeStatus || 'unknown').replace(/_/g, ' '))}</div>`;
+  }
   if (w.billingSource === 'stripe') {
     const amt = Number(w.billedMonthlyGbp) > 0 ? `${_wsMoney(Number(w.billedMonthlyGbp), 'GBP')}/mo` : 'Free (£0 billed)';
     return `<div class="text-[11px] ${Number(w.billedMonthlyGbp) > 0 ? 'text-gray-500' : 'text-amber-700 font-semibold'}">${amt}${w.billingDiscount ? ` · ${_wsEsc(w.billingDiscount)}` : ''}</div>`;
@@ -6261,6 +6267,9 @@ function _wsRenewalField(plan) {
 }
 function _wsBilledDetail(plan) {
   if (!plan.stripeChecked) return _wsMuted('Could not read from Stripe');
+  if (['canceled', 'incomplete_expired'].includes(plan.stripeStatus)) return _wsMuted('Nothing billed (ended)');
+  if (plan.stripeStatus === 'trialing') return _wsPill(`Trial${plan.trialEndsAt ? ` until ${_wsDate(plan.trialEndsAt)}` : ''}: nothing billed yet`, 'bg-blue-50 text-blue-700');
+  if (plan.stripeStatus && !['active', 'past_due'].includes(plan.stripeStatus)) return _wsPill(`Stripe says ${String(plan.stripeStatus).replace(/_/g, ' ')}`, 'bg-red-50 text-red-700');
   const n = Number(plan.billedMonthlyGbp);
   const amt = n > 0 ? `${_wsMoney(n, 'GBP')}/mo${plan.billingInterval === 'year' ? ' (billed yearly)' : ''}` : _wsPill('Free · £0 billed', 'bg-amber-50 text-amber-700');
   return `${amt}${plan.billingDiscount ? ` <span class="text-xs text-gray-500">· ${_wsEsc(plan.billingDiscount)}</span>` : ''}`;

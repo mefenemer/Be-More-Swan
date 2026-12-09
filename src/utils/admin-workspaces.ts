@@ -5,7 +5,7 @@
 // workspaces there are. Flags are worked out in plain code (workspaceFlags) so they can be tested.
 import { sql } from 'drizzle-orm';
 import { FREE_PLAN_TYPES } from '../config/beta-plan';
-import type { BilledMonthly } from './billed-mrr';
+import type { SubscriptionTerms } from './admin-workspace-stripe';
 
 export interface WorkspaceSummaryRow {
     id: number;
@@ -27,6 +27,10 @@ export interface WorkspaceSummaryRow {
     billingDiscount: string | null;
     /** 'stripe' = read from Stripe; 'unchecked' = has a subscription Stripe did not answer for; 'none' = no live paid plan. */
     billingSource: 'stripe' | 'unchecked' | 'none';
+    /** Stripe's own status for the subscription when read (active, trialing, past_due, canceled, unpaid …). */
+    stripeStatus: string | null;
+    /** End of a Stripe trial while trialing: nothing billed before then. */
+    trialEndsAt: string | null;
     /** Pays money: a live paid plan whose Stripe subscription bills more than £0 (falls back to the plan when unchecked). */
     paying: boolean;
     members: number;
@@ -89,6 +93,8 @@ export function mapWorkspaceSummaryRow(r: Record<string, unknown>, now: Date = n
         billedMonthlyGbp: null,
         billingDiscount: null,
         billingSource: 'none' as const,
+        stripeStatus: null,
+        trialEndsAt: null,
         paying: false,
         members: Number(r.members ?? 0),
         activeAssistants: Number(r.active_assistants ?? 0),
@@ -108,20 +114,34 @@ export function onPaidPlan(w: Pick<WorkspaceSummaryRow, 'planStatus' | 'planType
     return LIVE_STATUSES.includes(w.planStatus ?? '') && !(FREE_PLAN_TYPES as readonly string[]).includes(w.planType ?? '');
 }
 
+/** Stripe statuses that are being charged now. 'trialing' is not: nothing is billed until the trial ends. */
+const STRIPE_CHARGING = ['active', 'past_due'];
+
 /**
  * Works out who actually pays. A paid plan on a 100%-off coupon used to count as "Paying"
- * (Kudzu, Be More Swan's own workspace: £0.00 first payments). `billed` is what Stripe bills per
- * subscription after discounts (billedMonthlyBySubscription); null means Stripe was not reachable.
- * A subscription Stripe did not answer for keeps the plan-based answer and is marked 'unchecked'.
+ * (Kudzu, Be More Swan's own workspace: £0.00 first payments). `terms` holds what Stripe said per
+ * subscription (readTermsForList); null means Stripe was not reachable at all.
+ * - Stripe did not answer for it → the plan decides, marked 'unchecked'.
+ * - Stripe answered and it is canceled / unpaid / incomplete while our plan says live → NOT paying,
+ *   with stripeStatus shown, because that mismatch is what an admin most needs to see.
+ * - Trialing → not paying yet (trialEndsAt shown).
+ * - Active / past_due → paying when it bills more than £0 after discounts.
  */
-export function applyStripeBilling(rows: WorkspaceSummaryRow[], billed: Map<string, BilledMonthly> | null): WorkspaceSummaryRow[] {
+export function applyStripeBilling(rows: WorkspaceSummaryRow[], terms: Map<string, SubscriptionTerms> | null): WorkspaceSummaryRow[] {
     return rows.map((w) => {
-        if (!onPaidPlan(w) || !w.stripeSubscriptionId) {
-            return { ...w, billedMonthlyGbp: null, billingDiscount: null, billingSource: 'none', paying: false };
-        }
-        const b = billed?.get(w.stripeSubscriptionId);
-        if (!b) return { ...w, billedMonthlyGbp: null, billingDiscount: null, billingSource: 'unchecked', paying: true };
-        return { ...w, billedMonthlyGbp: b.monthlyGbp, billingDiscount: b.discount, billingSource: 'stripe', paying: b.monthlyGbp > 0 };
+        const none = { billedMonthlyGbp: null, billingDiscount: null, stripeStatus: null, trialEndsAt: null };
+        if (!onPaidPlan(w) || !w.stripeSubscriptionId) return { ...w, ...none, billingSource: 'none', paying: false };
+        const t = terms?.get(w.stripeSubscriptionId);
+        if (!t) return { ...w, ...none, billingSource: 'unchecked', paying: true };
+        return {
+            ...w,
+            billedMonthlyGbp: t.billed.monthlyGbp,
+            billingDiscount: t.billed.discount,
+            stripeStatus: t.status,
+            trialEndsAt: t.trialEndsAt,
+            billingSource: 'stripe',
+            paying: STRIPE_CHARGING.includes(t.status) && t.billed.monthlyGbp > 0,
+        };
     });
 }
 

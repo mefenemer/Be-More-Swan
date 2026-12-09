@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { applyStripeBilling, mapWorkspaceSummaryRow, WORKSPACE_SUMMARY_SQL, onPaidPlan } from '../src/utils/admin-workspaces';
-import { subscriptionTerms, withTimeout, type SubscriptionTerms } from '../src/utils/admin-workspace-stripe';
+import { subscriptionTerms, withTimeout, readTermsForList, type SubscriptionTerms } from '../src/utils/admin-workspace-stripe';
 import { expiryState, loadWorkspaceDetail } from '../src/utils/admin-workspace-detail';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,12 +30,14 @@ const dialect = new PgDialect();
 const now = new Date('2026-12-09T12:00:00Z');
 const row = (o: Record<string, unknown>) => mapWorkspaceSummaryRow({ id: 1, name: 'W', plan_status: 'active', plan_type: 'subscription', plan_name: 'The Busywork Buster', ...o }, now);
 const billed = (monthlyGbp: number, discount: string | null = null) => ({ monthlyGbp, discount, interval: 'month' as const });
+const terms = (monthlyGbp: number, discount: string | null = null, status = 'active', trialEndsAt: string | null = null): SubscriptionTerms =>
+    ({ status, renewsAt: null, endsAt: null, trialEndsAt, billed: billed(monthlyGbp, discount) });
 
 // ── 1. Paying ────────────────────────────────────────────────────────────────
 check('a 100%-off comp is not paying; a billed plan is', () => {
     const [comp, pays] = applyStripeBilling(
         [row({ id: 40, stripe_subscription_id: 'sub_comp' }), row({ id: 43, stripe_subscription_id: 'sub_pay' })],
-        new Map([['sub_comp', billed(0, 'LAUNCH 100% off')], ['sub_pay', billed(29)]]),
+        new Map([['sub_comp', terms(0, 'LAUNCH 100% off')], ['sub_pay', terms(29)]]),
     );
     assert.deepStrictEqual([comp.paying, comp.billingSource, comp.billedMonthlyGbp, comp.billingDiscount], [false, 'stripe', 0, 'LAUNCH 100% off']);
     assert.deepStrictEqual([pays.paying, pays.billingSource, pays.billedMonthlyGbp], [true, 'stripe', 29]);
@@ -48,7 +50,7 @@ check('beta, trial, expired and subscription-less plans are never paying', () =>
         row({ plan_status: 'expired', stripe_subscription_id: 'sub_e' }),
         row({ stripe_subscription_id: null }),
         row({ plan_status: null, plan_type: null, plan_name: null }),
-    ], new Map([['sub_b', billed(29)], ['sub_t', billed(29)], ['sub_e', billed(29)]]));
+    ], new Map([['sub_b', terms(29)], ['sub_t', terms(29)], ['sub_e', terms(29)]]));
     assert.deepStrictEqual(out.map((w) => [w.paying, w.billingSource]), Array(5).fill([false, 'none']));
 });
 
@@ -56,6 +58,35 @@ check('when Stripe does not answer, the plan decides and the row says it was not
     const [a] = applyStripeBilling([row({ stripe_subscription_id: 'sub_x' })], null);
     const [b] = applyStripeBilling([row({ stripe_subscription_id: 'sub_y' })], new Map());
     for (const w of [a, b]) assert.deepStrictEqual([w.paying, w.billingSource, w.billedMonthlyGbp], [true, 'unchecked', null]);
+});
+
+check('Stripe says canceled / unpaid while our plan is live → not paying, and the row shows Stripe\'s status', () => {
+    const out = applyStripeBilling(
+        ['canceled', 'unpaid', 'incomplete', 'paused'].map((s, i) => row({ id: i, stripe_subscription_id: `sub_${s}` })),
+        new Map(['canceled', 'unpaid', 'incomplete', 'paused'].map((s) => [`sub_${s}`, terms(29, null, s)])),
+    );
+    assert.deepStrictEqual(out.map((w) => [w.paying, w.billingSource, w.stripeStatus]),
+        [[false, 'stripe', 'canceled'], [false, 'stripe', 'unpaid'], [false, 'stripe', 'incomplete'], [false, 'stripe', 'paused']]);
+});
+
+check('a Stripe trial is not paying yet; past_due still is', () => {
+    const [trial, due] = applyStripeBilling(
+        [row({ stripe_subscription_id: 'sub_tr' }), row({ stripe_subscription_id: 'sub_pd' })],
+        new Map([['sub_tr', terms(29, null, 'trialing', '2026-12-20T00:00:00.000Z')], ['sub_pd', terms(29, null, 'past_due')]]),
+    );
+    assert.deepStrictEqual([trial.paying, trial.trialEndsAt], [false, '2026-12-20T00:00:00.000Z']);
+    assert.strictEqual(due.paying, true);
+});
+
+check('one slow subscription leaves only that row unchecked; the list stops at its deadline', async () => {
+    const slow = new Set(['sub_slow']);
+    const fakeStripe = { subscriptions: { retrieve: (id: string) => new Promise((r) => setTimeout(() => r({ status: 'active', ...item(T) }), slow.has(id) ? 500 : 5)) } };
+    const t0 = Date.now();
+    const got = await readTermsForList(fakeStripe as any, ['sub_a', 'sub_slow', 'sub_b'], 60);
+    assert.ok(Date.now() - t0 < 300, 'waited past the deadline');
+    assert.deepStrictEqual([...got.keys()].sort(), ['sub_a', 'sub_b']);
+    const [a, s] = applyStripeBilling([row({ stripe_subscription_id: 'sub_a' }), row({ stripe_subscription_id: 'sub_slow' })], got);
+    assert.deepStrictEqual([a.billingSource, s.billingSource], ['stripe', 'unchecked']);
 });
 
 check('past_due, cancelling and downgrading are still on a paid plan', () => {
@@ -69,9 +100,8 @@ check('the list query reads the subscription id, and the API never sends it to t
     assert.match(q, /p\.stripe_subscription_id/);
     const api = read('netlify/functions/admin-api.ts');
     const block = api.slice(api.indexOf("resource === 'workspaces-summary'"), api.indexOf("resource === 'workspace-detail'"));
-    assert.match(block, /readBilledForList\(/);
-    assert.match(block, /applyStripeBilling\(mapped, billed\)\.map\(\(\{ stripeSubscriptionId: _s, \.\.\.w \}\) => w\)/);
-    assert.match(block, /stripeChecked: billed != null/);
+    assert.match(block, /readTermsForList\(/);
+    assert.match(block, /applyStripeBilling\(mapped, terms\)\.map\(\(\{ stripeSubscriptionId: _s, \.\.\.w \}\) => w\)/);
 });
 
 // ── 2. Renewal date ──────────────────────────────────────────────────────────
@@ -87,6 +117,19 @@ check('set to cancel: it ends, it does not renew', () => {
     assert.deepStrictEqual(Object.values(subscriptionTerms({ status: 'active', cancel_at_period_end: true, ...item(T) })).slice(1, 3), [null, '2027-01-01T00:00:00.000Z']);
     const at = Date.UTC(2026, 11, 20) / 1000;
     assert.strictEqual(subscriptionTerms({ status: 'active', cancel_at: at, ...item(T) }).endsAt, '2026-12-20T00:00:00.000Z');
+});
+
+check('a Stripe trial carries its end date', () => {
+    const r = subscriptionTerms({ status: 'trialing', trial_end: Date.UTC(2026, 11, 20) / 1000, ...item(T) });
+    assert.strictEqual(r.trialEndsAt, '2026-12-20T00:00:00.000Z');
+    assert.strictEqual(subscriptionTerms({ status: 'active', trial_end: Date.UTC(2026, 11, 20) / 1000, ...item(T) }).trialEndsAt, null);
+});
+
+check('the page says trial / ended / Stripe-says, never an ongoing charge for those', () => {
+    const a = read('admin.html');
+    assert.match(a, /if \(\['canceled', 'incomplete_expired'\]\.includes\(plan\.stripeStatus\)\) return _wsMuted\('Nothing billed \(ended\)'\);/);
+    assert.match(a, /: nothing billed yet/);
+    assert.match(a, /Stripe says \$\{_wsEsc\(String\(w\.stripeStatus/);
 });
 
 check('an ended subscription shows when it ended', () => {
@@ -109,11 +152,11 @@ function fakeDb(byTable: Record<string, Record<string, unknown>[]>) {
 
 check('the detail page asks Stripe for the current subscription and shows renewal + billed', async () => {
     const asked: string[] = [];
-    const terms: SubscriptionTerms = { status: 'active', renewsAt: '2027-01-01T00:00:00.000Z', endsAt: null, billed: billed(0, 'LAUNCH 100% off') };
+    const t: SubscriptionTerms = { status: 'active', renewsAt: '2027-01-01T00:00:00.000Z', endsAt: null, trialEndsAt: null, billed: billed(0, 'LAUNCH 100% off') };
     const d = await loadWorkspaceDetail(fakeDb({
         organisations: [{ id: 40, name: 'Kudzu' }],
         plans: [{ plan_name: 'The Busywork Buster', status: 'active', stripe_subscription_id: 'sub_k', stripe_customer_id: 'cus_k' }],
-    }), 40, { stripeLive: true, subscriptionTerms: async (id) => { asked.push(id); return terms; } });
+    }), 40, { stripeLive: true, subscriptionTerms: async (id) => { asked.push(id); return t; } });
     assert.deepStrictEqual(asked, ['sub_k']);
     assert.deepStrictEqual(
         [d?.plan?.stripeChecked, d?.plan?.renewsAt, d?.plan?.endsAt, d?.plan?.billedMonthlyGbp, d?.plan?.billingDiscount],

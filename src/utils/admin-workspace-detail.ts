@@ -200,6 +200,7 @@ export async function loadWorkspaceDetail(
             billedMonthlyGbp: terms ? terms.billed.monthlyGbp : null,
             billingInterval: terms?.billed.interval ?? null,
             billingDiscount: terms?.billed.discount ?? null,
+            trialEndsAt: terms?.trialEndsAt ?? null,
         } : null,
         planHistory: plans.map((r) => ({
             name: str(r.plan_name), type: str(r.plan_type), status: str(r.status),
