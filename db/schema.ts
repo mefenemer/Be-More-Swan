@@ -2612,6 +2612,9 @@ export const aiUsageLog = pgTable("ai_usage_log", {
   // A killed render's "already logged?" check reads by session id (src/utils/render-cost.ts logOrphanedRenderCost).
   // db/z-ai-usage-log-session-id-index.sql — built CONCURRENTLY, both DBs.
   index("ai_usage_log_session_id_idx").on(t.sessionId).where(sql`session_id IS NOT NULL`),
+  // Admin → Workspaces → one workspace: 30-day AI cost per workspace (src/utils/admin-workspace-detail.ts).
+  // db/z-ai-usage-log-workspace-created-index.sql — built CONCURRENTLY, both DBs.
+  index("ai_usage_log_workspace_created_idx").on(t.workspaceId, t.createdAt).where(sql`workspace_id IS NOT NULL`),
 ]);
 
 // ── AI Model Pricing — per-model token cost rates for COGS calculation (US-ADM-3.1.1) ──
