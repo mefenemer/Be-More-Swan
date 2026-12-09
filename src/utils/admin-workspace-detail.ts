@@ -8,6 +8,30 @@ import { siteAddresses } from './site-hosting';
 import { getPeriodStart } from './atomic-cap-check';
 import { WORK_KIND_LABELS, type WorkKind } from '../config/task-weights';
 import { AWAITING_REVIEW_STATUSES, BOOKED_STATUSES, NEEDS_ATTENTION_STATUSES } from '../config/post-status';
+import { serviceAutoRefreshes } from './workspace-integrations';
+import type { SubscriptionTerms } from './admin-workspace-stripe';
+
+/** Social accounts whose ~2h tokens refresh-social-tokens renews every 30 minutes. LinkedIn is not here:
+ * it renews only when LinkedIn issued a refresh token, so its 60-day date can still need a reconnect. */
+const SOCIAL_AUTO_REFRESH = new Set(['x']);
+
+export type ExpiryState = 'not_active' | 'auto_renews' | 'no_expiry' | 'expired' | 'expiring' | 'ok';
+/** Days before a token expiry the page warns. Meta/LinkedIn refresh at 14 days, so ≤7 means the refresh is not working. */
+export const EXPIRY_WARN_DAYS = 7;
+
+/**
+ * What an admin should read from a connection's token expiry. A raw access-token date misled:
+ * Google tokens last an hour (always "today"), and Asana/Jira showed a past date while active
+ * because they renew on next use. Only a date someone must act on is worth showing.
+ */
+export function expiryState(c: { service: string; active: boolean; expiresAt: string | null; autoRenews: boolean }, now: Date = new Date()): ExpiryState {
+    if (!c.active) return 'not_active';
+    if (c.autoRenews) return 'auto_renews';
+    if (!c.expiresAt) return 'no_expiry';
+    const ms = new Date(c.expiresAt).getTime() - now.getTime();
+    if (ms < 0) return 'expired';
+    return ms <= EXPIRY_WARN_DAYS * 86_400_000 ? 'expiring' : 'ok';
+}
 
 // Post counts use the same status families as the customer's Review page (src/config/post-status.ts).
 const inList = (list: readonly string[]) => sql.join(list.map((v) => sql`${v}`), sql`, `);
@@ -47,7 +71,12 @@ export function cleanHandles(v: unknown): Record<string, string> {
     return out;
 }
 
-export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { stripeLive: boolean }) {
+export async function loadWorkspaceDetail(
+    exec: Exec,
+    orgId: number,
+    opts: { stripeLive: boolean; subscriptionTerms?: (subscriptionId: string) => Promise<SubscriptionTerms | null>; now?: Date },
+) {
+    const now = opts.now ?? new Date();
     const rows = async (q: SQL) => [...(await exec(q))];
     const periodIso = getPeriodStart().toISOString();
     const [orgRows] = await Promise.all([rows(sql`
@@ -134,6 +163,9 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
 
     const p = posts[0] || {};
     const currentPlan = plans[0];
+    // Renewal date and what is actually billed live in Stripe, not in plans.
+    const subId = str(currentPlan?.stripe_subscription_id);
+    const terms = subId && opts.subscriptionTerms ? await opts.subscriptionTerms(subId) : null;
     return {
         workspace: {
             id: num(o.id), name: String(o.name ?? ''), slug: str(o.slug), websiteUrl: str(o.website_url),
@@ -160,6 +192,15 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
             stripeCustomerId: str(currentPlan.stripe_customer_id),
             stripeCustomerUrl: stripeCustomerUrl(str(currentPlan.stripe_customer_id), opts.stripeLive),
             hasSubscription: !!currentPlan.stripe_subscription_id,
+            // null when there is no subscription, or Stripe did not answer (stripeChecked false).
+            stripeChecked: !!terms,
+            stripeStatus: terms?.status ?? null,
+            renewsAt: terms?.renewsAt ?? null,
+            endsAt: terms?.endsAt ?? null,
+            billedMonthlyGbp: terms ? terms.billed.monthlyGbp : null,
+            billingInterval: terms?.billed.interval ?? null,
+            billingDiscount: terms?.billed.discount ?? null,
+            trialEndsAt: terms?.trialEndsAt ?? null,
         } : null,
         planHistory: plans.map((r) => ({
             name: str(r.plan_name), type: str(r.plan_type), status: str(r.status),
@@ -174,15 +215,27 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
             active: r.is_active === true && r.archived_at == null, archivedAt: iso(r.archived_at),
             lifecycleStatus: str(r.lifecycle_status), createdAt: iso(r.created_at),
         })),
-        connections: connections.map((r) => ({
-            provider: String(r.provider ?? ''), accountName: str(r.external_account_name), status: str(r.status),
-            expiresAt: iso(r.expires_at), updatedAt: iso(r.updated_at),
-        })),
-        socialAccounts: socials.map((r) => ({
-            service: String(r.service_name ?? ''), externalUserId: str(r.external_user_id), assistantName: str(r.assistant_name),
-            status: r.is_active === false && r.status === 'active' ? 'disconnected' : str(r.status),
-            tokenExpiresAt: iso(r.token_expires_at), updatedAt: iso(r.updated_at),
-        })),
+        connections: connections.map((r) => {
+            const provider = String(r.provider ?? '');
+            const autoRenews = serviceAutoRefreshes(provider);
+            const expiresAt = iso(r.expires_at);
+            return {
+                provider, accountName: str(r.external_account_name), status: str(r.status),
+                expiresAt, updatedAt: iso(r.updated_at), autoRenews,
+                expiryState: expiryState({ service: provider, active: r.status === 'active', expiresAt, autoRenews }, now),
+            };
+        }),
+        socialAccounts: socials.map((r) => {
+            const service = String(r.service_name ?? '');
+            const status = r.is_active === false && r.status === 'active' ? 'disconnected' : str(r.status);
+            const autoRenews = SOCIAL_AUTO_REFRESH.has(service);
+            const tokenExpiresAt = iso(r.token_expires_at);
+            return {
+                service, externalUserId: str(r.external_user_id), assistantName: str(r.assistant_name), status,
+                tokenExpiresAt, updatedAt: iso(r.updated_at), autoRenews,
+                expiryState: expiryState({ service, active: status === 'active', expiresAt: tokenExpiresAt, autoRenews }, now),
+            };
+        }),
         posts: {
             published30d: num(p.published_30d), scheduled: num(p.scheduled),
             waitingApproval: num(p.waiting_approval), needsAttention: num(p.needs_attention),
