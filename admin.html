@@ -2163,6 +2163,7 @@
             <p class="text-sm text-gray-500 mt-0.5">Every workspace: who owns it, its plan, when someone last signed in, and what needs a look.</p>
           </div>
         </div>
+        <div id="ws-list-wrap">
         <div id="ws-totals" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4"></div>
         <div class="flex items-center gap-3 flex-wrap mb-4">
           <input id="ws-q" type="search" placeholder="Search name, owner, email, website…" aria-label="Search workspaces"
@@ -2170,6 +2171,8 @@
           <div id="ws-filters" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter workspaces"></div>
         </div>
         <div id="workspaces-list" class="text-gray-500 text-sm">Loading…</div>
+        </div>
+        <div id="ws-detail" class="hidden"></div>
       </section>
 
       <!-- ── US-COMMS-1: Manage Emails ─────────────────────────────────────── -->
@@ -3833,6 +3836,7 @@ async function _loadAdminPermissions() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     _adminPermissions = Array.isArray(data.permissions) ? data.permissions : [];
+    window._wsRedrawDetail?.(); // the open workspace's actions depend on these (Security & Abuse)
   } catch (err) {
     // Deny by default. An admin seeing an empty nav is recoverable with a reload;
     // showing pages the API will then refuse is a confusing dead end.
@@ -3976,6 +3980,10 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// True only while the page is loading or answering Back / Forward (bootAdmin, popstate): the browser is
+// already at that history entry, and an open workspace (?workspace=N) should stay open.
+let _adminNavFromHistory = false;
+
 function adminNav(view) {
   view = _resolveView(view);
   _activeView = view;
@@ -3992,7 +4000,12 @@ function adminNav(view) {
   const newUrl = new URL(location.href);
   newUrl.searchParams.set('view', view);
   newUrl.searchParams.delete('section');
-  history.pushState({ view }, '', newUrl.toString());
+  // ?workspace=N is the open workspace on the Workspaces view (wsOpen). It survives only a load or Back /
+  // Forward; picking Workspaces from the menu shows the list, and no other view keeps it.
+  if (view !== 'workspaces' || !_adminNavFromHistory) newUrl.searchParams.delete('workspace');
+  // On a load or Back / Forward the browser is already at this entry: replace it, or a new entry wipes Forward.
+  if (_adminNavFromHistory) history.replaceState({ view }, '', newUrl.toString());
+  else history.pushState({ view }, '', newUrl.toString());
   // Remembered for a load with no ?view= at all (a bookmark of /admin) — see bootAdmin().
   try { localStorage.setItem(ADMIN_LAST_VIEW_KEY, view); } catch { /* private mode */ }
 
@@ -6027,19 +6040,27 @@ function _wsPlanBadge(w) {
 }
 
 function loadWorkspaces() {
-  const el = document.getElementById('workspaces-list');
-  if (!el) return;
-  el.textContent = 'Loading…';
   const q = document.getElementById('ws-q');
   if (q && !q._wsBound) {
     q._wsBound = true;
     q.addEventListener('input', () => { _ws.q = q.value.trim().toLowerCase(); _wsRender(); });
   }
-  api('/.netlify/functions/admin-api?resource=workspaces-summary')
+  const wanted = Number(new URLSearchParams(location.search).get('workspace'));
+  if (wanted > 0) { _wsShowDetail(wanted); _wsFetchList(); } else { _wsShowList(true); }
+}
+
+function _wsFetchList() {
+  const el = document.getElementById('workspaces-list');
+  if (!el) return Promise.resolve();
+  if (!_ws.rows.length) el.textContent = 'Loading…';
+  return api('/.netlify/functions/admin-api?resource=workspaces-summary')
     .then((d) => {
       _ws.rows = d.workspaces || [];
       _ws.inactiveDays = d.inactiveDays || 30;
       _wsRender();
+      // A refreshed or shared ?workspace=N link draws the detail before the list (and its flags) arrives.
+      const host = document.getElementById('ws-detail');
+      _wsRedrawDetail();
     })
     .catch((e) => { el.innerHTML = `<p class="text-sm text-red-600">Failed to load workspaces: ${_wsEsc(e.message)}</p>`; });
 }
@@ -6114,8 +6135,8 @@ function _wsRender() {
       : '<span class="text-gray-400">—</span>';
     const flags = w.flags.map((f) => WS_FLAGS[f]
       ? `<span class="inline-block text-[11px] font-bold px-1.5 py-0.5 rounded-full mr-1 mb-1 ${WS_FLAGS[f].cls}" title="${_wsEsc(WS_FLAGS[f].tip)}">${WS_FLAGS[f].label}</span>` : '').join('');
-    return `<tr class="border-b border-gray-100 hover:bg-gray-50 align-top">
-      <td class="py-2 pr-4" data-label="Workspace"><div class="font-medium text-gray-900">${_wsEsc(w.name || '—')}</div>
+    return `<tr class="border-b border-gray-100 hover:bg-gray-50 align-top cursor-pointer" onclick="if (!event.target.closest('a,button')) wsOpen(${Number(w.id)})">
+      <td class="py-2 pr-4" data-label="Workspace"><button type="button" onclick="wsOpen(${Number(w.id)})" class="font-medium text-gray-900 hover:text-pink-700 hover:underline text-left cursor-pointer">${_wsEsc(w.name || '—')}</button>
         <div class="text-[11px] text-gray-400 font-mono">#${Number(w.id)}</div>${site}</td>
       <td class="py-2 pr-4" style="min-width:12rem" data-label="Owner">${owner}</td>
       <td class="py-2 pr-4 whitespace-nowrap" data-label="Plan">${_wsPlanBadge(w)}</td>
@@ -6133,6 +6154,237 @@ function _wsRender() {
       </tr></thead>
       <tbody>${body || '<tr><td colspan="8" class="py-8 text-center text-gray-400">No workspaces match.</td></tr>'}</tbody>
     </table></div>`;
+}
+
+// ── Admin → Workspaces → one workspace ───────────────────────────────────────
+// admin-api?resource=workspace-detail&id=N (src/utils/admin-workspace-detail.ts). Opened from a row; the URL
+// keeps ?workspace=N so a refresh, a shared link or Back lands in the same place. Read-only apart from the
+// existing actions it links to (Override subscription, the owner's user panel).
+let _wsDetail = null;
+
+function wsOpen(id) {
+  const u = new URL(location.href);
+  u.searchParams.set('view', 'workspaces');
+  u.searchParams.set('workspace', String(id));
+  history.pushState({ view: 'workspaces' }, '', u.toString());
+  _wsShowDetail(id);
+}
+
+function wsClose() {
+  const u = new URL(location.href);
+  u.searchParams.delete('workspace');
+  history.pushState({ view: 'workspaces' }, '', u.toString());
+  _wsShowList();
+}
+
+function _wsShowList(refresh) {
+  document.getElementById('ws-detail')?.classList.add('hidden');
+  document.getElementById('ws-list-wrap')?.classList.remove('hidden');
+  if (refresh || !_ws.rows.length) _wsFetchList();
+  else _wsRender();
+}
+
+async function _wsShowDetail(id) {
+  const host = document.getElementById('ws-detail');
+  if (!host) return;
+  document.getElementById('ws-list-wrap')?.classList.add('hidden');
+  host.classList.remove('hidden');
+  _wsDetail = null;
+  host.innerHTML = '<div class="text-sm text-gray-400 animate-pulse">Loading workspace…</div>';
+  window.scrollTo?.(0, 0);
+  try {
+    const d = await api(`/.netlify/functions/admin-api?resource=workspace-detail&id=${Number(id)}`);
+    // A slow answer for a workspace the admin has already left must not replace the one on screen.
+    if (Number(new URLSearchParams(location.search).get('workspace')) !== Number(id)) return;
+    _wsDetail = d;
+    host.innerHTML = _wsDetailHtml(d);
+  } catch (e) {
+    host.innerHTML = `${_wsBackBtn()}<p class="text-sm text-red-600 mt-4">Could not load this workspace: ${_wsEsc(e.message)}</p>`;
+  }
+}
+
+const _wsBackBtn = () => `<button type="button" onclick="wsClose()" class="text-sm font-semibold text-gray-500 hover:text-gray-900 cursor-pointer">← All workspaces</button>`;
+
+function _wsCard(title, body, extra = '') {
+  return `<section class="bg-white border border-gray-200 rounded-xl p-4 ${extra}">
+    <h3 class="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">${title}</h3>${body}</section>`;
+}
+function _wsField(label, value) {
+  return `<div class="min-w-0"><dt class="text-[11px] font-bold uppercase tracking-wider text-gray-400">${label}</dt>
+    <dd class="text-sm text-gray-900 mt-0.5 break-words">${value}</dd></div>`;
+}
+const _wsMuted = (t) => `<span class="text-gray-400">${t}</span>`;
+const _wsPill = (text, cls) => `<span class="inline-block text-[11px] font-bold px-1.5 py-0.5 rounded-full ${cls}">${_wsEsc(text)}</span>`;
+const _wsYes = (on, yes = 'Yes', no = 'No') => on ? _wsPill(yes, 'bg-emerald-50 text-emerald-700') : _wsPill(no, 'bg-gray-100 text-gray-500');
+function _wsLink(url, label) {
+  if (!url || !/^https?:\/\//i.test(url)) return _wsEsc(label || url || '—');
+  return `<a href="${_wsEsc(url)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline break-all">${_wsEsc(label || url.replace(/^https?:\/\//i, '').replace(/\/$/, ''))}</a>`;
+}
+function _wsMoney(amount, currency) {
+  try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: currency || 'GBP' }).format(amount); }
+  catch { return `${_wsEsc(currency)} ${Number(amount).toFixed(2)}`; }
+}
+function _wsBytes(n) {
+  if (!n) return '0 MB';
+  const mb = n / 1048576;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
+}
+function _wsStatusPill(st) {
+  const s = String(st || '—');
+  const cls = /^(active|live|published|open|paid|succeeded)$/.test(s) ? 'bg-emerald-50 text-emerald-700'
+    : /^(past_due|failed|expired|error|revoked|urgent|missed)$/.test(s) ? 'bg-red-50 text-red-700'
+    : /^(pending|pending_dns|pending_review|cancelling|downgrading|reported|draft|scheduled|in_progress)$/.test(s) ? 'bg-amber-50 text-amber-700'
+    : 'bg-gray-100 text-gray-500';
+  return _wsPill(s.replace(/_/g, ' '), cls);
+}
+function _wsTable(headers, rows, empty) {
+  if (!rows.length) return `<p class="text-sm text-gray-400">${empty}</p>`;
+  return `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-[11px] uppercase tracking-wider text-gray-400 border-b border-gray-100">
+    ${headers.map((h) => `<th class="pb-1.5 pr-3 font-bold">${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr class="border-b border-gray-50 align-top">${r.map((c) => `<td class="py-1.5 pr-3">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function _wsDetailHtml(d) {
+  const w = d.workspace, c = d.compliance, plan = d.plan, u = d.usage;
+  const owner = d.members.find((m) => m.role === 'owner');
+  const summary = _ws.rows.find((r) => r.id === w.id);
+  const flags = (summary?.flags || []).map((f) => WS_FLAGS[f] ? `<span class="inline-block text-[11px] font-bold px-1.5 py-0.5 rounded-full mr-1 ${WS_FLAGS[f].cls}" title="${_wsEsc(WS_FLAGS[f].tip)}">${WS_FLAGS[f].label}</span>` : '').join('');
+
+  const actions = [
+    owner ? `<button type="button" onclick="wsOpenOwner(${Number(owner.userId)})" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">Open owner in Users</button>` : '',
+    owner && owner.email ? `<button type="button" onclick="wsOverride(${Number(owner.userId)})" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">💳 Override subscription</button>` : '',
+    plan && plan.stripeCustomerUrl ? `<a href="${_wsEsc(plan.stripeCustomerUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg">Open in Stripe ↗</a>` : '',
+    c.billingReviewRequired && (_adminPermissions || []).includes('view_security_abuse') ? `<button type="button" onclick="adminGoTo('security-abuse')" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">🚩 Security &amp; Abuse</button>` : '',
+  ].filter(Boolean).join('');
+
+  const header = `<div class="flex items-start justify-between gap-4 flex-wrap mb-4">
+      <div class="min-w-0">${_wsBackBtn()}
+        <h2 class="text-xl font-extrabold text-gray-900 mt-2 break-words">${_wsEsc(w.name || '—')}</h2>
+        <p class="text-xs text-gray-400 mt-0.5">Workspace #${Number(w.id)}${w.slug ? ` · ${_wsEsc(w.slug)}` : ''} · created ${_wsDate(w.createdAt)}</p>
+        ${flags ? `<div class="mt-2">${flags}</div>` : ''}
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">${actions}</div>
+    </div>`;
+
+  // Business
+  const handles = Object.entries(w.socialHandles || {});
+  const business = _wsCard('Business', `<dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      ${_wsField('Website', w.websiteUrl ? _wsLink(w.websiteUrl) : _wsMuted('Not given'))}
+      ${_wsField('Industry', w.industry ? _wsEsc(w.industry) : _wsMuted('Not given'))}
+      ${_wsField('Business email domain', w.businessDomain ? `${_wsEsc(w.businessDomain)} ${w.allowDomainJoin ? _wsPill('colleagues can join', 'bg-blue-50 text-blue-700') : ''}` : _wsMuted('Public email provider'))}
+      ${_wsField('Social handles', handles.length ? handles.map(([k, v]) => `<div><span class="text-gray-500">${_wsEsc(k)}:</span> ${/^https?:\/\//i.test(v) ? _wsLink(v) : _wsEsc(v)}</div>`).join('') : _wsMuted('None'))}
+    </dl>${w.businessDescription ? `<p class="text-sm text-gray-600 mt-3">${_wsEsc(w.businessDescription)}</p>` : ''}`);
+
+  // People
+  const memberRows = d.members.map((m) => [
+    `<div class="font-medium text-gray-900">${_wsEsc(m.name || '—')}</div><div class="text-xs text-gray-500 break-all">${_wsEsc(m.email || '')}</div>`,
+    _wsPill(m.role || '—', m.role === 'owner' ? 'bg-pink-50 text-pink-700' : 'bg-gray-100 text-gray-600'),
+    _wsAgo(m.lastSignInAt),
+    _wsDate(m.joinedAt),
+  ]);
+  const inviteList = d.invites.length
+    ? `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Invited, not joined yet</p>${d.invites.map((m) => `<div class="text-sm text-gray-700">${_wsEsc(m.email || '—')} <span class="text-xs text-gray-400">· sent ${_wsDate(m.joinedAt)}</span></div>`).join('')}`
+    : '';
+  const people = _wsCard(`People · ${d.members.length}`, _wsTable(['Member', 'Role', 'Last sign-in', 'Joined'], memberRows, 'No members.') + inviteList);
+
+  // Billing
+  const planBody = plan ? `<dl class="grid grid-cols-2 gap-3 mb-4">
+      ${_wsField('Plan', `${_wsEsc(plan.name || '—')} ${_wsStatusPill(plan.status)}`)}
+      ${_wsField('Type', _wsEsc(plan.type || '—'))}
+      ${_wsField('Started', _wsDate(plan.startedAt))}
+      ${_wsField(plan.cancelledAt ? 'Cancelled' : 'Renews / ends', plan.cancelledAt ? _wsDate(plan.cancelledAt) : (plan.expiresAt ? _wsDate(plan.expiresAt) : _wsMuted('—')))}
+      ${plan.gracePeriodEndsAt ? _wsField('Grace period ends', _wsDate(plan.gracePeriodEndsAt)) : ''}
+      ${_wsField('Stripe customer', plan.stripeCustomerId ? `<span class="font-mono text-xs">${_wsEsc(plan.stripeCustomerId)}</span>` : _wsMuted('None'))}
+      ${_wsField('Bonus assistants', String(Number(w.bonusAssistants)))}
+      ${_wsField('Referral tokens', String(Number(w.bonusReferralTokens)))}
+    </dl>` : `<p class="text-sm text-gray-400 mb-4">No plan.</p>`;
+  const paymentRows = d.payments.map((p) => [_wsDate(p.createdAt), _wsMoney(p.amount, p.currency), _wsStatusPill(p.status), _wsEsc(p.description || '')]);
+  const history = d.planHistory.length > 1
+    ? `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Plan history</p>${d.planHistory.map((h) => `<div class="text-sm text-gray-700">${_wsEsc(h.name || '—')} ${_wsStatusPill(h.status)} <span class="text-xs text-gray-400">· from ${_wsDate(h.startedAt)}${h.cancelledAt ? `, cancelled ${_wsDate(h.cancelledAt)}` : ''}</span></div>`).join('')}`
+    : '';
+  const billing = _wsCard('Billing', planBody + `<p class="text-xs font-bold text-gray-500 mb-1">Recent payments</p>` + _wsTable(['Date', 'Amount', 'Status', 'For'], paymentRows, 'No payments recorded.') + history);
+
+  // Usage
+  const p = d.posts;
+  const stat = (label, value, sub) => `<div class="border border-gray-100 rounded-lg p-2.5"><p class="text-[11px] font-bold uppercase tracking-wider text-gray-400">${label}</p>
+    <p class="text-lg font-extrabold text-gray-900">${value}</p>${sub ? `<p class="text-[11px] text-gray-400">${sub}</p>` : ''}</div>`;
+  const kinds = u.tasksByKind.length
+    ? `<p class="text-xs font-bold text-gray-500 mt-3 mb-1">Tasks by kind</p>${u.tasksByKind.map((k) => `<div class="flex justify-between text-sm text-gray-700"><span>${_wsEsc(k.label || String(k.kind).replace(/_/g, ' '))}</span><span class="font-semibold">${Number(k.units)}</span></div>`).join('')}`
+    : '';
+  const usage = _wsCard('Usage', `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      ${stat('Tasks this month', Number(u.tasksUsed), `since ${_wsDate(u.taskPeriodStart)}`)}
+      ${stat('AI cost · 30 days', `$${Number(u.aiCostUsd30d).toFixed(2)}`, `${Number(u.aiCalls30d)} calls`)}
+      ${stat('Storage', _wsBytes(u.storageBytes), '')}
+      ${stat('Posts published', Number(p.published30d), 'last 30 days')}
+      ${stat('Booked', Number(p.scheduled), `${Number(p.waitingApproval)} waiting review`)}
+      ${stat('Needs attention', Number(p.needsAttention), 'failed or paused')}
+    </div>${kinds}`);
+
+  // Assistants
+  const asstRows = d.assistants.map((a) => [
+    `<div class="font-medium text-gray-900">${_wsEsc(a.name)}</div><div class="text-xs text-gray-500">${_wsEsc(a.jobRole || '')}</div>`,
+    a.archivedAt ? _wsPill('archived', 'bg-gray-100 text-gray-500') : a.active ? _wsPill('active', 'bg-emerald-50 text-emerald-700') : _wsPill('paused', 'bg-amber-50 text-amber-700'),
+    _wsDate(a.createdAt),
+  ]);
+  const assistants = _wsCard(`Assistants · ${d.assistants.filter((a) => a.active).length} active`, _wsTable(['Assistant', 'Status', 'Hired'], asstRows, 'No assistants yet.'));
+
+  // Connections + sites
+  const connRows = d.connections.map((x) => [
+    `<span class="font-medium text-gray-900">${_wsEsc(x.provider.replace(/_/g, ' '))}</span>`,
+    _wsEsc(x.accountName || ''),
+    _wsStatusPill(x.status),
+    x.expiresAt ? _wsDate(x.expiresAt) : _wsMuted('—'),
+  ]);
+  const siteList = d.sites.length
+    ? `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Websites</p>${d.sites.map((s) => `<div class="text-sm text-gray-700">${s.url ? _wsLink(s.url) : _wsMuted('(no address)')} ${_wsStatusPill(s.status)}${s.ownDomain && s.ownDomain.status !== 'live' ? ` <span class="text-xs text-gray-400">· ${_wsEsc(s.ownDomain.domain)} ${_wsEsc(String(s.ownDomain.status).replace(/_/g, ' '))}</span>` : ''}</div>`).join('')}`
+    : '';
+  const socialRows = (d.socialAccounts || []).map((x) => [
+    `<span class="font-medium text-gray-900">${_wsEsc(x.service.replace(/_/g, ' '))}</span>`,
+    _wsEsc(x.assistantName || '—'),
+    _wsStatusPill(x.status),
+    x.tokenExpiresAt ? _wsDate(x.tokenExpiresAt) : _wsMuted('—'),
+  ]);
+  const connections = _wsCard('Connections', `<p class="text-xs font-bold text-gray-500 mb-1">Social accounts</p>`
+    + _wsTable(['Platform', 'Assistant', 'Status', 'Token expires'], socialRows, 'No social accounts connected.')
+    + `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Other services</p>`
+    + _wsTable(['Service', 'Account', 'Status', 'Token expires'], connRows, 'Nothing else connected.') + siteList);
+
+  // Support
+  const s = d.support;
+  const support = _wsCard('Support', `
+      <p class="text-xs font-bold text-gray-500 mb-1">Tickets</p>
+      ${_wsTable(['#', 'Subject', 'Status', 'Opened'], s.tickets.map((t) => [`#${Number(t.id)}`, _wsEsc(t.subject), _wsStatusPill(t.status), _wsDate(t.createdAt)]), 'No tickets.')}
+      <p class="text-xs font-bold text-gray-500 mt-4 mb-1">Issue reports</p>
+      ${_wsTable(['#', 'What they reported', 'Status', 'Reported'], s.issues.map((t) => [`#${Number(t.id)}`, _wsEsc(t.description), _wsStatusPill(t.status), _wsDate(t.createdAt)]), 'No issue reports.')}
+      <p class="text-xs font-bold text-gray-500 mt-4 mb-1">Feature requests</p>
+      ${_wsTable(['#', 'Title', 'Status', 'Asked'], s.features.map((t) => [`#${Number(t.id)}`, _wsEsc(t.title), _wsStatusPill(t.status), _wsDate(t.createdAt)]), 'No feature requests.')}`);
+
+  // Compliance
+  const compliance = _wsCard('Settings that matter for compliance', `<dl class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      ${_wsField('Set-up finished', _wsYes(c.onboardingCompleted))}
+      ${_wsField('AI-usage agreement', c.complianceAcceptedAt ? `${_wsYes(true, 'Accepted')} <span class="text-xs text-gray-400">${_wsDate(c.complianceAcceptedAt)}</span>` : _wsYes(false, '', 'Not accepted'))}
+      ${_wsField('Data used for model training', _wsYes(c.dataTrainingOptIn, 'Opted in', 'No'))}
+      ${_wsField('AI disclosure footer', _wsYes(c.aiDisclosureFooterEnabled, 'On', 'Off'))}
+      ${_wsField('"Made with AI" video label', _wsYes(c.aiVideoLabelEnabled, 'On', 'Off'))}
+      ${_wsField('Beta access', _wsYes(c.betaAccess))}
+    </dl>`);
+
+  return `${header}<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">${people}${billing}${usage}${assistants}${connections}${business}${support}${compliance}</div>`;
+}
+
+function _wsRedrawDetail() {
+  const host = document.getElementById('ws-detail');
+  if (_wsDetail && host && !host.classList.contains('hidden')) host.innerHTML = _wsDetailHtml(_wsDetail);
+}
+window._wsRedrawDetail = _wsRedrawDetail;
+
+function wsOpenOwner(userId) {
+  adminGoTo('users');
+  openUserPanel(userId);
+}
+function wsOverride(userId) {
+  const owner = _wsDetail && _wsDetail.members.find((m) => m.userId === userId);
+  if (owner) openBillingOverride(userId, owner.email || '');
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -14408,7 +14660,8 @@ async function submitIcoNotification() {
 // ── popstate: back/forward navigation restores the correct view ──────────────
 window.addEventListener('popstate', (e) => {
   const view = e.state?.view || new URLSearchParams(location.search).get('view') || 'dashboard';
-  adminGoTo(view);
+  _adminNavFromHistory = true;
+  try { adminGoTo(view); } finally { _adminNavFromHistory = false; }
 });
 
 // Boot runs at the END of this script (see bootAdmin below): adminNav() reads let-declared
@@ -15883,8 +16136,11 @@ async function swanToggleSuspend(id, next, handle, livePieces) {
   let remembered = null;
   try { remembered = localStorage.getItem(ADMIN_LAST_VIEW_KEY); } catch { /* private mode */ }
   const initialView = _resolveView(params.get('view') || params.get('section') || remembered || 'dashboard');
-  if (_catOwning(initialView) && initialView !== 'dashboard') adminGoTo(initialView);
-  else adminCatNav('dashboard');
+  _adminNavFromHistory = true;
+  try {
+    if (_catOwning(initialView) && initialView !== 'dashboard') adminGoTo(initialView);
+    else adminCatNav('dashboard');
+  } finally { _adminNavFromHistory = false; }
 })();
 </script>
 

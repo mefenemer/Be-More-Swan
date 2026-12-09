@@ -59,6 +59,7 @@ import { isJobOwnedKey, isRoleChangeRequestKey, ROLE_CHANGE_REQUEST_PREFIX, read
 import { splitTierBreakdown } from '../../src/utils/tier-breakdown';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
 import { WORKSPACE_SUMMARY_SQL, mapWorkspaceSummaryRow, INACTIVE_DAYS } from '../../src/utils/admin-workspaces';
+import { loadWorkspaceDetail } from '../../src/utils/admin-workspace-detail';
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : (null as unknown as Resend); // guarded: resend v6 throws at construction when key missing -> would crash module at import
 const FROM_EMAIL = process.env.FROM_EMAIL || 'hello@bemoreswan.com';
@@ -301,6 +302,18 @@ export default withLambda(async (event) => {
             const rows = await db.execute(WORKSPACE_SUMMARY_SQL);
             const workspaces = [...rows].map((r) => mapWorkspaceSummaryRow(r as Record<string, unknown>, now));
             return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaces, inactiveDays: INACTIVE_DAYS }) };
+        }
+
+        // ── GET: Admin → Workspaces → one workspace (business, people, billing, usage, support) ───
+        if (event.httpMethod === 'GET' && resource === 'workspace-detail') {
+            const denied = requirePermission(adminRole, 'view_workspaces');
+            if (denied) return denied;
+            const orgId = parseInt(qs.id || '');
+            if (!orgId) return { statusCode: 400, body: JSON.stringify({ error: 'id required.' }) };
+            const stripeLive = (process.env.STRIPE_SECRET_KEY || '').startsWith('sk_live');
+            const detail = await loadWorkspaceDetail((q) => db.execute(q) as any, orgId, { stripeLive });
+            if (!detail) return { statusCode: 404, body: JSON.stringify({ error: 'Workspace not found.' }) };
+            return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(detail) };
         }
 
         // ── GET: single user detail ───────────────────────────────────────────
