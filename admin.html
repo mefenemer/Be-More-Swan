@@ -3836,6 +3836,7 @@ async function _loadAdminPermissions() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     _adminPermissions = Array.isArray(data.permissions) ? data.permissions : [];
+    window._wsRedrawDetail?.(); // the open workspace's actions depend on these (Security & Abuse)
   } catch (err) {
     // Deny by default. An admin seeing an empty nav is recoverable with a reload;
     // showing pages the API will then refuse is a confusing dead end.
@@ -6059,7 +6060,7 @@ function _wsFetchList() {
       _wsRender();
       // A refreshed or shared ?workspace=N link draws the detail before the list (and its flags) arrives.
       const host = document.getElementById('ws-detail');
-      if (_wsDetail && host && !host.classList.contains('hidden')) host.innerHTML = _wsDetailHtml(_wsDetail);
+      _wsRedrawDetail();
     })
     .catch((e) => { el.innerHTML = `<p class="text-sm text-red-600">Failed to load workspaces: ${_wsEsc(e.message)}</p>`; });
 }
@@ -6337,7 +6338,16 @@ function _wsDetailHtml(d) {
   const siteList = d.sites.length
     ? `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Websites</p>${d.sites.map((s) => `<div class="text-sm text-gray-700">${s.url ? _wsLink(s.url) : _wsMuted('(no address)')} ${_wsStatusPill(s.status)}${s.ownDomain && s.ownDomain.status !== 'live' ? ` <span class="text-xs text-gray-400">· ${_wsEsc(s.ownDomain.domain)} ${_wsEsc(String(s.ownDomain.status).replace(/_/g, ' '))}</span>` : ''}</div>`).join('')}`
     : '';
-  const connections = _wsCard('Connections', _wsTable(['Service', 'Account', 'Status', 'Token expires'], connRows, 'Nothing connected.') + siteList);
+  const socialRows = (d.socialAccounts || []).map((x) => [
+    `<span class="font-medium text-gray-900">${_wsEsc(x.service.replace(/_/g, ' '))}</span>`,
+    _wsEsc(x.assistantName || '—'),
+    _wsStatusPill(x.status),
+    x.tokenExpiresAt ? _wsDate(x.tokenExpiresAt) : _wsMuted('—'),
+  ]);
+  const connections = _wsCard('Connections', `<p class="text-xs font-bold text-gray-500 mb-1">Social accounts</p>`
+    + _wsTable(['Platform', 'Assistant', 'Status', 'Token expires'], socialRows, 'No social accounts connected.')
+    + `<p class="text-xs font-bold text-gray-500 mt-4 mb-1">Other services</p>`
+    + _wsTable(['Service', 'Account', 'Status', 'Token expires'], connRows, 'Nothing else connected.') + siteList);
 
   // Support
   const s = d.support;
@@ -6361,6 +6371,12 @@ function _wsDetailHtml(d) {
 
   return `${header}<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">${people}${billing}${usage}${assistants}${connections}${business}${support}${compliance}</div>`;
 }
+
+function _wsRedrawDetail() {
+  const host = document.getElementById('ws-detail');
+  if (_wsDetail && host && !host.classList.contains('hidden')) host.innerHTML = _wsDetailHtml(_wsDetail);
+}
+window._wsRedrawDetail = _wsRedrawDetail;
 
 function wsOpenOwner(userId) {
   adminGoTo('users');

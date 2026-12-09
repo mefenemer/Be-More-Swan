@@ -103,6 +103,22 @@ check('members and invites are split; the result shape is what the page reads', 
     assert.deepStrictEqual(d.workspace.socialHandles, { instagram: '@acme' });
 });
 
+check('social accounts come from system_connections (not only workspace_integrations)', async () => {
+    const { exec, seen } = fakeDb({
+        organisations: [{ id: 42, name: 'Acme' }],
+        system_connections: [
+            { service_name: 'instagram', external_user_id: '1789', status: 'active', is_active: true, token_expires_at: '2027-01-01T00:00:00Z', assistant_name: 'Marvin' },
+            { service_name: 'linkedin', external_user_id: 'abc', status: 'active', is_active: false, assistant_name: null },
+        ],
+    });
+    const d = await loadWorkspaceDetail(exec, 42, { stripeLive: true });
+    assert.ok(seen.some((q) => /FROM system_connections sc/.test(q.sql)));
+    assert.deepStrictEqual(d?.socialAccounts.map((x) => [x.service, x.status, x.assistantName]), [
+        ['instagram', 'active', 'Marvin'], ['linkedin', 'disconnected', null],
+    ]);
+    assert.match(A, /'No social accounts connected\.'/);
+});
+
 check('no secrets leave the loader: no tokens, vault keys, scopes or card fingerprint', () => {
     const src = read('src/utils/admin-workspace-detail.ts');
     for (const col of ['vault_ref_key', 'scopes', 'card_fingerprint', 'access_token', 'refresh_token', 'metadata']) {
@@ -139,6 +155,8 @@ check('tasks count this calendar month and posts use the Review page status fami
 
 check('the open detail is redrawn when the list (with its flags) arrives', () => {
     assert.match(A, /if \(_wsDetail && host && !host\.classList\.contains\('hidden'\)\) host\.innerHTML = _wsDetailHtml\(_wsDetail\);/);
+    assert.match(A, /_wsRedrawDetail\(\);\n    \}\)/);
+    assert.match(A, /_adminPermissions = Array\.isArray\(data\.permissions\) \? data\.permissions : \[\];\n    window\._wsRedrawDetail\?\.\(\);/);
 });
 
 check('the detail view escapes every customer-written value', () => {

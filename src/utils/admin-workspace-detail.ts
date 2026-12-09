@@ -59,7 +59,7 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
     const o = orgRows[0];
     if (!o) return null;
 
-    const [members, plans, payments, assistants, connections, posts, sites, storage, tasks, aiCost, tickets, issues, features] = await Promise.all([
+    const [members, plans, payments, assistants, connections, socials, posts, sites, storage, tasks, aiCost, tickets, issues, features] = await Promise.all([
         rows(sql`
             SELECT uo.user_id, uo.role, uo.joined_at, u.first_name, u.last_name, u.email, u.status,
                    (SELECT MAX(le.created_at) FROM login_events le WHERE le.user_id = uo.user_id) AS last_sign_in_at
@@ -84,6 +84,15 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
             SELECT provider, external_account_name, status, expires_at, updated_at
             FROM workspace_integrations WHERE organisation_id = ${orgId}
             ORDER BY provider`),
+        // Social accounts (LinkedIn, X, Facebook, Instagram, Threads, YouTube …) live in system_connections,
+        // one row per assistant. Never vault_ref_key, scopes or metadata.
+        rows(sql`
+            SELECT sc.service_name, sc.external_user_id, sc.status, sc.is_active, sc.token_expires_at, sc.updated_at,
+                   a.name AS assistant_name
+            FROM system_connections sc
+            LEFT JOIN ai_assistants a ON a.id = sc.assistant_id
+            WHERE sc.organisation_id = ${orgId}
+            ORDER BY sc.is_active DESC, sc.service_name, a.name`),
         rows(sql`
             SELECT
                 COUNT(*) FILTER (WHERE status = 'published' AND published_at >= now() - interval '30 days')::int AS published_30d,
@@ -168,6 +177,11 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
         connections: connections.map((r) => ({
             provider: String(r.provider ?? ''), accountName: str(r.external_account_name), status: str(r.status),
             expiresAt: iso(r.expires_at), updatedAt: iso(r.updated_at),
+        })),
+        socialAccounts: socials.map((r) => ({
+            service: String(r.service_name ?? ''), externalUserId: str(r.external_user_id), assistantName: str(r.assistant_name),
+            status: r.is_active === false && r.status === 'active' ? 'disconnected' : str(r.status),
+            tokenExpiresAt: iso(r.token_expires_at), updatedAt: iso(r.updated_at),
         })),
         posts: {
             published30d: num(p.published_30d), scheduled: num(p.scheduled),
