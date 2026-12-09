@@ -584,17 +584,28 @@ Find your symptom, read the most likely cause, and follow the quick fix.
 Go to **Help & Support**. Use **Report an Issue** if something is broken (add a screenshot), or **Support Tickets** for a question. You'll get a reply within 1–2 business days.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-03T06:50:20+01:00';
 
 -- Existing articles re-ordered so each sits beside its assistant (general → Social → Blog → Email →
 -- Campaign → Lead Generation). Titles unchanged, so these are plain UPDATEs.
 UPDATE help_articles SET sort_order = 55, updated_at = NOW() WHERE title = 'Publishing Your Blog to Your Own Website';
 UPDATE help_articles SET sort_order = 85, updated_at = NOW() WHERE title = 'Finding Leads: How a Search Works';
 UPDATE help_articles SET sort_order = 86, updated_at = NOW() WHERE title = 'How Lead Scoring Works (And How to Trust It)';
+
+-- Re-run guard (2026-12-09): 'The Assistant Profile Pane' was renamed later to 'Assistant Settings'.
+-- On a database that already has the renamed article, a re-run would add the old title back as a
+-- duplicate. This removes only that copy: created_at = now() matches rows made in THIS transaction.
+DELETE FROM help_articles
+ WHERE title = 'The Assistant Profile Pane'
+   AND created_at = now()
+   AND EXISTS (SELECT 1 FROM help_articles WHERE title = 'Assistant Settings');
 
 COMMIT;

@@ -55,12 +55,15 @@ Your Blog Writing Assistant and your Email Marketing Assistant work the same way
 - You can ask either assistant in chat to add, rename, describe, switch off, archive or bring back a topic. It shows a card, and nothing changes until you press its button.
 - **Results ▸ Posts by topic** (Blog) and **Results ▸ Emails by topic** (Email) show how many went under each topic in the last 90 days.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-11T06:33:20Z'
 RETURNING title, is_published;
 
 COMMIT;

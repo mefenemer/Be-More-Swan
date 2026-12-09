@@ -113,12 +113,15 @@ Set your photo style, what to include, what never to show and any extra colours 
 Open **How the designer read your brief** to see the exact words it used for the AI, the stock search and the cards. Turn the misses down with a reason and the next round takes it into account.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
-  updated_at = NOW();
+  updated_at = NOW()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-12T05:42:38+01:00';
 
 UPDATE help_articles SET is_published = FALSE, updated_at = NOW() WHERE title = 'The Marketing Campaign Assistant';
 

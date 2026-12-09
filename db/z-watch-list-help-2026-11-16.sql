@@ -77,12 +77,15 @@ Ask your Lead Generation Assistant things like "what's new with my customers?", 
 
 The information comes from the Companies House register (Crown copyright, Open Government Licence v3.0).
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-16T12:49:33Z'
 RETURNING title, is_published;
 
 COMMIT;

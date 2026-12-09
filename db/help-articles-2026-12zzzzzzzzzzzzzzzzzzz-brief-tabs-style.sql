@@ -98,10 +98,13 @@ Press **View or change** at the top of the Briefs tab to see and change your col
 
 If it says no brand colours are chosen yet, the black and white you see is only what we use until you pick your own. You can also ask your Brand Designer to help you choose in the chat, and save what you settle on from there.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
     category = EXCLUDED.category,
     sort_order = EXCLUDED.sort_order,
     content_md = EXCLUDED.content_md,
     is_published = EXCLUDED.is_published,
     updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-05T10:47:18Z'
 RETURNING title, is_published;

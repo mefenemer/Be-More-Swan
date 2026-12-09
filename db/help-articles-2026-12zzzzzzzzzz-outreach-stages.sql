@@ -101,11 +101,14 @@ If a prospect clicks unsubscribe — or replies with the word "unsubscribe" — 
 It is now steps 2 to 4 of the Outreach tab. Everything it did — the thread, your replies, the follow-up controls, notes and the deal outcome — is in the same place, one step at a time.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
-  updated_at = now();
+  updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-27T14:58:43Z';
 
 -- Tables of tabs ('The Lead Generation Assistant at a Glance', 'Setting Up Your First Assistant'):
 -- the Conversations row goes, and the Outreach row describes the steps.

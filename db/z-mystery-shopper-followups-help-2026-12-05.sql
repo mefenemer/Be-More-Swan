@@ -40,12 +40,15 @@ If a goal is off pace, the assistant offers a **One-Click Fix** and its own **Re
 
 Once a goal's target date is over, its card shows **Target Reached** if the latest figure meets your target, or **Deadline Passed** if it doesn't, instead of On Track, At Risk or Off Track. Open the goal and edit it to set a new target or a later date, and tracking carries on.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-12-05T07:53:46Z'
 RETURNING title, is_published;
 
 INSERT INTO help_articles (category, sort_order, title, content_md, is_published) VALUES
@@ -166,12 +169,15 @@ Every page is checked once a week on your check day. A check where nothing on th
 
 You can ask your Mystery Shopper about any page, for example "why is my pricing page scoring lower?" It answers from that page's own latest check. Tell it "I've changed the pricing page" and it offers to check that page alone.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-12-05T07:53:46Z'
 RETURNING title, is_published;
 
 COMMIT;

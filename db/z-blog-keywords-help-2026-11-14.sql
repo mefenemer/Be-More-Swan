@@ -46,12 +46,15 @@ New keywords follow what your blog is about now. To change that, update your ass
 
 You can ask your Blog Writing Assistant to change an article's keywords, or to rename or remove a keyword across your blog, for example "rename employee wellbeing to wellbeing in retirement". It shows a card with the change and how many articles it touches, and nothing changes until you press the card's button.
 $$, TRUE)
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
   is_published = EXCLUDED.is_published,
   updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-14T15:22:51Z'
 RETURNING title, is_published;
 
 COMMIT;

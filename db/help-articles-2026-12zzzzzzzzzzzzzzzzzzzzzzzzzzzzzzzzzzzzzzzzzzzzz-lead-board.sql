@@ -104,11 +104,14 @@ When they write back you get a notification, and the lead moves to **Replied**. 
 Press **Record outcome** to mark it won, lost or not a fit. Recording an outcome stops any follow-ups. A lead with no reply after the whole plan moves to **Closed**, under **No reply**.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
-  updated_at = now();
+  updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-12-02T11:32:02Z';
 
 -- Every other published article that names the old tabs: one note under its title.
 UPDATE help_articles

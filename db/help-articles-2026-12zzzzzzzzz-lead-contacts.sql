@@ -81,11 +81,14 @@ Every one of these is checked on our side, not just in the browser, so none of t
 A search can't file the same company twice. Results are matched to a website and checked for duplicates before anything is scored, so a company's blog post and its home page can't arrive as two leads.
 $$, TRUE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
   category = EXCLUDED.category,
   sort_order = EXCLUDED.sort_order,
   content_md = EXCLUDED.content_md,
-  updated_at = now();
+  updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-10-27T10:37:15Z';
 
 COMMIT;
 

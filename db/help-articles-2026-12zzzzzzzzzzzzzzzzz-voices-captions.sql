@@ -74,11 +74,14 @@ Your Video Producer asks for a voice, whether to show captions and how they shou
 On an assistant's profile, the **Voice** builder's **Preview** writes samples in your chosen voice. Press **Read aloud** to hear one in a real voice. Press **Change voice or language** to choose who reads them. In another language, the samples are written in that language. You can hear 40 new readings a day, and ones you've already heard always play again.
 $$, FALSE)
 
+-- Re-run guard (2026-12-09): an existing article is rewritten only if nothing has changed it since
+-- this file was written. A re-run, or a run after later files edited the article, leaves it alone.
 ON CONFLICT (title) DO UPDATE SET
     category = EXCLUDED.category,
     sort_order = EXCLUDED.sort_order,
     content_md = EXCLUDED.content_md,
-    updated_at = now();
+    updated_at = now()
+  WHERE help_articles.updated_at < TIMESTAMPTZ '2026-11-02T18:47:00Z';
 
 -- The Video Producer articles described the old voice list and caption switch.
 UPDATE help_articles SET content_md = replace(content_md,
