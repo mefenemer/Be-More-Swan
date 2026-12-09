@@ -11,8 +11,10 @@ import type Stripe from 'stripe';
 import { summariseDiscount, DISCOUNT_EXPANDS } from './billing-doc';
 
 export interface BilledMonthly {
-    /** GBP per month actually billed (annual ÷ 12), after discounts. */
-    monthlyGbp: number;
+    /** Amount per month actually billed (annual ÷ 12), after discounts, in `currency`. */
+    monthly: number;
+    /** The Stripe price's currency, upper-case (GBP, USD, EUR …). Plans can be bought in several. */
+    currency: string;
     /** e.g. "FOUNDER30 30% off", or null with no discount. */
     discount: string | null;
     interval: 'month' | 'year';
@@ -30,7 +32,8 @@ export function billedMonthlyFromSubscription(sub: {
     const netMinor = v ? Math.round(v.netAmount * 100) : grossMinor;
     const perMonth = interval === 'year' ? netMinor / 12 : netMinor;
     return {
-        monthlyGbp: Math.round(perMonth) / 100,
+        monthly: Math.round(perMonth) / 100,
+        currency: String(items[0]?.price?.currency || 'gbp').toUpperCase(),
         discount: v ? `${v.codes[0] ?? v.name ?? 'discount'} ${v.label}` : null,
         interval,
     };
