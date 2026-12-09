@@ -4,6 +4,8 @@
 // One query with LATERAL subqueries so the list stays a single round trip however many
 // workspaces there are. Flags are worked out in plain code (workspaceFlags) so they can be tested.
 import { sql } from 'drizzle-orm';
+import { FREE_PLAN_TYPES } from '../config/beta-plan';
+import type { BilledMonthly } from './billed-mrr';
 
 export interface WorkspaceSummaryRow {
     id: number;
@@ -17,6 +19,16 @@ export interface WorkspaceSummaryRow {
     planName: string | null;
     planType: string | null;
     planStatus: string | null;
+    /** Stripe subscription behind the current plan, if any. Used server-side to read what is billed. */
+    stripeSubscriptionId: string | null;
+    /** What Stripe bills per month after discounts; null when not read (no subscription, or Stripe unavailable). */
+    billedMonthlyGbp: number | null;
+    /** e.g. "LAUNCH100 100% off"; null with no discount. */
+    billingDiscount: string | null;
+    /** 'stripe' = read from Stripe; 'unchecked' = has a subscription Stripe did not answer for; 'none' = no live paid plan. */
+    billingSource: 'stripe' | 'unchecked' | 'none';
+    /** Pays money: a live paid plan whose Stripe subscription bills more than £0 (falls back to the plan when unchecked). */
+    paying: boolean;
     members: number;
     activeAssistants: number;
     lastSignInAt: string | null;
@@ -73,6 +85,11 @@ export function mapWorkspaceSummaryRow(r: Record<string, unknown>, now: Date = n
         planName: (r.plan_name as string | null) ?? null,
         planType: (r.plan_type as string | null) ?? null,
         planStatus: (r.plan_status as string | null) ?? null,
+        stripeSubscriptionId: (r.stripe_subscription_id as string | null) ?? null,
+        billedMonthlyGbp: null,
+        billingDiscount: null,
+        billingSource: 'none' as const,
+        paying: false,
         members: Number(r.members ?? 0),
         activeAssistants: Number(r.active_assistants ?? 0),
         lastSignInAt: asIso(r.last_sign_in_at),
@@ -82,6 +99,30 @@ export function mapWorkspaceSummaryRow(r: Record<string, unknown>, now: Date = n
         complianceAcceptedAt: asIso(r.compliance_accepted_at),
     };
     return { ...base, flags: workspaceFlags(base, now) };
+}
+
+const LIVE_STATUSES = ['active', 'past_due', 'cancelling', 'downgrading'];
+
+/** A live plan that is not a free, card-less one (beta / trial). */
+export function onPaidPlan(w: Pick<WorkspaceSummaryRow, 'planStatus' | 'planType'>): boolean {
+    return LIVE_STATUSES.includes(w.planStatus ?? '') && !(FREE_PLAN_TYPES as readonly string[]).includes(w.planType ?? '');
+}
+
+/**
+ * Works out who actually pays. A paid plan on a 100%-off coupon used to count as "Paying"
+ * (Kudzu, Be More Swan's own workspace: £0.00 first payments). `billed` is what Stripe bills per
+ * subscription after discounts (billedMonthlyBySubscription); null means Stripe was not reachable.
+ * A subscription Stripe did not answer for keeps the plan-based answer and is marked 'unchecked'.
+ */
+export function applyStripeBilling(rows: WorkspaceSummaryRow[], billed: Map<string, BilledMonthly> | null): WorkspaceSummaryRow[] {
+    return rows.map((w) => {
+        if (!onPaidPlan(w) || !w.stripeSubscriptionId) {
+            return { ...w, billedMonthlyGbp: null, billingDiscount: null, billingSource: 'none', paying: false };
+        }
+        const b = billed?.get(w.stripeSubscriptionId);
+        if (!b) return { ...w, billedMonthlyGbp: null, billingDiscount: null, billingSource: 'unchecked', paying: true };
+        return { ...w, billedMonthlyGbp: b.monthlyGbp, billingDiscount: b.discount, billingSource: 'stripe', paying: b.monthlyGbp > 0 };
+    });
 }
 
 // The plan shown is the workspace's current one: a live status first (active, past_due,
@@ -94,7 +135,7 @@ export const WORKSPACE_SUMMARY_SQL = sql`
         own.first_name AS owner_first_name,
         own.last_name  AS owner_last_name,
         own.email      AS owner_email,
-        p.plan_name, p.plan_type, p.status AS plan_status,
+        p.plan_name, p.plan_type, p.status AS plan_status, p.stripe_subscription_id,
         (SELECT COUNT(*)::int FROM user_organisations uo WHERE uo.organisation_id = o.id) AS members,
         (SELECT COUNT(*)::int FROM ai_assistants a
             WHERE a.organisation_id = o.id AND a.is_active AND a.archived_at IS NULL) AS active_assistants,
@@ -114,7 +155,7 @@ export const WORKSPACE_SUMMARY_SQL = sql`
         LIMIT 1
     ) own ON TRUE
     LEFT JOIN LATERAL (
-        SELECT pl.plan_name, pl.plan_type, pl.status
+        SELECT pl.plan_name, pl.plan_type, pl.status, pl.stripe_subscription_id
         FROM plans pl
         WHERE pl.organisation_id = o.id
         ORDER BY (pl.status IN ('active', 'past_due', 'cancelling', 'downgrading')) DESC, pl.created_at DESC

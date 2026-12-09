@@ -129,7 +129,10 @@ check('no secrets leave the loader: no tokens, vault keys, scopes or card finger
 check('the endpoint is gated on view_workspaces and needs an id', () => {
     const i = API.indexOf("resource === 'workspace-detail'");
     assert.ok(i > 0);
-    const block = API.slice(i, i + 700);
+    // Up to the next resource handler, not a fixed character window (which breaks as the block grows).
+    const next = API.indexOf('resource ===', i + 30);
+    assert.ok(next > i);
+    const block = API.slice(i, next);
     assert.match(block, /requirePermission\(adminRole, 'view_workspaces'\)/);
     assert.match(block, /'id required\.'/);
     assert.match(block, /statusCode: 404/);
