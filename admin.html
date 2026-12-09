@@ -3979,6 +3979,10 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// True only while the page is loading or answering Back / Forward (bootAdmin, popstate): the browser is
+// already at that history entry, and an open workspace (?workspace=N) should stay open.
+let _adminNavFromHistory = false;
+
 function adminNav(view) {
   view = _resolveView(view);
   _activeView = view;
@@ -3995,9 +3999,12 @@ function adminNav(view) {
   const newUrl = new URL(location.href);
   newUrl.searchParams.set('view', view);
   newUrl.searchParams.delete('section');
-  // ?workspace=N is the open workspace on the Workspaces view (wsOpen); it must not follow you elsewhere.
-  if (view !== 'workspaces') newUrl.searchParams.delete('workspace');
-  history.pushState({ view }, '', newUrl.toString());
+  // ?workspace=N is the open workspace on the Workspaces view (wsOpen). It survives only a load or Back /
+  // Forward; picking Workspaces from the menu shows the list, and no other view keeps it.
+  if (view !== 'workspaces' || !_adminNavFromHistory) newUrl.searchParams.delete('workspace');
+  // On a load or Back / Forward the browser is already at this entry: replace it, or a new entry wipes Forward.
+  if (_adminNavFromHistory) history.replaceState({ view }, '', newUrl.toString());
+  else history.pushState({ view }, '', newUrl.toString());
   // Remembered for a load with no ?view= at all (a bookmark of /admin) — see bootAdmin().
   try { localStorage.setItem(ADMIN_LAST_VIEW_KEY, view); } catch { /* private mode */ }
 
@@ -6050,6 +6057,9 @@ function _wsFetchList() {
       _ws.rows = d.workspaces || [];
       _ws.inactiveDays = d.inactiveDays || 30;
       _wsRender();
+      // A refreshed or shared ?workspace=N link draws the detail before the list (and its flags) arrives.
+      const host = document.getElementById('ws-detail');
+      if (_wsDetail && host && !host.classList.contains('hidden')) host.innerHTML = _wsDetailHtml(_wsDetail);
     })
     .catch((e) => { el.innerHTML = `<p class="text-sm text-red-600">Failed to load workspaces: ${_wsEsc(e.message)}</p>`; });
 }
@@ -6178,6 +6188,7 @@ async function _wsShowDetail(id) {
   if (!host) return;
   document.getElementById('ws-list-wrap')?.classList.add('hidden');
   host.classList.remove('hidden');
+  _wsDetail = null;
   host.innerHTML = '<div class="text-sm text-gray-400 animate-pulse">Loading workspace…</div>';
   window.scrollTo?.(0, 0);
   try {
@@ -6297,15 +6308,15 @@ function _wsDetailHtml(d) {
   const stat = (label, value, sub) => `<div class="border border-gray-100 rounded-lg p-2.5"><p class="text-[11px] font-bold uppercase tracking-wider text-gray-400">${label}</p>
     <p class="text-lg font-extrabold text-gray-900">${value}</p>${sub ? `<p class="text-[11px] text-gray-400">${sub}</p>` : ''}</div>`;
   const kinds = u.tasksByKind.length
-    ? `<p class="text-xs font-bold text-gray-500 mt-3 mb-1">Tasks by kind</p>${u.tasksByKind.map((k) => `<div class="flex justify-between text-sm text-gray-700"><span>${_wsEsc(String(k.kind).replace(/_/g, ' '))}</span><span class="font-semibold">${Number(k.units)}</span></div>`).join('')}`
+    ? `<p class="text-xs font-bold text-gray-500 mt-3 mb-1">Tasks by kind</p>${u.tasksByKind.map((k) => `<div class="flex justify-between text-sm text-gray-700"><span>${_wsEsc(k.label || String(k.kind).replace(/_/g, ' '))}</span><span class="font-semibold">${Number(k.units)}</span></div>`).join('')}`
     : '';
   const usage = _wsCard('Usage', `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-      ${stat('Tasks this period', Number(u.tasksUsed), u.taskPeriodStart ? `since ${_wsDate(u.taskPeriodStart)}` : 'none yet')}
+      ${stat('Tasks this month', Number(u.tasksUsed), `since ${_wsDate(u.taskPeriodStart)}`)}
       ${stat('AI cost · 30 days', `$${Number(u.aiCostUsd30d).toFixed(2)}`, `${Number(u.aiCalls30d)} calls`)}
       ${stat('Storage', _wsBytes(u.storageBytes), '')}
       ${stat('Posts published', Number(p.published30d), 'last 30 days')}
-      ${stat('Scheduled', Number(p.scheduled), `${Number(p.waitingApproval)} waiting approval`)}
-      ${stat('Failed / missed', Number(p.failed30d), 'last 30 days')}
+      ${stat('Booked', Number(p.scheduled), `${Number(p.waitingApproval)} waiting review`)}
+      ${stat('Needs attention', Number(p.needsAttention), 'failed or paused')}
     </div>${kinds}`);
 
   // Assistants
@@ -14633,7 +14644,8 @@ async function submitIcoNotification() {
 // ── popstate: back/forward navigation restores the correct view ──────────────
 window.addEventListener('popstate', (e) => {
   const view = e.state?.view || new URLSearchParams(location.search).get('view') || 'dashboard';
-  adminGoTo(view);
+  _adminNavFromHistory = true;
+  try { adminGoTo(view); } finally { _adminNavFromHistory = false; }
 });
 
 // Boot runs at the END of this script (see bootAdmin below): adminNav() reads let-declared
@@ -16108,8 +16120,11 @@ async function swanToggleSuspend(id, next, handle, livePieces) {
   let remembered = null;
   try { remembered = localStorage.getItem(ADMIN_LAST_VIEW_KEY); } catch { /* private mode */ }
   const initialView = _resolveView(params.get('view') || params.get('section') || remembered || 'dashboard');
-  if (_catOwning(initialView) && initialView !== 'dashboard') adminGoTo(initialView);
-  else adminCatNav('dashboard');
+  _adminNavFromHistory = true;
+  try {
+    if (_catOwning(initialView) && initialView !== 'dashboard') adminGoTo(initialView);
+    else adminCatNav('dashboard');
+  } finally { _adminNavFromHistory = false; }
 })();
 </script>
 

@@ -122,9 +122,23 @@ check('the endpoint is gated on view_workspaces and needs an id', () => {
 check('rows open the detail; the URL keeps ?workspace=N and other views drop it', () => {
     assert.match(A, /onclick="wsOpen\(\$\{Number\(w\.id\)\}\)"/);
     assert.match(A, /u\.searchParams\.set\('workspace', String\(id\)\)/);
-    assert.match(A, /if \(view !== 'workspaces'\) newUrl\.searchParams\.delete\('workspace'\);/);
+    assert.match(A, /if \(view !== 'workspaces' \|\| !_adminNavFromHistory\) newUrl\.searchParams\.delete\('workspace'\);/);
+    // Only a load or Back / Forward keeps it, and those replace the history entry so Forward still works.
+    assert.match(A, /_adminNavFromHistory = true;\n  try \{ adminGoTo\(view\); \} finally \{ _adminNavFromHistory = false; \}/);
+    assert.match(A, /if \(_adminNavFromHistory\) history\.replaceState\(\{ view \}, '', newUrl\.toString\(\)\);/);
     assert.match(A, /<div id="ws-detail" class="hidden"><\/div>/);
     assert.match(A, /resource=workspace-detail&id=\$\{Number\(id\)\}/);
+});
+
+check('tasks count this calendar month and posts use the Review page status families', () => {
+    const src = read('src/utils/admin-workspace-detail.ts');
+    assert.match(src, /period_start = \$\{periodIso\}/);
+    assert.doesNotMatch(src, /MAX\(period_start\)/);
+    for (const c of ['BOOKED_STATUSES', 'AWAITING_REVIEW_STATUSES', 'NEEDS_ATTENTION_STATUSES']) assert.match(src, new RegExp(`inList\\(${c}\\)`));
+});
+
+check('the open detail is redrawn when the list (with its flags) arrives', () => {
+    assert.match(A, /if \(_wsDetail && host && !host\.classList\.contains\('hidden'\)\) host\.innerHTML = _wsDetailHtml\(_wsDetail\);/);
 });
 
 check('the detail view escapes every customer-written value', () => {

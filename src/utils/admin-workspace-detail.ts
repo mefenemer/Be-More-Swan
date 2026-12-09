@@ -5,6 +5,12 @@
 // keys, tokens, scopes or the Stripe card fingerprint (only the yes/no billing-review flag).
 import { sql, type SQL } from 'drizzle-orm';
 import { siteAddresses } from './site-hosting';
+import { getPeriodStart } from './atomic-cap-check';
+import { WORK_KIND_LABELS, type WorkKind } from '../config/task-weights';
+import { AWAITING_REVIEW_STATUSES, BOOKED_STATUSES, NEEDS_ATTENTION_STATUSES } from '../config/post-status';
+
+// Post counts use the same status families as the customer's Review page (src/config/post-status.ts).
+const inList = (list: readonly string[]) => sql.join(list.map((v) => sql`${v}`), sql`, `);
 
 type Row = Record<string, unknown>;
 type Exec = (q: SQL) => Promise<Iterable<Row>>;
@@ -43,6 +49,7 @@ export function cleanHandles(v: unknown): Record<string, string> {
 
 export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { stripeLive: boolean }) {
     const rows = async (q: SQL) => [...(await exec(q))];
+    const periodIso = getPeriodStart().toISOString();
     const [orgRows] = await Promise.all([rows(sql`
         SELECT id, name, slug, website_url, industry, business_description, business_domain, allow_domain_join,
                social_handles, created_at, onboarding_completed, compliance_accepted_at, data_training_opt_in,
@@ -80,9 +87,9 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
         rows(sql`
             SELECT
                 COUNT(*) FILTER (WHERE status = 'published' AND published_at >= now() - interval '30 days')::int AS published_30d,
-                COUNT(*) FILTER (WHERE status = 'scheduled' AND publish_date >= now())::int AS scheduled,
-                COUNT(*) FILTER (WHERE status = 'pending_approval')::int AS waiting_approval,
-                COUNT(*) FILTER (WHERE status IN ('failed', 'missed') AND created_at >= now() - interval '30 days')::int AS failed_30d
+                COUNT(*) FILTER (WHERE status IN (${inList(BOOKED_STATUSES)}))::int AS scheduled,
+                COUNT(*) FILTER (WHERE status IN (${inList(AWAITING_REVIEW_STATUSES)}))::int AS waiting_approval,
+                COUNT(*) FILTER (WHERE status IN (${inList(NEEDS_ATTENTION_STATUSES)}))::int AS needs_attention
             FROM scheduled_posts WHERE organisation_id = ${orgId}`),
         rows(sql`
             SELECT s.id, s.slug, s.status, s.published_at, d.domain, d.status AS domain_status
@@ -94,13 +101,11 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
             WHERE s.organisation_id = ${orgId}
             ORDER BY s.published_at DESC NULLS LAST, s.id DESC`),
         rows(sql`SELECT used_bytes FROM storage_usage WHERE organisation_id = ${orgId}`),
-        // Tasks spent in the workspace's current allowance period (its newest period_start).
+        // Tasks spent this allowance period, counted as the customer's usage page does (get-usage-summary.ts).
         rows(sql`
-            WITH cur AS (SELECT MAX(period_start) AS ps FROM task_ledger WHERE organisation_id = ${orgId})
-            SELECT tl.kind, SUM(tl.units)::int AS units, (SELECT ps FROM cur) AS period_start
-            FROM task_ledger tl, cur
-            WHERE tl.organisation_id = ${orgId} AND tl.period_start = cur.ps AND tl.source = 'work'
-            GROUP BY tl.kind ORDER BY units DESC`),
+            SELECT kind, SUM(units)::int AS units FROM task_ledger
+            WHERE organisation_id = ${orgId} AND period_start = ${periodIso} AND source = 'work'
+            GROUP BY kind ORDER BY units DESC`),
         rows(sql`
             SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*)::int AS calls
             FROM ai_usage_log WHERE workspace_id = ${orgId} AND created_at >= now() - interval '30 days'`),
@@ -120,7 +125,6 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
 
     const p = posts[0] || {};
     const currentPlan = plans[0];
-    const taskPeriod = tasks[0]?.period_start ?? null;
     return {
         workspace: {
             id: num(o.id), name: String(o.name ?? ''), slug: str(o.slug), websiteUrl: str(o.website_url),
@@ -167,7 +171,7 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
         })),
         posts: {
             published30d: num(p.published_30d), scheduled: num(p.scheduled),
-            waitingApproval: num(p.waiting_approval), failed30d: num(p.failed_30d),
+            waitingApproval: num(p.waiting_approval), needsAttention: num(p.needs_attention),
         },
         sites: sites.map((r) => {
             const a = siteAddresses(str(r.slug), r.domain ? { domain: String(r.domain), status: String(r.domain_status) } : null);
@@ -175,9 +179,9 @@ export async function loadWorkspaceDetail(exec: Exec, orgId: number, opts: { str
         }),
         usage: {
             storageBytes: num(storage[0]?.used_bytes),
-            taskPeriodStart: iso(taskPeriod),
+            taskPeriodStart: periodIso,
             tasksUsed: tasks.reduce((n, r) => n + num(r.units), 0),
-            tasksByKind: tasks.slice(0, 8).map((r) => ({ kind: String(r.kind ?? ''), units: num(r.units) })),
+            tasksByKind: tasks.slice(0, 8).map((r) => ({ kind: String(r.kind ?? ''), label: WORK_KIND_LABELS[r.kind as WorkKind] ?? String(r.kind ?? ''), units: num(r.units) })),
             aiCostUsd30d: Math.round(num(aiCost[0]?.cost_usd) * 100) / 100,
             aiCalls30d: num(aiCost[0]?.calls),
         },
