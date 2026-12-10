@@ -374,6 +374,7 @@ export const GENERATED_CHAT_MANIFEST = {
     ],
     "targetCards": {
         "draftTargetPromptBlock": [
+            "carousel_slides",
             "post_picture",
             "post_text_edit"
         ],
@@ -408,6 +409,7 @@ export const GENERATED_CHAT_MANIFEST = {
         "campaign_learning_proposal",
         "campaign_strategy_proposal",
         "campaign_task_update",
+        "carousel_slides",
         "chat_questions",
         "class_sessions",
         "comment_action_proposal",

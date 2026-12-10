@@ -96,6 +96,9 @@ export const CONFIG_KEYS = {
     // { trustpilot?: string, g2?: string } — Be More Swan's OWN "write a review" links, offered to
     // everyone who reviews us in the app (src/utils/platform-reviews.ts). Set in Admin → Reviews.
     REVIEW_DESTINATIONS:       'reviews.destinations',
+    // string[] — the assistant roles whose chat sends its system prompt with prompt caching, e.g.
+    // ["social_media_manager"]. Missing/empty = off for every role. src/utils/prompt-cache.ts.
+    CHAT_PROMPT_CACHE_ROLES:   'chat_prompt_cache_roles',
 } as const;
 
 export type ConfigKey = typeof CONFIG_KEYS[keyof typeof CONFIG_KEYS];

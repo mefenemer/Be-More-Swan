@@ -1393,6 +1393,11 @@ node_bundler = "esbuild"
 [functions.make-carousel]
   timeout = 26
 
+# FR#89/#91: a carousel's new slide list — re-renders every reworded text slide and draws new ones (a few at a
+# time), so a 20-slide reword needs the longer synchronous limit like make-carousel.
+[functions.edit-carousel-slides]
+  timeout = 26
+
 # The Messages tab (social-messages.ts): Send waits on a Page token (≤5s) and Meta's Send API (≤8s)
 # inside one transaction, and a draft gives the model 20s. Cut off at the default 10s, a reply Meta had
 # already delivered would go unrecorded and the Send button would still be there.

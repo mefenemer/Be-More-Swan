@@ -57,21 +57,50 @@ export function collectPictureUse(articles: PictureUseArticle[], names: Map<numb
     return [...by.values()].sort((x, y) => (y.uses.length - x.uses.length) || (y.assetId - x.assetId));
 }
 
-const MAX_PICTURES = 80;
+/** Newest articles first; older ones past this are counted, not listed. Capped by ARTICLE, not by picture
+ *  (2026-12-10): every picture of a listed article is shown, so "is #412 used?" is never half-answered. */
+export const MAX_ARTICLES_LISTED = 60;
 const clip = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const SHORT_ROLE: Record<PictureRole, string> = { 'feature picture': 'feature', 'card picture': 'card', 'in the text': 'text', attached: 'attached' };
+const ROLE_ORDER: PictureRole[] = ['feature picture', 'card picture', 'in the text', 'attached'];
 
-/** The chat block. Pure. */
+/**
+ * The chat block. Pure. Grouped BY ARTICLE (2026-12-10, owner: "keep names"): it was grouped by picture, which
+ * repeated an article's title and status once per picture it holds — 15k characters for 31 articles on a real
+ * blog, and still cut off at 80 pictures. Same facts, each title once, each picture name once: about 40% less on
+ * every Blog chat turn, and every picture of the listed articles is in it.
+ */
 export function renderPictureUseForChat(list: PictureUse[]): string {
-    const head = 'PICTURES IN YOUR ARTICLES — which article uses which picture (feature picture, card picture, in the text, or attached). '
-        + 'Answer "has this picture been used?" or "where is this picture?" from this list only, by picture number (#id, as in My Content) or name. '
-        + 'A picture that is not listed is in none of these articles (archived and rejected articles are not counted).';
+    const head = 'PICTURES IN YOUR ARTICLES — each article that uses a picture (#id, title, status), then its pictures by number (#id, as in My Content) '
+        + 'and how it uses each: feature = feature picture, card = card picture, text = in the text, attached = attached. A picture used by several '
+        + 'articles is listed under each of them. Picture names follow. Answer "has this picture been used?" or "where is this picture?" from this '
+        + 'list only, by picture number or name. A picture that is not listed is in none of these articles (archived and rejected articles are not counted).';
     if (!list.length) return `${head}\n(No article uses a picture yet.)`;
-    const lines = list.slice(0, MAX_PICTURES).map((p) => {
-        const uses = p.uses.map((u) => `#${u.articleId} "${clip(u.title || 'Untitled')}" (${u.status.replace(/_/g, ' ')}; ${u.roles.join(', ')})`).join('; ');
-        return `- picture #${p.assetId}${p.name ? ` "${clip(p.name, 50)}"` : ''} — used in ${p.uses.length} article${p.uses.length === 1 ? '' : 's'}: ${uses}`;
+
+    const articles = new Map<number, { title: string; status: string; pictures: Array<{ assetId: number; roles: PictureRole[] }> }>();
+    for (const p of list) {
+        for (const u of p.uses) {
+            const a = articles.get(u.articleId) ?? { title: u.title, status: u.status, pictures: [] };
+            a.pictures.push({ assetId: p.assetId, roles: u.roles });
+            articles.set(u.articleId, a);
+        }
+    }
+    const rank = (roles: PictureRole[]) => Math.min(...roles.map((r) => ROLE_ORDER.indexOf(r)));
+    const ids = [...articles.keys()].sort((x, y) => y - x);
+    const shown = ids.slice(0, MAX_ARTICLES_LISTED);
+    const lines = shown.map((id) => {
+        const a = articles.get(id)!;
+        const pics = [...a.pictures].sort((x, y) => (rank(x.roles) - rank(y.roles)) || (x.assetId - y.assetId))
+            .map((p) => `#${p.assetId} ${ROLE_ORDER.filter((r) => p.roles.includes(r)).map((r) => SHORT_ROLE[r]).join('+')}`);
+        return `#${id} "${clip(a.title || 'Untitled')}" (${a.status.replace(/_/g, ' ')}): ${pics.join(', ')}`;
     });
-    const more = list.length > MAX_PICTURES ? `\n(and ${list.length - MAX_PICTURES} more pictures used once each or in older articles — not listed; say you can only see these.)` : '';
-    return `${head}\n${lines.join('\n')}${more}`;
+    const shownPictures = new Set(shown.flatMap((id) => articles.get(id)!.pictures.map((p) => p.assetId)));
+    const names = list.filter((p) => p.name && shownPictures.has(p.assetId)).sort((x, y) => x.assetId - y.assetId)
+        .map((p) => `#${p.assetId} ${clip(String(p.name), 50)}`);
+    const more = ids.length > shown.length
+        ? `\n(and ${ids.length - shown.length} older articles that use pictures — not listed, so a picture missing here may be in one of them; say you can only see these.)`
+        : '';
+    return `${head}\n${lines.join('\n')}${more}${names.length ? `\nPicture names:\n${names.join('\n')}` : ''}`;
 }
 
 /** Read this assistant's articles and their pictures. */

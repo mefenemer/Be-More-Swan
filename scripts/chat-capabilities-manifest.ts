@@ -149,7 +149,8 @@ export function buildChatManifest(): ChatManifest {
         promptBlocks: parsePromptBlocks(src),
         turnExtras: parseTurnExtras(src),
         targetCards: {
-            draftTargetPromptBlock: cardsNamedIn(functionText(src, 'draftTargetPromptBlock'), uiCards),
+            // carouselSlidesPromptLines is a part of the open-post block, kept apart only for length (FR#91).
+            draftTargetPromptBlock: cardsNamedIn(functionText(src, 'draftTargetPromptBlock') + functionText(src, 'carouselSlidesPromptLines'), uiCards),
             emailTargetPromptBlock: cardsNamedIn(functionText(src, 'emailTargetPromptBlock'), uiCards),
         },
         uiCards,

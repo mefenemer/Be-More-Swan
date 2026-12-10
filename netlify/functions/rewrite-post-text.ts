@@ -13,6 +13,10 @@
 // where redrafting from scratch IS the request.
 //
 // POST { postId, action:'tone'|'hashtags'|'grammar'|'shorter'|'longer', tone? } → { caption? , hashtags? }
+// POST { postId, action:'adapt', from, fromPlatform } → { caption }
+//   FR#92: a caption written for ONE platform of a cross-post (the chat's suggested caption, accepted with
+//   "Add to all platforms"), re-written for THIS row's platform — same message, facts and call to action,
+//   that platform's length and conventions. `from` is the source text; the row's own caption is ignored.
 
 import { HandlerEvent } from '@netlify/functions';
 import Anthropic from '@anthropic-ai/sdk';
@@ -35,8 +39,8 @@ import { adaptForModel, replyText } from '../../src/config/model-options';
 const MODEL = 'claude-haiku-5-5';
 const MAX_CAPTION_CHARS = 5000;
 
-type Action = 'tone' | 'hashtags' | 'grammar' | 'shorter' | 'longer';
-const VALID: Action[] = ['tone', 'hashtags', 'grammar', 'shorter', 'longer'];
+type Action = 'tone' | 'hashtags' | 'grammar' | 'shorter' | 'longer' | 'adapt';
+const VALID: Action[] = ['tone', 'hashtags', 'grammar', 'shorter', 'longer', 'adapt'];
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -44,11 +48,19 @@ const json = (statusCode: number, body: unknown) => ({
 
 /** Which field each action is allowed to touch. Hashtags must never rewrite the caption behind the user. */
 const FIELD: Record<Action, 'caption' | 'hashtags'> = {
-    tone: 'caption', grammar: 'caption', hashtags: 'hashtags', shorter: 'caption', longer: 'caption',
+    tone: 'caption', grammar: 'caption', hashtags: 'hashtags', shorter: 'caption', longer: 'caption', adapt: 'caption',
 };
 
-function directive(action: Action, tone: string, limit: number): string {
+function directive(action: Action, tone: string, limit: number, fromPlatform = ''): string {
     switch (action) {
+        // FR#92. The same post on another platform: the facts must not move, only the shape. The model's
+        // usual way to "suit LinkedIn" is to add a claim or a statistic, so that is forbidden by name.
+        case 'adapt':
+            return `This caption was written for ${fromPlatform || 'another platform'}. Rewrite it for this platform: `
+                + 'the same message, facts, offer, call to action, language and voice, shaped the way posts read here '
+                + '(length, line breaks, how direct the opening is, how many emoji). Do NOT add facts, figures, names, '
+                + `prices, quotes, offers or claims that are not in it, and do NOT add hashtags. Stay within ${limit} characters. `
+                + 'If it already suits this platform, return it unchanged.';
         case 'tone':
             return `Rewrite the caption in a ${tone || 'warmer, more conversational'} tone. Keep the same message, `
                 + `the same language, and roughly the same length. Stay within ${limit} characters.`;
@@ -82,7 +94,7 @@ export default withLambda(async (event: HandlerEvent) => {
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
 
-    let body: { postId?: unknown; action?: unknown; tone?: unknown };
+    let body: { postId?: unknown; action?: unknown; tone?: unknown; from?: unknown; fromPlatform?: unknown };
     try { body = JSON.parse(event.body || '{}'); }
     catch { return json(400, { error: 'Invalid JSON body.' }); }
 
@@ -107,7 +119,11 @@ export default withLambda(async (event: HandlerEvent) => {
         .limit(1);
     if (!post) return json(404, { error: 'Post not found.' });
 
-    const caption = displayCaption(post.caption) || '';
+    // 'adapt' works on the text it is given (the caption written for the other platform), never this row's own.
+    const caption = action === 'adapt'
+        ? displayCaption(typeof body.from === 'string' ? body.from : '') || ''
+        : displayCaption(post.caption) || '';
+    const fromPlatform = typeof body.fromPlatform === 'string' ? body.fromPlatform.replace(/[^a-z_ ]/gi, '').slice(0, 30) : '';
     // Nothing to work with. Refused before a credit is spent — a model asked to improve an empty
     // caption returns an apology, which would then be pasted into the caption box.
     if (!caption.trim()) return json(400, { error: 'Write or draft a caption first — there is nothing to rewrite yet.' });
@@ -161,7 +177,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 content: `Platform: ${post.platform || 'instagram'} (caption limit ${limit} characters)\n`
                     + `Caption:\n"""${caption.slice(0, MAX_CAPTION_CHARS)}"""\n`
                     + `Current hashtags: ${post.hashtags || '(none)'}\n\n`
-                    + `Task: ${directive(action, tone, limit)}`,
+                    + `Task: ${directive(action, tone, limit, fromPlatform)}`,
             }],
         }, MODEL, 'low') as Anthropic.MessageCreateParamsNonStreaming);
 

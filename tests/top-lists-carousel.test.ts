@@ -131,7 +131,7 @@ check('chat: a `carousel` post action, offered for Instagram / Threads / LinkedI
     assert.match(orch, /"time_text" \| "carousel"/);
     assert.match(orch, /action "carousel" — only for a post on Instagram, Threads or LinkedIn/);
     assert.match(read('src/components/disruptive-ui-registry.js'), /carousel: \{ head: 'Make it a carousel'/);
-    assert.match(read('src/components/chat-session.js'), /postActionCall\('make-carousel', \{ postId: d\.postId \}\)/);
+    assert.match(read('src/components/chat-session.js'), /postActionCall\('make-carousel', \{ postId: d\.postId(?:, \.\.\.\(d\.closingSlide === false \? \{ closingSlide: false \} : \{\}\))? \}\)/);
 });
 
 check('editor: "Make it a carousel" calls the same endpoint, saves first and reloads after', () => {
@@ -139,7 +139,7 @@ check('editor: "Make it a carousel" calls the same endpoint, saves first and rel
     assert.match(ws, /id="pce-carousel-go" onclick="_pceMakeCarousel\(\)"/);
     assert.match(ws, /function _pceSyncForPost[\s\S]{0,4000}_pceSyncCarouselBtn\(post, editable\)/);
     assert.match(ws, /fetch\('\/\.netlify\/functions\/make-carousel'/);
-    assert.match(ws, /'time_text', 'carousel'\]\.includes\(d\.action\)/, 'the editor reloads after a carousel');
+    assert.match(ws, /'time_text', 'carousel'(?:, 'carousel_slides')?\]\.includes\(d\.action\)/, 'the editor reloads after a carousel');
 });
 
 check('the editor shows a carousel of brand cards as slides, not as one card (browser check 2026-11-16)', () => {
@@ -152,7 +152,7 @@ check('the editor shows a carousel of brand cards as slides, not as one card (br
 
 check('after a carousel the editor asks the format router again, never reusing the no-media answer (2026-11-17)', () => {
     const ws = read('workspace.html');
-    const i = ws.indexOf("'time_text', 'carousel'].includes(d.action)");
+    const i = ws.indexOf("'time_text', 'carousel', 'carousel_slides'].includes(d.action)");
     assert.ok(i > 0);
     const block = ws.slice(i, i + 900);
     assert.ok(block.indexOf('_rqRoutesFor = null;') > 0 && block.indexOf('_rqRoutesFor = null;') < block.indexOf('_rqOpenPostReview('), 'cleared before the refresh');
