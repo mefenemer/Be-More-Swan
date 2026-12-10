@@ -152,6 +152,7 @@ check('Feature board: Backlog, To Review, On Hold, Planned first; priority order
     assert.ok(guard.includes('!wasPublic && goesPublic') && guard.includes('wasPublic && !goesPublic'));
     assert.ok(between('async function frSetStatus(', 'const FR_BOARD_COLUMNS').includes('if (!opts.asked && !(await frConfirmPublicMove('));
     assert.ok(between('async function submitRoadmapForm() {', 'async function deleteRoadmapItem').includes('frConfirmPublicMove(_frItems.find(x => x.id === Number(id)), status)'));
+    assert.ok(between('async function frGanttDrop(e, quarter) {', '// ── Epic: Superadmin').includes('if (!(await frConfirmPublicMove(it, body.status)))'), 'Gantt drag asks too');
     assert.ok(form.includes(`onkeydown="if (event.key === 'Escape') frDismissForm()"`) && form.includes('onclick="frDismissForm()" data-fr-form-backdrop'));
     const dismiss = between('async function frDismissForm() {', 'function closeRoadmapForm() {');
     assert.ok(dismiss.includes('frFormValues() !== _frFormSnapshot || reviewing') && dismiss.includes('window.confirmModal'));

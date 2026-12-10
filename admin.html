@@ -8554,6 +8554,8 @@ async function frGanttDrop(e, quarter) {
     : { targetQuarter: null, status: 'open' };
   // Skip a no-op drop.
   if (it.targetQuarter === (quarter || null) && it.status === body.status) return;
+  // Planning goes public, unscheduling comes off the public board: ask, as every other path does.
+  if (!(await frConfirmPublicMove(it, body.status))) { renderGantt(); return; }
   try {
     await api(`${FR_API}?id=${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
