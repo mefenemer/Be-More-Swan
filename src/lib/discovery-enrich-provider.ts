@@ -164,9 +164,11 @@ async function lookupHunter(domain: string, timeoutMs: number, usage?: { workspa
             console.warn(`[enrich-provider] hunter 200 but data.emails was not an array for ${domain} — response shape changed?`);
             return { status: 'error', reason: 'bad_body' };
         }
-        // Hunter bills one credit per email a domain search RETURNS (none when it finds nothing),
-        // whether or not we use them — so the units are the length of the list, not 1.
-        await logServiceCost('hunter-domain-search', raw.length, { ...usage, sessionId: 'hunter' });
+        // ONE credit per search that returns at least one address; none when it finds nothing. Checked against
+        // Hunter's own usage page (owner, 2026-12-10, Starter plan): November = 62 credits for exactly 62 calls
+        // in our log (55 domain searches, 7 finder lookups). This used to record one credit per address
+        // returned (raw.length), which overstated the spend about 6×.
+        await logServiceCost('hunter-domain-search', raw.length ? 1 : 0, { ...usage, sessionId: 'hunter' });
 
         const rows = raw.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object');
         const candidates = rows

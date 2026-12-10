@@ -162,8 +162,9 @@ check('every Serper search, Hunter lookup and Voyage embedding records its cost'
     const search = read('src/lib/discovery-search.ts');
     assert.ok(/searchSerper\([^)]*\);\s*\/\/[^\n]*\n\s*(await )?logServiceCost\('serper-search', 1/.test(search), 'a Serper search is not recorded');
     const hunter = read('src/lib/discovery-enrich-provider.ts');
-    assert.ok(/logServiceCost\('hunter-domain-search', raw\.length/.test(hunter),
-        'Hunter bills a credit per email RETURNED — record raw.length, not 1');
+    // One credit per search that finds anything (Hunter's usage page: 62 credits = 62 calls, Nov 2026).
+    assert.ok(hunter.includes("logServiceCost('hunter-domain-search', raw.length ? 1 : 0,"),
+        'Hunter bills one credit per domain search that returns an address, not one per address');
     const embed = read('src/utils/kb-embeddings.ts');
     assert.ok(/payload\.usage\?\.total_tokens/.test(embed) && /logAiUsage\(\{ \.\.\.usage, model: EMBEDDING_MODEL/.test(embed), 'embedding tokens are not recorded');
     assert.ok(LIST_PRICE_PER_1K['voyage-3.5-lite'], 'voyage-3.5-lite has no price');
