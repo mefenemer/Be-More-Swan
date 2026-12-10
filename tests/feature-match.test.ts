@@ -114,6 +114,23 @@ check('notifications: a private request\'s voters never hear its title (review o
     const bg = read('netlify/functions/feature-status-email-background.ts');
     assert.ok(bg.includes("voterIds: merged ? userIds : (body.voters === false ? [] : undefined)"), 'email: submitter only while private');
     assert.ok(bg.includes('intoTitle = isPublicStatus(into.status) ? into.title : null;'), 'merged into a private request: no title');
+
+    // The Merge button: a private card's voters don't get its title either; its submitter still hears.
+    const merge = admin.slice(admin.indexOf("if (event.httpMethod === 'POST' && action === 'merge')"), admin.indexOf("action === 'reorder'"));
+    assert.ok(merge.includes('const tellVoters = isPublicStatus(source.status);') && merge.includes('userIds: tellVoters ? voters.map((v) => v.userId) : []'));
+});
+
+check('undoing a wrong match takes the vote back off the private request (review of #1104)', () => {
+    const admin = read('netlify/functions/admin-feature-requests.ts');
+    const i = admin.indexOf('// Undoing a merge (Duplicate → any other status)');
+    const j = admin.indexOf('await db.update(featureRequests).set(set).where(eq(featureRequests.id, id));', i);
+    assert.ok(i > 0 && j > i, 'runs before the status update');
+    const undo = admin.slice(i, j);
+    assert.ok(undo.includes("current.status === 'duplicate' && newStatus !== 'duplicate' && current.mergedIntoId"));
+    assert.ok(undo.includes('set.mergedIntoId = null;'));
+    assert.ok(undo.includes('!isPublicStatus(into.status) && current.submittedBy'), 'only while the target is private');
+    assert.ok(undo.includes('eq(featureRequestVotes.featureId, current.mergedIntoId), eq(featureRequestVotes.userId, current.submittedBy)'));
+    assert.ok(undo.includes('syncVoteCount(db, current.mergedIntoId)'));
 });
 
 check('Help Centre form and the chat card both show the message', () => {

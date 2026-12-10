@@ -26,7 +26,7 @@ import { featureChecklist, loadFeatureProofs } from '../../src/utils/feature-pro
 import { Handler } from '@netlify/functions';
 import Anthropic from '@anthropic-ai/sdk';
 import jwt from 'jsonwebtoken';
-import { eq, asc, desc } from 'drizzle-orm';
+import { and, eq, asc, desc } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { featureRequests, featureRequestVotes, masterAssistants, users } from '../../db/schema';
 import { hasPermission } from '../../src/utils/rbac';
@@ -46,6 +46,7 @@ import {
     syncVoteCount,
     broadcastFeatureStatusChange,
     votersMayHear,
+    isPublicStatus,
     type FeatureStatus,
 } from '../../src/utils/feature-requests';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -237,7 +238,10 @@ export default withLambda(async (event) => {
         // Tell the merged card's submitter and voters which request it joined (feature-status-email.ts). Its voters
         // are passed as read above, before they moved. Not again if it was already merged into this one.
         if (!(source.status === 'duplicate' && source.mergedIntoId === targetId)) {
-            await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: voters.map((v) => v.userId) });
+            // A private card's voters may be customers FR#93 added (a matching idea of theirs): its title must not
+            // reach them, so while it is private only its submitter hears (the job always adds the submitter).
+            const tellVoters = isPublicStatus(source.status);
+            await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: tellVoters ? voters.map((v) => v.userId) : [] });
         }
         return json(200, { ok: true, targetVotes });
     }
@@ -296,7 +300,7 @@ export default withLambda(async (event) => {
         try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON.' }); }
 
         const [current] = await db
-            .select({ id: featureRequests.id, title: featureRequests.title, status: featureRequests.status, submittedBy: featureRequests.submittedBy, releasedAt: featureRequests.releasedAt })
+            .select({ id: featureRequests.id, title: featureRequests.title, status: featureRequests.status, submittedBy: featureRequests.submittedBy, releasedAt: featureRequests.releasedAt, mergedIntoId: featureRequests.mergedIntoId })
             .from(featureRequests).where(eq(featureRequests.id, id)).limit(1);
         if (!current) return json(404, { error: 'Request not found.' });
 
@@ -368,6 +372,18 @@ export default withLambda(async (event) => {
         }
 
         if (Object.keys(set).length === 1) return json(400, { error: 'Nothing to update.' });
+
+        // Undoing a merge (Duplicate → any other status): FR#93 gave the submitter a vote on the request it was
+        // merged into. While that request is private nobody could have voted on it by hand, so the vote came
+        // from the merge: take it back, so a wrong match leaves nothing behind (review of #1104).
+        if (newStatus && current.status === 'duplicate' && newStatus !== 'duplicate' && current.mergedIntoId) {
+            set.mergedIntoId = null;
+            const [into] = await db.select({ status: featureRequests.status }).from(featureRequests).where(eq(featureRequests.id, current.mergedIntoId)).limit(1);
+            if (into && !isPublicStatus(into.status) && current.submittedBy) {
+                await db.delete(featureRequestVotes).where(and(eq(featureRequestVotes.featureId, current.mergedIntoId), eq(featureRequestVotes.userId, current.submittedBy)));
+                await syncVoteCount(db, current.mergedIntoId);
+            }
+        }
 
         await db.update(featureRequests).set(set).where(eq(featureRequests.id, id));
 
