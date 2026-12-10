@@ -111,6 +111,8 @@ export interface PostActionRequest {
     timeText?: boolean;
     /** Carousel: false = end on the last numbered point, no closing call-to-action slide (FR#89). */
     closingSlide?: boolean;
+    /** Carousel: true = with the user's own My Content photos, picked in the open post editor (FR#90). */
+    photos?: boolean;
 }
 
 /** Shape check on the model's output. Pure. Null when it is not a usable proposal. */
@@ -139,7 +141,13 @@ export function postActionFromUiElement(uiElement: unknown): PostActionRequest |
         };
     }
     // "End on the last point" (FR#89): only ever false — absent is the usual carousel with its closing slide.
-    if (action === 'carousel' && ui.closingSlide === false) return { ...base, closingSlide: false };
+    if (action === 'carousel') {
+        return {
+            ...base,
+            ...(ui.closingSlide === false ? { closingSlide: false } : {}),
+            ...(ui.photos === true ? { photos: true } : {}),
+        };
+    }
     return base;
 }
 
@@ -257,6 +265,7 @@ export async function resolvePostActionProposal(
                 timeText: req.action === 'time_text' ? true : !!req.timeText,
             } : {}),
             ...(req.action === 'carousel' && req.closingSlide === false ? { closingSlide: false } : {}),
+            ...(req.action === 'carousel' && req.photos === true ? { photos: true } : {}),
         };
     } catch (err) {
         console.error('[chat-post-action] could not resolve the proposal (non-fatal)', err);

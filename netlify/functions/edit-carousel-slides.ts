@@ -40,6 +40,7 @@ import { resolveBrandKitForOrg } from '../../src/lib/brand-extract-fetch';
 import { resolveCardEditorKit, type BrandKit } from '../../src/utils/brand-kit';
 import type { AspectRatio } from '../../src/lib/fal-gateway';
 import { mapWithConcurrency, CARD_RENDER_CONCURRENCY } from '../../src/utils/carousel-copy';
+import { loadCardPhoto, CardPhotoError } from '../../src/lib/card-photo';
 import { postFormatSpec } from '../../src/config/post-formats';
 import { checkSlideEdit, currentSlideFrom, slideEditEntriesFrom, type CurrentSlide } from '../../src/utils/carousel-slides';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -48,7 +49,7 @@ const json = (statusCode: number, body: unknown) => ({
     statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-interface StoredCard { kind?: string; headline?: string; subline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown }
+interface StoredCard { kind?: string; headline?: string; subline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown; photoAssetId?: number }
 
 const sameList = (a: unknown, b: readonly number[]) =>
     Array.isArray(a) && a.length === b.length && a.every((v, i) => Number(v) === b[i]);
@@ -138,11 +139,14 @@ export default withLambda(async (event) => {
             const row = rowById.get(r.assetId)!;
             const stored = (row.renderParams ?? {}) as StoredCard;
             const { kit, orgName } = resolveCardEditorKit(stored.kit, org?.brandKit, org?.name);
+            // FR#90: a photo slide is redrawn over its own photo (card-photo.ts), never turned into a plain card.
+            const photoAssetId = Number.isInteger(stored.photoAssetId) && (stored.photoAssetId as number) > 0 ? stored.photoAssetId as number : null;
+            const photo = photoAssetId ? await loadCardPhoto(db, orgId, photoAssetId) : null;
             const card = await renderBrandCard({
                 headline: r.headline, subline: r.subline || null, kit,
                 aspectRatio: (row.aspectRatio || '4:5') as AspectRatio,
                 variant: stored.variant === 'bold' ? 'bold' : 'light',
-                layout: normalizeCardLayout(stored.layout), orgName,
+                layout: normalizeCardLayout(stored.layout), orgName, photo,
             });
             const saved = await persistBufferToR2({ orgId, bytes: card.png, contentType: 'image/png', folder: 'brand-cards' });
             return {
@@ -150,13 +154,14 @@ export default withLambda(async (event) => {
                 update: {
                     storageKey: saved.storageKey, fileSize: saved.fileSize, width: card.width, height: card.height,
                     name: `Brand card — ${card.headline.slice(0, 60)}`, prompt: card.headline,
-                    renderParams: { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit, layout: card.layout },
+                    renderParams: { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit, layout: card.layout, ...(photoAssetId ? { photoAssetId } : {}) },
                     // A human chose these words: the card stops being machine output the unused-card sweep may remove.
                     libraryKeptAt: row.libraryKeptAt ?? new Date(), retentionDeleteAfter: null, updatedAt: new Date(),
                 } as Partial<typeof contentAssets.$inferInsert>,
             };
         });
     } catch (err) {
+        if (err instanceof CardPhotoError) return json(422, { error: `A slide’s photo can’t be used any more: ${err.message}` });
         console.error('[edit-carousel-slides] reword render failed', { postId, message: err instanceof Error ? err.message : String(err) });
         return json(502, { error: 'The slides couldn’t be redrawn just now, so nothing was changed. Please try again.' });
     }

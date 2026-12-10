@@ -1032,6 +1032,14 @@
       const d = e.detail || {};
       const respond = typeof d.respond === 'function' ? d.respond : () => {};
       const ids = Array.isArray(d.postIds) && d.postIds.length ? d.postIds : [d.postId];
+      // FR#90: a carousel with the user's own photos is not made from here — the photos are picked, one per
+      // point, in the open post editor, whose "Make the carousel" spends the task. Nothing changes on this press.
+      if (d.action === 'carousel' && d.photos === true) {
+        const pick = { postId: d.postId, closingSlide: d.closingSlide, handled: false, respond };
+        document.dispatchEvent(new CustomEvent('post:pickCarouselPhotos', { detail: pick }));
+        if (!pick.handled) respond({ ok: false, error: 'Open this post first (its card in the Posts tab), then press this again — your photos are picked in the post editor.' });
+        return;
+      }
       // This post may be open in the editor (workspace.html): it saves what is on screen first, and
       // afterwards reloads or closes, so what it shows and later saves is never the old version.
       const editor = { postIds: ids, open: false, ready: null };

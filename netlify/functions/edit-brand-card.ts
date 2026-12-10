@@ -29,6 +29,7 @@ import { normalizeBrandKit, resolveCardEditorKit, type BrandKit } from '../../sr
 import type { AspectRatio } from '../../src/lib/fal-gateway';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { platformFormat } from '../../src/config/platform-formats';
+import { loadCardPhoto, CardPhotoError } from '../../src/lib/card-photo';
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -36,7 +37,7 @@ const json = (statusCode: number, body: unknown) => ({
 
 const KIT_FIELDS = ['primaryColor', 'backgroundColor', 'textColor', 'fontFamily', 'wordmark', 'website', 'logoUrl'] as const;
 
-interface StoredRenderParams { kind?: string; headline?: string; subline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown }
+interface StoredRenderParams { kind?: string; headline?: string; subline?: string; variant?: CardVariant; kit?: unknown; layout?: unknown; photoAssetId?: number }
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -169,15 +170,25 @@ export default withLambda(async (event) => {
     // card already had, so a client that only sends colours never quietly resets the layout.
     const layout = normalizeCardLayout(body.layout ?? stored.layout);
 
+    // FR#90: a photo slide is redrawn over the same photo, or a reword would turn it into a plain card.
+    const photoAssetId = Number.isInteger(stored.photoAssetId) && (stored.photoAssetId as number) > 0 ? stored.photoAssetId as number : null;
+    let photo: string | null = null;
+    if (photoAssetId) {
+        try { photo = await loadCardPhoto(db, ctx.organisationId, photoAssetId); }
+        catch (err) {
+            return json(err instanceof CardPhotoError ? 422 : 502, { error: err instanceof CardPhotoError ? `This slide’s photo can’t be used any more: ${err.message}` : 'This slide’s photo couldn’t be read just now. Please try again.' });
+        }
+    }
+
     let card;
     try {
-        card = await renderBrandCard({ headline, subline: subline || null, kit, aspectRatio, variant, layout, orgName });
+        card = await renderBrandCard({ headline, subline: subline || null, kit, aspectRatio, variant, layout, orgName, photo });
     } catch (err) {
         console.error('[edit-brand-card] render failed:', err instanceof Error ? err.message : err);
         return json(500, { error: 'Could not render that card.' });
     }
 
-    const renderParams = { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit, layout: card.layout };
+    const renderParams = { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit, layout: card.layout, ...(photoAssetId ? { photoAssetId } : {}) };
 
     if (body.preview === true) {
         // `elements` carries the drawn geometry (and which elements the org has anything to draw

@@ -74,7 +74,7 @@ const CURRENT = [
     await check('the editor offers "End on the last point" beside Make it a carousel and sends it', () => {
         const ws = read('workspace.html');
         assert.ok(ws.includes('id="pce-carousel-no-closing"'), 'no tick box');
-        assert.ok(ws.includes("_pceEl('pce-carousel-no-closing')?.checked ? { closingSlide: false } : {}"), 'the tick box is never sent');
+        assert.ok(ws.includes("_pceEl('pce-carousel-no-closing')?.checked) ? { closingSlide: false } : {}"), 'the tick box is never sent');
     });
 
     console.log('\nFR#91 — the whole slide list from the chat');
