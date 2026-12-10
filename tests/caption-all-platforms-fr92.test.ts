@@ -55,21 +55,31 @@ check('#83 holds: the open platform still gets the exact words through onlyThis,
 });
 
 check('only the other platforms that can still be edited are rewritten, each through `adapt`, then saved', () => {
-    assert.ok(ws.includes(".filter((id) => id !== _rqReviewPostId && _pceIsEditablePost(_rqPostCache[id]))"), 'a published platform could be rewritten');
+    assert.ok(ws.includes(".filter((id) => id !== own && _pceIsEditablePost(_rqPostCache[id]))"), 'a published platform could be rewritten');
     assert.ok(ws.includes("body: JSON.stringify({ postId: s.id, action: 'adapt', from: caption, fromPlatform }),"));
     assert.ok(ws.includes("body: JSON.stringify({ caption: d.caption }),"), 'the adapted caption is never saved, or overwrites hashtags/link');
-    assert.ok(ws.includes('otherPlatforms: () => _pceCaptionSiblings().map((s) => s.platform),'), 'the card can\'t know the other platforms');
+    assert.ok(ws.includes('otherPlatforms: (forPostId) => _pceCaptionSiblings(forPostId).map((s) => s.platform),'), 'the card can\'t know the other platforms');
 });
 
 check('the card offers "only" and "all N platforms" side by side, and never claims a failed one', () => {
-    assert.ok(reg.includes("typeof target.otherPlatforms === 'function' ? target.otherPlatforms()"));
+    assert.ok(reg.includes("typeof target.otherPlatforms === 'function' ? target.otherPlatforms("));
     assert.ok(reg.includes('Add to all ${others.length + 1} platforms'));
     assert.ok(reg.includes("allPlatforms: all });"), 'the press never says which button');
     assert.ok(reg.includes("couldn’t be rewritten; edit"), 'a failed platform would be reported as done');
 });
 
+check('review of #1098: over-limit platforms are named, siblings follow the caption\'s own platform, the pop-up chat offers it too', () => {
+    assert.ok(ws.includes('if (d.overLimit) over.push(s.platform);'), 'a caption over the platform limit is claimed as suited');
+    assert.ok(reg.includes('is still over'), 'the card never says a platform is over its limit');
+    assert.ok(reg.includes('target.otherPlatforms(ui.forPostId == null ? null : Number(ui.forPostId))'), 'the platforms named follow whichever tab is open');
+    assert.ok(ws.includes('otherPlatforms: (forPostId) => _pceCaptionSiblings(forPostId).map((s) => s.platform),\n            apply: _pceApplyChatCaption,'), 'the pop-up chat has no "all platforms" button');
+});
+
 check('the chat knows the card can add it to every platform, and drafts for the open one', () => {
-    assert.ok(chat.includes('the card has an "Add to all platforms" button as well'));
+    assert.ok(chat.includes('The card has an "Add to all platforms" button as well'));
+    // Review of #1098: only when the post really has other editable platforms, never a button that isn't there.
+    assert.ok(chat.includes('target.otherPlatforms && target.otherPlatforms.length'));
+    assert.ok(chat.includes('].filter(Boolean).join'), 'an empty line would be left in the prompt');
     assert.ok(chat.includes('still draft it for this post'));
 });
 

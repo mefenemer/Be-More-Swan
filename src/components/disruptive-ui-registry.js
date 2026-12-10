@@ -5732,7 +5732,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       && (ui.forPostId == null || Number(ui.forPostId) === Number(target.postId) || (target.covers && target.covers(ui.forPostId))));
     // FR#92: the post's other platforms this caption can also go to, each re-written for its platform.
     // Only the docked editor's target knows them; elsewhere the card offers this post alone, as before (#83).
-    const others = canApply && typeof target.otherPlatforms === 'function' ? target.otherPlatforms().map(socialPlatformLabel).filter(Boolean) : [];
+    const others = canApply && typeof target.otherPlatforms === 'function' ? target.otherPlatforms(ui.forPostId == null ? null : Number(ui.forPostId)).map(socialPlatformLabel).filter(Boolean) : [];
 
     const el = document.createElement('div');
     el.className = 'bg-white border border-gray-200 rounded-xl shadow-sm p-4 max-w-md space-y-2';
@@ -5792,10 +5792,12 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       try {
         const r = await target.apply({ caption, hashtags: hashtags || null, forPostId: ui.forPostId == null ? null : Number(ui.forPostId), allPlatforms: all });
         const failed = r && Array.isArray(r.failed) ? r.failed : [];
+        const longOnes = r && Array.isArray(r.overLimit) ? r.overLimit : [];
         const done = all
           ? (failed.length
             ? `✓ Added to ${r && r.platforms ? r.platforms : 1} of ${others.length + 1} platforms — ${esc(failed.join(' and '))} couldn’t be rewritten; edit ${failed.length > 1 ? 'them' : 'it'} in ${failed.length > 1 ? 'their tabs' : 'its tab'}`
             : `✓ Added to all ${others.length + 1} platforms, each suited to its platform`)
+            + (longOnes.length ? ` — ${esc(longOnes.join(' and '))} is still over ${longOnes.length > 1 ? 'their' : 'its'} length limit; shorten ${longOnes.length > 1 ? 'them' : 'it'} in ${longOnes.length > 1 ? 'their tabs' : 'its tab'}` : '')
           : '✓ Added to your draft';
         // Beside the post there is nothing to go back to.
         offer.innerHTML = `

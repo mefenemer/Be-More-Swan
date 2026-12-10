@@ -22235,6 +22235,8 @@ async function _pceAskSwanCaption() {
         // straight into THIS post, on the user's say-so, instead of being copied out by hand.
         draftTarget: {
             postId: post.id,
+            // FR#92: the pop-up chat offers "Add to all platforms" too (review of #1098: the prompt names it).
+            otherPlatforms: (forPostId) => _pceCaptionSiblings(forPostId).map((s) => s.platform),
             apply: _pceApplyChatCaption,
             done: () => window.closeAssistantChatModal?.(),
         },
@@ -22286,14 +22288,18 @@ async function _pceApplyChatCaption({ caption, hashtags, forPostId, allPlatforms
 // can still be edited gets its own version, re-written for that platform by rewrite-post-text `adapt`
 // (same facts and call to action, that platform's shape), then saved. Their hashtags stay their own.
 // Reports what landed; a platform that failed is named, never claimed.
-function _pceCaptionSiblings() {
+function _pceCaptionSiblings(forPostId) {
+    // Relative to the platform the caption was written for, not whichever tab happens to be open now
+    // (review of #1098): apply switches back to that platform before it saves.
+    const own = forPostId != null && _rqReviewGroupIds.includes(Number(forPostId)) ? Number(forPostId) : _rqReviewPostId;
     return _rqReviewGroupIds
-        .filter((id) => id !== _rqReviewPostId && _pceIsEditablePost(_rqPostCache[id]))
+        .filter((id) => id !== own && _pceIsEditablePost(_rqPostCache[id]))
         .map((id) => ({ id, platform: _rqPostCache[id].platform }));
 }
 async function _pceAdaptCaptionToSiblings(caption, fromPlatform) {
-    const sibs = _pceCaptionSiblings();
+    const sibs = _pceCaptionSiblings(_rqReviewPostId);
     const failed = [];
+    const over = [];
     for (const s of sibs) {
         try {
             const r = await fetch('/.netlify/functions/rewrite-post-text', {
@@ -22309,6 +22315,8 @@ async function _pceAdaptCaptionToSiblings(caption, fromPlatform) {
             if (!res.ok) throw new Error('save failed');
             const savedPost = (await res.json().catch(() => ({}))).post || null;
             if (_rqPostCache[s.id]) _rqPostCache[s.id].caption = savedPost && typeof savedPost.caption === 'string' ? savedPost.caption : d.caption;
+            // Saved, but still longer than that platform takes (review of #1098): say so on the card.
+            if (d.overLimit) over.push(s.platform);
         } catch {
             failed.push(s.platform);
         }
@@ -22318,7 +22326,7 @@ async function _pceAdaptCaptionToSiblings(caption, fromPlatform) {
     if (failed.length === sibs.length && sibs.length) {
         throw new Error(`Added here, but the other ${sibs.length === 1 ? 'platform' : 'platforms'} (${failed.map(label).join(', ')}) couldn’t be rewritten. Try again, or edit them in their tabs.`);
     }
-    return { platforms: 1 + sibs.length - failed.length, failed: failed.map(label) };
+    return { platforms: 1 + sibs.length - failed.length, failed: failed.map(label), overLimit: over.map(label) };
 }
 
 // ── The chat docked beside the post (chat-pane.js) ──────────────────────────────────────────────
@@ -22334,7 +22342,7 @@ const _pceChatTarget = {
     get postId() { return _rqReviewPostId; },
     covers(id) { return _rqReviewGroupIds.includes(Number(id)); },
     // FR#92: the other platforms of this post a caption could also go to (editable ones only).
-    otherPlatforms: () => _pceCaptionSiblings().map((s) => s.platform),
+    otherPlatforms: (forPostId) => _pceCaptionSiblings(forPostId).map((s) => s.platform),
     apply: (draft) => _pceApplyChatCaption(draft),
 };
 function _pceChatIsOn() { return document.getElementById('pce-chat-toggle')?.getAttribute('aria-pressed') === 'true'; }

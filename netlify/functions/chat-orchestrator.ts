@@ -1392,13 +1392,15 @@ async function retireSupersededChatDraft(
 const EDITABLE_POST_STATUSES = ['draft', 'pending_approval', 'in_review', 'approved', 'scheduled'];
 
 /** Appended AFTER the role prompt, so it overrides the "saved for real" paragraph in it. */
-function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[] }): string {
+function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[]; otherPlatforms?: string[] }): string {
     const { platform } = target;
     return [
         `IMPORTANT — this conversation is about a ${platform ? `${platform} post` : 'post'} the user already has open in the post editor. This OVERRIDES anything above about drafted posts being saved automatically.`,
         `Nothing you draft in this conversation is saved anywhere. Under your reply the user is shown a button that puts your caption into the post they are editing, and only they can press it. That button carries the CAPTION only, so no branded card is made here however the instructions above read — the post already has its own picture controls in the editor the user is sitting in.`,
         `So: still return the post draft object exactly as specified whenever you have enough to write finished copy${platform ? `, with "platforms": ["${platform}"] — that is this post's platform, so never draft for another one` : ''}. But do NOT say you have saved, drafted or scheduled it, do NOT suggest a posting time, and do NOT mention a link to review or approve it — none of that happens here. Keep "reply" to one short sentence offering the caption.`,
-        `When this post also goes out on other platforms, the card has an "Add to all platforms" button as well: it puts your caption on this one and a version rewritten to suit each of the others (same message, facts and call to action). So when they ask to change the caption on every platform ("all three", "Facebook and LinkedIn too"), still draft it for this post, and say they can press "Add to all platforms" on the card. Never say it has been added anywhere.`,
+        target.otherPlatforms && target.otherPlatforms.length
+            ? `This post also goes out on ${target.otherPlatforms.join(' and ')}. The card has an "Add to all platforms" button as well: it puts your caption on this one and a version rewritten to suit each of the others (same message, facts and call to action). So when they ask to change the caption on every platform ("all three", "Facebook and LinkedIn too"), still draft it for this post, and say they can press "Add to all platforms" on the card. Never say it has been added anywhere.`
+            : '',
         `THE POST THEY HAVE OPEN is #${target.id}. Its saved caption, for when they say "it" or "this":\n---\n${String(target.caption || '').slice(0, 2500) || '(no caption yet)'}\n---${target.hashtags ? `\nHashtags: ${target.hashtags.slice(0, 300)}` : ''}\nFor a change to its words, always return the post draft object, keeping their facts and inventing nothing. Everything else you can do to a post (approve, move, voiceover and so on) still works on this one, by a post_action_proposal naming #${target.id}.`,
         `ITS TEXT BOXES (words on the picture, as saved, with how each looks now): ${target.textBoxes && target.textBoxes.length ? `\n${target.textBoxes.map((t) => `- ${t}`).join('\n')}\nWhen they ask to change a text box's words or look ("the text box", "the outline", "make the writing bigger font"), use the post_text_edit card below on the box they mean; with several and no way to tell which, ask.` : 'none. Words they can see on the picture are part of the picture itself; a text box is added in the editor with "+ Add text".'}`,
         `A PART THEY SELECTED — their message may start "About this part of my post #N:" followed by what they want.
@@ -1408,7 +1410,7 @@ function draftTargetPromptBlock(target: { id: number; platform: string | null; c
 - "the picture" with its words listed, when they want those WORDS changed: a post_text_edit card as for a text box, "find" = the words of the one text box (or the branded card's words, or its smaller line under them) EXACTLY as listed. A branded card's words are at most 120 characters; its smaller line at most 160. When it says any words are part of the picture itself, they cannot be changed: say so plainly, and offer a new picture (the post_picture card below) or a text box they add on the picture in the editor.
 - "the picture" or "the video", when they want a different one: { "type": "post_picture", "postId": N, "kind": "image" | "video", "description": "<what it should show, in a sentence, or \"\" to leave it to them>" } — add "source": "library" when they want one of their own from My Content (the card opens their library to pick from). You cannot make, find or place a picture yourself: the card opens the post's picture step, and they choose there.
 For either card, say the card is there for them to use. Never say it has been changed, and never say you are making or finding a picture.`,
-    ].join('\n\n');
+    ].filter(Boolean).join('\n\n');
 }
 
 /** The email open beside the Email Studio's docked chat. Same job as draftTargetPromptBlock. */
@@ -3577,7 +3579,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // can only ever resolve to this org's own row.
         Number.isInteger(forPostId)
             ? db
-                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays })
+                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays, crosspostGroupId: scheduledPosts.crosspostGroupId })
                 .from(scheduledPosts)
                 .where(and(eq(scheduledPosts.id, forPostId), eq(scheduledPosts.organisationId, orgId)))
                 .limit(1)
@@ -3598,8 +3600,21 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         : [];
     const emailTarget = issueRow && !['sending', 'sent'].includes(issueRow.status ?? '') ? issueRow : null;
 
+    // FR#92: the post's other platforms that can still change — the ones "Add to all platforms" would write.
+    // The prompt names the button only when there are some (review of #1098).
+    const targetOtherPlatforms: string[] = targetRow?.crosspostGroupId && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
+        ? (await db.select({ platform: scheduledPosts.platform })
+            .from(scheduledPosts)
+            .where(and(
+                eq(scheduledPosts.organisationId, orgId),
+                eq(scheduledPosts.crosspostGroupId, targetRow.crosspostGroupId),
+                eq(scheduledPosts.status, targetRow.status ?? ''),
+                sql`${scheduledPosts.id} <> ${targetRow.id}`,
+            ))
+            .catch(() => [])).map((r) => r.platform ?? '').filter(Boolean)
+        : [];
     const draftTarget = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
-        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays) }
+        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), otherPlatforms: targetOtherPlatforms }
         : null;
 
     // Every route's prompt is grounded in this — the business the assistant actually works
