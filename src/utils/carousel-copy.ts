@@ -134,9 +134,10 @@ const COMMON = new Set(['your', 'you\'re', 'with', 'this', 'that', 'what', 'have
  *
  * The closing slide must share a word (not a common one) with `after`, what the caption says after its
  * list — its call to action (review of #1070). One that doesn't, or is far too long, is DROPPED and the
- * rest kept: a doubtful last slide is no reason to throw away good item slides. Pure.
+ * rest kept: a doubtful last slide is no reason to throw away good item slides. `closing` false leaves
+ * it off whatever it says (FR#89: "end on the last numbered point"). Pure.
  */
-export function readCarouselCopy(text: string, items: string[], cover: string, after = ''): CarouselSlide[] | null {
+export function readCarouselCopy(text: string, items: string[], cover: string, after = '', closing = true): CarouselSlide[] | null {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
@@ -160,7 +161,8 @@ export function readCarouselCopy(text: string, items: string[], cover: string, a
     const cta = words(after);
     const closeFromCaption = !!close && [...words(close)].some((w) => !COMMON.has(w) && cta.has(w));
     if (close && !closeFromCaption) console.warn('[carousel-copy] closing slide is not the caption\'s call to action; left off');
-    if (close && closeFromCaption && out.length < MAX_SLIDES) out.push({ headline: close });
+    // `closing` false: the user chose to end on the last numbered point (FR#89) — no closing slide at all.
+    if (closing && close && closeFromCaption && out.length < MAX_SLIDES) out.push({ headline: close });
     return out.every((s) => s.headline.length <= MAX_HEADLINE_CHARS) ? out : null;
 }
 
@@ -183,6 +185,7 @@ export async function writeCarouselCopy(
     usage: { workspaceId: number; userId: number; assistantId: number | null },
     deadlineMs = 12_000,
     generate: Generate = gatewayGenerate,
+    opts: { closing?: boolean } = {},
 ): Promise<CarouselCopy> {
     let settled: Promise<void> = Promise.resolve();
     const fallback = () => ({ slides: verbatimSlides(texts), written: false, settled });
@@ -201,7 +204,7 @@ export async function writeCarouselCopy(
         settled = call.then(() => undefined, () => undefined);
         const gw = await Promise.race([call, timeout]).finally(() => clearTimeout(timer));
         if (!gw) { console.warn(`[carousel-copy] no answer within ${deadlineMs} ms; using the caption's own lines`); return fallback(); }
-        const slides = readCarouselCopy(gw.text || '', items, texts.cover, captionAfterList(fixed));
+        const slides = readCarouselCopy(gw.text || '', items, texts.cover, captionAfterList(fixed), opts.closing !== false);
         if (!slides) console.warn('[carousel-copy] reply failed the checks; using the caption\'s own lines');
         return slides ? { slides, written: true, settled } : fallback();
     } catch (err) {

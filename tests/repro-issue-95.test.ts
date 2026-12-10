@@ -48,7 +48,7 @@ check('the chat is shown the open post\'s text boxes, their words exactly and ho
         '“Book now” (font colour #ffffff, font Arial, outline #ec4899, background off)',
     ]);
     const chat = read('netlify/functions/chat-orchestrator.ts');
-    assert.ok(chat.includes('imageOverlays: scheduledPosts.imageOverlays, crosspostGroupId: scheduledPosts.crosspostGroupId })'), 'the open post\'s boxes are never read');
+    assert.ok(chat.includes('imageOverlays: scheduledPosts.imageOverlays, contentAssetIds: scheduledPosts.contentAssetIds, formatKey: scheduledPosts.formatKey, crosspostGroupId: scheduledPosts.crosspostGroupId })'), 'the open post\'s boxes are never read');
     assert.ok(chat.includes('textBoxes: describeTextBoxes(targetRow.imageOverlays)'), 'the boxes never reach the prompt');
     assert.ok(chat.includes('ITS TEXT BOXES'), 'the prompt does not list the boxes');
     assert.ok(chat.includes('"boxStroke": "#rrggbb" or null (the box outline'), 'the prompt never offers the outline');
