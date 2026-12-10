@@ -143,6 +143,14 @@ check('Feature board: Backlog, To Review, On Hold, Planned first; priority order
     assert.ok(/id="fr-form-panel"[^>]*class="[^"]*absolute right-0 top-0 bottom-0[^"]*"[^>]*transform:translateX\(100%\)/.test(form), 'panel docked right, off-screen until opened');
     assert.ok(between('function openRoadmapEdit(id)', 'function closeRoadmapForm').includes('frShowFormPanel();'));
     assert.ok(between('function closeRoadmapForm() {', 'async function frEnhanceDescription').includes("panel.style.transform = 'translateX(100%)'"));
+
+    // Review of #1102: parking/accepting a private card asks first; Escape/backdrop ask before losing typing.
+    const drop = between('onDrop: async (it, to) => {', 'onOpen: (it) =>');
+    assert.ok(drop.includes("if (isPrivate && (to === 'onhold' || to === 'backlog'))") && drop.includes('window.confirmModal'));
+    assert.ok(form.includes(`onkeydown="if (event.key === 'Escape') frDismissForm()"`) && form.includes('onclick="frDismissForm()" data-fr-form-backdrop'));
+    const dismiss = between('async function frDismissForm() {', 'function closeRoadmapForm() {');
+    assert.ok(dismiss.includes('frFormValues() !== _frFormSnapshot || reviewing') && dismiss.includes('window.confirmModal'));
+    assert.ok(board.includes("test: (it) => it.status === 'pending_review' || it.status === 'under_review'"), 'Needs me = only what waits on an admin');
 });
 
 check('Feature board: a held request in Building shows an On hold pill (owner 2026-11-14)', () => {

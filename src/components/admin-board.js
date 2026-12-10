@@ -18,7 +18,7 @@
 //     filters?: [{ key, label, options(items) → [{ value, label }], test(item, value) }],
 //     groups?: [{ key, label, of(item) → string }],          // '' = no grouping is added for you
 //     sorts: [{ key, label, compare(a, b) }], defaultSort,
-//     quickViews?: [{ key, label, columns: [columnKey…] }],
+//     quickViews?: [{ key, label, columns: [columnKey…], test?(item) }],   (test narrows within those columns)
 //     canDrop?(item, toKey) → true | 'reason it can't go there',
 //     onDrop?(item, toKey) → Promise,  onOpen?(item),
 //   });
@@ -104,7 +104,7 @@
           const v = st.filters[f.key];
           if (v && !f.test(it, v)) return false;
         }
-        if (quick && !quick.columns.includes(cfg.columnOf(it))) return false;
+        if (quick && (!quick.columns.includes(cfg.columnOf(it)) || (quick.test && !quick.test(it)))) return false;
         return true;
       });
     }

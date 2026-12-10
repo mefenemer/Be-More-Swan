@@ -2626,8 +2626,8 @@
 
         <!-- Add / edit side panel: slides in from the right over the board (owner 2026-12-10). `hidden` on
              #fr-form is still the open/closed state other code reads; frShowFormPanel / closeRoadmapForm slide it. -->
-        <div id="fr-form" class="hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-labelledby="fr-form-title" onkeydown="if (event.key === 'Escape') closeRoadmapForm()">
-          <div class="absolute inset-0 bg-black/40" onclick="closeRoadmapForm()" data-fr-form-backdrop></div>
+        <div id="fr-form" class="hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-labelledby="fr-form-title" onkeydown="if (event.key === 'Escape') frDismissForm()">
+          <div class="absolute inset-0 bg-black/40" onclick="frDismissForm()" data-fr-form-backdrop></div>
           <div id="fr-form-panel" tabindex="-1" class="outline-none absolute right-0 top-0 bottom-0 w-full max-w-2xl bg-white shadow-2xl overflow-y-auto" style="transform:translateX(100%);transition:transform .2s ease-out">
           <input type="hidden" id="fr-form-id">
           <div class="sticky top-0 bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between z-10">
@@ -8076,7 +8076,7 @@ async function frSetStatus(id, status) {
 const FR_BOARD_COLUMNS = [
   { key: 'backlog', label: 'Backlog', hint: 'New ideas (not public yet) and accepted ideas collecting votes' },
   { key: 'review', label: 'To Review', hint: 'Being reviewed, not public yet' },
-  { key: 'onhold', label: 'On Hold', hint: 'Undecided, or built but switched off' },
+  { key: 'onhold', label: 'On Hold', hint: 'Undecided (public), or built but switched off' },
   { key: 'planned', label: 'Planned' },
   { key: 'building', label: 'Building', hint: 'Brief ready or in progress' },
   { key: 'released', label: 'Released' },
@@ -8098,7 +8098,7 @@ function frBoardCard(it) {
   const parent = it.parentId ? _frItems.find(x => x.id === it.parentId) : null;
   const badges = [
     // Built but switched off (scripts/feature-requests.ts hold; owner 2026-11-14): the go-live check skips it,
-    // so it sits in Building until the owner switches it on. Reason in the tooltip.
+    // so it sits in the On Hold column (frGoLiveHeld) until the owner switches it on. Reason in the tooltip.
     (it.proof && it.proof.goLiveHold && !it.proof.liveAt) ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300" data-fr-hold-pill title="${_escH('On hold, switched off: ' + it.proof.goLiveHold)}">⏸️ On hold</span>` : '',
     // Parked: the owner is undecided, nothing is built until they reopen it (status on_hold, owner 2026-11-15).
     // New in the Backlog, not reviewed yet: not on the public board until it is.
@@ -8164,15 +8164,26 @@ function frBoard() {
     ],
     // Critical first, then High, Medium, Low (owner 2026-12-10); votes break a tie.
     defaultSort: 'priority',
-    quickViews: [{ key: 'needs', label: 'Needs me', columns: ['backlog', 'review'] }],
+    // Only what waits on an admin: new ideas in the Backlog (not the public Open ones) and To Review.
+    quickViews: [{ key: 'needs', label: 'Needs me', columns: ['backlog', 'review'], test: (it) => it.status === 'pending_review' || it.status === 'under_review' }],
     canDrop: (it, to) => {
       if (frColumnOf(it) === to) return 'Already there.';
       if (frGoLiveHeld(it) && to === 'building') return 'Built but switched off: it leaves On Hold when the owner switches it on.';
       return true;
     },
     onDrop: async (it, to) => {
-      const status = (to === 'backlog' && it.status === 'pending_review') ? null : FR_STATUS_FOR_COLUMN[to];
+      const status = FR_STATUS_FOR_COLUMN[to];
       if (!status) return;
+      // On Hold and Open are public: parking or accepting a private card puts it on the public board
+      // and tells the submitter (owner review of #1102), so ask first.
+      const isPrivate = it.status === 'pending_review' || it.status === 'under_review';
+      if (isPrivate && (to === 'onhold' || to === 'backlog')) {
+        const ok = await window.confirmModal(to === 'onhold'
+          ? 'On Hold is shown on the public board, and the person who asked for it is told.'
+          : 'Back in the Backlog it is accepted: it goes on the public board to collect votes, and the person who asked for it is told.',
+          { title: to === 'onhold' ? `Put #${it.id} on hold?` : `Accept #${it.id}?`, confirmLabel: to === 'onhold' ? 'Put on hold' : 'Accept' });
+        if (!ok) return;
+      }
       if (to === 'released' || to === 'closed') {
         const ok = await window.confirmModal(`The submitter and everyone who voted (${Number(it.voteCount) || 0}) are told.`,
           { title: to === 'released' ? `Mark #${it.id} as released?` : `Decline #${it.id}?`, confirmLabel: to === 'released' ? 'Mark released' : 'Decline' });
@@ -8285,6 +8296,21 @@ function frShowFormPanel() {
   }
   panel.style.transform = 'translateX(0)';
   if (wasHidden) panel.focus?.({ preventScroll: true });
+  _frFormSnapshot = frFormValues();
+}
+// Escape and a click on the dimmed board ask before throwing away typed changes or an AI review
+// still running; ✕ and Cancel close straight away, as before (review of #1102).
+let _frFormSnapshot = '';
+const FR_FORM_FIELDS = ['fr-form-title-input', 'fr-form-desc', 'fr-form-brief', 'fr-form-item-type', 'fr-form-parent', 'fr-form-category', 'fr-form-priority', 'fr-form-status'];
+function frFormValues() { return JSON.stringify(FR_FORM_FIELDS.map((id) => document.getElementById(id)?.value ?? '')); }
+async function frDismissForm() {
+  if (document.getElementById('fr-form').classList.contains('hidden')) return;
+  const reviewing = !!document.getElementById('fr-review-btn')?.disabled;
+  if (frFormValues() !== _frFormSnapshot || reviewing) {
+    const ok = await window.confirmModal('What you typed here has not been saved.', { title: 'Close without saving?', confirmLabel: 'Close without saving' });
+    if (!ok) return;
+  }
+  closeRoadmapForm();
 }
 function closeRoadmapForm() {
   const wrap = document.getElementById('fr-form');
