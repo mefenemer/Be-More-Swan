@@ -43,10 +43,13 @@ import { resolveBrandKitForOrg } from '../../src/lib/brand-extract-fetch';
 import { renderAndPersistBrandCard } from '../../src/lib/media-persist';
 import { resolvePostMediaList } from '../../src/utils/social-publish';
 import { writePostSlides } from '../../src/utils/post-slides';
-import { loadCardPhoto, CardPhotoError } from '../../src/lib/card-photo';
+import { loadCardPhoto, cardPhotosProblem, CardPhotoError, MAX_PHOTO_POINTS } from '../../src/lib/card-photo';
 
-/** FR#90: every photo read by this long after the start of the words — the same budget as the model call's. */
-const PHOTOS_READ_BY_MS = 10_000;
+/**
+ * FR#90: the words' (and the photo reads') deadline on a photo carousel. Worst case, measured: 1.5 s set-up +
+ * 8 s + three waves of photo slides at ~3.5 s on Lambda + 1.5 s of writes ≈ 21.5 s, inside the 26 s limit.
+ */
+const PHOTO_COPY_DEADLINE_MS = 8_000;
 import { carouselFormatFor, carouselSlideTexts } from '../../src/utils/top-lists';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from '../../src/utils/work-metering';
 import {
@@ -131,18 +134,33 @@ export default withLambda(async (event) => {
 
     // One photo per numbered item. Read WHILE the words are written (both take seconds, and the 26 s limit
     // is shared); a photo that can't be used refuses the whole carousel before anything is drawn or charged.
+    if (photoIds && texts.items.length > MAX_PHOTO_POINTS) {
+        return json(422, { error: `A carousel with your photos takes up to ${MAX_PHOTO_POINTS} numbered points; this list has ${texts.items.length}. Shorten the list, or make it with branded slides.` });
+    }
     if (photoIds && photoIds.length !== texts.items.length) {
         return json(422, { error: `This list has ${texts.items.length} numbered points, so pick ${texts.items.length} photos — one for each, in order (you picked ${photoIds.length}).` });
+    }
+    if (photoIds) {
+        const problem = await cardPhotosProblem(db, orgId, photoIds);
+        if (problem) return json(422, { error: problem });
     }
 
     if (!await hasTaskCapacity(db, orgId)) return json(402, { error: TASK_LIMIT_MESSAGE });
 
+    // With photos the words get a shorter deadline and the photo reads the same one, whatever one slow file
+    // does: photo slides take longer to draw and upload, and it all has to fit in 26 s (review of #1099).
+    const copyDeadlineMs = photoIds
+        ? Math.min(PHOTO_COPY_DEADLINE_MS, carouselCopyDeadlineMs(texts.items.length + 2))
+        : carouselCopyDeadlineMs(texts.items.length + 2);
+    const photosBy = Date.now() + copyDeadlineMs;
     const photosRead: Promise<{ ok: Array<{ src: string; assetId: number }> } | { error: unknown }> | null = photoIds
-        // All the photos within PHOTOS_READ_BY_MS, whatever one slow file does: the words are being written in
-        // the same seconds, and the cards still have to be drawn inside the 26 s limit.
         ? Promise.race([
-            mapWithConcurrency(photoIds, 5, async (id) => ({ src: await loadCardPhoto(db, orgId, id), assetId: id })),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('photo reads took too long')), PHOTOS_READ_BY_MS).unref?.()),
+            mapWithConcurrency(photoIds, 5, async (id) => {
+                // Past the deadline no queued read starts (the race below has already answered).
+                if (Date.now() > photosBy) throw new Error('photo reads took too long');
+                return { src: await loadCardPhoto(db, orgId, id), assetId: id };
+            }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('photo reads took too long')), copyDeadlineMs).unref?.()),
         ]).then((ok) => ({ ok }), (error) => ({ error }))
         : null;
 
@@ -152,7 +170,7 @@ export default withLambda(async (event) => {
         // The model's deadline shrinks with the list (cover + items + close), so a slow answer plus every
         // render stays well inside the 26 s synchronous limit (review of #1070).
         writeCarouselCopy(String(post.caption ?? ''), texts, { workspaceId: orgId, userId, assistantId: post.assistantId ?? null },
-            carouselCopyDeadlineMs(texts.items.length + 2), undefined, { closing }),
+            copyDeadlineMs, undefined, { closing }),
         photosRead,
     ]);
     let photos: Array<{ src: string; assetId: number }> | null = null;

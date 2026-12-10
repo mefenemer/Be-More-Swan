@@ -15090,7 +15090,7 @@ async function _pceReloadSlideLibrary() {
         if (!res.ok) throw new Error('library ' + res.status);
         const data = await res.json();
         _pceSlideLib = Object.values(data.assets || {}).flat().filter(a =>
-            ['image', 'video'].includes(String(a.assetType || '').toLowerCase()) && !a.purgedAt);
+            ['image', 'video'].includes(String(a.assetType || '').toLowerCase()) && !a.purgedAt && a.status !== 'rejected');
         _pceRenderSlideLibrary();
         return true;
     } catch {
@@ -15446,7 +15446,10 @@ function _pceSyncCarouselBtn(post, editable) {
     if (closingRow) { closingRow.classList.toggle('hidden', !show); closingRow.classList.toggle('flex', show); }
     const photosBtn = _pceEl('pce-carousel-photos-go');
     if (photosBtn) { photosBtn.classList.toggle('hidden', !show); photosBtn.classList.toggle('flex', show); }
-    if (!show) _pceCloseCarouselPhotos();
+    // Picks belong to one post and one list (review of #1099): another post, or a list edited to a different
+    // length, closes the picker rather than sending the old picks.
+    if (!show || (_pceCarouselPhotos.postId != null && (_pceCarouselPhotos.postId !== post?.id
+        || _pceListItemCount(post?.caption) !== _pceCarouselPhotos.need))) _pceCloseCarouselPhotos();
     const cost = window.taskCost ? window.taskCost('carousel') : '';
     btn.title = `A cover slide plus one branded slide per numbered item, on Instagram, Threads and LinkedIn.${cost ? ` Uses ${cost}.` : ''}`;
 }
@@ -15495,7 +15498,8 @@ async function _pceMakeCarousel(opts = {}) {
 // point's words over its photo (cover and closing slides stay branded). JPG, PNG and GIF only: the
 // slide renderer draws nothing else (src/lib/card-photo.ts), so other files are shown but not pickable.
 const _PCE_PHOTO_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
-let _pceCarouselPhotos = { lib: [], pick: [], need: 0, closingSlide: undefined, busy: false };
+const _PCE_MAX_PHOTO_POINTS = 10;   // src/lib/card-photo.ts MAX_PHOTO_POINTS
+let _pceCarouselPhotos = { postId: null, lib: [], pick: [], need: 0, closingSlide: undefined, busy: false };
 
 function _pceCarouselPhotoUsable(a) {
     const mime = String(a.mimeType || '').toLowerCase();
@@ -15504,7 +15508,7 @@ function _pceCarouselPhotoUsable(a) {
 }
 
 function _pceCloseCarouselPhotos() {
-    _pceCarouselPhotos = { lib: [], pick: [], need: 0, closingSlide: undefined, busy: false };
+    _pceCarouselPhotos = { postId: null, lib: [], pick: [], need: 0, closingSlide: undefined, busy: false };
     _pceEl('pce-carousel-photos')?.classList.add('hidden');
 }
 
@@ -15517,7 +15521,11 @@ async function _pceOpenCarouselPhotos(opts = {}) {
     if (!panel.classList.contains('hidden') && !opts.fromChat) { _pceCloseCarouselPhotos(); return true; }
     const need = _pceListItemCount(post.caption);
     if (need < 2) { _pceSetAiMsg('This post needs a numbered list of at least 2 points first.', 'error'); return false; }
-    _pceCarouselPhotos = { lib: [], pick: [], need, closingSlide: opts.closingSlide, busy: false };
+    if (need > _PCE_MAX_PHOTO_POINTS) {
+        _pceSetAiMsg(`A carousel with your photos takes up to ${_PCE_MAX_PHOTO_POINTS} numbered points; this list has ${need}. Shorten it, or use Make it a carousel.`, 'error');
+        return false;
+    }
+    _pceCarouselPhotos = { postId: post.id, lib: [], pick: [], need, closingSlide: opts.closingSlide, busy: false };
     panel.classList.remove('hidden');
     grid.innerHTML = '<p class="text-[11px] text-gray-400 py-3">Loading your photos…</p>';
     _pceRenderCarouselPhotos();
@@ -15526,7 +15534,7 @@ async function _pceOpenCarouselPhotos(opts = {}) {
         if (!res.ok) throw new Error('library ' + res.status);
         const data = await res.json();
         _pceCarouselPhotos.lib = Object.values(data.assets || {}).flat()
-            .filter((a) => String(a.assetType || '').toLowerCase() === 'image' && !a.purgedAt && a.provider !== 'brand_card');
+            .filter((a) => String(a.assetType || '').toLowerCase() === 'image' && !a.purgedAt && a.status !== 'rejected' && a.provider !== 'brand_card');
         _pceRenderCarouselPhotos();
     } catch {
         grid.innerHTML = '<p class="text-[11px] text-red-600 py-3">Could not load your photos.</p>';
@@ -15578,6 +15586,12 @@ function _pceToggleCarouselPhoto(id) {
 async function _pceMakeCarouselWithPhotos() {
     const st = _pceCarouselPhotos;
     if (st.busy || st.pick.length !== st.need) return;
+    const post = _rqReviewPostId != null ? _rqPostCache[_rqReviewPostId] : null;
+    if (!post || post.id !== st.postId || _pceListItemCount(post.caption) !== st.need) {
+        _pceCloseCarouselPhotos();
+        _pceSetAiMsg('The post or its list changed — open “Carousel with my photos” again to pick for it.', 'error');
+        return;
+    }
     st.busy = true;
     _pceRenderCarouselPhotos();
     const ok = await _pceMakeCarousel({ photoAssetIds: st.pick.slice(), closingSlide: st.closingSlide });

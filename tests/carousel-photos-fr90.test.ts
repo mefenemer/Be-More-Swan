@@ -34,6 +34,20 @@ async function check(name: string, fn: () => void | Promise<void>) {
         assert.match(String(cardPhotoProblem({ assetType: 'video', mimeType: 'video/mp4', storageKey: 'k' })), /not videos/);
         assert.match(String(cardPhotoProblem(undefined)), /isn’t in your library/);
         assert.match(String(cardPhotoProblem({ assetType: 'image', mimeType: 'image/jpeg', storageKey: 'k', purgedAt: new Date() })), /deleted/);
+        // Review of #1099: a turned-down file never becomes a slide.
+        assert.match(String(cardPhotoProblem({ assetType: 'image', mimeType: 'image/jpeg', storageKey: 'k', status: 'rejected', name: 'x.jpg' })), /turned down/);
+    });
+
+    await check('review of #1099: a typed URL goes through the guarded fetch; photos are checked before any task or model call', () => {
+        const src = read('src/lib/card-photo.ts');
+        assert.ok(src.includes('await safeFetchBinary(url, { maxBytes: CARD_PHOTO_MAX_BYTES, timeoutMs: FETCH_TIMEOUT_MS })'), 'a member-typed URL is fetched unguarded');
+        assert.ok(!/await fetch\(url/.test(src), 'a plain fetch is still there');
+        const mc = read('netlify/functions/make-carousel.ts');
+        const pre = mc.indexOf('const problem = await cardPhotosProblem(db, orgId, photoIds);');
+        assert.ok(pre > 0 && pre < mc.indexOf('hasTaskCapacity(db, orgId)') && pre < mc.indexOf('writeCarouselCopy(String('), 'a bad photo is found only after the model call');
+        assert.ok(mc.includes('texts.items.length > MAX_PHOTO_POINTS'), 'a long list could run past 26 s');
+        assert.ok(mc.includes('if (Date.now() > photosBy) throw'), 'queued reads keep starting after the deadline');
+        assert.ok(mc.includes('Math.min(PHOTO_COPY_DEADLINE_MS, carouselCopyDeadlineMs('));
     });
 
     await check('the photo is read through THIS workspace\'s own row', () => {
@@ -83,6 +97,10 @@ async function check(name: string, fn: () => void | Promise<void>) {
         assert.ok(ws.includes("const ok = await _pceMakeCarousel({ photoAssetIds: st.pick.slice(), closingSlide: st.closingSlide });"));
         assert.ok(ws.includes("...(Array.isArray(opts.photoAssetIds) ? { photoAssetIds: opts.photoAssetIds } : {}),"));
         assert.ok(ws.includes("${usable ? `onclick=\"_pceToggleCarouselPhoto(${a.id})\"` : 'disabled'}"), 'a WebP could be picked');
+        // Review of #1099: picks belong to one post and list; turned-down files aren't offered; the 10-point limit.
+        assert.ok(ws.includes("if (!post || post.id !== st.postId || _pceListItemCount(post.caption) !== st.need) {"), 'old picks could be sent for another post');
+        assert.ok(ws.includes("&& a.status !== 'rejected' && a.provider !== 'brand_card'"), 'a turned-down photo is offered');
+        assert.ok(ws.includes('if (need > _PCE_MAX_PHOTO_POINTS) {'));
     });
 
     await check('the chat card with photos only opens the picker: nothing is made or charged on its press', async () => {
