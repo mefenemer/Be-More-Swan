@@ -180,8 +180,9 @@ export async function sendFeatureStatusEmails(
 // ── Starting the background job ─────────────────────────────────────────────────────────────────────────
 
 export type FeatureEmailJob =
-    /** A board move: waits SETTLE_MS, then sends only if the card is still at `status`. */
-    | { featureId: number; status: FeatureStatus; settle: true }
+    /** A board move: waits SETTLE_MS, then sends only if the card is still at `status`. `voters: false` =
+     *  the request is private and was not public before (votersMayHear): its submitter only (FR#93). */
+    | { featureId: number; status: FeatureStatus; settle: true; voters?: boolean }
     /** The pipeline released it: no wait; `expectTitle` stops a job sent to the wrong site's database. */
     | { featureId: number; status: 'released'; settle: false; expectTitle: string }
     /** The Merge button: the merged card's people, read before its votes moved, and the request it joined. */

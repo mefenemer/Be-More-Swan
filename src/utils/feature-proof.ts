@@ -386,7 +386,7 @@ export async function runFeatureLiveCheck(db: Db, opts: { deployedSha: string; t
             if (!claimed.length) continue;
             result.released++;
             const f = { id: Number(claimed[0].id), title: String(claimed[0].title), submittedBy: claimed[0].submitted_by == null ? null : Number(claimed[0].submitted_by) };
-            await broadcastFeatureStatusChange(db, f, 'released');   // the bell; never throws
+            await broadcastFeatureStatusChange(db, f, 'released', null);   // the bell; never throws (released is public: voters hear)
             result.releasedFeatures.push({ id: f.id, title: f.title });
             await appendNote(db, row.id, '🚀 Live: this deploy contains the feature, so it moved to Released. Its submitter and voters were told (bell, and the "it\'s ready" email).');
         }

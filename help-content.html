@@ -553,7 +553,8 @@
       });
       const d = await res.json();
       if (!res.ok) { status.textContent = d.error || 'Could not submit.'; status.className = 'text-sm text-red-600'; return; }
-      window.showToast?.('Thanks! Your request was submitted for review.', { icon: '💡' });
+      // FR#93: it matched an idea we already have (not public yet) — the server counted their vote there.
+      window.showToast?.(d.alreadyListed ? (d.message || "We already have this on our list. We've added your vote.") : 'Thanks! Your request was submitted for review.', { icon: '💡' });
       $('fr-new-title').value = ''; $('fr-new-desc').value = '';
       $('fr-new-category').value = 'app_core'; $('fr-assistant-wrap').classList.add('hidden');
       $('fr-dupes').classList.add('hidden');
