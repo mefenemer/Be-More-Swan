@@ -85,7 +85,7 @@ check('a customer-typed title is escaped in the body', () => {
 check('the board move starts the emails after the bell, and the job re-checks the status', () => {
     const admin = read('netlify/functions/admin-feature-requests.ts');
     const bell = admin.indexOf('await broadcastFeatureStatusChange(');
-    const start = admin.indexOf('await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true })');
+    const start = admin.indexOf('await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true, voters: votersMayHear(newStatus, current.status) })');
     assert.ok(bell > 0 && start > bell, 'trigger missing or before the bell');
     assert.match(admin.slice(start - 200, start), /emailsForStatus\(newStatus\)/);
     assert.match(read('src/utils/feature-status-email.ts'), /feature-status-email-background/);
@@ -123,7 +123,7 @@ check('Merge: the merged card\'s voters are read before they move, and the job n
     const m = admin.slice(admin.indexOf("action === 'merge'"), admin.indexOf("action === 'reorder'"));
     const read1 = m.indexOf('const voters = await db.select');
     const del = m.indexOf('await db.delete(featureRequestVotes)');
-    const start = m.indexOf("startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: voters.map((v) => v.userId) })");
+    const start = m.indexOf("startFeatureEmails(resolveBaseUrl(event.headers), { featureId: sourceId, kind: 'merged', intoId: targetId, userIds: tellVoters ? voters.map((v) => v.userId) : [] })"); // FR#93: voters only while public
     assert.ok(read1 > 0 && del > read1 && start > del, 'voters read → votes moved → emails started');
     assert.match(m, /source\.status === 'duplicate' && source\.mergedIntoId === targetId/, 'a repeat merge must not email again');
     const bg = read('netlify/functions/feature-status-email-background.ts');
