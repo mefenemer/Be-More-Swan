@@ -39,6 +39,8 @@ const VIEW_LOCAL: Record<string, string> = {
     'audit-diff-modal':       'view-audit-log',
     'modal-log-incident':     'view-breach-response',
     'modal-ico-notification': 'view-breach-response',
+    // Feature request side panel (2026-12-10): opened only from the Feature Requests board and list.
+    'fr-form':                'view-feature-roadmap',
 };
 
 /** Every full-viewport overlay carrying an id — the shape every dialog in this page uses. */
