@@ -1358,6 +1358,20 @@ window.showComplianceModals = function showComplianceModals(force) {
                     class="btn-primary px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Add</button>
                 </div>
               </div>
+              <!-- FR#91: "+ Text" — a new branded text slide after the selected one (edit-carousel-slides.ts,
+                   the same action as the chat's carousel_slides card). Free: no AI, a render only. -->
+              <div id="pce-text-slide-form" class="hidden mt-1.5 rounded-lg border border-gray-200 p-1.5 space-y-1">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-gray-400">New text slide</p>
+                <input type="text" id="pce-text-slide-headline" maxlength="120" placeholder="The words on the slide"
+                  class="w-full border border-gray-300 rounded-md px-2 py-1 text-xs focus:ring-2 focus:ring-emerald-700 focus:border-emerald-700">
+                <input type="text" id="pce-text-slide-subline" maxlength="160" placeholder="A smaller line under them (optional)"
+                  class="w-full border border-gray-300 rounded-md px-2 py-1 text-xs focus:ring-2 focus:ring-emerald-700 focus:border-emerald-700">
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" onclick="_pceCloseTextSlide()" class="text-[11px] font-semibold text-gray-500 hover:text-gray-800 cursor-pointer">Cancel</button>
+                  <button type="button" id="pce-text-slide-add" onclick="_pceAddTextSlide()"
+                    class="btn-primary px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Add slide</button>
+                </div>
+              </div>
               <p id="pce-slides-msg" class="text-[10px] text-gray-400 mt-1"></p>
             </div>
 
@@ -1647,6 +1661,11 @@ window.showComplianceModals = function showComplianceModals(force) {
                     <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path stroke-linecap="round" d="M19 7v10M22 9v6"/></svg>
                     <span id="pce-carousel-label" class="text-[11px] font-bold">Make it a carousel</span>
                   </button>
+                  <!-- FR#89: end on the last numbered point instead of a closing call-to-action slide. -->
+                  <label id="pce-carousel-closing-row" class="hidden items-center gap-1.5 pl-1 text-[10px] text-gray-500 cursor-pointer">
+                    <input type="checkbox" id="pce-carousel-no-closing" class="cursor-pointer">
+                    <span>End on the last point (no closing slide)</span>
+                  </label>
                   <p id="pce-ai-msg" class="text-[10px] text-gray-400"></p>
                 </div>
                 <div class="space-y-1.5">
@@ -14864,7 +14883,10 @@ function _pceRenderSlides() {
     const addTile = slides.length < max
         ? `<button type="button" onclick="_pceOpenSlideLibrary()" ${_pceSlidesBusy ? 'disabled' : ''}
              title="Add slides — from your library, or upload new ones"
-             class="shrink-0 w-14 h-14 rounded-lg border-2 border-dashed border-gray-300 text-gray-400 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer flex items-center justify-center text-lg ${_pceSlidesBusy ? 'opacity-50 cursor-not-allowed' : ''}">+</button>`
+             class="shrink-0 w-14 h-14 rounded-lg border-2 border-dashed border-gray-300 text-gray-400 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer flex items-center justify-center text-lg ${_pceSlidesBusy ? 'opacity-50 cursor-not-allowed' : ''}">+</button>
+           <button type="button" onclick="_pceOpenTextSlide()" ${_pceSlidesBusy ? 'disabled' : ''} id="pce-text-slide-tile"
+             title="Add a text slide after the selected one, in your brand style. Free."
+             class="shrink-0 w-14 h-14 rounded-lg border-2 border-dashed border-gray-300 text-gray-400 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer flex flex-col items-center justify-center leading-tight ${_pceSlidesBusy ? 'opacity-50 cursor-not-allowed' : ''}"><span class="text-sm font-bold">Aa</span><span class="text-[9px] font-bold">+ Text</span></button>`
         : '';
     strip.innerHTML = tiles + addTile;
 
@@ -14955,6 +14977,62 @@ async function _pceRemoveSlide(i) {
     ids.splice(i, 1);
     if (_pceSlideIndex >= ids.length) _pceSlideIndex = Math.max(0, ids.length - 1);
     await _pcePersistSlides(ids);
+}
+
+// ── Adding a text slide (FR#91) ──────────────────────────────────────────────────────────────────
+// A branded text slide typed here goes in after the selected slide, styled like the text slides around
+// it. edit-carousel-slides.ts is the same server action the chat's carousel_slides card uses.
+function _pceOpenTextSlide() {
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return; }
+    _pceCloseSlideLibrary();
+    _pceEl('pce-text-slide-form')?.classList.remove('hidden');
+    _pceEl('pce-text-slide-headline')?.focus();
+}
+function _pceCloseTextSlide() {
+    _pceEl('pce-text-slide-form')?.classList.add('hidden');
+    const h = _pceEl('pce-text-slide-headline'); if (h) h.value = '';
+    const sub = _pceEl('pce-text-slide-subline'); if (sub) sub.value = '';
+}
+async function _pceAddTextSlide() {
+    const postId = _rqReviewPostId;
+    const post = postId != null ? _rqPostCache[postId] : null;
+    if (!post) return;
+    const headline = (_pceEl('pce-text-slide-headline')?.value || '').replace(/\s+/g, ' ').trim();
+    const subline = (_pceEl('pce-text-slide-subline')?.value || '').replace(/\s+/g, ' ').trim();
+    if (!headline) { _pceSetSlidesMsg('Type the words for the new slide first.', 'error'); _pceEl('pce-text-slide-headline')?.focus(); return; }
+    if (_pceSlidesBusy) { _pceSayStillSaving(); return; }
+    if (!await _pceLandCardEditFirst()) return;
+    const ids = _pceSlideIds(_rqPostCache[postId] || post);
+    const at = ids.length ? Math.min(ids.length, _pceSlideIndex + 1) : 0;
+    const slides = ids.map((assetId) => ({ assetId }));
+    slides.splice(at, 0, { headline, subline });
+    const btn = _pceEl('pce-text-slide-add');
+    if (btn) btn.disabled = true;
+    _pceSlidesBusy = true;
+    _pceRenderSlides();
+    _pceSetSlidesMsg('Making the slide…');
+    let ok = false;
+    try {
+        const res = await fetch('/.netlify/functions/edit-carousel-slides', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            body: JSON.stringify({ postId, slides, basedOn: ids }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || 'The slide couldn’t be added.');
+        ok = true;
+        _pceSlideIndex = at;
+    } catch (err) {
+        _pceSetSlidesMsg(err.message || 'The slide couldn’t be added.', 'error');
+    } finally {
+        _pceSlidesBusy = false;
+        if (btn) btn.disabled = false;
+    }
+    if (!ok) { _pceRenderSlides(); return; }
+    _pceCloseTextSlide();
+    // The new card and its siblings come back from get-social-drafts, with each slide's card editor.
+    _rqRoutesFor = null;
+    await _rqOpenPostReview(postId, { refresh: true });
+    window.showToast?.('Text slide added.', { icon: '✅' });
 }
 
 // ── Adding slides from the library ──────────────────────────────────────────────────────────────
@@ -15349,6 +15427,8 @@ function _pceSyncCarouselBtn(post, editable) {
     const show = !!editable && onCarouselPlatform && _pceListItemCount(post?.caption) >= 2;
     btn.classList.toggle('hidden', !show);
     btn.classList.toggle('flex', show);
+    const closingRow = _pceEl('pce-carousel-closing-row');
+    if (closingRow) { closingRow.classList.toggle('hidden', !show); closingRow.classList.toggle('flex', show); }
     const cost = window.taskCost ? window.taskCost('carousel') : '';
     btn.title = `A cover slide plus one branded slide per numbered item, on Instagram, Threads and LinkedIn.${cost ? ` Uses ${cost}.` : ''}`;
 }
@@ -15371,7 +15451,7 @@ async function _pceMakeCarousel() {
         if (editor.ready) await editor.ready;
         const res = await fetch('/.netlify/functions/make-carousel', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-            body: JSON.stringify({ postId }),
+            body: JSON.stringify({ postId, ...(_pceEl('pce-carousel-no-closing')?.checked ? { closingSlide: false } : {}) }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || `That didn’t work (HTTP ${res.status}).`);
@@ -22527,7 +22607,7 @@ document.addEventListener('post:actionFinished', (e) => {
     const d = e.detail || {};
     if (!d.ok || !_pceChatIsThisPost(d.postIds)) return;
     if (d.action === 'video_version') return;   // the post itself is unchanged
-    if (['shorter', 'longer', 'voiceover', 'captions', 'time_text', 'carousel'].includes(d.action)) {
+    if (['shorter', 'longer', 'voiceover', 'captions', 'time_text', 'carousel', 'carousel_slides'].includes(d.action)) {
         // ⚠️ Forget the format answer first. The refresh's own _rqLoadRoutes call is unforced and
         // returns early on the answer cached for this post — which, after a carousel, was worked out
         // when the post had NO media: the tab stayed struck through with "instagram cannot publish

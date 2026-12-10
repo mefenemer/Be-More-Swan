@@ -2,7 +2,9 @@
 // "Make it a carousel" — Top lists Phase 2 (docs/top-lists-plan.md §6; owner decisions 3 and 4,
 // 2026-11-15: on request only, one task per carousel).
 //
-// POST { postId } → { ok, slides: [{ assetId, url, kind }], postIds, formats: { [postId]: formatKey } }
+// POST { postId, closingSlide? } → { ok, slides: [{ assetId, url, kind }], postIds, formats: { [postId]: formatKey } }
+//   closingSlide: false — end on the last numbered point, with no closing call-to-action slide (FR#89).
+//   Absent or true — as before: a closing slide when the caption has a call to action.
 //   Auth: aura_session (requireTenant). The post must be this org's, still editable, on Instagram,
 //   Threads or LinkedIn, and its caption must hold a numbered list of at least 2 items.
 //
@@ -72,11 +74,12 @@ export default withLambda(async (event) => {
     if ('error' in ctx) return ctx.error;
     const { organisationId: orgId, userId } = ctx;
 
-    let body: { postId?: unknown };
+    let body: { postId?: unknown; closingSlide?: unknown };
     try { body = JSON.parse(event.body || '{}'); }
     catch { return json(400, { error: 'Invalid JSON.' }); }
     const postId = Number(body.postId);
     if (!Number.isInteger(postId) || postId <= 0) return json(400, { error: 'postId required.' });
+    const closing = body.closingSlide !== false;
 
     const [post] = await db
         .select({
@@ -121,7 +124,7 @@ export default withLambda(async (event) => {
         // The model's deadline shrinks with the list (cover + items + close), so a slow answer plus every
         // render stays well inside the 26 s synchronous limit (review of #1070).
         writeCarouselCopy(String(post.caption ?? ''), texts, { workspaceId: orgId, userId, assistantId: post.assistantId ?? null },
-            carouselCopyDeadlineMs(texts.items.length + 2)),
+            carouselCopyDeadlineMs(texts.items.length + 2), undefined, { closing }),
     ]);
 
     // A few at a time, not all at once and not one by one (review of #1070): each render holds a canvas

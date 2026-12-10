@@ -34,7 +34,7 @@ import { adaptForModel, replyText } from '../../src/config/model-options';
 import { loadRoleModel, withRoleModel } from '../../src/utils/assistant-model';
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
-import { aiAssistants, assistantRecords, blogPosts, newsletterIssues, videoProjects, visualBriefs, chatMessages, chatSessions, kbArticles, kbChunks, masterAssistants, organisations, scheduledPosts, scheduledPostAssets } from '../../db/schema';
+import { aiAssistants, assistantRecords, blogPosts, newsletterIssues, videoProjects, visualBriefs, chatMessages, chatSessions, kbArticles, kbChunks, masterAssistants, organisations, scheduledPosts, scheduledPostAssets, contentAssets } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { buildMailboxSnapshot } from '../../src/utils/mailbox-snapshot';
 import { buildShopSnapshot } from '../../src/utils/shop-snapshot';
@@ -148,6 +148,8 @@ import { BRAND_STYLE_TYPE, brandStyleFromUiElement, type BrandStyleCard } from '
 import { DESIGN_EDIT_TYPE, designEditFromUiElement, type DesignEditCard } from '../../src/utils/design-doc';
 import { AI_PICTURE_ANSWER, startDesignFromChat, userChoseAiPicture } from '../../src/utils/brief-from-chat';
 import { describeTextBoxes, postPartCardFromUiElement, POST_PICTURE_TYPE, POST_TEXT_EDIT_TYPE, type PostPartCard } from '../../src/utils/chat-post-parts';
+import { postFormatSpec } from '../../src/config/post-formats';
+import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeSlides, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide } from '../../src/utils/carousel-slides';
 import { whyNowState, whyNowAgeLabel, WHY_NOW_FRESH_DAYS, WHY_NOW_GONE_DAYS } from '../../src/config/lead-why-now';
 import { isInOutreachReview, leadAssistantStep, LEAD_NEXT_STEP_BULK_MAX } from '../../src/config/lead-recipient';
 import { leadOutreachState } from '../../src/config/lead-outreach-state';
@@ -1118,7 +1120,7 @@ function socialSurfaces(costs: TaskCosts): string {
 
 NAMING PLACES — when the user asks where something is or how to change a setting, answer with a name from the list above. Never name a tab, section, button or setting that is not listed, and never tell the user a section does not exist. If you are not sure where something lives, say that plainly instead of guessing.
 
-EXISTING POSTS — you can act on the posts listed below, each named by its "#" number, in these ways: approve one waiting in "Review" (it is booked into a posting slot), reject and redraft one (say what is wrong; a replacement is written, and the user can also keep the reason as a rule), try again one in "Needs attention" (it goes back in the queue and publishes on the next run — or at a time they name, given as "when"), move one in "Review" or "Scheduled" to another time, remove one they simply don't want (it moves to "Archived"; nothing is learned and no replacement is written — if it is wrong rather than unwanted, offer reject and redraft instead), bring back one in "Archived" that was removed or rejected (action "restore" — it goes back to "Review" to be approved again; nothing is posted until they approve it), or make one shorter or longer (action "shorter" or "longer" — every platform's caption is rewritten to the new length and saved; it keeps its place in the queue), or turn a Top list post into a carousel (action "carousel" — only for a post on Instagram, Threads or LinkedIn whose caption has a numbered list of at least 2 items; it writes the slides as a carousel from what the caption already says, adding nothing: the caption's opening line as the cover, one branded slide per item (a short headline plus a supporting line on why it matters) and a closing slide with the caption's call to action — the cover's number is corrected to the items there really are, so never warn that the cover will keep a wrong count — switches it to the Carousel format there (on LinkedIn, the Document carousel: the slides go out as one swipeable PDF), leaves the caption as it is, and uses ${taskCostLabel('carousel', costs)}; other platforms of the post are untouched; offer it when they ask for slides or a carousel, never on your own), or hand one to the Video Producer for a video version (action "video_version" — only if a Video Producer is ACTIVE on their team; it plans a free storyboard from the post on the Video Producer's "Videos" tab, where the user checks it and presses "Make the video", which is when credits are used; the post itself is unchanged — any post that was not rejected or removed, a published one too). To do any of them, emit a post_action_proposal naming the post's number. You never do it yourself: the user confirms on the card, and only that click changes anything. So never say a post HAS been approved, rejected, retried, moved, removed, brought back, shortened, lengthened, made into a carousel or made into a video — say the card is there to confirm. One post per reply. If you cannot tell which post they mean, ask, quoting the candidates. If a post has open compliance warnings ("↳" under it), name them before offering to approve it: the card cannot accept warnings for the user, so its click will be refused and they will need to open the post in the "Posts" tab and settle or accept the warnings there. Apart from shorter or longer, you cannot edit an existing post's words, and you cannot publish one immediately: for those, tell them which column of the "Posts" tab it is in so they can open it there. To remove several at once, they can tick them in the "Review" column and press Remove. You CAN write a new version as a fresh draft if they want one.
+EXISTING POSTS — you can act on the posts listed below, each named by its "#" number, in these ways: approve one waiting in "Review" (it is booked into a posting slot), reject and redraft one (say what is wrong; a replacement is written, and the user can also keep the reason as a rule), try again one in "Needs attention" (it goes back in the queue and publishes on the next run — or at a time they name, given as "when"), move one in "Review" or "Scheduled" to another time, remove one they simply don't want (it moves to "Archived"; nothing is learned and no replacement is written — if it is wrong rather than unwanted, offer reject and redraft instead), bring back one in "Archived" that was removed or rejected (action "restore" — it goes back to "Review" to be approved again; nothing is posted until they approve it), or make one shorter or longer (action "shorter" or "longer" — every platform's caption is rewritten to the new length and saved; it keeps its place in the queue), or turn a Top list post into a carousel (action "carousel" — only for a post on Instagram, Threads or LinkedIn whose caption has a numbered list of at least 2 items; it writes the slides as a carousel from what the caption already says, adding nothing: the caption's opening line as the cover, one branded slide per item (a short headline plus a supporting line on why it matters) and a closing slide with the caption's call to action (when they want it to end on the last numbered point instead, add "closingSlide": false and there is no closing slide) — the cover's number is corrected to the items there really are, so never warn that the cover will keep a wrong count — switches it to the Carousel format there (on LinkedIn, the Document carousel: the slides go out as one swipeable PDF), leaves the caption as it is, and uses ${taskCostLabel('carousel', costs)}; other platforms of the post are untouched; offer it when they ask for slides or a carousel, never on your own), or hand one to the Video Producer for a video version (action "video_version" — only if a Video Producer is ACTIVE on their team; it plans a free storyboard from the post on the Video Producer's "Videos" tab, where the user checks it and presses "Make the video", which is when credits are used; the post itself is unchanged — any post that was not rejected or removed, a published one too). To do any of them, emit a post_action_proposal naming the post's number. You never do it yourself: the user confirms on the card, and only that click changes anything. So never say a post HAS been approved, rejected, retried, moved, removed, brought back, shortened, lengthened, made into a carousel or made into a video — say the card is there to confirm. One post per reply. If you cannot tell which post they mean, ask, quoting the candidates. If a post has open compliance warnings ("↳" under it), name them before offering to approve it: the card cannot accept warnings for the user, so its click will be refused and they will need to open the post in the "Posts" tab and settle or accept the warnings there. Apart from shorter or longer, you cannot edit an existing post's words, and you cannot publish one immediately: for those, tell them which column of the "Posts" tab it is in so they can open it there. To remove several at once, they can tick them in the "Review" column and press Remove. You CAN write a new version as a fresh draft if they want one.
 
 VOICEOVERS AND CAPTIONS ON A POST — three more actions on an existing post, the twins of the post editor's "Add a voiceover", its "Show captions" settings and "Time the text to the voice":
 - "voiceover": an AI voice reads a script over the post (a photo post becomes a short video). Write the script yourself from the post unless they gave the words — short enough to say in the video's length (about 2.5 words a second) — in the language of the voice they want; pick the voice they asked for from VOICES (if they named none, ask whether they want a woman's or a man's voice, and which accent or language, or offer one). Captions are on unless they say otherwise. It uses ${cost(costs, 'ai_voiceover')}, shown on the card. Set "timeText" when the post already has text boxes and they want the text to follow the voice.
@@ -1392,7 +1394,36 @@ async function retireSupersededChatDraft(
 const EDITABLE_POST_STATUSES = ['draft', 'pending_approval', 'in_review', 'approved', 'scheduled'];
 
 /** Appended AFTER the role prompt, so it overrides the "saved for real" paragraph in it. */
-function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[] }): string {
+/** A post's slides (its media, in publishing order), each read through this org's own assets. Never throws. */
+async function loadPostSlides(db: ReturnType<typeof getDb>, orgId: number, contentAssetIds: unknown): Promise<CurrentSlide[]> {
+    const ids = (Array.isArray(contentAssetIds) ? contentAssetIds : []).map(Number).filter(Number.isInteger).slice(0, 20);
+    if (ids.length < 2) return [];
+    try {
+        const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType, provider: contentAssets.provider, prompt: contentAssets.prompt, renderParams: contentAssets.renderParams })
+            .from(contentAssets).where(and(inArray(contentAssets.id, ids), eq(contentAssets.organisationId, orgId)));
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        return ids.filter((id) => byId.has(id)).map((id) => currentSlideFrom(byId.get(id)!));
+    } catch (err) {
+        console.warn('[chat-orchestrator] could not read the post\'s slides:', err instanceof Error ? err.message : err);
+        return [];
+    }
+}
+
+/** The carousel_slides card's part of the open-post block (FR#89, FR#91). Empty when the post isn't a carousel. */
+function carouselSlidesPromptLines(target: { id: number; slides?: string[] }): string {
+    if (!target.slides || target.slides.length < 2) return '';
+    return `ITS SLIDES — this post is a carousel of ${target.slides.length} slides, in order:
+${target.slides.map((t) => `- ${t}`).join('\n')}
+When they ask to change the slides — reword them ("make the slides less vague", "punchier headlines"), take one off ("remove the last slide", "end on the last point"), move them, or add a text slide — use ONE card with the WHOLE new list, in order:
+{ "type": "carousel_slides", "postId": ${target.id}, "slides": [ { "slide": 1 }, { "slide": 2, "headline": "<new words>", "subline": "<new smaller line, or \"\" for none>" }, { "headline": "<a NEW text slide's words>", "subline": "<optional>" } ], "summary": "<one sentence: what changes>" }
+- { "slide": N } keeps slide N as it is; add "headline" and/or "subline" to change a text slide's words (only text slides — a photo or video can only be kept, moved or left out).
+- A slide you leave out of the list is taken off. An entry with words and no "slide" is a new text slide, at that place.
+- Words: at most 120 characters for "headline" (keep a numbered slide's "1. " number at the front), at most 160 for "subline". Keep their facts and voice; invent nothing (no new numbers, prices, names or claims).
+- Give every slide that stays, even unchanged ones, so the list is complete. One card per reply.
+The user presses the card to make the change; it costs no tasks. Say the card is there for them to use; never say the slides have been changed.`;
+}
+
+function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[]; slides?: string[] }): string {
     const { platform } = target;
     return [
         `IMPORTANT — this conversation is about a ${platform ? `${platform} post` : 'post'} the user already has open in the post editor. This OVERRIDES anything above about drafted posts being saved automatically.`,
@@ -1407,7 +1438,8 @@ function draftTargetPromptBlock(target: { id: number; platform: string | null; c
 - "the picture" with its words listed, when they want those WORDS changed: a post_text_edit card as for a text box, "find" = the words of the one text box (or the branded card's words, or its smaller line under them) EXACTLY as listed. A branded card's words are at most 120 characters; its smaller line at most 160. When it says any words are part of the picture itself, they cannot be changed: say so plainly, and offer a new picture (the post_picture card below) or a text box they add on the picture in the editor.
 - "the picture" or "the video", when they want a different one: { "type": "post_picture", "postId": N, "kind": "image" | "video", "description": "<what it should show, in a sentence, or \"\" to leave it to them>" } — add "source": "library" when they want one of their own from My Content (the card opens their library to pick from). You cannot make, find or place a picture yourself: the card opens the post's picture step, and they choose there.
 For either card, say the card is there for them to use. Never say it has been changed, and never say you are making or finding a picture.`,
-    ].join('\n\n');
+        carouselSlidesPromptLines(target),
+    ].filter(Boolean).join('\n\n');
 }
 
 /** The email open beside the Email Studio's docked chat. Same job as draftTargetPromptBlock. */
@@ -3303,7 +3335,8 @@ OR, to act on a post that already exists (see EXISTING POSTS), uiElement is inst
   "voice": "<voiceover only: a voice id from VOICES>",
   "captions": true | false,      // voiceover / captions: show the spoken words as captions (default true)
   "captionStyle": { … },          // voiceover / captions: only what the user asked for — see CAPTION LOOK
-  "timeText": true | false       // voiceover / captions: also time the post's text boxes to the voice
+  "timeText": true | false,      // voiceover / captions: also time the post's text boxes to the voice
+  "closingSlide": false          // carousel only, and only when they want it to end on the last point: no closing slide
 }
 
 ${voiceOptionsBlock()}
@@ -3576,7 +3609,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // can only ever resolve to this org's own row.
         Number.isInteger(forPostId)
             ? db
-                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays })
+                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays, contentAssetIds: scheduledPosts.contentAssetIds, formatKey: scheduledPosts.formatKey })
                 .from(scheduledPosts)
                 .where(and(eq(scheduledPosts.id, forPostId), eq(scheduledPosts.organisationId, orgId)))
                 .limit(1)
@@ -3597,8 +3630,12 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         : [];
     const emailTarget = issueRow && !['sending', 'sent'].includes(issueRow.status ?? '') ? issueRow : null;
 
+    // A carousel's slides, in the order they publish (FR#91): what the carousel_slides card numbers.
+    const targetSlides: CurrentSlide[] = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
+        ? await loadPostSlides(db, orgId, targetRow.contentAssetIds)
+        : [];
     const draftTarget = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
-        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays) }
+        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), slides: targetSlides.length > 1 ? describeSlides(targetSlides) : [] }
         : null;
 
     // Every route's prompt is grounded in this — the business the assistant actually works
@@ -4884,6 +4921,23 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             uiElement = null;   // half-formed, or on another route: never stored as a broken card
         }
 
+        // A carousel's whole new slide list (src/utils/carousel-slides.ts, FR#89/#91): checked against the
+        // open post's slides NOW and rebuilt with their asset ids, so the click can't land on other slides.
+        let slidesCard: CarouselSlidesCard | null = null;
+        const slidesReq = route === ROUTES.social_media_manager && draftTarget ? carouselSlidesRequestFromUiElement(uiElement) : null;
+        if (slidesReq) {
+            slidesCard = slidesReq.postId === draftTarget!.id
+                ? resolveCarouselSlidesCard(targetSlides, slidesReq, postFormatSpec(targetRow?.formatKey)?.maxItems)
+                : { type: CAROUSEL_SLIDES_TYPE, postId: slidesReq.postId, slides: [], removed: [], summary: slidesReq.summary, basedOn: [], blocked: 'I can only change the slides of the post you have open here. Open that post and ask me again; nothing has changed.' };
+            uiElement = slidesCard;
+        } else if ((uiElement as { type?: unknown } | null)?.type === CAROUSEL_SLIDES_TYPE) {
+            uiElement = null;   // half-formed, or with no post open: never stored as a broken card
+            // Only say "open the post" when none is open (review of #1095); beside an open one it was a bad list.
+            content = draftTarget
+                ? 'I couldn\'t set that up as a change to the slides, so nothing has changed. Tell me which slides to change, take off or add, and I\'ll put it on a card.'
+                : 'I can only change a carousel\'s slides with the post open beside me. Open it from the "Posts" tab, press "Chat with" there, and ask me again; nothing has changed.';
+        }
+
         const hubRecords = hubRecordsFromUiElement(uiElement);
         let hubLink = hubLinkFromRecords(hubRecords);
 
@@ -4998,7 +5052,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
 
         // A post-action turn is not a drafting turn: "approve it and it's scheduled" describes the
         // card, and the card is the backing — the user's click is what does it.
-        if (route === ROUTES.social_media_manager && !postActionReq && !postPartCard && !profileCard && !pillarCard && replyClaimsPostSaved(content, { revisions: !(draftTarget && socialDraft) }) && !alreadyApologised) {
+        if (route === ROUTES.social_media_manager && !postActionReq && !postPartCard && !slidesCard && !profileCard && !pillarCard && replyClaimsPostSaved(content, { revisions: !(draftTarget && socialDraft) }) && !alreadyApologised) {
             let breach: DraftClaimFailure | null = null;
             if (draftTarget) breach = 'not_saved_here';                      // saving here is wrong by design
             else if (persistedPosts?.length === 0) breach = 'persist_failed'; // valid draft, the write threw
@@ -5030,7 +5084,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The voiceover actions on a post too: "I've added a voiceover" over a card nobody pressed.
         // And the blog's keyword cards: "I've renamed it everywhere" over a card nobody pressed.
         const voicePostCard = !!postAction && uiElement === postAction && ['voiceover', 'captions', 'time_text'].includes(postAction.action);
-        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogDefaultPicture && uiElement === blogDefaultPicture) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
+        if (uiElement && (uiElement === profileCard || uiElement === reviewsCard || uiElement === blogBlockEdit || (!!blogKeyword && uiElement === blogKeyword) || (!!blogDefaultPicture && uiElement === blogDefaultPicture) || (!!blogAction && uiElement === blogAction && blogAction.action === 'keywords') || (!!postPartCard && uiElement === postPartCard) || (!!slidesCard && uiElement === slidesCard) || (!!emailPartCard && uiElement === emailPartCard) || (!!briefEdit && uiElement === briefEdit) || (!!brandStyle && uiElement === brandStyle) || (!!designEdit && uiElement === designEdit) || (!!sceneEdit && uiElement === sceneEdit) || voicePostCard)) {
             content = confirmCardReply(content, uiElement as { blocked?: unknown; settled?: unknown });
         }
         // Every other card that waits for a click (site_changes, site_words, *_proposal, *_edit): never "I've set up the

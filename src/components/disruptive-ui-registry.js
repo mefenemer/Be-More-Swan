@@ -6173,7 +6173,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${ui.timeText ? '<p class="text-sm text-gray-700 mt-1"><span class="font-bold">Text:</span> each text box is timed to when its words are said</p>' : ''}
         <p class="text-xs text-gray-600 mt-2">Free. Captions are added when the video is made.</p>` : ''}
       ${!blocked && ui.action === 'time_text' ? '<p class="text-xs text-gray-600 mt-3">Each text box on the post shows while its words are being said. A box whose words are never said keeps its timing. Free.</p>' : ''}
-      ${!blocked && ui.action === 'carousel' ? `<p class="text-xs text-gray-600 mt-3">Your opening line as the cover, one branded slide per numbered item (its point plus a line on why it matters) and a closing slide with your call to action — written from what the post already says, nothing added. Its caption stays as it is${labels.length ? ` and it becomes a ${esc(labels.join(' and '))} carousel` : ''}; any picture on it is replaced by the slides. Uses ${window.taskCost('carousel')}.</p>` : ''}
+      ${!blocked && ui.action === 'carousel' ? `<p class="text-xs text-gray-600 mt-3">Your opening line as the cover, one branded slide per numbered item (its point plus a line on why it matters) and ${ui.closingSlide === false ? 'no closing slide: it ends on your last numbered point' : 'a closing slide with your call to action'} — written from what the post already says, nothing added. Its caption stays as it is${labels.length ? ` and it becomes a ${esc(labels.join(' and '))} carousel` : ''}; any picture on it is replaced by the slides. Uses ${window.taskCost('carousel')}.</p>` : ''}
       ${!blocked && ui.action === 'video_version' ? '<p class="text-xs text-gray-600 mt-3">Your Video Producer plans a short video saying what this post says — free. You check the storyboard on its Videos tab before anything is made; the cost of making it is shown there first. This post stays as it is.</p>' : ''}
       ${!blocked && (ui.action === 'shorter' || ui.action === 'longer') ? `<p class="text-xs text-gray-600 mt-3">${ui.action === 'shorter' ? 'About half the length — same message, nothing new added.' : 'About half as long again — it develops what the post already says, with no invented facts.'} Each platform’s caption is rewritten and saved. It stays where it is in your queue.</p>` : ''}
       ${!blocked && ui.action === 'retry' && ui.when ? `<p class="text-sm text-gray-700 mt-3"><span class="font-bold">Try again at:</span> ${esc(ui.when)}</p>
@@ -6205,6 +6205,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           reason, applyAsRule: !!el.querySelector('[data-pap-rule]')?.checked,
           script: ui.script || null, voice: ui.voice || null, captions: typeof ui.captions === 'boolean' ? ui.captions : null,
           captionStyle: ui.captionStyle || null, timeText: !!ui.timeText,
+          closingSlide: ui.closingSlide === false ? false : undefined,
           respond({ ok, message, error }) {
             if (ok) { say(message || 'Done.'); return; }
             setBusy(false);
@@ -6217,6 +6218,90 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   register('post_action_proposal', renderPostActionProposalCard);
+
+  // { type: 'carousel_slides', postId, slides: [{ assetId?, was?, kind, before?, headline?, subline? }],
+  //   removed: [{ was, kind, headline }], summary, blocked } — a carousel's whole new slide list
+  // (src/utils/carousel-slides.ts, FR#89/#91). The server built it against the post's slides; "Use these
+  // slides" sends it to edit-carousel-slides.ts, the same action as the editor's "+ Text slide". The open
+  // editor saves first and reloads after (post:actionStarting / post:actionFinished, workspace.html).
+  function renderCarouselSlidesCard(ui, esc) {
+    const postId = Number(ui.postId);
+    if (!Number.isInteger(postId)) return null;
+    const slides = Array.isArray(ui.slides) ? ui.slides : [];
+    const removed = Array.isArray(ui.removed) ? ui.removed : [];
+    const blocked = typeof ui.blocked === 'string' && ui.blocked ? ui.blocked : '';
+    const kindWord = (k) => (k === 'video' ? 'Video' : k === 'image' ? 'Photo' : 'Text slide');
+    const words = (h, s) => `<span class="font-semibold text-gray-900">${esc(h || '')}</span>${s ? `<span class="block text-xs text-gray-600">${esc(s)}</span>` : ''}`;
+    const rows = slides.map((r, i) => {
+      const isNew = r.assetId == null;
+      const changed = !isNew && typeof r.headline === 'string';
+      const moved = !isNew && Number(r.was) !== i + 1;
+      const tag = isNew ? '<span class="text-[10px] font-bold uppercase text-emerald-700">New</span>'
+        : changed ? '<span class="text-[10px] font-bold uppercase text-emerald-700">New words</span>'
+        : moved ? `<span class="text-[10px] font-bold uppercase text-gray-500">Was ${esc(String(r.was))}</span>` : '';
+      const body = isNew || changed
+        ? `${changed && r.before ? `<span class="block text-xs text-gray-400 line-through">${esc(r.before.headline || '')}${r.before.subline ? ` — ${esc(r.before.subline)}` : ''}</span>` : ''}${words(r.headline, r.subline)}`
+        : r.kind === 'card' && r.before ? words(r.before.headline, r.before.subline) : `<span class="text-gray-600">${esc(kindWord(r.kind))}</span>`;
+      return `<li class="flex gap-2 py-1.5 border-t border-gray-100 first:border-t-0">
+        <span class="shrink-0 w-5 text-xs font-bold text-gray-500">${i + 1}.</span>
+        <span class="flex-1 min-w-0 text-sm break-words">${body}</span>${tag ? `<span class="shrink-0">${tag}</span>` : ''}</li>`;
+    }).join('');
+    const gone = removed.map((r) => `<li class="text-xs text-gray-500"><span class="line-through">${esc(String(r.was))}. ${esc(r.headline || kindWord(r.kind))}</span> — taken off</li>`).join('');
+    const el = document.createElement('div');
+    el.className = 'bg-white border-2 border-emerald-100 rounded-xl shadow-sm p-5 max-w-md';
+    el.innerHTML = `
+      <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">Change the slides · ${blocked ? 'Can’t be done' : 'Needs your OK'}</p>
+      <p class="text-xs text-gray-500 mt-1">#${postId}${ui.summary ? ` · ${esc(ui.summary)}` : ''}</p>
+      ${blocked ? `<p class="text-sm text-amber-800 mt-3">${esc(blocked)}</p>` : `
+      <ol class="mt-2">${rows}</ol>
+      ${gone ? `<ul class="mt-2 space-y-0.5">${gone}</ul>` : ''}
+      <p class="text-xs text-gray-600 mt-2">Free. Every platform this carousel goes to gets the same slides; the caption stays as it is.</p>
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        <button type="button" data-cs-go class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Use these slides</button>
+        <button type="button" data-cs-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>
+      </div>`}
+      <p class="hidden mt-2 text-xs font-semibold" data-cs-status role="status" aria-live="polite"></p>`;
+    if (blocked) return el;
+    const status = el.querySelector('[data-cs-status]');
+    const say = (t, tone) => { status.textContent = t; status.className = `mt-2 text-xs font-semibold ${tone === 'error' ? 'text-red-600' : 'text-emerald-800'}`; };
+    const setBusy = (b) => el.querySelectorAll('[data-cs-go], [data-cs-cancel]').forEach((x) => { x.disabled = b; });
+    el.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-cs-cancel]')) { setBusy(true); say('Left as they are.'); return; }
+      if (!e.target.closest('[data-cs-go]')) return;
+      setBusy(true);
+      say('Changing the slides…');
+      const editor = { postIds: [postId], open: false, ready: null };
+      let ok = false;
+      let message = '';
+      try {
+        document.dispatchEvent(new CustomEvent('post:actionStarting', { detail: editor }));
+        if (editor.ready) await editor.ready;
+        const body = {
+          postId,
+          // The slides this card was made from: the server refuses if they have changed since, so the card
+          // can't be applied twice or over slides added in the editor (review of #1095).
+          ...(Array.isArray(ui.basedOn) ? { basedOn: ui.basedOn } : {}),
+          slides: slides.map((r) => (r.assetId != null
+            ? { assetId: r.assetId, ...(typeof r.headline === 'string' ? { headline: r.headline, subline: r.subline || '' } : {}) }
+            : { headline: r.headline || '', subline: r.subline || '' })),
+        };
+        const res = await fetch('/.netlify/functions/edit-carousel-slides', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || `That didn’t work (HTTP ${res.status}).`);
+        ok = true;
+        message = `Done — the carousel now has ${d.slides ? d.slides.length : slides.length} slides.`;
+        say(message);
+      } catch (err) {
+        setBusy(false);
+        say((err && err.message) || 'The slides couldn’t be changed.', 'error');
+      }
+      document.dispatchEvent(new CustomEvent('post:actionFinished', { detail: { postIds: editor.postIds, action: 'carousel_slides', ok, message } }));
+    });
+    return el;
+  }
+  register('carousel_slides', renderCarouselSlidesCard);
 
   // "Redraft upcoming posts" (src/utils/redraft-upcoming.ts) — the Social Media chat's card. Its button
   // asks the server what would be redrafted; the panel that opens (src/components/redraft-upcoming.js)
