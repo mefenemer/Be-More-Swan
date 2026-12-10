@@ -6,7 +6,7 @@
 
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { CACHE_CUT, MIN_CACHE_CHARS, stripCacheCut, systemForCall } from '../src/utils/prompt-cache';
+import { CACHE_CUT, MIN_CACHE_CHARS, messagesForCall, stripCacheCut, systemForCall } from '../src/utils/prompt-cache';
 import { costUsdFor, LIST_PRICE_PER_1K } from '../src/utils/ai-usage';
 import { ROUTES } from '../netlify/functions/chat-orchestrator';
 import { resolveTaskCosts } from '../src/utils/task-costs';
@@ -25,24 +25,44 @@ check('off: one plain string, marker removed, otherwise unchanged', () => {
     assert.strictEqual(systemForCall(prompt, false), expected);
 });
 
-check('on: two blocks whose text is exactly the uncached prompt; only the first is cached', () => {
+check('on: two blocks whose text is exactly the uncached prompt; the opening AND the whole prompt are cached', () => {
     const v = systemForCall(prompt, true);
     assert.ok(Array.isArray(v) && v.length === 2, 'two blocks');
     assert.strictEqual(joined(v), expected);
     assert.strictEqual(v[0].text, head);
     assert.deepStrictEqual(v[0].cache_control, { type: 'ephemeral' });
-    assert.strictEqual(v[1].cache_control, undefined);
+    assert.deepStrictEqual(v[1].cache_control, { type: 'ephemeral' }, 'whole prompt, for a turn where nothing changed');
     assert.ok(!joined(v).includes(CACHE_CUT));
 });
 
-check('on, but the opening is too short to cache: plain string', () => {
+check('on, opening too short to split but the prompt long enough: one cached block, same text', () => {
+    const v = systemForCall(['short', CACHE_CUT, 'L'.repeat(MIN_CACHE_CHARS)].join('\n\n'), true);
+    assert.ok(Array.isArray(v) && v.length === 1);
+    assert.strictEqual(v[0].text, `short\n\n${'L'.repeat(MIN_CACHE_CHARS)}`);
+    assert.deepStrictEqual(v[0].cache_control, { type: 'ephemeral' });
+});
+
+check('on, but the whole prompt is too short to cache: plain string', () => {
     const short = ['short', CACHE_CUT, 'LIVE'].join('\n\n');
     assert.strictEqual(systemForCall(short, true), 'short\n\nLIVE');
 });
 
-check('no marker (every other role): unchanged either way', () => {
-    assert.strictEqual(systemForCall(expected, true), expected);
+check('no marker (every other role): off = unchanged; on = one cached block of the same text', () => {
+    assert.strictEqual(systemForCall(expected, false), expected);
+    const v = systemForCall(expected, true);
+    assert.ok(Array.isArray(v) && v.length === 1 && v[0].text === expected);
     assert.strictEqual(stripCacheCut(expected), expected);
+});
+
+check('conversation: off = the same array; on = only the last message marked, same words, input untouched', () => {
+    const msgs = [{ role: 'user' as const, content: 'hi' }, { role: 'assistant' as const, content: 'hello' }, { role: 'user' as const, content: 'how many leads?' }];
+    assert.strictEqual(messagesForCall(msgs, false), msgs);
+    const on = messagesForCall(msgs, true);
+    assert.deepStrictEqual(on.slice(0, 2), msgs.slice(0, 2));
+    assert.deepStrictEqual(on[2].content, [{ type: 'text', text: 'how many leads?', cache_control: { type: 'ephemeral' } }]);
+    assert.strictEqual(msgs[2].content, 'how many leads?', 'input not mutated');
+    const blocks = messagesForCall([{ role: 'user' as const, content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }], true);
+    assert.deepStrictEqual(blocks[0].content, [{ type: 'text', text: 'a' }, { type: 'text', text: 'b', cache_control: { type: 'ephemeral' } }]);
 });
 
 const rc = (live: string) => ({
@@ -68,6 +88,8 @@ check('chat-orchestrator: every chat call sends systemParam, the handoff strips 
     assert.strictEqual(src.indexOf('sanitizeForModel(system)'), -1, 'a call still sends the raw system string');
     assert.ok(src.includes('system: sanitizeForModel(stripCacheCut(shadowSystem))'), 'handoff must strip the marker');
     assert.strictEqual(src.split('system: sanitizeForModel(systemParam)').length - 1, 2, 'reply + card retry');
+    assert.ok(src.includes('messages: sanitizeForModel(messagesForCall(llmMessages, cacheOn)),'), 'reply marks the conversation');
+    assert.ok(/messages: sanitizeForModel\(messagesForCall\(\[\.\.\.llmMessages, [^\n]*\], cacheOn\)\),/.test(src), 'card retry marks it too');
 });
 
 check('cost: cached reads at a tenth, writes at 1.25×, uncached input at full price', () => {
