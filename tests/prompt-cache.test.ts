@@ -88,8 +88,10 @@ check('chat-orchestrator: every chat call sends systemParam, the handoff strips 
     assert.strictEqual(src.indexOf('sanitizeForModel(system)'), -1, 'a call still sends the raw system string');
     assert.ok(src.includes('system: sanitizeForModel(stripCacheCut(shadowSystem))'), 'handoff must strip the marker');
     assert.strictEqual(src.split('system: sanitizeForModel(systemParam)').length - 1, 2, 'reply + card retry');
-    assert.ok(src.includes('messages: sanitizeForModel(messagesForCall(llmMessages, cacheOn)),'), 'reply marks the conversation');
-    assert.ok(/messages: sanitizeForModel\(messagesForCall\(\[\.\.\.llmMessages, [^\n]*\], cacheOn\)\),/.test(src), 'card retry marks it too');
+    assert.ok(src.includes('messages: sanitizeForModel(messagesForCall(llmMessages, markConversation)),'), 'reply marks the conversation');
+    // Only while the window is not sliding (a full window drops the oldest two each turn) and never for the newsletter.
+    assert.ok(src.includes('const markConversation = cacheOn && history.length + 2 <= HISTORY_LIMIT && route !== ROUTES.newsletter_editor;'));
+    assert.ok(src.includes('messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role:'), 'card retry reads it, marks nothing new');
 });
 
 check('background jobs: each cached call site sends the same text through systemForCall, behind its own switch', () => {
