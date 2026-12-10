@@ -1000,7 +1000,7 @@
     function onVideoReplan(e) {
       const d = e.detail || {};
       const respond = typeof d.respond === 'function' ? d.respond : () => {};
-      videoProjectsCall({ action: 'replan', id: d.projectId, feedback: d.feedback || '' })
+      videoProjectsCall({ action: 'replan', id: d.projectId, feedback: d.feedback || '', ...(d.script ? { script: d.script } : {}), ...(d.lengthS ? { lengthS: d.lengthS } : {}) })
         .then(() => respond({ ok: true })).catch((err) => respond({ ok: false, error: err.message }));
     }
 

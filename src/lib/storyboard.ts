@@ -827,6 +827,8 @@ export function storyboardUserPrompt(args: {
     sceneNotes?: { storyboard: Storyboard; notes: Record<string, string[]> } | null;
     /** The SOURCE ARTICLE block when the video is made from one of their articles (video-from-blog.ts articleVideoBlock). */
     articleBlock?: string | null;
+    /** The owner's own script, to be spoken word for word (video-script.ts, prod #129). */
+    ownScript?: string | null;
 }): string {
     const { brief } = args;
     const allow = brief.allowAi === 'stock_only' ? 'Do NOT use ai_image or ai_video.'
@@ -847,7 +849,8 @@ export function storyboardUserPrompt(args: {
         // A slow voice (Welsh, Finnish, Polish…) speaks fewer words in the same seconds (wordsPerSecondFor) — with stock
         // pictures or over the owner's own footage alike; a video in the footage's own sound has no voiceover to budget.
         !keepsOwnSound(brief) ? slowVoiceBudgetLine(brief) ?? '' : '',
-        `WHAT IT MUST SAY: ${clip(brief.message, 600)}`,
+        // The brief keeps 1200 characters (readBrief); the prompt used to drop everything past 600 (prod #129).
+        `WHAT IT MUST SAY: ${clip(brief.message, 1200)}`,
         args.articleBlock ?? '',
         brief.countdown && !brief.footageAssetIds?.length ? COUNTDOWN_VIDEO_BRIEF : '',
         brief.audience ? `WHO IT'S FOR: ${clip(brief.audience, 200)} — pick words, examples and pace for them.` : '',
@@ -871,7 +874,8 @@ export function storyboardUserPrompt(args: {
         args.footageBlock ? args.footageBlock : '',
         args.acceptedEdits?.length ? `EDITS THE OWNER ACCEPTED (apply every one):\n${args.acceptedEdits.map((e) => `- ${clip(e, 300)}`).join('\n')}` : '',
         args.declinedEdits?.length ? `EDITS THE OWNER TURNED DOWN (do NOT apply these):\n${args.declinedEdits.map((e) => `- ${clip(e, 300)}`).join('\n')}` : '',
-        args.feedback ? `THE OWNER'S NOTES ON THE LAST VERSION (follow them): ${clip(args.feedback, 600)}` : '',
+        args.feedback ? `THE OWNER'S NOTES ON THE LAST VERSION (follow them): ${clip(args.feedback, VIDEO_NOTES_MAX_CHARS)}` : '',
+        args.ownScript ? ownScriptBlock(args.ownScript) : '',
         args.scriptOf ? scriptOnlyBlock(args.scriptOf) : '',
         args.sceneNotes ? sceneNotesBlock(args.sceneNotes.storyboard, args.sceneNotes.notes) : '',
     ].filter(Boolean).join('\n\n');
@@ -916,4 +920,12 @@ export function presenterBlock(brief: Pick<VideoBrief, 'presenter' | 'footageAss
     return bp.throughout
         ? `PRESENTER: ${p.name}, an AI presenter, speaks to camera. Use source "ai_presenter" for every scene where a person speaking suits the line (most of them); show the product or place with stock or the business's own pictures where that says more.`
         : `PRESENTER: ${p.name}, an AI presenter, speaks to camera at the key moments only: use source "ai_presenter" for the opening scene, the call to action, and at most one other scene that matters most. Every other scene uses stock, the business's own pictures or a branded card.`;
+}
+
+/** Notes on a re-plan or a rewrite: long enough for a pasted paragraph; longer is refused, never cut (prod #129). */
+export const VIDEO_NOTES_MAX_CHARS = 2000;
+
+/** What the planner is told about an owner's own script (src/lib/video-script.ts, prod #129). Pure. */
+export function ownScriptBlock(script: string): string {
+    return `THE OWNER'S OWN SCRIPT — use it WORD FOR WORD as the voiceover. Split it across the scenes in order, at sentence ends where you can. Do not change, add, drop, reorder or "improve" a single word, and do not shorten it to fit the length: the video's length follows these words. Choose pictures and on-screen words that fit each line.\n"""${script}"""`;
 }
