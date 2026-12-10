@@ -6252,6 +6252,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         if (editor.ready) await editor.ready;
         const body = {
           postId,
+          // The slides this card was made from: the server refuses if they have changed since, so the card
+          // can't be applied twice or over slides added in the editor (review of #1095).
+          ...(Array.isArray(ui.basedOn) ? { basedOn: ui.basedOn } : {}),
           slides: slides.map((r) => (r.assetId != null
             ? { assetId: r.assetId, ...(typeof r.headline === 'string' ? { headline: r.headline, subline: r.subline || '' } : {}) }
             : { headline: r.headline || '', subline: r.subline || '' })),

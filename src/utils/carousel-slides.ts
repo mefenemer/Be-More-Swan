@@ -62,6 +62,13 @@ export interface CarouselSlidesCard {
     summary: string | null;
     /** Set when the change can't be made; the card says it and offers no button. */
     blocked: string | null;
+    /**
+     * The slides (asset ids, in order) the card was built against. Sent with the press; the server refuses
+     * when the post's slides are no longer exactly these — so a card pressed twice (after a reload) or after
+     * the slides were changed in the editor never re-adds its new slides or drops slides added since
+     * (review of #1095).
+     */
+    basedOn: number[];
 }
 
 /** The chat's request before it is checked against the post. */
@@ -105,9 +112,13 @@ export function carouselSlidesRequestFromUiElement(uiElement: unknown): Carousel
  * Check a server-form list against the post's slides now. Pure; the endpoint's only rulebook.
  * Returns the error to show, or null when the list can be applied.
  */
-export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[]): string | null {
+export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[], opts: { maxSlides?: number; basedOn?: number[] | null } = {}): string | null {
+    if (opts.basedOn && (opts.basedOn.length !== current.length || opts.basedOn.some((id, i) => id !== current[i].assetId))) {
+        return 'The slides on this post have changed since this was made (it may already have been used), so nothing was changed. Ask again for the slides as they are now.';
+    }
     if (!entries.length) return 'A carousel needs at least one slide. To take every slide off, change the post’s picture instead.';
-    if (entries.length > MAX_CAROUSEL_SLIDES) return `A carousel can have at most ${MAX_CAROUSEL_SLIDES} slides.`;
+    const max = Math.min(MAX_CAROUSEL_SLIDES, opts.maxSlides && opts.maxSlides > 0 ? opts.maxSlides : MAX_CAROUSEL_SLIDES);
+    if (entries.length > max) return `This post’s format takes at most ${max} slides.`;
     const byId = new Map(current.map((s) => [s.assetId, s]));
     const seen = new Set<number>();
     for (const e of entries) {
@@ -156,8 +167,8 @@ const sameWords = (a: string | null | undefined, b: string | null | undefined) =
  * The chat's request (slide numbers) turned into the card (assetIds, before → after), against the post's
  * slides now. Pure. Always returns a card; one that can't be made carries `blocked`.
  */
-export function resolveCarouselSlidesCard(current: CurrentSlide[], req: CarouselSlidesRequest): CarouselSlidesCard {
-    const base = { type: CAROUSEL_SLIDES_TYPE, postId: req.postId, summary: req.summary } as const;
+export function resolveCarouselSlidesCard(current: CurrentSlide[], req: CarouselSlidesRequest, maxSlides?: number): CarouselSlidesCard {
+    const base = { type: CAROUSEL_SLIDES_TYPE, postId: req.postId, summary: req.summary, basedOn: current.map((s) => s.assetId) } as const;
     const fail = (blocked: string): CarouselSlidesCard => ({ ...base, slides: [], removed: [], blocked });
     if (current.length < 2) return fail('This post isn’t a carousel yet. Ask me to make it a carousel first, or add slides in the post editor.');
     const rows: CarouselSlidesCardRow[] = [];
@@ -190,7 +201,7 @@ export function resolveCarouselSlidesCard(current: CurrentSlide[], req: Carousel
     const asEntries: SlideEditEntry[] = rows.map((r) => (r.assetId !== undefined
         ? { assetId: r.assetId, ...(r.headline !== undefined ? { headline: r.headline, subline: r.subline ?? '' } : {}) }
         : { headline: r.headline!, subline: r.subline ?? '' }));
-    const err = checkSlideEdit(current, asEntries);
+    const err = checkSlideEdit(current, asEntries, { maxSlides });
     if (err) return { ...card, blocked: err };
     const changes = removed.length || rows.some((r, i) => r.assetId === undefined || r.headline !== undefined || r.was !== i + 1);
     if (!changes) return { ...card, blocked: 'That list is the same as the slides the post has now, so there is nothing to change.' };

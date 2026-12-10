@@ -15015,7 +15015,7 @@ async function _pceAddTextSlide() {
     try {
         const res = await fetch('/.netlify/functions/edit-carousel-slides', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-            body: JSON.stringify({ postId, slides }),
+            body: JSON.stringify({ postId, slides, basedOn: ids }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || 'The slide couldn’t be added.');

@@ -125,6 +125,30 @@ const CURRENT = [
         assert.match(m.checkSlideEdit(CURRENT, []) || '', /at least one slide/);
         assert.strictEqual(m.checkSlideEdit(CURRENT, [{ assetId: 102 }, { headline: 'New' }]), null);
     });
+    await check('review of #1095: a card used once, or made before the slides changed, can\'t be applied again', () => {
+        const m = need();
+        const card = m.resolveCarouselSlidesCard(CURRENT, { postId: 6042, slides: [{ slide: 1 }, { slide: 2 }, { headline: 'New' }], summary: null });
+        assert.deepStrictEqual(card.basedOn, [101, 102, 103, 104, 105], 'the card never records what it was made from');
+        // After the first press the post has [101, 102, NEW]; the same card pressed again is refused.
+        const after = [CURRENT[0], CURRENT[1], { assetId: 200, kind: 'card' as const, headline: 'New', subline: null }];
+        assert.match(m.checkSlideEdit(after, m.slideEditEntriesFromCard(card).filter((e) => e.assetId === undefined || after.some((s) => s.assetId === e.assetId)), { basedOn: card.basedOn }) || '', /changed since/);
+        assert.strictEqual(m.checkSlideEdit(CURRENT, m.slideEditEntriesFromCard(card), { basedOn: card.basedOn }), null);
+        const fn = read('netlify/functions/edit-carousel-slides.ts');
+        assert.ok(fn.includes('basedOn })'), 'the endpoint ignores basedOn');
+        assert.ok(read('src/components/disruptive-ui-registry.js').includes('{ basedOn: ui.basedOn }'), 'the card never sends it');
+        assert.ok(read('workspace.html').includes('body: JSON.stringify({ postId, slides, basedOn: ids })'), 'the editor never sends it');
+    });
+    await check('review of #1095: the format\'s own slide limit, not only 20 (an X post takes 4)', () => {
+        const m = need();
+        const four = CURRENT.slice(0, 4);
+        const card = m.resolveCarouselSlidesCard(four, { postId: 1, slides: [{ slide: 1 }, { slide: 2 }, { slide: 3 }, { slide: 4 }, { headline: 'Fifth' }], summary: null }, 4);
+        assert.match(card.blocked || '', /at most 4 slides/);
+        assert.ok(read('netlify/functions/edit-carousel-slides.ts').includes('maxSlides: postFormatSpec(post.formatKey)?.maxItems'));
+        assert.ok(read('netlify/functions/chat-orchestrator.ts').includes('postFormatSpec(targetRow?.formatKey)?.maxItems'));
+    });
+    await check('review of #1095: a bad list beside an open post isn\'t answered with "open the post"', () => {
+        assert.ok(read('netlify/functions/chat-orchestrator.ts').includes("I couldn\\'t set that up as a change to the slides"));
+    });
     await check('the chat is shown the slides, numbered, with their words', () => {
         const m = need();
         const lines = m.describeSlides(CURRENT);
@@ -137,7 +161,7 @@ const CURRENT = [
     });
     await check('the orchestrator rebuilds the card against the open post, and only beside an open post', () => {
         const chat = read('netlify/functions/chat-orchestrator.ts');
-        assert.ok(chat.includes('? resolveCarouselSlidesCard(targetSlides, slidesReq)'), 'the card is stored as the model wrote it');
+        assert.ok(chat.includes('? resolveCarouselSlidesCard(targetSlides, slidesReq,'), 'the card is stored as the model wrote it');
         assert.ok(chat.includes("route === ROUTES.social_media_manager && draftTarget ? carouselSlidesRequestFromUiElement(uiElement) : null"));
         assert.ok(chat.includes('(!!slidesCard && uiElement === slidesCard)'), 'the reply beside the card can claim the change');
         assert.ok(chat.includes('!postPartCard && !slidesCard && !profileCard'), 'the unsaved-draft guard replaces the reply beside the card');
@@ -145,7 +169,7 @@ const CURRENT = [
     await check('one server action: the chat card and the editor\'s "+ Text" both call edit-carousel-slides', () => {
         const fn = read('netlify/functions/edit-carousel-slides.ts');
         assert.ok(fn, 'netlify/functions/edit-carousel-slides.ts does not exist');
-        assert.ok(fn.includes('const problem = checkSlideEdit(current, entries);'), 'the endpoint does not check the list');
+        assert.ok(fn.includes('const problem = checkSlideEdit(current, entries,'), 'the endpoint does not check the list');
         assert.ok(fn.includes('await writePostSlides(db, targetIds, newIds);'), 'slides not written through the one slide writer');
         assert.ok(fn.includes('isMediaEditable(post.status)'), 'a post that has gone out could be changed');
         assert.ok(fn.indexOf('mapWithConcurrency(rewords') < fn.indexOf('await writePostSlides('), 'renders must finish before anything is written');

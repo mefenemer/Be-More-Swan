@@ -148,6 +148,7 @@ import { BRAND_STYLE_TYPE, brandStyleFromUiElement, type BrandStyleCard } from '
 import { DESIGN_EDIT_TYPE, designEditFromUiElement, type DesignEditCard } from '../../src/utils/design-doc';
 import { AI_PICTURE_ANSWER, startDesignFromChat, userChoseAiPicture } from '../../src/utils/brief-from-chat';
 import { describeTextBoxes, postPartCardFromUiElement, POST_PICTURE_TYPE, POST_TEXT_EDIT_TYPE, type PostPartCard } from '../../src/utils/chat-post-parts';
+import { postFormatSpec } from '../../src/config/post-formats';
 import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeSlides, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide } from '../../src/utils/carousel-slides';
 import { whyNowState, whyNowAgeLabel, WHY_NOW_FRESH_DAYS, WHY_NOW_GONE_DAYS } from '../../src/config/lead-why-now';
 import { isInOutreachReview, leadAssistantStep, LEAD_NEXT_STEP_BULK_MAX } from '../../src/config/lead-recipient';
@@ -3607,7 +3608,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // can only ever resolve to this org's own row.
         Number.isInteger(forPostId)
             ? db
-                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays, contentAssetIds: scheduledPosts.contentAssetIds })
+                .select({ id: scheduledPosts.id, status: scheduledPosts.status, platform: scheduledPosts.platform, caption: scheduledPosts.caption, hashtags: scheduledPosts.hashtags, imageOverlays: scheduledPosts.imageOverlays, contentAssetIds: scheduledPosts.contentAssetIds, formatKey: scheduledPosts.formatKey })
                 .from(scheduledPosts)
                 .where(and(eq(scheduledPosts.id, forPostId), eq(scheduledPosts.organisationId, orgId)))
                 .limit(1)
@@ -4925,12 +4926,15 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         const slidesReq = route === ROUTES.social_media_manager && draftTarget ? carouselSlidesRequestFromUiElement(uiElement) : null;
         if (slidesReq) {
             slidesCard = slidesReq.postId === draftTarget!.id
-                ? resolveCarouselSlidesCard(targetSlides, slidesReq)
-                : { type: CAROUSEL_SLIDES_TYPE, postId: slidesReq.postId, slides: [], removed: [], summary: slidesReq.summary, blocked: 'I can only change the slides of the post you have open here. Open that post and ask me again; nothing has changed.' };
+                ? resolveCarouselSlidesCard(targetSlides, slidesReq, postFormatSpec(targetRow?.formatKey)?.maxItems)
+                : { type: CAROUSEL_SLIDES_TYPE, postId: slidesReq.postId, slides: [], removed: [], summary: slidesReq.summary, basedOn: [], blocked: 'I can only change the slides of the post you have open here. Open that post and ask me again; nothing has changed.' };
             uiElement = slidesCard;
         } else if ((uiElement as { type?: unknown } | null)?.type === CAROUSEL_SLIDES_TYPE) {
             uiElement = null;   // half-formed, or with no post open: never stored as a broken card
-            content = 'I can only change a carousel\'s slides with the post open beside me. Open it from the "Posts" tab, press "Chat with" there, and ask me again; nothing has changed.';
+            // Only say "open the post" when none is open (review of #1095); beside an open one it was a bad list.
+            content = draftTarget
+                ? 'I couldn\'t set that up as a change to the slides, so nothing has changed. Tell me which slides to change, take off or add, and I\'ll put it on a card.'
+                : 'I can only change a carousel\'s slides with the post open beside me. Open it from the "Posts" tab, press "Chat with" there, and ask me again; nothing has changed.';
         }
 
         const hubRecords = hubRecordsFromUiElement(uiElement);

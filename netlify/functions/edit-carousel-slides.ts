@@ -2,7 +2,8 @@
 // Change a carousel's slides as ONE new list: keep, move, remove, reword text slides, add text slides
 // (FR#89, FR#91 — src/utils/carousel-slides.ts says why and what the list looks like).
 //
-// POST { postId, slides: [{ assetId, headline?, subline? } | { headline, subline? }] }
+// POST { postId, slides: [{ assetId, headline?, subline? } | { headline, subline? }], basedOn?: [assetId…] }
+//   basedOn: the slides the caller's list was made from; refused unless the post still has exactly these.
 //   → { ok, slides: [{ assetId, url, kind }], postIds, added, reworded, removed }
 //   Auth: aura_session (requireTenant). The post must be this org's and its media still editable;
 //   every assetId must be one of its slides NOW (a stale list is refused, never half-applied).
@@ -39,6 +40,7 @@ import { resolveBrandKitForOrg } from '../../src/lib/brand-extract-fetch';
 import { resolveCardEditorKit, type BrandKit } from '../../src/utils/brand-kit';
 import type { AspectRatio } from '../../src/lib/fal-gateway';
 import { mapWithConcurrency, CARD_RENDER_CONCURRENCY } from '../../src/utils/carousel-copy';
+import { postFormatSpec } from '../../src/config/post-formats';
 import { checkSlideEdit, currentSlideFrom, slideEditEntriesFrom, type CurrentSlide } from '../../src/utils/carousel-slides';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
@@ -59,16 +61,17 @@ export default withLambda(async (event) => {
     if ('error' in ctx) return ctx.error;
     const { organisationId: orgId, userId } = ctx;
 
-    let body: { postId?: unknown; slides?: unknown };
+    let body: { postId?: unknown; slides?: unknown; basedOn?: unknown };
     try { body = JSON.parse(event.body || '{}'); }
     catch { return json(400, { error: 'Invalid JSON.' }); }
     const postId = Number(body.postId);
     if (!Number.isInteger(postId) || postId <= 0) return json(400, { error: 'postId required.' });
     const entries = slideEditEntriesFrom(body.slides);
     if (!entries) return json(400, { error: 'slides must be a list of slides.' });
+    const basedOn = Array.isArray(body.basedOn) ? body.basedOn.map(Number).filter(Number.isInteger) : null;
 
     const [post] = await db
-        .select({ id: scheduledPosts.id, status: scheduledPosts.status, contentAssetIds: scheduledPosts.contentAssetIds })
+        .select({ id: scheduledPosts.id, status: scheduledPosts.status, contentAssetIds: scheduledPosts.contentAssetIds, formatKey: scheduledPosts.formatKey })
         .from(scheduledPosts)
         .where(and(eq(scheduledPosts.id, postId), eq(scheduledPosts.organisationId, orgId)))
         .limit(1);
@@ -88,7 +91,8 @@ export default withLambda(async (event) => {
     const rowById = new Map(rows.map((r) => [r.id, r]));
     const current: CurrentSlide[] = currentIds.filter((id) => rowById.has(id)).map((id) => currentSlideFrom(rowById.get(id)!));
 
-    const problem = checkSlideEdit(current, entries);
+    // The format's own ceiling (an X post takes 4), not only the 20 every carousel shares (review of #1095).
+    const problem = checkSlideEdit(current, entries, { maxSlides: postFormatSpec(post.formatKey)?.maxItems, basedOn });
     if (problem) return json(422, { error: problem });
 
     const currentById = new Map(current.map((s) => [s.assetId, s]));
