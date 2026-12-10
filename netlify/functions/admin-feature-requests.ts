@@ -3,7 +3,7 @@
 //
 // GET    /admin-feature-requests                       → ALL requests (incl. pending_review)
 // POST   /admin-feature-requests { title, description?, category?, priority? }
-//                                                       → admin adds a request (source='manual', status='pending_review' → To review)
+//                                                       → admin adds a request (source='manual', status='pending_review' → Backlog)
 // POST   /admin-feature-requests?action=enhance { text }
 //                                                       → LLM-polished feature summary from raw text (US04)
 // POST   /admin-feature-requests?action=review { title, description?, brief? }
@@ -281,7 +281,7 @@ export default withLambda(async (event) => {
             priority,
             itemType,
             parentId,
-            // Lands in "To review" with the customers' ideas (owner 2026-11-13), not straight in Backlog.
+            // Lands in the Backlog with the customers' ideas, as Pending Review (owner 2026-12-10: Backlog first, then To Review).
             status: 'pending_review',
             source: 'manual',
             sortOrder,

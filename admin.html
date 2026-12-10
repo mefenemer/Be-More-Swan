@@ -2609,7 +2609,7 @@
         <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
           <div>
             <h2 class="text-lg font-extrabold text-gray-900">Feature Requests</h2>
-            <p class="text-sm text-gray-500 mt-0.5">Moderate user submissions and plan the delivery roadmap. New ideas, yours and users', land in "To review".</p>
+            <p class="text-sm text-gray-500 mt-0.5">Moderate user submissions and plan the delivery roadmap. New ideas, yours and users', land in the Backlog; move one to To Review to review it.</p>
           </div>
           <div class="flex items-center gap-2">
             <button onclick="openRoadmapAdd()" class="btn-primary px-3 py-2 text-sm font-semibold rounded-lg transition">+ Add request</button>
@@ -2624,17 +2624,21 @@
           <button id="fr-subtab-roadmap" onclick="frSwitchPane('roadmap')" class="px-4 py-1.5 text-sm font-semibold rounded-md text-gray-500">Roadmap (Gantt)</button>
         </div>
 
-        <!-- Add / edit form (hidden until opened) -->
-        <div id="fr-form" class="hidden bg-white rounded-2xl border border-gray-200 p-5 mb-5 space-y-3">
+        <!-- Add / edit side panel: slides in from the right over the board (owner 2026-12-10). `hidden` on
+             #fr-form is still the open/closed state other code reads; frShowFormPanel / closeRoadmapForm slide it. -->
+        <div id="fr-form" class="hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-labelledby="fr-form-title" onkeydown="if (event.key === 'Escape') frDismissForm()">
+          <div class="absolute inset-0 bg-black/40" onclick="frDismissForm()" data-fr-form-backdrop></div>
+          <div id="fr-form-panel" tabindex="-1" class="outline-none absolute right-0 top-0 bottom-0 w-full max-w-2xl bg-white shadow-2xl overflow-y-auto" style="transform:translateX(100%);transition:transform .2s ease-out">
           <input type="hidden" id="fr-form-id">
-          <div class="flex items-center justify-between">
-            <h3 id="fr-form-title" class="text-sm font-extrabold text-gray-900">Add request</h3>
+          <div class="sticky top-0 bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between z-10">
+            <h3 id="fr-form-title" class="text-base font-extrabold text-gray-900">Add request</h3>
             <div class="flex items-center gap-3">
               <!-- Owner 2026-11-17: Opus 5.5 reviews the request; the admin ticks which suggestions to add. -->
               <button id="fr-review-btn" onclick="frReviewRequest()" title="Opus 5.5 reviews the request under fixed headings (UX, UI, performance, value, will people pay…) and suggests improvements. You choose which to add." class="text-xs font-semibold text-violet-600 hover:text-violet-800 inline-flex items-center gap-1">🔍 Review with AI</button>
-              <button onclick="closeRoadmapForm()" class="text-gray-400 hover:text-gray-600 text-xl leading-none">✕</button>
+              <button onclick="closeRoadmapForm()" class="text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="Close">✕</button>
             </div>
           </div>
+          <div class="p-6 space-y-3">
           <div id="fr-review-panel" class="hidden bg-violet-50 border border-violet-200 rounded-lg p-3 space-y-2">
             <div class="flex items-center justify-between">
               <p class="text-[11px] font-bold uppercase text-violet-500">AI review · Opus 5.5</p>
@@ -2707,6 +2711,8 @@
             <!-- FR#24 (owner 2026-11-14): delete from the edit panel, so the Board can delete too, not only the List. -->
             <button id="fr-form-delete" onclick="deleteRoadmapFromForm()" class="hidden ml-auto px-4 py-2 text-sm font-semibold rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition">Delete request</button>
           </div>
+          </div><!-- /p-6 -->
+          </div><!-- /#fr-form-panel -->
         </div>
 
         <!-- Board pane (src/components/admin-board.js) — the default view -->
@@ -8051,7 +8057,29 @@ function renderModerationList() {
   }).join('');
 }
 
-async function frSetStatus(id, status) {
+// Planned is where a request goes public (owner 2026-12-10), and moving a public one back to a private
+// status takes it off the public board. Every way of changing status asks first: board drag, List
+// dropdown and the edit panel's Status field (review of #1102). Returns false if the admin backs out.
+async function frConfirmPublicMove(it, status) {
+  if (!it || status === it.status) return true;
+  const wasPublic = FR_PUBLIC_STATUSES.includes(it.status);
+  const goesPublic = FR_PUBLIC_STATUSES.includes(status);
+  if (!wasPublic && goesPublic) {
+    return window.confirmModal('It goes on the public board, where customers can see and vote for it, and the person who asked for it is told.',
+      { title: `Make #${it.id} public?`, confirmLabel: 'Make it public' });
+  }
+  if (wasPublic && !goesPublic) {
+    return window.confirmModal(`It comes off the public board. Its ${Number(it.voteCount) || 0} vote(s) are kept.`,
+      { title: `Take #${it.id} off the public board?`, confirmLabel: 'Take it off' });
+  }
+  return true;
+}
+
+async function frSetStatus(id, status, opts = {}) {
+  if (!opts.asked && !(await frConfirmPublicMove(_frItems.find(x => x.id === id), status))) {
+    loadFeatureRoadmap(); // puts the List dropdown back
+    return;
+  }
   try {
     await api(`${FR_API}?id=${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -8063,30 +8091,42 @@ async function frSetStatus(id, status) {
 
 
 // ── Feature requests board (src/components/admin-board.js) ─────────────────────────────────────
-// Six columns over the ten statuses. A drop is a status change, which notifies the submitter and
-// voters (admin-feature-requests.ts), so Released and Declined ask first.
+// Seven columns over the ten statuses, in the owner's order (2026-12-10): Backlog, To Review, On Hold,
+// Planned, then the rest. New ideas land in Backlog (pending_review); the admin moves one to To Review
+// (under_review) to review it. A drop is a status change, which notifies the submitter and voters
+// (admin-feature-requests.ts), so Released and Declined ask first.
 const FR_BOARD_COLUMNS = [
-  { key: 'review', label: 'To review', hint: 'New ideas, not public yet' },
-  { key: 'backlog', label: 'Backlog', hint: 'Accepted, collecting votes, or on hold' },
+  { key: 'backlog', label: 'Backlog', hint: 'New and reviewed ideas, not public' },
+  { key: 'review', label: 'To Review', hint: 'Being reviewed, not public yet' },
+  { key: 'onhold', label: 'On Hold', hint: 'Undecided (not public), or built but switched off' },
   { key: 'planned', label: 'Planned' },
   { key: 'building', label: 'Building', hint: 'Brief ready or in progress' },
   { key: 'released', label: 'Released' },
   { key: 'closed', label: 'Declined / duplicate', folded: true },
 ];
 const FR_COLUMN_OF_STATUS = {
-  pending_review: 'review', under_review: 'backlog', open: 'backlog', planned: 'planned',
-  brief_ready: 'building', in_progress: 'building', on_hold: 'backlog', released: 'released', declined: 'closed', duplicate: 'closed',
+  pending_review: 'backlog', under_review: 'review', open: 'backlog', planned: 'planned',
+  brief_ready: 'building', in_progress: 'building', on_hold: 'onhold', released: 'released', declined: 'closed', duplicate: 'closed',
 };
-const FR_STATUS_FOR_COLUMN = { review: 'pending_review', backlog: 'open', planned: 'planned', building: 'in_progress', released: 'released', closed: 'declined' };
+// Only Planned and later are public (owner 2026-12-10). Dropping into Backlog makes a request Open:
+// reviewed, waiting, still private. A Planned one dropped back leaves the public board.
+const FR_STATUS_FOR_COLUMN = { backlog: 'open', review: 'under_review', onhold: 'on_hold', planned: 'planned', building: 'in_progress', released: 'released', closed: 'declined' };
+// Built but switched off (scripts/feature-requests.ts hold) also reads "On hold", so it sits in On Hold
+// until the owner switches it on, not in Building (owner 2026-12-10). Its status stays in_progress.
+const frGoLiveHeld = (it) => !!(it.proof && it.proof.goLiveHold && !it.proof.liveAt) && (it.status === 'in_progress' || it.status === 'brief_ready');
+function frColumnOf(it) { return frGoLiveHeld(it) ? 'onhold' : (FR_COLUMN_OF_STATUS[it.status] || 'backlog'); }
 const FR_PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
-const frColumnOf = (it) => FR_COLUMN_OF_STATUS[it.status] || 'review';
+// Mirrors PUBLIC_STATUSES in src/utils/feature-requests.ts: only Planned and later are public.
+const FR_PUBLIC_STATUSES = ['planned', 'brief_ready', 'in_progress', 'released'];
 function frBoardCard(it) {
   const parent = it.parentId ? _frItems.find(x => x.id === it.parentId) : null;
   const badges = [
     // Built but switched off (scripts/feature-requests.ts hold; owner 2026-11-14): the go-live check skips it,
-    // so it sits in Building until the owner switches it on. Reason in the tooltip.
+    // so it sits in the On Hold column (frGoLiveHeld) until the owner switches it on. Reason in the tooltip.
     (it.proof && it.proof.goLiveHold && !it.proof.liveAt) ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300" data-fr-hold-pill title="${_escH('On hold, switched off: ' + it.proof.goLiveHold)}">⏸️ On hold</span>` : '',
     // Parked: the owner is undecided, nothing is built until they reopen it (status on_hold, owner 2026-11-15).
+    // New in the Backlog, not reviewed yet. Nothing is public until it is Planned (owner 2026-12-10).
+    it.status === 'pending_review' ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700" data-fr-new-pill title="New: not reviewed yet. Not public until it is Planned.">New</span>' : '',
     it.status === 'on_hold' ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300" data-fr-status-hold-pill title="On hold: undecided, nothing is built until it is reopened">⏸️ On hold</span>' : '',
     // Claude building it from a session (scripts/feature-requests.ts; src/utils/claude-work.ts).
     it.claudeWorking ? IR_CLAUDE_PILL : '',
@@ -8115,7 +8155,9 @@ let _frKanban = null;
 function frBoard() {
   if (_frKanban) return _frKanban;
   _frKanban = window.AdminBoard.create({
-    id: 'features',
+    // Renamed from 'features' (2026-12-10) so a remembered Most-votes sort and the old column keys
+    // don't override the new priority order; view state starts fresh once.
+    id: 'feature-board',
     mount: document.getElementById('fr-kanban'),
     columns: FR_BOARD_COLUMNS,
     columnOf: frColumnOf,
@@ -8138,26 +8180,33 @@ function frBoard() {
       { key: 'epic', label: 'Epic', of: (it) => { const p = it.parentId ? _frItems.find(x => x.id === it.parentId) : null; return p ? p.title : (it.itemType === 'epic' ? it.title : 'No epic'); } },
     ],
     sorts: [
+      { key: 'priority', label: 'Priority', compare: (a, b) => (FR_PRIORITY_RANK[a.priority] ?? 9) - (FR_PRIORITY_RANK[b.priority] ?? 9) || (b.voteCount || 0) - (a.voteCount || 0) },
       { key: 'votes', label: 'Most votes', compare: (a, b) => (b.voteCount || 0) - (a.voteCount || 0) || new Date(b.createdAt) - new Date(a.createdAt) },
       { key: 'revenue', label: 'Most revenue', compare: (a, b) => (Number(b.revenueGbp) || 0) - (Number(a.revenueGbp) || 0) || (b.voteCount || 0) - (a.voteCount || 0) },
       { key: 'newest', label: 'Newest first', compare: (a, b) => new Date(b.createdAt) - new Date(a.createdAt) },
-      { key: 'priority', label: 'Priority', compare: (a, b) => (FR_PRIORITY_RANK[a.priority] ?? 9) - (FR_PRIORITY_RANK[b.priority] ?? 9) || (b.voteCount || 0) - (a.voteCount || 0) },
       { key: 'rank', label: 'Board order', compare: (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) },
     ],
-    defaultSort: 'votes',
-    quickViews: [{ key: 'needs', label: 'Needs me', columns: ['review'] }],
-    canDrop: (it, to) => frColumnOf(it) !== to || 'Already there.',
+    // Critical first, then High, Medium, Low (owner 2026-12-10); votes break a tie.
+    defaultSort: 'priority',
+    // Only what waits on an admin: new ideas in the Backlog (not the public Open ones) and To Review.
+    quickViews: [{ key: 'needs', label: 'Needs me', columns: ['backlog', 'review'], test: (it) => it.status === 'pending_review' || it.status === 'under_review' }],
+    canDrop: (it, to) => {
+      if (frColumnOf(it) === to) return 'Already there.';
+      if (frGoLiveHeld(it) && to === 'building') return 'Built but switched off: it leaves On Hold when the owner switches it on.';
+      return true;
+    },
     onDrop: async (it, to) => {
       const status = FR_STATUS_FOR_COLUMN[to];
       if (!status) return;
+      if (to !== 'released' && to !== 'closed' && !(await frConfirmPublicMove(it, status))) return;
       if (to === 'released' || to === 'closed') {
         const ok = await window.confirmModal(`The submitter and everyone who voted (${Number(it.voteCount) || 0}) are told.`,
           { title: to === 'released' ? `Mark #${it.id} as released?` : `Decline #${it.id}?`, confirmLabel: to === 'released' ? 'Mark released' : 'Decline' });
         if (!ok) return;
       }
-      await frSetStatus(it.id, status);
+      await frSetStatus(it.id, status, { asked: true });
     },
-    onOpen: (it) => { openRoadmapEdit(it.id); document.getElementById('fr-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+    onOpen: (it) => openRoadmapEdit(it.id),
   });
   return _frKanban;
 }
@@ -8216,7 +8265,7 @@ function openRoadmapAdd() {
   document.getElementById('fr-form-brief-wrap').classList.add('hidden');
   _frResetEnhance();
   _frResetReview();
-  document.getElementById('fr-form').classList.remove('hidden');
+  frShowFormPanel();
   document.getElementById('fr-form-title-input').focus();
 }
 function openRoadmapEdit(id) {
@@ -8245,10 +8294,47 @@ function openRoadmapEdit(id) {
   }
   _frResetEnhance();
   _frResetReview();
-  document.getElementById('fr-form').classList.remove('hidden');
-  document.getElementById('fr-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  frShowFormPanel();
 }
-function closeRoadmapForm() { document.getElementById('fr-form').classList.add('hidden'); }
+// Slide the panel in from the right. Re-opening while open (another card) just swaps the contents.
+let _frFormSlideTimer = null;
+function frShowFormPanel() {
+  const wrap = document.getElementById('fr-form');
+  const panel = document.getElementById('fr-form-panel');
+  clearTimeout(_frFormSlideTimer);
+  const wasHidden = wrap.classList.contains('hidden');
+  wrap.classList.remove('hidden');
+  if (wasHidden) {
+    panel.style.transform = 'translateX(100%)';
+    panel.scrollTop = 0;
+    void panel.offsetWidth; // start the slide from off-screen
+  }
+  panel.style.transform = 'translateX(0)';
+  if (wasHidden) panel.focus?.({ preventScroll: true });
+  _frFormSnapshot = frFormValues();
+}
+// Escape and a click on the dimmed board ask before throwing away typed changes or an AI review
+// still running; ✕ and Cancel close straight away, as before (review of #1102).
+let _frFormSnapshot = '';
+const FR_FORM_FIELDS = ['fr-form-title-input', 'fr-form-desc', 'fr-form-brief', 'fr-form-item-type', 'fr-form-parent', 'fr-form-category', 'fr-form-priority', 'fr-form-status'];
+function frFormValues() { return JSON.stringify(FR_FORM_FIELDS.map((id) => document.getElementById(id)?.value ?? '')); }
+async function frDismissForm() {
+  if (document.getElementById('fr-form').classList.contains('hidden')) return;
+  const reviewing = !!document.getElementById('fr-review-btn')?.disabled;
+  if (frFormValues() !== _frFormSnapshot || reviewing) {
+    const ok = await window.confirmModal('What you typed here has not been saved.', { title: 'Close without saving?', confirmLabel: 'Close without saving' });
+    if (!ok) return;
+  }
+  closeRoadmapForm();
+}
+function closeRoadmapForm() {
+  const wrap = document.getElementById('fr-form');
+  const panel = document.getElementById('fr-form-panel');
+  if (wrap.classList.contains('hidden')) return;
+  panel.style.transform = 'translateX(100%)';
+  clearTimeout(_frFormSlideTimer);
+  _frFormSlideTimer = setTimeout(() => wrap.classList.add('hidden'), 200);
+}
 
 async function frEnhanceDescription() {
   const text = document.getElementById('fr-form-desc').value.trim();
@@ -8375,6 +8461,7 @@ async function submitRoadmapForm() {
   try {
     if (id) {
       const status = document.getElementById('fr-form-status').value;
+      if (!(await frConfirmPublicMove(_frItems.find(x => x.id === Number(id)), status))) return;
       const brief = document.getElementById('fr-form-brief').value.trim();
       await api(`${FR_API}?id=${id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -8467,6 +8554,8 @@ async function frGanttDrop(e, quarter) {
     : { targetQuarter: null, status: 'open' };
   // Skip a no-op drop.
   if (it.targetQuarter === (quarter || null) && it.status === body.status) return;
+  // Planning goes public, unscheduling comes off the public board: ask, as every other path does.
+  if (!(await frConfirmPublicMove(it, body.status))) { renderGantt(); return; }
   try {
     await api(`${FR_API}?id=${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
