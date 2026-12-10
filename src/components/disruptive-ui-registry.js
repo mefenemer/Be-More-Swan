@@ -5730,6 +5730,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       || (docked && ui.forPostId != null && docked.covers(ui.forPostId) ? docked : null);
     const canApply = !!(target && typeof target.apply === 'function'
       && (ui.forPostId == null || Number(ui.forPostId) === Number(target.postId) || (target.covers && target.covers(ui.forPostId))));
+    // FR#92: the post's other platforms this caption can also go to, each re-written for its platform.
+    // Only the docked editor's target knows them; elsewhere the card offers this post alone, as before (#83).
+    const others = canApply && typeof target.otherPlatforms === 'function' ? target.otherPlatforms().map(socialPlatformLabel).filter(Boolean) : [];
 
     const el = document.createElement('div');
     el.className = 'bg-white border border-gray-200 rounded-xl shadow-sm p-4 max-w-md space-y-2';
@@ -5747,12 +5750,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       </div>` : ''}
       ${canApply ? `
       <div class="pt-2.5 mt-1 border-t border-gray-100 space-y-2" data-offer>
-        <p class="text-xs text-gray-500" data-offer-status>Want me to put this in the post you're editing?</p>
-        <div class="flex items-center gap-2">
+        <p class="text-xs text-gray-500" data-offer-status>${others.length
+          ? `Want me to put this in the post you're editing? “All platforms” also rewrites it to suit ${esc(others.join(' and '))}, with the same message.`
+          : 'Want me to put this in the post you\'re editing?'}</p>
+        <div class="flex flex-wrap items-center gap-2">
           <button type="button" data-apply-draft
             class="btn-primary px-3 py-2 text-xs font-bold rounded-lg transition disabled:opacity-60 disabled:cursor-not-allowed">
-            Yes, add it to my draft
+            ${others.length ? `Add to ${esc(labels[0] || 'this post')} only` : 'Yes, add it to my draft'}
           </button>
+          ${others.length ? `<button type="button" data-apply-draft data-all-platforms
+            class="btn-primary px-3 py-2 text-xs font-bold rounded-lg transition disabled:opacity-60 disabled:cursor-not-allowed">
+            Add to all ${others.length + 1} platforms
+          </button>` : ''}
           <button type="button" data-dismiss-draft
             class="btn-secondary px-3 py-2 border text-xs font-bold rounded-lg transition">
             No thanks
@@ -5774,15 +5783,23 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       }
       const button = e.target.closest('[data-apply-draft]');
       if (!button || button.disabled) return;
+      const all = button.hasAttribute('data-all-platforms');
+      const original = button.textContent;
 
-      button.disabled = true;
-      button.textContent = 'Adding…';
+      offer.querySelectorAll('[data-apply-draft]').forEach((b) => { b.disabled = true; });
+      button.textContent = all ? 'Rewriting for each platform…' : 'Adding…';
       status.className = 'text-xs text-gray-500';
       try {
-        await target.apply({ caption, hashtags: hashtags || null, forPostId: ui.forPostId == null ? null : Number(ui.forPostId) });
+        const r = await target.apply({ caption, hashtags: hashtags || null, forPostId: ui.forPostId == null ? null : Number(ui.forPostId), allPlatforms: all });
+        const failed = r && Array.isArray(r.failed) ? r.failed : [];
+        const done = all
+          ? (failed.length
+            ? `✓ Added to ${r && r.platforms ? r.platforms : 1} of ${others.length + 1} platforms — ${esc(failed.join(' and '))} couldn’t be rewritten; edit ${failed.length > 1 ? 'them' : 'it'} in ${failed.length > 1 ? 'their tabs' : 'its tab'}`
+            : `✓ Added to all ${others.length + 1} platforms, each suited to its platform`)
+          : '✓ Added to your draft';
         // Beside the post there is nothing to go back to.
         offer.innerHTML = `
-          <p class="text-xs font-bold text-emerald-700">✓ Added to your draft</p>
+          <p class="text-xs font-bold text-emerald-700">${done}</p>
           ${target.done ? `<button type="button" data-back-to-draft
             class="btn-secondary mt-2 px-3 py-2 border text-xs font-bold rounded-lg transition">
             Back to the post
@@ -5791,8 +5808,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           try { target.done?.(); } catch { /* the chat is already closing */ }
         });
       } catch (err) {
-        button.disabled = false;
-        button.textContent = 'Try again';
+        offer.querySelectorAll('[data-apply-draft]').forEach((b) => { b.disabled = false; });
+        button.textContent = all ? original : 'Try again';
         status.textContent = (err && err.message) || 'Could not add that to your draft.';
         status.className = 'text-xs font-semibold text-red-600';
       }

@@ -22252,7 +22252,7 @@ async function _pceAskSwanCaption() {
  * (its forPostId and label say so), and that box is ticked by default. Fix pipeline #83: a LinkedIn-only
  * ending landed on Facebook and Instagram too.
  */
-async function _pceApplyChatCaption({ caption, hashtags, forPostId }) {
+async function _pceApplyChatCaption({ caption, hashtags, forPostId, allPlatforms }) {
     // Written for one platform of a cross-post, and they have since moved to another tab: go back to
     // it, or that platform's wording lands on this one.
     if (forPostId != null && forPostId !== _rqReviewPostId && _rqReviewGroupIds.includes(forPostId)) rqReviewSwitchPlatform(forPostId);
@@ -22277,6 +22277,48 @@ async function _pceApplyChatCaption({ caption, hashtags, forPostId }) {
     if (!saved.startsWith(caption.replace(/\s+$/, ''))) {
         throw new Error('Could not save that to your draft — please try again.');
     }
+    if (!allPlatforms) return { platforms: 1 };
+    return _pceAdaptCaptionToSiblings(caption, post.platform);
+}
+
+// FR#92 — "Add to all platforms" on the chat's suggested caption. The open platform got the exact words
+// above (still #83's rule: a caption is written for ONE platform); each other platform of this post that
+// can still be edited gets its own version, re-written for that platform by rewrite-post-text `adapt`
+// (same facts and call to action, that platform's shape), then saved. Their hashtags stay their own.
+// Reports what landed; a platform that failed is named, never claimed.
+function _pceCaptionSiblings() {
+    return _rqReviewGroupIds
+        .filter((id) => id !== _rqReviewPostId && _pceIsEditablePost(_rqPostCache[id]))
+        .map((id) => ({ id, platform: _rqPostCache[id].platform }));
+}
+async function _pceAdaptCaptionToSiblings(caption, fromPlatform) {
+    const sibs = _pceCaptionSiblings();
+    const failed = [];
+    for (const s of sibs) {
+        try {
+            const r = await fetch('/.netlify/functions/rewrite-post-text', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+                body: JSON.stringify({ postId: s.id, action: 'adapt', from: caption, fromPlatform }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.caption) throw new Error(d.error || 'rewrite failed');
+            const res = await fetch(`/.netlify/functions/scheduled-posts?id=${s.id}`, {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+                body: JSON.stringify({ caption: d.caption }),
+            });
+            if (!res.ok) throw new Error('save failed');
+            const savedPost = (await res.json().catch(() => ({}))).post || null;
+            if (_rqPostCache[s.id]) _rqPostCache[s.id].caption = savedPost && typeof savedPost.caption === 'string' ? savedPost.caption : d.caption;
+        } catch {
+            failed.push(s.platform);
+        }
+    }
+    _rqReviewRenderActive();
+    const label = (p) => ({ x: 'X', linkedin: 'LinkedIn', youtube: 'YouTube' })[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : p);
+    if (failed.length === sibs.length && sibs.length) {
+        throw new Error(`Added here, but the other ${sibs.length === 1 ? 'platform' : 'platforms'} (${failed.map(label).join(', ')}) couldn’t be rewritten. Try again, or edit them in their tabs.`);
+    }
+    return { platforms: 1 + sibs.length - failed.length, failed: failed.map(label) };
 }
 
 // ── The chat docked beside the post (chat-pane.js) ──────────────────────────────────────────────
@@ -22291,6 +22333,8 @@ const _pceChatSameText = (a, b) => String(a || '').replace(/\s+/g, ' ').trim() =
 const _pceChatTarget = {
     get postId() { return _rqReviewPostId; },
     covers(id) { return _rqReviewGroupIds.includes(Number(id)); },
+    // FR#92: the other platforms of this post a caption could also go to (editable ones only).
+    otherPlatforms: () => _pceCaptionSiblings().map((s) => s.platform),
     apply: (draft) => _pceApplyChatCaption(draft),
 };
 function _pceChatIsOn() { return document.getElementById('pce-chat-toggle')?.getAttribute('aria-pressed') === 'true'; }
