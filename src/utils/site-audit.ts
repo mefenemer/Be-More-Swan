@@ -695,6 +695,9 @@ async function executeAuditCheck(db: Db, claimed: typeof siteAuditRuns.$inferSel
                 system: req.system,
                 messages: [{ role: 'user', content: req.user }],
                 maxTokens: req.maxTokens,
+                // Each lens's system prompt is the same on every page of a run (role, date, rules; the page is
+                // in the user message), so it can be read from the cache (src/utils/prompt-cache.ts).
+                cacheJob: 'mystery_shopper',
                 usage: { workspaceId: orgId, assistantId: audit.aiAssistantId, userId: claimed.requestedBy },
                 ...auditModel,
             })).text,

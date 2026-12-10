@@ -162,7 +162,7 @@ async function writeUsageRow(params: AiUsageParams): Promise<void> {
  * AWAIT it — see logAiUsage.
  */
 export function logMessageUsage(
-    response: { usage?: { input_tokens?: number | null; output_tokens?: number | null } | null } | null | undefined,
+    response: { usage?: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | null } | null | undefined,
     model: string,
     ctx: Omit<AiUsageParams, 'model' | 'inputTokens' | 'outputTokens'> = {},
 ): Promise<void> {
@@ -172,6 +172,9 @@ export function logMessageUsage(
         model,
         inputTokens: response.usage.input_tokens ?? 0,
         outputTokens: response.usage.output_tokens ?? 0,
+        // A cached call's input is split three ways; each part is priced at its own rate (2026-12-10).
+        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
     });
 }
 

@@ -46,7 +46,9 @@ check('sanitizeForModel cleans every string in a nested prompt', () => {
 
 check('the drafting gateway, the chat and the known cut points are protected', () => {
     const gw = read('src/lib/ai-gateway.ts');
-    assert.strictEqual((gw.match(/system: sanitizeForModel\(req\.system\)/g) || []).length, 2, 'both gateway calls');
+    // The plain call may send the system prompt as cached blocks (prompt-cache.ts) — sanitizeForModel walks arrays.
+    assert.ok(gw.includes('system: sanitizeForModel(cacheOn ? systemForCall(req.system, true) : req.system),'), 'plain gateway call');
+    assert.strictEqual((gw.match(/system: sanitizeForModel\(req\.system\)/g) || []).length, 1, 'grounded gateway call');
     const chat = read('netlify/functions/chat-orchestrator.ts');
     // systemParam: the same prompt, possibly as cached blocks (src/utils/prompt-cache.ts) — sanitizeForModel walks arrays.
     assert.ok(chat.includes('system: sanitizeForModel(systemParam),') && chat.includes('system: sanitizeForModel(stripCacheCut(shadowSystem)),'));

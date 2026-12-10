@@ -12,6 +12,7 @@
 //
 // ⚠️ Never throws. A failed call returns no verdicts; the caller keeps nothing and says so.
 
+import { backgroundCacheOnFor, systemForCall } from '../utils/prompt-cache';
 import Anthropic from '@anthropic-ai/sdk';
 import { parseModelJson, parseModelJsonArray } from '../utils/model-json';
 import { adaptForModel, replyText } from '../config/model-options';
@@ -205,10 +206,13 @@ export interface TriageResult {
 
 async function triageGroup(group: TriageCandidate[], offset: number, sender: DiscussionSender, modelChoice: RoleModelChoice | null, usage: TriageUsage | null): Promise<TriageResult> {
     try {
+        // The same instructions for every group of a run (the business and its rules; the threads are in the
+        // user message), so with the switch on they are read from the cache — same text (prompt-cache.ts).
+        const cacheOn = await backgroundCacheOnFor('discussion_triage');
         const { resp, model: used } = await withRoleModel(modelChoice, TRIAGE_MODEL, async (model, thinking) => ({ model, resp: await anthropic.messages.create(adaptForModel({
             model,
             max_tokens: 4096,
-            system: `${systemPrompt(sender)}\n\n${ARRAY_SHAPE}`,
+            system: systemForCall(`${systemPrompt(sender)}\n\n${ARRAY_SHAPE}`, cacheOn),
             messages: [{ role: 'user', content: `Judge these ${group.length} threads:\n${JSON.stringify(group.map((c, i) => threadPayload(c, offset + i)))}` }],
         }, model, thinking) as Anthropic.MessageCreateParamsNonStreaming, { timeout: CALL_TIMEOUT_MS, maxRetries: 1 }) }), { requestPath: false, label: 'discussion-triage' });
         await logMessageUsage(resp, used, { ...usage, sessionId: 'discussion-triage' });
@@ -216,7 +220,8 @@ async function triageGroup(group: TriageCandidate[], offset: number, sender: Dis
         const list = Array.isArray(parsed) ? parsed : [];
         return {
             verdicts: group.map((_, i) => clampVerdict(list[i])),
-            inputTokens: resp.usage.input_tokens,
+            // The whole input, cached parts included.
+            inputTokens: resp.usage.input_tokens + (resp.usage.cache_read_input_tokens ?? 0) + (resp.usage.cache_creation_input_tokens ?? 0),
             outputTokens: resp.usage.output_tokens,
         };
     } catch (err) {

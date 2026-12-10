@@ -20,7 +20,7 @@ import { aiVideoPriceText, formatCost, taskCostLabel, type TaskCosts } from '../
 const cost = (c: TaskCosts, key: string): string => taskCostLabel(key, c) ?? 'tasks';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { sanitizeForModel } from '../../src/utils/text-safe';
-import { CACHE_CUT, chatCacheOnFor, stripCacheCut, systemForCall } from '../../src/utils/prompt-cache';
+import { CACHE_CUT, chatCacheOnFor, messagesForCall, stripCacheCut, systemForCall } from '../../src/utils/prompt-cache';
 import { postTeamChatReply, teamNoteForChatTurn, teamThreadPromptBlock } from '../../src/utils/team-messages';
 import { SPECIAL_CATEGORY_RULE, specialCategoryRuleFor } from '../../src/constants/special-category-rule';
 import { isRetiredSetupAnswer } from '../../src/constants/retired-setup-answers';
@@ -4221,9 +4221,15 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The role's model from Admin ▸ Assistants ▸ Model & rules (src/utils/assistant-model.ts);
         // none chosen = route.model, exactly as before. Held at low thinking: a 26s request.
         const replyStartedAt = Date.now();
-        // The same words either way: with prompt caching on for this role, the unchanging opening goes as a
-        // cached block (src/utils/prompt-cache.ts). The card retry below sends the identical value.
-        const systemParam = systemForCall(system, await chatCacheOnFor(assistantRow.roleKey));
+        // The same words either way: with prompt caching on for this role, the prompt and the conversation go
+        // as cached blocks (src/utils/prompt-cache.ts). The card retry below sends the identical values.
+        const cacheOn = await chatCacheOnFor(assistantRow.roleKey);
+        const systemParam = systemForCall(system, cacheOn);
+        // The conversation is marked only while the next turn will start with the same messages (review of
+        // release #1101): history is the newest HISTORY_LIMIT rows, so once the window is full each turn drops
+        // the oldest two and the cached copy is never read — marking then would just rewrite it at 1.25×.
+        // The newsletter route moves its card block onto the newest card, which changes an earlier message.
+        const markConversation = cacheOn && history.length + 2 <= HISTORY_LIMIT && route !== ROUTES.newsletter_editor;
         const { response, model: chatModel } = await withRoleModel(
             await loadRoleModel(db, assistantRow.roleKey), route.model,
             async (model, thinking) => ({ model, response: await anthropic.messages.create(adaptForModel({
@@ -4231,7 +4237,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 max_tokens: route.maxTokens,
                 // Half-emoji anywhere in the assembled prompt make the request invalid JSON (text-safe.ts).
                 system: sanitizeForModel(systemParam),
-                messages: sanitizeForModel(llmMessages),
+                messages: sanitizeForModel(messagesForCall(llmMessages, markConversation)),
             }, model, thinking) as Anthropic.MessageCreateParamsNonStreaming) }),
             { requestPath: true, label: 'chat' },
         );
@@ -4298,7 +4304,8 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                     model: chatModel,
                     max_tokens: route.maxTokens,
                     system: sanitizeForModel(systemParam),
-                    messages: sanitizeForModel([...llmMessages, { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
+                    // The retry reads the conversation the reply just cached; its own two messages are never saved, so not marked.
+                    messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
                 }, chatModel, 'off') as Anthropic.MessageCreateParamsNonStreaming, { timeout: retryMs, maxRetries: 0 });
                 await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, cacheReadTokens: retry.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: retry.usage.cache_creation_input_tokens ?? 0, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;

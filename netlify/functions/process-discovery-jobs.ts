@@ -654,10 +654,11 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
             // outreach emails. Cached for a minute; null = SCORING_MODEL. Measured 2026-10-25 on a
             // ten-company page: Opus 5.5 at low thinking 22–23s, Haiku 4.5 24–25s.
             const scored = await scoreCandidates(toScore, icp, sender, rulesBlock, searchContext, await loadRoleModel(db, 'lead_qualifier'));
-            tokensUsed += scored.inputTokens + scored.outputTokens;
+            tokensUsed += scored.inputTokens + (scored.cacheReadTokens ?? 0) + (scored.cacheWriteTokens ?? 0) + scored.outputTokens;
             await logAiUsage({
                 workspaceId: job.organisation_id, assistantId: campaign.aiAssistantId,
                 model: scored.model, inputTokens: scored.inputTokens, outputTokens: scored.outputTokens,
+                cacheReadTokens: scored.cacheReadTokens ?? 0, cacheWriteTokens: scored.cacheWriteTokens ?? 0,
                 sessionId: `discovery:${job.job_id}:scoring`, dataCategories: ['business_context'],
             });
 

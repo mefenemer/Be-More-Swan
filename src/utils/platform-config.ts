@@ -99,6 +99,9 @@ export const CONFIG_KEYS = {
     // string[] — the assistant roles whose chat sends its system prompt with prompt caching, e.g.
     // ["social_media_manager"]. Missing/empty = off for every role. src/utils/prompt-cache.ts.
     CHAT_PROMPT_CACHE_ROLES:   'chat_prompt_cache_roles',
+    // string[] — the background jobs whose model calls send their system prompt with prompt caching, e.g.
+    // ["lead_scoring", "discussion_triage", "mystery_shopper"]. Missing/empty = off. src/utils/prompt-cache.ts.
+    BACKGROUND_PROMPT_CACHE_JOBS: 'background_prompt_cache_jobs',
 } as const;
 
 export type ConfigKey = typeof CONFIG_KEYS[keyof typeof CONFIG_KEYS];

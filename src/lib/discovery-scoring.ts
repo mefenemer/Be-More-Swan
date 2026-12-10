@@ -4,6 +4,7 @@
 // renders identically in the Data Hub / Review Queue (disruptive-ui-registry.js →
 // renderLeadScoringCard). Batches candidates into one Anthropic call to keep run cost low.
 
+import { backgroundCacheOnFor, systemForCall } from '../utils/prompt-cache';
 import Anthropic from '@anthropic-ai/sdk';
 import { OUTREACH_SUBJECT_RULES } from '../constants/outreach-subject';
 import { outreachFirstEmailBlock } from '../config/outreach-offer';
@@ -140,6 +141,9 @@ export interface ScoreResult {
     cards: LeadScoringCard[];   // aligned by index to the input candidates
     inputTokens: number;
     outputTokens: number;
+    /** Of the input, how much was read from / written to the prompt cache (prompt-cache.ts). For usage logging. */
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     /** The model that answered — the Lead Generator's chosen one, or SCORING_MODEL. For usage logging. */
     model: string;
 }
@@ -553,6 +557,8 @@ export async function scoreCandidates(
             cards: parts.flatMap((p) => p.cards),
             inputTokens: parts.reduce((n, p) => n + p.inputTokens, 0),
             outputTokens: parts.reduce((n, p) => n + p.outputTokens, 0),
+            cacheReadTokens: parts.reduce((n, p) => n + (p.cacheReadTokens ?? 0), 0),
+            cacheWriteTokens: parts.reduce((n, p) => n + (p.cacheWriteTokens ?? 0), 0),
             // The chosen model unless every group fell back to the default.
             model: parts.find((p) => p.model !== SCORING_MODEL)?.model ?? SCORING_MODEL,
         };
@@ -613,8 +619,13 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
 
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
     let parsed: unknown[] = [];
     let usedModel = SCORING_MODEL;
+    // The same instructions for every group and page of a search (the business, its profile, its rules; the
+    // candidates are in the user message), so with the switch on they are read from the cache (prompt-cache.ts).
+    const cacheOn = await backgroundCacheOnFor('lead_scoring');
 
     try {
         // requestPath: the discovery worker is a scheduled function with a short limit, so thinking
@@ -632,9 +643,9 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
             // The structural fix is to stop asking for an email for leads that have not been
             // scored yet — until then, the ceiling must clear a full batch with room to spare.
             max_tokens: 8192,
-            system: rulesBlock
+            system: systemForCall(rulesBlock
                 ? `${system}\n\nRULES FOR THE OUTREACH EMAILS — the business's own rules for this assistant. Follow every one in each outreachDraft. They never change a score.\n${rulesBlock}`
-                : system,
+                : system, cacheOn),
             messages: [{ role: 'user', content: `Score these ${candidates.length} candidates:\n${JSON.stringify(compact)}` }],
             // Whatever is left of the page's budget, and no SDK retries: a call that runs over ends
             // here as unscored cards (handled below) instead of the platform killing the whole tick.
@@ -642,6 +653,8 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
         usedModel = model;
         inputTokens = resp.usage.input_tokens;
         outputTokens = resp.usage.output_tokens;
+        cacheReadTokens = resp.usage.cache_read_input_tokens ?? 0;
+        cacheWriteTokens = resp.usage.cache_creation_input_tokens ?? 0;
         const raw = replyText(resp.content);
         const p = parseModelJsonArray(raw);
         if (Array.isArray(p)) parsed = p;
@@ -674,6 +687,8 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
             const retry = await scoreCandidates(group.map(({ i }) => candidates[i]), icp, sender, rulesBlock, searchContext, modelChoice, depth + 1, true, endsAt);
             inputTokens += retry.inputTokens;
             outputTokens += retry.outputTokens;
+            cacheReadTokens += retry.cacheReadTokens ?? 0;
+            cacheWriteTokens += retry.cacheWriteTokens ?? 0;
             group.forEach(({ i }, k) => { cards[i] = retry.cards[k]; });
         }
     }
@@ -693,7 +708,7 @@ ${outreachFirstEmailBlock(sender.outreachOffer)}`;
         }
     }
 
-    return { cards, inputTokens, outputTokens, model: usedModel };
+    return { cards, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, model: usedModel };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
