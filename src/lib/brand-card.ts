@@ -357,6 +357,12 @@ export async function renderBrandCard(opts: {
     /** Per-card visibility/placement of the company name and website. Omitted = the original fixed
      *  layout, so every existing caller renders exactly as it did. */
     layout?: unknown;
+    /**
+     * FR#90: one of the workspace's own photos (a PNG/JPEG/GIF data URI, src/lib/card-photo.ts), drawn
+     * full-bleed behind the words with a dark wash so white text reads on any picture. Absent = the
+     * branded card exactly as before.
+     */
+    photo?: string | null;
 }): Promise<BrandCardResult> {
     const headline = opts.headline.trim();
     if (!headline) throw new Error('Brand card needs a headline.');
@@ -365,11 +371,21 @@ export async function renderBrandCard(opts: {
     const aspectRatio = opts.aspectRatio ?? '1:1';
     const { width, height } = DIMENSIONS[aspectRatio] ?? DIMENSIONS['1:1'];
     const variant = opts.variant ?? pickVariant(opts.seed ?? 0);
-    const palette = resolveCardPalette(opts.kit, variant);
+    const photo = typeof opts.photo === 'string' && /^data:image\/(png|jpeg|gif);base64,/.test(opts.photo) ? opts.photo : null;
+    // Over a photo the words are white on a dark wash, whatever the brand's light/bold colours: a brand
+    // colour on an unknown picture is unreadable as often as not.
+    const palette = photo
+        ? { background: '#000000', headline: '#ffffff', eyebrow: '#ffffff', footer: '#ffffff' }
+        : resolveCardPalette(opts.kit, variant);
 
     const pad = Math.round(width * 0.083);
     const eyebrowText = (opts.kit.wordmark || opts.orgName || '').trim().toUpperCase().slice(0, 32);
-    const layout = normalizeCardLayout(opts.layout);
+    const normalized = normalizeCardLayout(opts.layout);
+    // A photo slide's words sit in the lower part by default, so the photo shows above them; a headline
+    // the reviewer has dragged (x set) or moved stays where they put it.
+    const layout: CardLayout = photo && normalized.headline.x === null && normalized.headline.y === DEFAULT_CARD_LAYOUT.headline.y
+        ? { ...normalized, headline: { ...normalized.headline, y: 0.7 } }
+        : normalized;
 
     // The org's own display font when we can serve it, the bundled family otherwise. Both are
     // fetched together — a slow logo host shouldn't serialise behind a slow font CDN.
@@ -533,6 +549,11 @@ export async function renderBrandCard(opts: {
     const headlinePlace = place(layout.headline.x, subline ? rail : textWidth(' '.repeat(longestLine), headlineSize, 0.52));
 
     const children: unknown[] = [
+        ...(photo ? [
+            { type: 'img', props: { src: photo, width, height, style: { position: 'absolute', left: 0, top: 0, width, height, objectFit: 'cover' } } },
+            // Light at the top, dark where the words are: readable on a white photo, the picture still seen.
+            el({ position: 'absolute', left: 0, top: 0, width, height, backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.35) 40%, rgba(0,0,0,0.82) 100%)' }, ''),
+        ] : []),
         el({
             position: 'absolute', left: headlinePlace.left, top: headlineTop,
             width: headlinePlace.width, height: headlineHeight,
@@ -542,6 +563,7 @@ export async function renderBrandCard(opts: {
             textAlign: headlinePlace.free ? 'left' : layout.headline.align,
             fontSize: headlineSize,
             lineHeight: 1.14, fontWeight: 800, color: palette.headline,
+            ...(photo ? { textShadow: '0 2px 14px rgba(0,0,0,0.55)' } : {}),
             // Long single words (a URL-ish product name) would otherwise print past the edge.
             overflow: 'hidden',
         }, subline

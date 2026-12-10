@@ -247,6 +247,8 @@ export async function renderAndPersistBrandCard(db: Db, params: {
     orgName?: string | null;
     /** Where the headline, wordmark and website sit (normalizeCardLayout); the default when absent. */
     layout?: unknown;
+    /** FR#90: a photo slide — the photo (data URI, card-photo.ts) and its asset id, kept so a reword redraws over it. */
+    photo?: { src: string; assetId: number } | null;
 }): Promise<number> {
     if (!r2Configured) throw new Error('brand_card_requires_r2');
 
@@ -259,6 +261,7 @@ export async function renderAndPersistBrandCard(db: Db, params: {
         seed: params.seed,
         orgName: params.orgName,
         layout: params.layout,
+        photo: params.photo?.src ?? null,
     });
 
     const { storageKey, fileSize } = await persistBufferToR2({
@@ -281,7 +284,7 @@ export async function renderAndPersistBrandCard(db: Db, params: {
         // and re-rendering a card the user already approved must not silently restyle it.
         // `layout` rides along so the review-time editor seeds its toggles and drag handles from
         // what this card was actually drawn with, not from the defaults.
-        renderParams: { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit: params.kit, layout: card.layout },
+        renderParams: { kind: 'brand_card', headline: card.headline, ...(card.subline ? { subline: card.subline } : {}), variant: card.variant, kit: params.kit, layout: card.layout, ...(params.photo ? { photoAssetId: params.photo.assetId } : {}) },
         status: 'pending',
     }).returning({ id: contentAssets.id });
 
