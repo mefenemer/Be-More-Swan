@@ -45,6 +45,7 @@ import {
     nextTopSortOrder,
     syncVoteCount,
     broadcastFeatureStatusChange,
+    votersMayHear,
     type FeatureStatus,
 } from '../../src/utils/feature-requests';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -376,10 +377,11 @@ export default withLambda(async (event) => {
                 db,
                 { id: current.id, title: (set.title as string) ?? current.title, submittedBy: current.submittedBy },
                 newStatus,
+                current.status,
             );
             // …and email them, for the moves a customer cares about (feature-status-email.ts). A popular idea
             // can have many voters, so the background function does the sending. Never fails the move.
-            if (emailsForStatus(newStatus)) await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true });
+            if (emailsForStatus(newStatus)) await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true, voters: votersMayHear(newStatus, current.status) });
         }
         return json(200, { ok: true });
     }

@@ -42,7 +42,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { sendEmail } from '../../src/utils/email';
 import { sendSupportAcknowledgement } from '../../src/utils/support-acknowledgement';
 import { adminInbox } from '../../src/utils/admin-inbox';
-import { ALREADY_LISTED_MESSAGE, ALREADY_YOURS_MESSAGE, MATCHABLE_PRIVATE_STATUSES, matchPrivateRequest } from '../../src/utils/feature-match';
+import { ALREADY_LISTED_MESSAGE, ALREADY_YOURS_MESSAGE, MATCHABLE_PRIVATE_STATUSES, matchPrivateRequest, type FeatureMatch } from '../../src/utils/feature-match';
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode,
@@ -268,25 +268,40 @@ export default withLambda(async (event) => {
 
     // FR#93 "Already on our list": requests are private until Planned, so customers send ideas we already
     // have. A confident match on a private request counts their ask there (their vote → their workspace
-    // in its revenue badge) instead of a duplicate. No email to anyone, and the request is never revealed.
-    // An uncertain match, or a failed lookup, falls through to a normal new request.
+    // in its revenue badge) instead of a new Backlog card. Their own words are kept as a Duplicate merged
+    // into it, so an admin can see and undo a wrong match. No email to anyone; the request is never revealed.
+    // Only the lookup falls back: an uncertain match or a failed lookup submits a normal new request.
+    let match: FeatureMatch = { kind: 'none' };
     try {
         const candidates = await db
             .select({ id: featureRequests.id, title: featureRequests.title, assistantRef: featureRequests.assistantRef, submittedBy: featureRequests.submittedBy })
             .from(featureRequests)
             .where(inArray(featureRequests.status, MATCHABLE_PRIVATE_STATUSES as unknown as string[]));
-        const match = matchPrivateRequest({ title, assistantRef, userId }, candidates);
-        if (match.kind === 'confident') {
-            if (!match.mine) {
-                await db.insert(featureRequestVotes).values({ featureId: match.id, userId }).onConflictDoNothing();
-                await syncVoteCount(db, match.id);
-            }
-            if (body.chatSessionId != null) await linkUserReportToNotes(db, { chatSessionId: body.chatSessionId, organisationId: org?.organisationId ?? null, userId, report: { table: 'feature_requests', id: match.id } });
-            console.log(`[feature-requests] FR#93 matched a private request (score ${match.score.toFixed(2)}${match.mine ? ', their own' : ''}); no new request`);
-            return json(200, { ok: true, alreadyListed: true, message: match.mine ? ALREADY_YOURS_MESSAGE : ALREADY_LISTED_MESSAGE });
-        }
+        match = matchPrivateRequest({ title, assistantRef, userId }, candidates);
     } catch (e) {
         console.warn('[feature-requests] already-listed check failed; submitting as new:', e);
+    }
+    if (match.kind === 'confident') {
+        if (!match.mine) {
+            // Merged on arrival: the same shape as the admin Merge button (status duplicate + merged_into_id).
+            await db.insert(featureRequests).values({
+                submittedBy: userId,
+                organisationId: org?.organisationId ?? null,
+                title,
+                description,
+                submitterDescription: description,
+                category,
+                assistantRef,
+                status: 'duplicate',
+                mergedIntoId: match.id,
+                source: 'user',
+            });
+            await db.insert(featureRequestVotes).values({ featureId: match.id, userId }).onConflictDoNothing();
+            await syncVoteCount(db, match.id);
+        }
+        if (body.chatSessionId != null) await linkUserReportToNotes(db, { chatSessionId: body.chatSessionId, organisationId: org?.organisationId ?? null, userId, report: { table: 'feature_requests', id: match.id } });
+        console.log(`[feature-requests] FR#93: user ${userId}'s idea matched private request #${match.id} (score ${match.score.toFixed(2)}${match.mine ? ', their own' : ', vote added, kept as a duplicate'}): ${JSON.stringify(title.slice(0, 120))}`);
+        return json(200, { ok: true, alreadyListed: true, message: match.mine ? ALREADY_YOURS_MESSAGE : ALREADY_LISTED_MESSAGE });
     }
 
     const [created] = await db.insert(featureRequests).values({

@@ -73,6 +73,15 @@ export const ROADMAP_STATUSES: readonly FeatureStatus[] = ['planned', 'brief_rea
 
 export const isPublicStatus = (s: string): boolean => (PUBLIC_STATUSES as readonly string[]).includes(s);
 
+/**
+ * May a request's voters hear about this status change (bell + email)? Only if it is public now or was public
+ * just before. Voters can sit on a PRIVATE request (FR#93 adds a customer's vote to a matching private idea),
+ * and telling them "Under Review / On Hold / Declined: <title>" would show them someone else's unreviewed idea.
+ * The submitter always hears. A request planned and then put on hold was seen by its voters, so they hear.
+ */
+export const votersMayHear = (newStatus: string, previousStatus: string | null | undefined): boolean =>
+    isPublicStatus(newStatus) || (previousStatus != null && isPublicStatus(previousStatus));
+
 // ── Priority (carried over from the old admin roadmap) ──────────────────────────
 export const FR_PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 export type FeaturePriority = (typeof FR_PRIORITIES)[number];
@@ -114,16 +123,18 @@ export async function nextTopSortOrder(db: Db): Promise<number> {
 }
 
 // ── US06: status-change notifications ───────────────────────────────────────────
-// Notify the original submitter + everyone who upvoted when a feature's status changes.
+// Notify the original submitter + everyone who upvoted when a feature's status changes. Voters only while
+// the request is or was public (votersMayHear, FR#93): a private request's title never reaches them.
 // Best-effort: never throws — a notification failure must not roll back the admin's status update.
 export async function broadcastFeatureStatusChange(
     db: Db,
     feature: { id: number; title: string; submittedBy: number | null },
     newStatus: FeatureStatus,
+    previousStatus: string | null,
 ): Promise<number> {
     try {
         // Recipients = submitter ∪ voters (deduped).
-        const voters = await db
+        const voters = !votersMayHear(newStatus, previousStatus) ? [] : await db
             .select({ userId: featureRequestVotes.userId })
             .from(featureRequestVotes)
             .where(eq(featureRequestVotes.featureId, feature.id));

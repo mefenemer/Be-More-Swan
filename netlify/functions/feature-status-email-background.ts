@@ -13,7 +13,7 @@ import type { HandlerEvent } from '@netlify/functions';
 import { eq } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { featureRequests } from '../../db/schema';
-import { isFeatureStatus } from '../../src/utils/feature-requests';
+import { isFeatureStatus, isPublicStatus } from '../../src/utils/feature-requests';
 import { emailsForStatus, sendFeatureStatusEmails, SETTLE_MS, type FeatureEmailKind } from '../../src/utils/feature-status-email';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -30,7 +30,7 @@ export default withLambda(async (event: HandlerEvent) => {
     const auth = event.headers['authorization'] || event.headers['Authorization'] || '';
     if (auth.replace(/^Bearer\s+/i, '').trim() !== secret) return { statusCode: 401, body: 'Unauthorized.' };
 
-    let body: { featureId?: number; status?: string; settle?: boolean; expectTitle?: string; kind?: string; intoId?: number; userIds?: unknown } = {};
+    let body: { featureId?: number; status?: string; settle?: boolean; expectTitle?: string; kind?: string; intoId?: number; userIds?: unknown; voters?: boolean } = {};
     try { body = JSON.parse(event.body || '{}'); } catch { /* validated below */ }
     const featureId = Number(body.featureId);
     if (!Number.isInteger(featureId) || featureId <= 0) return { statusCode: 400, body: 'featureId required.' };
@@ -61,7 +61,8 @@ export default withLambda(async (event: HandlerEvent) => {
         if (feature.status !== 'duplicate' || feature.mergedIntoId !== intoId) return skip(`not merged into #${intoId}`);
         const into = await card(intoId);
         if (!into) return skip(`#${intoId} not found`);
-        intoTitle = into.title;
+        // Joined a request that isn't public (only Planned and later are): don't show its title (FR#93).
+        intoTitle = isPublicStatus(into.status) ? into.title : null;
         kind = 'merged';
     } else {
         if (feature.status !== body.status) return skip(`now ${feature.status}, not ${body.status}`);
@@ -72,7 +73,8 @@ export default withLambda(async (event: HandlerEvent) => {
     const base = resolveBaseUrl(event.headers) || process.env.BASE_URL || 'https://bemoreswan.com';
     const result = await sendFeatureStatusEmails(db, {
         feature: { id: feature.id, title: feature.title, submittedBy: feature.submittedBy, intoTitle, intoId: merged ? intoId : null },
-        kind, base, voterIds: merged ? userIds : undefined,
+        // A private request's voters never hear its title (votersMayHear in admin-feature-requests.ts): submitter only.
+        kind, base, voterIds: merged ? userIds : (body.voters === false ? [] : undefined),
         stopAfterMs: STOP_STARTING_AFTER_MS, gapMs: EMAIL_GAP_MS,
     });
     console.log(`[feature-status-email] #${featureId} ${kind}`, result);

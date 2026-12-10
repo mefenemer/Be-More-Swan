@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
     ALREADY_LISTED_MESSAGE, ALREADY_YOURS_MESSAGE, MATCHABLE_PRIVATE_STATUSES, matchPrivateRequest, titleWords,
 } from '../src/utils/feature-match';
-import { PUBLIC_STATUSES } from '../src/utils/feature-requests';
+import { PUBLIC_STATUSES, votersMayHear } from '../src/utils/feature-requests';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -89,6 +89,31 @@ check('server: a confident match adds a vote and returns before any new request,
     assert.ok(block.includes("return json(200, { ok: true, alreadyListed: true, message:"), 'answers without an id or title');
     assert.ok(!/sendEmail|sendSupportAcknowledgement|broadcastFeatureStatusChange|title: /.test(block.slice(block.indexOf('if (match.kind'))), 'tells nobody, reveals nothing');
     assert.ok(block.includes("console.warn('[feature-requests] already-listed check failed; submitting as new:'"), 'a failed lookup still submits');
+    // Review of #1104: their words are kept as a Duplicate merged into the match, so a wrong match can be undone.
+    assert.ok(/status: 'duplicate',\s*mergedIntoId: match\.id,/.test(block), 'kept as a merged duplicate');
+    // Only the lookup falls back: the vote and the duplicate are written after the try/catch, never inside it.
+    const tryEnd = block.indexOf("submitting as new:'");
+    assert.ok(tryEnd > 0 && block.indexOf('db.insert(featureRequestVotes)') > tryEnd && block.indexOf("status: 'duplicate'") > tryEnd);
+    assert.ok(block.includes("user ${userId}'s idea matched private request #${match.id}"), 'the log says who and which');
+});
+
+check('notifications: a private request\'s voters never hear its title (review of #1104)', () => {
+    assert.strictEqual(votersMayHear('under_review', 'open'), false);
+    assert.strictEqual(votersMayHear('on_hold', 'pending_review'), false);
+    assert.strictEqual(votersMayHear('declined', 'open'), false);
+    assert.strictEqual(votersMayHear('planned', 'open'), true, 'going public');
+    assert.strictEqual(votersMayHear('on_hold', 'planned'), true, 'they saw it while it was public');
+    assert.strictEqual(votersMayHear('declined', 'in_progress'), true);
+    assert.strictEqual(votersMayHear('released', null), true);
+    const lib = read('src/utils/feature-requests.ts');
+    const bell = lib.slice(lib.indexOf('export async function broadcastFeatureStatusChange('), lib.indexOf('// ── Vote-count maintenance'));
+    assert.ok(bell.includes('const voters = !votersMayHear(newStatus, previousStatus) ? [] : await db'), 'bell: submitter only while private');
+    const admin = read('netlify/functions/admin-feature-requests.ts');
+    assert.ok(/newStatus,\s*current\.status,\s*\);/.test(admin), 'bell gets the previous status');
+    assert.ok(admin.includes('settle: true, voters: votersMayHear(newStatus, current.status) }'), 'email job knows');
+    const bg = read('netlify/functions/feature-status-email-background.ts');
+    assert.ok(bg.includes("voterIds: merged ? userIds : (body.voters === false ? [] : undefined)"), 'email: submitter only while private');
+    assert.ok(bg.includes('intoTitle = isPublicStatus(into.status) ? into.title : null;'), 'merged into a private request: no title');
 });
 
 check('Help Centre form and the chat card both show the message', () => {

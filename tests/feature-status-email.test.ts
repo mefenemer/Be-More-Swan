@@ -85,7 +85,7 @@ check('a customer-typed title is escaped in the body', () => {
 check('the board move starts the emails after the bell, and the job re-checks the status', () => {
     const admin = read('netlify/functions/admin-feature-requests.ts');
     const bell = admin.indexOf('await broadcastFeatureStatusChange(');
-    const start = admin.indexOf('await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true })');
+    const start = admin.indexOf('await startFeatureEmails(resolveBaseUrl(event.headers), { featureId: id, status: newStatus, settle: true, voters: votersMayHear(newStatus, current.status) })');
     assert.ok(bell > 0 && start > bell, 'trigger missing or before the bell');
     assert.match(admin.slice(start - 200, start), /emailsForStatus\(newStatus\)/);
     assert.match(read('src/utils/feature-status-email.ts'), /feature-status-email-background/);
