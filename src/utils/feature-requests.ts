@@ -64,9 +64,10 @@ export const FR_STATUS_LABEL: Record<FeatureStatus, string> = {
 export const isFeatureStatus = (v: unknown): v is FeatureStatus =>
     typeof v === 'string' && (FR_STATUSES as readonly string[]).includes(v);
 
-// Statuses that appear on the PUBLIC board (US02): approved/visible to everyone.
-// on_hold stays visible so voters still see it; it is not on the roadmap.
-export const PUBLIC_STATUSES: readonly FeatureStatus[] = ['open', 'planned', 'brief_ready', 'in_progress', 'on_hold', 'released'];
+// Statuses that appear on the PUBLIC board (US02): visible to everyone and open to votes.
+// Owner 2026-12-10: a request goes public only once it has been reviewed AND moved to Planned.
+// Open (reviewed, waiting in the Backlog) and On Hold stay private; the submitter still sees their own.
+export const PUBLIC_STATUSES: readonly FeatureStatus[] = ['planned', 'brief_ready', 'in_progress', 'released'];
 // Statuses that appear on the read-only ROADMAP / Gantt (US03/US05).
 export const ROADMAP_STATUSES: readonly FeatureStatus[] = ['planned', 'brief_ready', 'in_progress'];
 

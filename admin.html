@@ -8074,9 +8074,9 @@ async function frSetStatus(id, status) {
 // (under_review) to review it. A drop is a status change, which notifies the submitter and voters
 // (admin-feature-requests.ts), so Released and Declined ask first.
 const FR_BOARD_COLUMNS = [
-  { key: 'backlog', label: 'Backlog', hint: 'New ideas (not public yet) and accepted ideas collecting votes' },
+  { key: 'backlog', label: 'Backlog', hint: 'New and reviewed ideas, not public' },
   { key: 'review', label: 'To Review', hint: 'Being reviewed, not public yet' },
-  { key: 'onhold', label: 'On Hold', hint: 'Undecided (public), or built but switched off' },
+  { key: 'onhold', label: 'On Hold', hint: 'Undecided (not public), or built but switched off' },
   { key: 'planned', label: 'Planned' },
   { key: 'building', label: 'Building', hint: 'Brief ready or in progress' },
   { key: 'released', label: 'Released' },
@@ -8086,14 +8086,16 @@ const FR_COLUMN_OF_STATUS = {
   pending_review: 'backlog', under_review: 'review', open: 'backlog', planned: 'planned',
   brief_ready: 'building', in_progress: 'building', on_hold: 'onhold', released: 'released', declined: 'closed', duplicate: 'closed',
 };
-// Dropping into Backlog: a request already reviewed (or public) goes back as Open, collecting votes;
-// one still waiting for its first review stays Pending Review (handled in onDrop).
+// Only Planned and later are public (owner 2026-12-10). Dropping into Backlog makes a request Open:
+// reviewed, waiting, still private. A Planned one dropped back leaves the public board.
 const FR_STATUS_FOR_COLUMN = { backlog: 'open', review: 'under_review', onhold: 'on_hold', planned: 'planned', building: 'in_progress', released: 'released', closed: 'declined' };
 // Built but switched off (scripts/feature-requests.ts hold) also reads "On hold", so it sits in On Hold
 // until the owner switches it on, not in Building (owner 2026-12-10). Its status stays in_progress.
 const frGoLiveHeld = (it) => !!(it.proof && it.proof.goLiveHold && !it.proof.liveAt) && (it.status === 'in_progress' || it.status === 'brief_ready');
 function frColumnOf(it) { return frGoLiveHeld(it) ? 'onhold' : (FR_COLUMN_OF_STATUS[it.status] || 'backlog'); }
 const FR_PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+// Mirrors PUBLIC_STATUSES in src/utils/feature-requests.ts: only Planned and later are public.
+const FR_PUBLIC_STATUSES = ['planned', 'brief_ready', 'in_progress', 'released'];
 function frBoardCard(it) {
   const parent = it.parentId ? _frItems.find(x => x.id === it.parentId) : null;
   const badges = [
@@ -8101,8 +8103,8 @@ function frBoardCard(it) {
     // so it sits in the On Hold column (frGoLiveHeld) until the owner switches it on. Reason in the tooltip.
     (it.proof && it.proof.goLiveHold && !it.proof.liveAt) ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300" data-fr-hold-pill title="${_escH('On hold, switched off: ' + it.proof.goLiveHold)}">⏸️ On hold</span>` : '',
     // Parked: the owner is undecided, nothing is built until they reopen it (status on_hold, owner 2026-11-15).
-    // New in the Backlog, not reviewed yet: not on the public board until it is.
-    it.status === 'pending_review' ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700" data-fr-new-pill title="New: not reviewed yet, not on the public board">New</span>' : '',
+    // New in the Backlog, not reviewed yet. Nothing is public until it is Planned (owner 2026-12-10).
+    it.status === 'pending_review' ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700" data-fr-new-pill title="New: not reviewed yet. Not public until it is Planned.">New</span>' : '',
     it.status === 'on_hold' ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300" data-fr-status-hold-pill title="On hold: undecided, nothing is built until it is reopened">⏸️ On hold</span>' : '',
     // Claude building it from a session (scripts/feature-requests.ts; src/utils/claude-work.ts).
     it.claudeWorking ? IR_CLAUDE_PILL : '',
@@ -8174,14 +8176,16 @@ function frBoard() {
     onDrop: async (it, to) => {
       const status = FR_STATUS_FOR_COLUMN[to];
       if (!status) return;
-      // On Hold and Open are public: parking or accepting a private card puts it on the public board
-      // and tells the submitter (owner review of #1102), so ask first.
-      const isPrivate = it.status === 'pending_review' || it.status === 'under_review';
-      if (isPrivate && (to === 'onhold' || to === 'backlog')) {
-        const ok = await window.confirmModal(to === 'onhold'
-          ? 'On Hold is shown on the public board, and the person who asked for it is told.'
-          : 'Back in the Backlog it is accepted: it goes on the public board to collect votes, and the person who asked for it is told.',
-          { title: to === 'onhold' ? `Put #${it.id} on hold?` : `Accept #${it.id}?`, confirmLabel: to === 'onhold' ? 'Put on hold' : 'Accept' });
+      // Planned is where a request goes public (owner 2026-12-10): say so before it happens.
+      // Taking a public one back out of Planned and later removes it from the public board.
+      const isPublic = FR_PUBLIC_STATUSES.includes(it.status);
+      if (to === 'planned' && !isPublic) {
+        const ok = await window.confirmModal(`It goes on the public board, where customers can see and vote for it, and the person who asked for it is told.`,
+          { title: `Plan #${it.id}?`, confirmLabel: 'Plan it' });
+        if (!ok) return;
+      } else if (isPublic && ['backlog', 'review', 'onhold'].includes(to)) {
+        const ok = await window.confirmModal(`It comes off the public board. Its ${Number(it.voteCount) || 0} vote(s) are kept.`,
+          { title: `Take #${it.id} off the public board?`, confirmLabel: 'Take it off' });
         if (!ok) return;
       }
       if (to === 'released' || to === 'closed') {

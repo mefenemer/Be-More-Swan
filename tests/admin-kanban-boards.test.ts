@@ -146,7 +146,7 @@ check('Feature board: Backlog, To Review, On Hold, Planned first; priority order
 
     // Review of #1102: parking/accepting a private card asks first; Escape/backdrop ask before losing typing.
     const drop = between('onDrop: async (it, to) => {', 'onOpen: (it) =>');
-    assert.ok(drop.includes("if (isPrivate && (to === 'onhold' || to === 'backlog'))") && drop.includes('window.confirmModal'));
+    assert.ok(drop.includes("if (to === 'planned' && !isPublic)") && drop.includes("isPublic && ['backlog', 'review', 'onhold'].includes(to)") && drop.includes('window.confirmModal'));
     assert.ok(form.includes(`onkeydown="if (event.key === 'Escape') frDismissForm()"`) && form.includes('onclick="frDismissForm()" data-fr-form-backdrop'));
     const dismiss = between('async function frDismissForm() {', 'function closeRoadmapForm() {');
     assert.ok(dismiss.includes('frFormValues() !== _frFormSnapshot || reviewing') && dismiss.includes('window.confirmModal'));
@@ -179,7 +179,9 @@ check('On Hold status: one list everywhere (TS, admin page, SQL, script, public 
     const statusList = ts.slice(ts.indexOf('export const FR_STATUSES'), ts.indexOf('] as const;', ts.indexOf('export const FR_STATUSES')));
     assert.ok(statusList.includes("'on_hold'"), 'FR_STATUSES has on_hold');
     assert.ok(/on_hold: 'On Hold'/.test(ts), 'TS label');
-    assert.ok(/PUBLIC_STATUSES[^\n]*'on_hold'/.test(ts), 'still on the public board');
+    // Owner 2026-12-10: only Planned and later are public; On Hold and Open stay private.
+    assert.ok(/PUBLIC_STATUSES: readonly FeatureStatus\[\] = \['planned', 'brief_ready', 'in_progress', 'released'\];/.test(ts), 'public = Planned and later');
+    assert.ok(html.includes("const FR_PUBLIC_STATUSES = ['planned', 'brief_ready', 'in_progress', 'released'];"), 'admin mirror matches');
     assert.ok(!/ROADMAP_STATUSES[^\n]*'on_hold'/.test(ts), 'not on the roadmap');
     assert.ok(between('const FR_STATUSES = [', '\n').includes("'on_hold'"), 'admin FR_STATUSES');
     assert.ok(html.includes("on_hold: 'On Hold'") && html.includes('<option value="on_hold">On Hold</option>'), 'admin label + filter');
@@ -190,7 +192,9 @@ check('On Hold status: one list everywhere (TS, admin page, SQL, script, public 
     }
     assert.ok(/const STATUSES = \[[^\]]*'on_hold'/.test(read('scripts/feature-requests.ts')), 'script accepts on_hold');
     const help = read('help-content.html');
-    assert.ok(help.includes('<option value="on_hold">On Hold</option>') && help.includes("'On Hold':"), 'public board filter + style');
+    const filter = help.slice(help.indexOf('<select id="fr-filter-status"'), help.indexOf('</select>', help.indexOf('<select id="fr-filter-status"')));
+    assert.ok(!filter.includes('value="on_hold"') && !filter.includes('value="open"'), 'public filter offers only public statuses');
+    assert.ok(help.includes("'On Hold':"), 'style kept for the submitter\'s own list');
 });
 
 console.log(`\n${passed} passed`);
