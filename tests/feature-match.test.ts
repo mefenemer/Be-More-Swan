@@ -123,14 +123,17 @@ check('notifications: a private request\'s voters never hear its title (review o
 check('undoing a wrong match takes the vote back off the private request (review of #1104)', () => {
     const admin = read('netlify/functions/admin-feature-requests.ts');
     const i = admin.indexOf('// Undoing a merge (Duplicate → any other status)');
-    const j = admin.indexOf('await db.update(featureRequests).set(set).where(eq(featureRequests.id, id));', i);
-    assert.ok(i > 0 && j > i, 'runs before the status update');
-    const undo = admin.slice(i, j);
+    const save = admin.indexOf('await db.update(featureRequests).set(set).where(eq(featureRequests.id, id));', i);
+    const end = admin.indexOf('// US06', save);
+    assert.ok(i > 0 && save > i && end > save);
+    const undo = admin.slice(i, end);
     assert.ok(undo.includes("current.status === 'duplicate' && newStatus !== 'duplicate' && current.mergedIntoId"));
-    assert.ok(undo.includes('set.mergedIntoId = null;'));
-    assert.ok(undo.includes('!isPublicStatus(into.status) && current.submittedBy'), 'only while the target is private');
-    assert.ok(undo.includes('eq(featureRequestVotes.featureId, current.mergedIntoId), eq(featureRequestVotes.userId, current.submittedBy)'));
-    assert.ok(undo.includes('syncVoteCount(db, current.mergedIntoId)'));
+    assert.ok(undo.indexOf('if (unmergeFrom) set.mergedIntoId = null;') < undo.indexOf('await db.update(featureRequests).set(set)'));
+    const del = undo.indexOf('await db.delete(featureRequestVotes)');
+    assert.ok(del > undo.indexOf('await db.update(featureRequests).set(set)'), 'the vote goes only after the save');
+    assert.ok(undo.includes('if (into && !isPublicStatus(into.status))'), 'only while the target is private');
+    assert.ok(undo.includes('eq(featureRequestVotes.featureId, unmergeFrom), eq(featureRequestVotes.userId, current.submittedBy)'));
+    assert.ok(undo.includes('syncVoteCount(db, unmergeFrom)'));
 });
 
 check('Help Centre form and the chat card both show the message', () => {

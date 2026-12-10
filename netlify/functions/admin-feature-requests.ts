@@ -374,18 +374,22 @@ export default withLambda(async (event) => {
         if (Object.keys(set).length === 1) return json(400, { error: 'Nothing to update.' });
 
         // Undoing a merge (Duplicate → any other status): FR#93 gave the submitter a vote on the request it was
-        // merged into. While that request is private nobody could have voted on it by hand, so the vote came
-        // from the merge: take it back, so a wrong match leaves nothing behind (review of #1104).
-        if (newStatus && current.status === 'duplicate' && newStatus !== 'duplicate' && current.mergedIntoId) {
-            set.mergedIntoId = null;
-            const [into] = await db.select({ status: featureRequests.status }).from(featureRequests).where(eq(featureRequests.id, current.mergedIntoId)).limit(1);
-            if (into && !isPublicStatus(into.status) && current.submittedBy) {
-                await db.delete(featureRequestVotes).where(and(eq(featureRequestVotes.featureId, current.mergedIntoId), eq(featureRequestVotes.userId, current.submittedBy)));
-                await syncVoteCount(db, current.mergedIntoId);
-            }
-        }
+        // merged into. While that request is private the vote almost always came from the merge: take it back,
+        // so a wrong match leaves nothing behind (review of #1104). Known edge: a vote they cast while it was
+        // public (or via an integration-scenario upvote) is removed too; there is no column to tell them apart.
+        // The vote is removed only after the status change has saved, so a failed save leaves both as they were.
+        const unmergeFrom = (newStatus && current.status === 'duplicate' && newStatus !== 'duplicate' && current.mergedIntoId) ? current.mergedIntoId : null;
+        if (unmergeFrom) set.mergedIntoId = null;
 
         await db.update(featureRequests).set(set).where(eq(featureRequests.id, id));
+
+        if (unmergeFrom && current.submittedBy) {
+            const [into] = await db.select({ status: featureRequests.status }).from(featureRequests).where(eq(featureRequests.id, unmergeFrom)).limit(1);
+            if (into && !isPublicStatus(into.status)) {
+                await db.delete(featureRequestVotes).where(and(eq(featureRequestVotes.featureId, unmergeFrom), eq(featureRequestVotes.userId, current.submittedBy)));
+                await syncVoteCount(db, unmergeFrom);
+            }
+        }
 
         // US06: notify submitter + voters when the status actually changes.
         if (newStatus && newStatus !== current.status) {
