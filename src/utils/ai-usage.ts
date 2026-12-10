@@ -45,10 +45,20 @@ export const LIST_PRICE_PER_1K: Record<string, { input: number; output: number }
     'voyage-3.5-lite':           { input: 0.00002, output: 0 },
 };
 
-/** Cost of one call in USD, as a 6-dp string. Pure — the rate lookup is the caller's. */
-export function costUsdFor(inputTokens: number, outputTokens: number, rate: { input: number; output: number } | null): string {
+/** Anthropic prompt caching, as a share of the model's input price: reading a cached opening costs a
+ *  tenth; writing it (the 5-minute cache) costs 1.25×. src/utils/prompt-cache.ts. */
+export const CACHE_READ_PRICE_FACTOR = 0.1;
+export const CACHE_WRITE_PRICE_FACTOR = 1.25;
+
+/** Cost of one call in USD, as a 6-dp string. Pure — the rate lookup is the caller's. `inputTokens` is
+ *  the UNCACHED input only (the API's usage.input_tokens); cached reads and writes are priced apart. */
+export function costUsdFor(
+    inputTokens: number, outputTokens: number, rate: { input: number; output: number } | null,
+    cache: { readTokens?: number; writeTokens?: number } = {},
+): string {
     if (!rate) return '0';
-    return ((inputTokens / 1000) * rate.input + (outputTokens / 1000) * rate.output).toFixed(6);
+    const cachedInput = (cache.readTokens ?? 0) * CACHE_READ_PRICE_FACTOR + (cache.writeTokens ?? 0) * CACHE_WRITE_PRICE_FACTOR;
+    return (((inputTokens + cachedInput) / 1000) * rate.input + (outputTokens / 1000) * rate.output).toFixed(6);
 }
 
 export interface AiUsageParams {
@@ -58,6 +68,11 @@ export interface AiUsageParams {
     model: string;               // must match aiModelPricing.modelKey, e.g. 'gpt-4o-mini'
     inputTokens: number;
     outputTokens: number;
+    /** Prompt caching (src/utils/prompt-cache.ts): the API's usage.cache_read_input_tokens and
+     *  cache_creation_input_tokens. Priced at their own rates; the row's input_tokens records ALL input
+     *  (uncached + read + written), so prompt-size figures read the same with caching on or off. */
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     taskRunId?: number | null;
     sessionId?: string | null;
     // US-GDPR-4.2.2: data categories present in the prompt. Defaults to ['general'].
@@ -108,7 +123,9 @@ async function writeUsageRow(params: AiUsageParams): Promise<void> {
         const rate = pricing
             ? { input: parseFloat(pricing.inputCostPer1kTokens), output: parseFloat(pricing.outputCostPer1kTokens) }
             : LIST_PRICE_PER_1K[params.model] ?? null;
-        const costUsd = params.costUsdOverride ?? costUsdFor(params.inputTokens, params.outputTokens, rate);
+        const cacheRead = params.cacheReadTokens ?? 0;
+        const cacheWrite = params.cacheWriteTokens ?? 0;
+        const costUsd = params.costUsdOverride ?? costUsdFor(params.inputTokens, params.outputTokens, rate, { readTokens: cacheRead, writeTokens: cacheWrite });
 
         // A caller that knows only the assistant (the quality reviewer, for one) still belongs to a
         // workspace, and the COGS dashboard groups by workspace — an unattributed row is a cost
@@ -125,7 +142,7 @@ async function writeUsageRow(params: AiUsageParams): Promise<void> {
             userId:         params.userId       ?? null,
             assistantId:    params.assistantId  ?? null,
             model:          params.model,
-            inputTokens:    params.inputTokens,
+            inputTokens:    params.inputTokens + cacheRead + cacheWrite,
             outputTokens:   params.outputTokens,
             costUsd,
             taskRunId:      params.taskRunId    ?? null,

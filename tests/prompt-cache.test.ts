@@ -1,0 +1,81 @@
+// tests/prompt-cache.test.ts
+// Owner, 2026-12-10: cache the chat's unchanging opening WITHOUT changing a word of the prompt, so the model's
+// behaviour cannot change. Held here: the text sent is identical with caching on or off, the marker never
+// reaches the model, nothing live sits above the cut, and cached tokens are priced at their own rates.
+// Run:  npx tsx tests/prompt-cache.test.ts
+
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { CACHE_CUT, MIN_CACHE_CHARS, stripCacheCut, systemForCall } from '../src/utils/prompt-cache';
+import { costUsdFor, LIST_PRICE_PER_1K } from '../src/utils/ai-usage';
+import { ROUTES } from '../netlify/functions/chat-orchestrator';
+import { resolveTaskCosts } from '../src/utils/task-costs';
+
+let passed = 0;
+function check(name: string, fn: () => void) { fn(); console.log(`  ✓ ${name}`); passed++; }
+const joined = (v: ReturnType<typeof systemForCall>) => typeof v === 'string' ? v : v.map((b) => b.text).join('');
+
+const head = 'H'.repeat(MIN_CACHE_CHARS + 10);
+const prompt = [head, CACHE_CUT, 'LIVE DATA', 'MORE RULES'].join('\n\n');
+const expected = [head, 'LIVE DATA', 'MORE RULES'].join('\n\n');
+
+console.log('Chat prompt caching: same words, cached opening');
+
+check('off: one plain string, marker removed, otherwise unchanged', () => {
+    assert.strictEqual(systemForCall(prompt, false), expected);
+});
+
+check('on: two blocks whose text is exactly the uncached prompt; only the first is cached', () => {
+    const v = systemForCall(prompt, true);
+    assert.ok(Array.isArray(v) && v.length === 2, 'two blocks');
+    assert.strictEqual(joined(v), expected);
+    assert.strictEqual(v[0].text, head);
+    assert.deepStrictEqual(v[0].cache_control, { type: 'ephemeral' });
+    assert.strictEqual(v[1].cache_control, undefined);
+    assert.ok(!joined(v).includes(CACHE_CUT));
+});
+
+check('on, but the opening is too short to cache: plain string', () => {
+    const short = ['short', CACHE_CUT, 'LIVE'].join('\n\n');
+    assert.strictEqual(systemForCall(short, true), 'short\n\nLIVE');
+});
+
+check('no marker (every other role): unchanged either way', () => {
+    assert.strictEqual(systemForCall(expected, true), expected);
+    assert.strictEqual(stripCacheCut(expected), expected);
+});
+
+const rc = (live: string) => ({
+    assistantName: 'A', jobRole: null, baseSystemPrompt: null, onboardingContext: { primary_platforms: ['linkedin'] },
+    business: { name: 'Juniper & Co', industry: null, description: null }, taskCosts: resolveTaskCosts([]),
+    contentSnapshot: `POSTS-${live}`, commentsBlock: `COMMENTS-${live}`, messagesBlock: `MESSAGES-${live}`, inspoBlock: `INSPO-${live}`,
+}) as Parameters<(typeof ROUTES)[string]['buildRolePrompt']>[0];
+
+check('Social prompt: one marker, nothing live above it, and the opening is the same whatever the live data', () => {
+    const a = ROUTES.social_media_manager.buildRolePrompt(rc('one'));
+    const b = ROUTES.social_media_manager.buildRolePrompt(rc('two'));
+    assert.strictEqual(a.split(CACHE_CUT).length, 2, 'exactly one marker');
+    const [aHead, aTail] = a.split(CACHE_CUT);
+    for (const live of ['POSTS-one', 'COMMENTS-one', 'MESSAGES-one', 'INSPO-one']) {
+        assert.ok(!aHead.includes(live), `${live} is above the cut`);
+        assert.ok(aTail.includes(live), `${live} is missing below the cut`);
+    }
+    assert.strictEqual(aHead, b.split(CACHE_CUT)[0]);
+});
+
+check('chat-orchestrator: every chat call sends systemParam, the handoff strips the marker', () => {
+    const src = readFileSync(new URL('../netlify/functions/chat-orchestrator.ts', import.meta.url), 'utf8');
+    assert.strictEqual(src.indexOf('sanitizeForModel(system)'), -1, 'a call still sends the raw system string');
+    assert.ok(src.includes('system: sanitizeForModel(stripCacheCut(shadowSystem))'), 'handoff must strip the marker');
+    assert.strictEqual(src.split('system: sanitizeForModel(systemParam)').length - 1, 2, 'reply + card retry');
+});
+
+check('cost: cached reads at a tenth, writes at 1.25×, uncached input at full price', () => {
+    const r = LIST_PRICE_PER_1K['claude-opus-5-5'];
+    assert.strictEqual(costUsdFor(1000, 0, r), '0.004000');
+    assert.strictEqual(costUsdFor(1000, 0, r, { readTokens: 10_000 }), '0.008000');   // 1000 + 10000×0.1
+    assert.strictEqual(costUsdFor(0, 0, r, { writeTokens: 1000 }), '0.005000');
+    assert.strictEqual(costUsdFor(1000, 1000, { input: 0.003, output: 0.015 }), '0.018000'); // unchanged without cache
+});
+
+console.log(`\n${passed} checks passed`);

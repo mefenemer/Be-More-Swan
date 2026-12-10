@@ -48,7 +48,8 @@ check('the drafting gateway, the chat and the known cut points are protected', (
     const gw = read('src/lib/ai-gateway.ts');
     assert.strictEqual((gw.match(/system: sanitizeForModel\(req\.system\)/g) || []).length, 2, 'both gateway calls');
     const chat = read('netlify/functions/chat-orchestrator.ts');
-    assert.ok(chat.includes('system: sanitizeForModel(system),') && chat.includes('system: sanitizeForModel(shadowSystem),'));
+    // systemParam: the same prompt, possibly as cached blocks (src/utils/prompt-cache.ts) — sanitizeForModel walks arrays.
+    assert.ok(chat.includes('system: sanitizeForModel(systemParam),') && chat.includes('system: sanitizeForModel(stripCacheCut(shadowSystem)),'));
     assert.ok(read('src/utils/draft-variety.ts').includes('safeSlice((s || \'\').replace(/\\s+/g, \' \').trim(), max)'), 'the variety cut (the actual culprit)');
     assert.ok(read('src/utils/team-activity.ts').includes('safeSlice(s.replace(/\\s+/g, \' \').trim(), max)'));
 });

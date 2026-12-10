@@ -20,6 +20,7 @@ import { aiVideoPriceText, formatCost, taskCostLabel, type TaskCosts } from '../
 const cost = (c: TaskCosts, key: string): string => taskCostLabel(key, c) ?? 'tasks';
 import { getTaskCosts } from '../../src/utils/task-costs';
 import { sanitizeForModel } from '../../src/utils/text-safe';
+import { CACHE_CUT, chatCacheOnFor, stripCacheCut, systemForCall } from '../../src/utils/prompt-cache';
 import { postTeamChatReply, teamNoteForChatTurn, teamThreadPromptBlock } from '../../src/utils/team-messages';
 import { SPECIAL_CATEGORY_RULE, specialCategoryRuleFor } from '../../src/constants/special-category-rule';
 import { isRetiredSetupAnswer } from '../../src/constants/retired-setup-answers';
@@ -3265,6 +3266,10 @@ NEVER say a post has been drafted, written, saved, scheduled or queued for revie
                 // platform when none are configured (as Admin ▸ Model & rules shows it).
                 platformCraftBlock(platforms.length ? platforms : ['instagram', 'linkedin', 'facebook', 'x', 'threads']),
                 socialSurfaces(rc.taskCosts),
+                // Everything above is the same on every turn; the live posts start here. The chat caches the
+                // text above when prompt caching is on for this role, and the marker never reaches the model
+                // (src/utils/prompt-cache.ts). Nothing live may go above it: it would only miss the cache.
+                CACHE_CUT,
                 rc.contentSnapshot ?? 'YOUR POSTS — your list of posts could not be read this turn. Do not guess at what is drafted, scheduled or published: if the user asks about an existing post, say you cannot see it right now and point them to the "Posts" tab.',
                 rc.commentsBlock ?? '',
                 rc.messagesBlock ?? '',
@@ -4111,7 +4116,8 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 async (model, thinking) => ({ model, response: await anthropic.messages.create(adaptForModel({
                     model,
                     max_tokens: targetRoute.maxTokens,
-                    system: sanitizeForModel(shadowSystem),
+                    // A one-off call: nothing to cache, and the role prompt's cache marker must not reach the model.
+                    system: sanitizeForModel(stripCacheCut(shadowSystem)),
                     messages: [{
                         role: 'user' as const,
                         content: `Background handoff (automated — the user approved this handoff; they are not addressing you directly). "${assistantRow.name}" needs your output to finish its own task. Work the payload below and respond in your usual format; keep the reply brief.\n\nHandoff payload:\n${handoff.payloadJson}`,
@@ -4158,13 +4164,16 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         // The role's model from Admin ▸ Assistants ▸ Model & rules (src/utils/assistant-model.ts);
         // none chosen = route.model, exactly as before. Held at low thinking: a 26s request.
         const replyStartedAt = Date.now();
+        // The same words either way: with prompt caching on for this role, the unchanging opening goes as a
+        // cached block (src/utils/prompt-cache.ts). The card retry below sends the identical value.
+        const systemParam = systemForCall(system, await chatCacheOnFor(assistantRow.roleKey));
         const { response, model: chatModel } = await withRoleModel(
             await loadRoleModel(db, assistantRow.roleKey), route.model,
             async (model, thinking) => ({ model, response: await anthropic.messages.create(adaptForModel({
                 model,
                 max_tokens: route.maxTokens,
                 // Half-emoji anywhere in the assembled prompt make the request invalid JSON (text-safe.ts).
-                system: sanitizeForModel(system),
+                system: sanitizeForModel(systemParam),
                 messages: sanitizeForModel(llmMessages),
             }, model, thinking) as Anthropic.MessageCreateParamsNonStreaming) }),
             { requestPath: true, label: 'chat' },
@@ -4177,6 +4186,8 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
             model: chatModel,
             inputTokens: response.usage.input_tokens,
             outputTokens: response.usage.output_tokens,
+            cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+            cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
             sessionId: `chat:${session.id}`,
             dataCategories: ['business_context'],
         });
@@ -4229,10 +4240,10 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 const retry = await anthropic.messages.create(adaptForModel({
                     model: chatModel,
                     max_tokens: route.maxTokens,
-                    system: sanitizeForModel(system),
+                    system: sanitizeForModel(systemParam),
                     messages: sanitizeForModel([...llmMessages, { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
                 }, chatModel, 'off') as Anthropic.MessageCreateParamsNonStreaming, { timeout: retryMs, maxRetries: 0 });
-                await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
+                await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, cacheReadTokens: retry.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: retry.usage.cache_creation_input_tokens ?? 0, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;
                 const reparsed = route.parseResponse(again);
                 console.warn(reportRetry ? '[chat-orchestrator] reply said a report was sent with no card — asked again' : '[chat-orchestrator] prose reply pointed at a card it did not send — asked again as JSON', { role: assistantRow.roleKey, sessionId: session.id, recovered: !!reparsed.uiElement });
