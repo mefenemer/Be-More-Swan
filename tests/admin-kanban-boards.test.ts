@@ -29,7 +29,7 @@ const between = (a: string, b: string) => {
 const ctx: any = {};
 vm.createContext(ctx);
 vm.runInContext(`${between('const IR_REVIEW_MERGE', 'const IR_SOURCE_LABEL')}; this.irColumnOf = irColumnOf;`, ctx);
-vm.runInContext(`${between('const FR_COLUMN_OF_STATUS', 'const FR_PRIORITY_RANK')}; const frColumnOf = (it) => FR_COLUMN_OF_STATUS[it.status] || 'review'; this.frColumnOf = frColumnOf; this.FR_STATUS_FOR_COLUMN = FR_STATUS_FOR_COLUMN;`, ctx);
+vm.runInContext(`${between('const FR_COLUMN_OF_STATUS', 'const FR_PRIORITY_RANK')}; this.frColumnOf = frColumnOf; this.FR_STATUS_FOR_COLUMN = FR_STATUS_FOR_COLUMN;`, ctx);
 
 console.log('admin-kanban-boards');
 
@@ -49,12 +49,12 @@ check('Fix pipeline: statuses and dev fields land in the right column', () => {
     assert.strictEqual(c({ status: 'roadmap' }), 'closed');
 });
 
-check('Feature requests: ten statuses fold into six columns, and each column has a status to drop to', () => {
+check('Feature requests: ten statuses fold into seven columns, and each column has a status to drop to', () => {
     const c = ctx.frColumnOf;
     assert.deepStrictEqual(
         ['pending_review', 'under_review', 'open', 'planned', 'brief_ready', 'in_progress', 'on_hold', 'released', 'declined', 'duplicate'].map((s) => c({ status: s })),
-        ['review', 'backlog', 'backlog', 'planned', 'building', 'building', 'backlog', 'released', 'closed', 'closed']);
-    for (const col of ['review', 'backlog', 'planned', 'building', 'released', 'closed']) {
+        ['backlog', 'review', 'backlog', 'planned', 'building', 'building', 'onhold', 'released', 'closed', 'closed']);
+    for (const col of ['backlog', 'review', 'onhold', 'planned', 'building', 'released', 'closed']) {
         const st = ctx.FR_STATUS_FOR_COLUMN[col];
         assert.ok(st, col);
         assert.strictEqual(c({ status: st }), col, `${col} → ${st} lands back in ${col}`);
@@ -75,7 +75,7 @@ check('Fix pipeline drops: only Waiting on others and close; Claude moves the re
 check('Feature requests: Released and Declined ask first (they notify voters)', () => {
     const drop = between("onDrop: async (it, to) => {", 'onOpen: (it) =>');
     assert.ok(drop.includes("if (to === 'released' || to === 'closed')") && drop.includes('window.confirmModal'));
-    assert.ok(drop.includes('await frSetStatus(it.id, status)'));
+    assert.ok(drop.includes('await frSetStatus(it.id, status, { asked: true })'));
 });
 
 check('both pages default to the board and remember the choice; List keeps the old views', () => {
@@ -116,11 +116,47 @@ check('items added by hand land in the first bucket (owner 2026-11-13)', () => {
     assert.ok(create.includes('userId: admin.id'), 'the admin is the reporter (never a customer)');
     assert.ok(!create.includes('notifyIssueUser') && !create.includes('notifyAdmins'), 'adding tells nobody');
     assert.strictEqual(ctx.irColumnOf({ status: 'reported' }), 'new');
-    // Feature requests: + Add request → pending_review → the To review column.
+    // Feature requests: + Add request → pending_review → the Backlog column (owner 2026-12-10).
     const fr = read('netlify/functions/admin-feature-requests.ts');
     const ins = fr.slice(fr.indexOf('const [inserted] = await db.insert(featureRequests)'));
     assert.ok(/status: 'pending_review',\s*source: 'manual'/.test(ins.slice(0, 600)), 'admin-added request is pending_review');
-    assert.strictEqual(ctx.frColumnOf({ status: 'pending_review' }), 'review');
+    assert.strictEqual(ctx.frColumnOf({ status: 'pending_review' }), 'backlog');
+});
+
+check('Feature board: Backlog, To Review, On Hold, Planned first; priority order; side panel (owner 2026-12-10)', () => {
+    const cols = between('const FR_BOARD_COLUMNS = [', '];');
+    const keys = [...cols.matchAll(/key: '([a-z]+)'/g)].map((m) => m[1]);
+    assert.deepStrictEqual(keys, ['backlog', 'review', 'onhold', 'planned', 'building', 'released', 'closed']);
+    assert.ok(cols.includes("label: 'To Review'") && cols.includes("label: 'On Hold'"));
+    // Built but switched off reads "On hold" too, so it sits in On Hold, whatever its status says.
+    assert.strictEqual(ctx.frColumnOf({ status: 'in_progress', proof: { goLiveHold: 'waiting for 3 Dec' } }), 'onhold');
+    assert.strictEqual(ctx.frColumnOf({ status: 'in_progress', proof: { goLiveHold: 'x', liveAt: '2026-12-01' } }), 'building');
+    assert.strictEqual(ctx.frColumnOf({ status: 'released', proof: { goLiveHold: 'x' } }), 'released');
+    const board = between('function frBoard() {', 'async function frMergeRequest');
+    assert.ok(board.includes("defaultSort: 'priority'"), 'priority is the default sort');
+    assert.ok(board.includes("{ key: 'priority', label: 'Priority', compare: (a, b) => (FR_PRIORITY_RANK[a.priority] ?? 9) - (FR_PRIORITY_RANK[b.priority] ?? 9)"));
+    assert.ok(between('const FR_COLUMN_OF_STATUS', 'function frBoardCard').includes('const FR_PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };'));
+    assert.ok(board.includes("id: 'feature-board'"), 'fresh view state, so a remembered sort does not win');
+    assert.ok(board.includes('onOpen: (it) => openRoadmapEdit(it.id)'));
+    const form = between('<div id="fr-form"', '<!-- Board pane');
+    assert.ok(form.startsWith('<div id="fr-form" class="hidden fixed inset-0 z-40"'), 'overlay');
+    assert.ok(/id="fr-form-panel"[^>]*class="[^"]*absolute right-0 top-0 bottom-0[^"]*"[^>]*transform:translateX\(100%\)/.test(form), 'panel docked right, off-screen until opened');
+    assert.ok(between('function openRoadmapEdit(id)', 'function closeRoadmapForm').includes('frShowFormPanel();'));
+    assert.ok(between('function closeRoadmapForm() {', 'async function frEnhanceDescription').includes("panel.style.transform = 'translateX(100%)'"));
+
+    // Review of #1102: parking/accepting a private card asks first; Escape/backdrop ask before losing typing.
+    const drop = between('onDrop: async (it, to) => {', 'onOpen: (it) =>');
+    // Going public or coming off the public board asks first on every path: drag, List dropdown, edit panel.
+    assert.ok(drop.includes('frConfirmPublicMove(it, status)') && drop.includes('frSetStatus(it.id, status, { asked: true })'));
+    const guard = between('async function frConfirmPublicMove(it, status) {', 'async function frSetStatus(');
+    assert.ok(guard.includes('!wasPublic && goesPublic') && guard.includes('wasPublic && !goesPublic'));
+    assert.ok(between('async function frSetStatus(', 'const FR_BOARD_COLUMNS').includes('if (!opts.asked && !(await frConfirmPublicMove('));
+    assert.ok(between('async function submitRoadmapForm() {', 'async function deleteRoadmapItem').includes('frConfirmPublicMove(_frItems.find(x => x.id === Number(id)), status)'));
+    assert.ok(between('async function frGanttDrop(e, quarter) {', '// ── Epic: Superadmin').includes('if (!(await frConfirmPublicMove(it, body.status)))'), 'Gantt drag asks too');
+    assert.ok(form.includes(`onkeydown="if (event.key === 'Escape') frDismissForm()"`) && form.includes('onclick="frDismissForm()" data-fr-form-backdrop'));
+    const dismiss = between('async function frDismissForm() {', 'function closeRoadmapForm() {');
+    assert.ok(dismiss.includes('frFormValues() !== _frFormSnapshot || reviewing') && dismiss.includes('window.confirmModal'));
+    assert.ok(board.includes("test: (it) => it.status === 'pending_review' || it.status === 'under_review'"), 'Needs me = only what waits on an admin');
 });
 
 check('Feature board: a held request in Building shows an On hold pill (owner 2026-11-14)', () => {
@@ -149,7 +185,9 @@ check('On Hold status: one list everywhere (TS, admin page, SQL, script, public 
     const statusList = ts.slice(ts.indexOf('export const FR_STATUSES'), ts.indexOf('] as const;', ts.indexOf('export const FR_STATUSES')));
     assert.ok(statusList.includes("'on_hold'"), 'FR_STATUSES has on_hold');
     assert.ok(/on_hold: 'On Hold'/.test(ts), 'TS label');
-    assert.ok(/PUBLIC_STATUSES[^\n]*'on_hold'/.test(ts), 'still on the public board');
+    // Owner 2026-12-10: only Planned and later are public; On Hold and Open stay private.
+    assert.ok(/PUBLIC_STATUSES: readonly FeatureStatus\[\] = \['planned', 'brief_ready', 'in_progress', 'released'\];/.test(ts), 'public = Planned and later');
+    assert.ok(html.includes("const FR_PUBLIC_STATUSES = ['planned', 'brief_ready', 'in_progress', 'released'];"), 'admin mirror matches');
     assert.ok(!/ROADMAP_STATUSES[^\n]*'on_hold'/.test(ts), 'not on the roadmap');
     assert.ok(between('const FR_STATUSES = [', '\n').includes("'on_hold'"), 'admin FR_STATUSES');
     assert.ok(html.includes("on_hold: 'On Hold'") && html.includes('<option value="on_hold">On Hold</option>'), 'admin label + filter');
@@ -160,7 +198,9 @@ check('On Hold status: one list everywhere (TS, admin page, SQL, script, public 
     }
     assert.ok(/const STATUSES = \[[^\]]*'on_hold'/.test(read('scripts/feature-requests.ts')), 'script accepts on_hold');
     const help = read('help-content.html');
-    assert.ok(help.includes('<option value="on_hold">On Hold</option>') && help.includes("'On Hold':"), 'public board filter + style');
+    const filter = help.slice(help.indexOf('<select id="fr-filter-status"'), help.indexOf('</select>', help.indexOf('<select id="fr-filter-status"')));
+    assert.ok(!filter.includes('value="on_hold"') && !filter.includes('value="open"'), 'public filter offers only public statuses');
+    assert.ok(help.includes("'On Hold':"), 'style kept for the submitter\'s own list');
 });
 
 console.log(`\n${passed} passed`);
