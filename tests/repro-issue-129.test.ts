@@ -112,6 +112,39 @@ async function main() {
         assert.ok(!same.replaced && same.storyboard === storyboard);
     });
 
+    await check('no line is ever longer than a scene allows, so a later edit cannot cut the script (review of #1094)', () => {
+        assert.ok(vs);
+        // Like the reviewer's case (169 words, 948 characters, 4 scenes → a 291-character last line): 157 words, 782 characters.
+        const sentence = 'Every season of life asks us to grow in a new direction and trust the roots we have.';
+        const long = Array.from({ length: 9 }, () => sentence).join(' ') + ' Let us talk soon.';
+        const brief60 = { ...BRIEF, lengthS: 60 };
+        // 782 characters can't go into 3 lines of 240: a rewrite with 3 scenes is refused, not cut.
+        assert.ok(!vs!.scriptFitsScenes(long, 3, brief60));
+        for (const n of [4, 5, 8]) {
+            const lines = vs!.splitOwnScript(long, n, 240);
+            assert.strictEqual(lines.join(' '), long, `${n} lines keep every word`);
+            assert.ok(lines.every((l: string) => l.length <= 240), `${n} lines: ${lines.map((l: string) => l.length).join('/')}`);
+        }
+        // A rewrite keeps its scenes: one that can't hold the script is refused, not cut.
+        const two = vs!.readWordsChange({ script: long }, BRIEF, { keepScenes: 3 });
+        assert.ok(!two.ok && /3 scenes/.test(two.error) && /Plan it again/.test(two.error), 'a rewrite with too few scenes says so');
+        assert.ok(vs!.readWordsChange({ script: long }, BRIEF, { keepScenes: 5 }).ok);
+        // A fresh plan with too few scenes grows them (same picture shown twice), ids renumbered.
+        const three = { title: 't', caption: '', scenes: [1, 2, 3].map((i) => ({ id: `s${i}`, beat: 'value', source: 'stock_video', keywords: `k${i}`, targetS: 5, voiceover: 'x' })) } as any;
+        const grown = vs!.withOwnScript(three, long, brief60, { canAddScenes: true }).storyboard;
+        assert.ok(grown.scenes.length >= 4 && grown.scenes.every((s: any) => s.voiceover.length <= 240), grown.scenes.map((s: any) => s.voiceover.length).join('/'));
+        assert.strictEqual(grown.scenes.map((s: any) => s.voiceover).join(' '), long);
+        assert.deepStrictEqual(grown.scenes.map((s: any) => s.id), grown.scenes.map((_: any, i: number) => `s${i + 1}`));
+    });
+
+    await check('a script with fewer words than scenes is refused with the real reason (review of #1094)', () => {
+        assert.ok(vs);
+        const tiny = vs!.readWordsChange({ script: 'Grow.' }, BRIEF);
+        assert.ok(!tiny.ok && /at least 3/.test(tiny.error));
+        const fewer = vs!.readWordsChange({ script: 'Grow like kudzu now.' }, BRIEF, { keepScenes: 5 });
+        assert.ok(!fewer.ok && /at least 5/.test(fewer.error));
+    });
+
     await check('the planner is told it is a script to keep, and no word budget trims it', async () => {
         const sb = await import('../src/lib/storyboard');
         const prompt = sb.storyboardUserPrompt({ brief: { ...BRIEF, lengthS: 60 }, businessName: 'Kudzu', businessFacts: '', library: [], today: '2026-12-10', feedback: FEEDBACK_2448, ownScript: SCRIPT.replace(/\s+/g, ' ') } as any);
@@ -120,7 +153,7 @@ async function main() {
         assert.ok(/WORD FOR WORD/.test(prompt));
         const producer = read('src/utils/video-producer.ts');
         assert.ok(/const over = ownScript \? null : scriptOverBudget/.test(producer), 'the over-budget re-plan is skipped for an owner\'s script');
-        assert.ok(/withOwnScript\(storyboard, ownScript, brief\)/.test(producer), 'planProject lays the script over the scenes');
+        assert.ok(/withOwnScript\(storyboard, ownScript, brief, \{ canAddScenes: !mode \}\)/.test(producer), 'planProject lays the script over the scenes');
     });
 
     await check('the chat puts the owner\'s words in "script", and the Videos tab can send them too', () => {

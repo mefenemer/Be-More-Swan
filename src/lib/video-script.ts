@@ -8,7 +8,7 @@
  * and whatever the planner returns, the scenes end up carrying exactly these words. Pure.
  */
 import type { Scene, Storyboard, VideoBrief } from './storyboard';
-import { VIDEO_LENGTHS, isLongLength, maxLineChars, wordsPerSecondFor } from './storyboard';
+import { VIDEO_LENGTHS, isLongLength, maxLineChars, maxScenesFor, minScenesFor, wordsPerSecondFor } from './storyboard';
 import { VIDEO_NOTES_MAX_CHARS } from './storyboard';
 export { VIDEO_NOTES_MAX_CHARS, ownScriptBlock } from './storyboard';
 import { VOICEOVER_MAX_CHARS, LONG_VOICEOVER_MAX_CHARS } from './tts';
@@ -66,32 +66,39 @@ export function splitOwnScript(script: string, n: number, max: number): string[]
     if (!text) return [];
     const points = breakPoints(text);
     const lines = Math.max(1, Math.min(n, points.length + 1));
-    const cuts: number[] = [];
-    let start = 0;
-    let first = 0;                                         // index of the first break after `start`
-    for (let k = 1; k < lines; k++) {
-        const target = start + (text.length - start) / (lines - k + 1);
-        const reach = (text.length - start) / (lines - k + 1) * 0.45;
-        // Leave a break for every line still to come after this one.
-        const last = points.length - (lines - k);
-        const open = points.slice(first, last + 1);
-        const fitting = open.filter((p) => p.at - start <= max);
-        const pool = fitting.length ? fitting : open;
-        if (!pool.length) break;
-        const off = (p: { at: number }) => Math.abs(p.at - target);
-        const best = pool.reduce((a, b) => {
-            const sa = (off(a) <= reach ? a.weight * 1000 : 0) - off(a);
-            const sb = (off(b) <= reach ? b.weight * 1000 : 0) - off(b);
-            return sb > sa ? b : a;
-        });
-        cuts.push(best.at);
-        start = best.at;
-        first = points.indexOf(best) + 1;
+    // Best breaks over the whole script (a greedy pick could leave the last line over `max` — review of
+    // #1094). Positions: 0, every break, the end. A line over `max` costs more than any other choice, so
+    // it only happens when nothing else fits; then even lines, then sentence ends, then clauses.
+    const at = [0, ...points.map((p) => p.at), text.length];
+    const weight = [0, ...points.map((p) => p.weight), 3];
+    const share = text.length / lines;
+    const cost = (a: number, b: number) => {
+        const len = at[b] - at[a];
+        const over = len > max ? 1e9 + (len - max) * 1e3 : 0;
+        const breakPenalty = b === at.length - 1 ? 0 : weight[b] === 3 ? 0 : weight[b] === 2 ? 0.5 : 1.5;
+        return over + ((len - share) / share) ** 2 + breakPenalty;
+    };
+    const last = at.length - 1;
+    // best[k][j]: cheapest way to end line k at position j; from[k][j]: where that line began.
+    const best: number[][] = Array.from({ length: lines + 1 }, () => new Array(at.length).fill(Infinity));
+    const from: number[][] = Array.from({ length: lines + 1 }, () => new Array(at.length).fill(-1));
+    best[0][0] = 0;
+    for (let k = 1; k <= lines; k++) {
+        for (let j = k; j <= last - (lines - k); j++) {
+            for (let i = j - 1; i >= k - 1; i--) {
+                if (best[k - 1][i] === Infinity) continue;
+                // Far longer than a line can be and something shorter already fits: stop looking back.
+                if (at[j] - at[i] > max * 2 && best[k][j] < 1e9) break;
+                const c = best[k - 1][i] + cost(i, j);
+                if (c < best[k][j]) { best[k][j] = c; from[k][j] = i; }
+            }
+        }
     }
+    const cuts: number[] = [];
+    for (let k = lines, j = last; k > 0; k--) { cuts.unshift(j); j = from[k][j]; }
     const out: string[] = [];
-    let from = 0;
-    for (const c of cuts) { out.push(text.slice(from, c).trim()); from = c; }
-    out.push(text.slice(from).trim());
+    let prev = 0;
+    for (const c of cuts) { out.push(text.slice(at[prev], at[c]).trim()); prev = c; }
     return out.filter(Boolean);
 }
 
@@ -100,12 +107,33 @@ export function splitOwnScript(script: string, n: number, max: number): string[]
  * spoke exactly these words it is returned as it is; otherwise the script is laid over its scenes in
  * order (pictures, on-screen words and timing kept) — never the planner's own rewording.
  */
-export function withOwnScript(sb: Storyboard, script: string, brief: Pick<VideoBrief, 'lengthS'>): { storyboard: Storyboard; replaced: boolean } {
+export function withOwnScript(sb: Storyboard, script: string, brief: Pick<VideoBrief, 'lengthS'>, opts: { canAddScenes?: boolean } = {}): { storyboard: Storyboard; replaced: boolean } {
     const spoken = sb.scenes.map((s) => s.voiceover).filter(Boolean).join(' ');
-    if (sameWords(spoken, script)) return { storyboard: sb, replaced: false };
-    const lines = splitOwnScript(script, sb.scenes.length, maxLineChars(brief));
-    const scenes: Scene[] = sb.scenes.slice(0, Math.max(lines.length, 1)).map((s, i) => ({ ...s, voiceover: lines[i] ?? '' }));
+    const max = maxLineChars(brief);
+    if (sameWords(spoken, script) && sb.scenes.every((s) => (s.voiceover ?? '').length <= max)) return { storyboard: sb, replaced: false };
+    let scenes: Scene[] = sb.scenes.map((s) => ({ ...s }));
+    let lines = splitOwnScript(script, scenes.length, max);
+    // A FRESH plan with too few scenes for the words: the longest line's scene is shown twice (same
+    // picture), until every line fits or the video has its most scenes. Ids are renumbered as
+    // enforceStoryboard does — nothing is made for a fresh plan yet, so no asset is keyed to the old ids.
+    // A words-only rewrite keeps its scenes; readWordsChange refuses a script that can't fit them.
+    while (opts.canAddScenes && lines.some((l) => l.length > max) && scenes.length < maxScenesFor(brief)) {
+        const at = lines.reduce((b, l, i) => (l.length > lines[b].length ? i : b), 0);
+        scenes.splice(at + 1, 0, { ...scenes[at] });
+        scenes = scenes.map((s, i) => ({ ...s, id: `s${i + 1}` }));
+        lines = splitOwnScript(script, scenes.length, max);
+    }
+    // Every scene keeps a line: readWordsChange asks for a word a scene (at least minScenesFor on a fresh
+    // plan), so a fresh plan with more scenes than words loses only the spare ones, never below the minimum.
+    if (opts.canAddScenes && lines.length < scenes.length) scenes = scenes.slice(0, lines.length);
+    scenes = scenes.map((s, i) => ({ ...s, voiceover: lines[i] ?? '' }));
     return { storyboard: { ...sb, scenes }, replaced: true };
+}
+
+/** Does this script fit `scenes` lines of at most the brief's line length? */
+export function scriptFitsScenes(script: string, scenes: number, brief: Pick<VideoBrief, 'lengthS'>): boolean {
+    const lines = splitOwnScript(script, scenes, maxLineChars(brief));
+    return lines.length === scenes && lines.every((l) => l.length <= maxLineChars(brief));
 }
 
 export type WordsChange =
@@ -117,7 +145,7 @@ export type WordsChange =
  * script and a length. Too long is REFUSED with a reason, never cut (the cut is what lost #129's words).
  * A script makes the length grow to the shortest one that speaks it.
  */
-export function readWordsChange(body: { feedback?: unknown; script?: unknown; lengthS?: unknown }, brief: VideoBrief): WordsChange {
+export function readWordsChange(body: { feedback?: unknown; script?: unknown; lengthS?: unknown }, brief: VideoBrief, opts: { keepScenes?: number } = {}): WordsChange {
     const feedback = typeof body.feedback === 'string' ? body.feedback.trim() : '';
     if (feedback.length > VIDEO_NOTES_MAX_CHARS) {
         return { ok: false, error: `Those notes are ${feedback.length.toLocaleString('en-GB')} characters — the most is ${VIDEO_NOTES_MAX_CHARS.toLocaleString('en-GB')}. Shorten them, or give the exact words as the script.` };
@@ -138,5 +166,14 @@ export function readWordsChange(body: { feedback?: unknown; script?: unknown; le
         return { ok: false, error: `Your script is ${wordCount(script)} words — longer than a 60-second video can speak (about ${most} words). Shorten it and send it again.` };
     }
     lengthS = fits;
+    // A word for every scene (a fresh plan has at least minScenesFor; a rewrite keeps its scenes), and a
+    // rewrite's lines must each fit a scene — never cut later (review of #1094).
+    const scenes = opts.keepScenes ?? minScenesFor(brief);
+    if (wordCount(script) < scenes) {
+        return { ok: false, error: `Your script is ${wordCount(script)} word${wordCount(script) === 1 ? '' : 's'} — this video needs at least ${scenes}, one for each scene. Add to it and send it again.` };
+    }
+    if (opts.keepScenes && !scriptFitsScenes(script, opts.keepScenes, { lengthS })) {
+        return { ok: false, error: `Your script is too long for this video's ${opts.keepScenes} scenes (at most ${maxLineChars({ lengthS })} characters a scene). Send it with “Plan it again” instead, which can add scenes, or shorten it.` };
+    }
     return { ok: true, feedback, script, lengthS };
 }

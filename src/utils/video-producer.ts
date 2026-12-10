@@ -420,7 +420,7 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
         }
         // Whatever the planner wrote, the owner's script is what is spoken — laid over its scenes if it reworded it.
         if (ownScript) {
-            const own = withOwnScript(storyboard, ownScript, brief);
+            const own = withOwnScript(storyboard, ownScript, brief, { canAddScenes: !mode });
             storyboard = own.storyboard;
             changes = [...changes, own.replaced
                 ? 'Your script is used word for word, split across the scenes. Check where each line falls.'

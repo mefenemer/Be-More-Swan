@@ -479,7 +479,7 @@ export default withLambda(async (event) => {
     if (action === 'rewrite_script') {
         if (!['planned', 'failed'].includes(row.status) || !row.storyboard) return json(409, { error: 'There is no storyboard waiting to be checked.' });
         // Prod #129: notes and the owner's own script are never cut short; the length grows to speak the script.
-        const words = readWordsChange(body, row.brief as VideoBrief);
+        const words = readWordsChange(body, row.brief as VideoBrief, { keepScenes: (row.storyboard as Storyboard).scenes.length });
         if (!words.ok) return json(400, { error: words.error });
         const { feedback, script } = words;
         const said = [feedback, script].filter(Boolean).join('\n');
