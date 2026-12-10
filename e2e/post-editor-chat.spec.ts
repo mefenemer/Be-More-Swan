@@ -82,11 +82,33 @@ test.describe('wide screen', () => {
         } } });
         await openPost(page);
         await ask(page, 'Make it punchier');
-        await page.getByRole('button', { name: 'Yes, add it to my draft' }).click();
+        // FR#92: the post also goes to Facebook, so the card offers this platform only, or all of them.
+        await expect(page.getByRole('button', { name: 'Add to all 2 platforms' })).toBeVisible();
+        await page.getByRole('button', { name: 'Add to Instagram only' }).click();
         await expect(page.getByText('✓ Added to your draft')).toBeVisible();
         expect(sent(api).forPostId).toBe(601);
         expect(store.caption).toBe('You don’t have to carry it all.');
         await expect(page.getByRole('button', { name: 'Back to the post' })).toHaveCount(0);   // it's right there
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('FR#92: "Add to all platforms" puts the caption on this one and a rewritten one on the other', async ({ page, api, signedIn: _signedIn, pageErrors }) => {
+        const store = stubPost(api);
+        const adapts: Array<{ postId?: number; action?: string; from?: string; fromPlatform?: string }> = [];
+        api.set('rewrite-post-text', (_route, body) => {
+            adapts.push(body as never);
+            return { caption: 'Facebook version: you don’t have to carry it all.', overLimit: false };
+        });
+        api.set('chat-orchestrator', { chatSessionId: 9, message: { id: 1, role: 'assistant', content: 'Try this.', uiElement: {
+            type: 'social_post_draft', caption: 'You don’t have to carry it all.', hashtags: '', platforms: ['instagram'], forPostId: 601,
+        } } });
+        await openPost(page);
+        await ask(page, 'Change it on every platform');
+        await page.getByRole('button', { name: 'Add to all 2 platforms' }).click();
+        await expect(page.getByText('✓ Added to all 2 platforms, each suited to its platform')).toBeVisible();
+        expect(adapts).toEqual([expect.objectContaining({ postId: 602, action: 'adapt', from: 'You don’t have to carry it all.', fromPlatform: 'instagram' })]);
+        // Facebook's row saved only its caption, the rewritten one.
+        expect(store.patches).toContainEqual({ id: '602', body: { caption: 'Facebook version: you don’t have to carry it all.' } });
         expect(pageErrors).toEqual([]);
     });
 
