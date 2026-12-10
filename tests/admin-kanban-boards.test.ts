@@ -75,7 +75,7 @@ check('Fix pipeline drops: only Waiting on others and close; Claude moves the re
 check('Feature requests: Released and Declined ask first (they notify voters)', () => {
     const drop = between("onDrop: async (it, to) => {", 'onOpen: (it) =>');
     assert.ok(drop.includes("if (to === 'released' || to === 'closed')") && drop.includes('window.confirmModal'));
-    assert.ok(drop.includes('await frSetStatus(it.id, status)'));
+    assert.ok(drop.includes('await frSetStatus(it.id, status, { asked: true })'));
 });
 
 check('both pages default to the board and remember the choice; List keeps the old views', () => {
@@ -146,7 +146,12 @@ check('Feature board: Backlog, To Review, On Hold, Planned first; priority order
 
     // Review of #1102: parking/accepting a private card asks first; Escape/backdrop ask before losing typing.
     const drop = between('onDrop: async (it, to) => {', 'onOpen: (it) =>');
-    assert.ok(drop.includes("if (to === 'planned' && !isPublic)") && drop.includes("isPublic && ['backlog', 'review', 'onhold'].includes(to)") && drop.includes('window.confirmModal'));
+    // Going public or coming off the public board asks first on every path: drag, List dropdown, edit panel.
+    assert.ok(drop.includes('frConfirmPublicMove(it, status)') && drop.includes('frSetStatus(it.id, status, { asked: true })'));
+    const guard = between('async function frConfirmPublicMove(it, status) {', 'async function frSetStatus(');
+    assert.ok(guard.includes('!wasPublic && goesPublic') && guard.includes('wasPublic && !goesPublic'));
+    assert.ok(between('async function frSetStatus(', 'const FR_BOARD_COLUMNS').includes('if (!opts.asked && !(await frConfirmPublicMove('));
+    assert.ok(between('async function submitRoadmapForm() {', 'async function deleteRoadmapItem').includes('frConfirmPublicMove(_frItems.find(x => x.id === Number(id)), status)'));
     assert.ok(form.includes(`onkeydown="if (event.key === 'Escape') frDismissForm()"`) && form.includes('onclick="frDismissForm()" data-fr-form-backdrop'));
     const dismiss = between('async function frDismissForm() {', 'function closeRoadmapForm() {');
     assert.ok(dismiss.includes('frFormValues() !== _frFormSnapshot || reviewing') && dismiss.includes('window.confirmModal'));

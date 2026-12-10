@@ -8057,7 +8057,29 @@ function renderModerationList() {
   }).join('');
 }
 
-async function frSetStatus(id, status) {
+// Planned is where a request goes public (owner 2026-12-10), and moving a public one back to a private
+// status takes it off the public board. Every way of changing status asks first: board drag, List
+// dropdown and the edit panel's Status field (review of #1102). Returns false if the admin backs out.
+async function frConfirmPublicMove(it, status) {
+  if (!it || status === it.status) return true;
+  const wasPublic = FR_PUBLIC_STATUSES.includes(it.status);
+  const goesPublic = FR_PUBLIC_STATUSES.includes(status);
+  if (!wasPublic && goesPublic) {
+    return window.confirmModal('It goes on the public board, where customers can see and vote for it, and the person who asked for it is told.',
+      { title: `Make #${it.id} public?`, confirmLabel: 'Make it public' });
+  }
+  if (wasPublic && !goesPublic) {
+    return window.confirmModal(`It comes off the public board. Its ${Number(it.voteCount) || 0} vote(s) are kept.`,
+      { title: `Take #${it.id} off the public board?`, confirmLabel: 'Take it off' });
+  }
+  return true;
+}
+
+async function frSetStatus(id, status, opts = {}) {
+  if (!opts.asked && !(await frConfirmPublicMove(_frItems.find(x => x.id === id), status))) {
+    loadFeatureRoadmap(); // puts the List dropdown back
+    return;
+  }
   try {
     await api(`${FR_API}?id=${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -8176,24 +8198,13 @@ function frBoard() {
     onDrop: async (it, to) => {
       const status = FR_STATUS_FOR_COLUMN[to];
       if (!status) return;
-      // Planned is where a request goes public (owner 2026-12-10): say so before it happens.
-      // Taking a public one back out of Planned and later removes it from the public board.
-      const isPublic = FR_PUBLIC_STATUSES.includes(it.status);
-      if (to === 'planned' && !isPublic) {
-        const ok = await window.confirmModal(`It goes on the public board, where customers can see and vote for it, and the person who asked for it is told.`,
-          { title: `Plan #${it.id}?`, confirmLabel: 'Plan it' });
-        if (!ok) return;
-      } else if (isPublic && ['backlog', 'review', 'onhold'].includes(to)) {
-        const ok = await window.confirmModal(`It comes off the public board. Its ${Number(it.voteCount) || 0} vote(s) are kept.`,
-          { title: `Take #${it.id} off the public board?`, confirmLabel: 'Take it off' });
-        if (!ok) return;
-      }
+      if (to !== 'released' && to !== 'closed' && !(await frConfirmPublicMove(it, status))) return;
       if (to === 'released' || to === 'closed') {
         const ok = await window.confirmModal(`The submitter and everyone who voted (${Number(it.voteCount) || 0}) are told.`,
           { title: to === 'released' ? `Mark #${it.id} as released?` : `Decline #${it.id}?`, confirmLabel: to === 'released' ? 'Mark released' : 'Decline' });
         if (!ok) return;
       }
-      await frSetStatus(it.id, status);
+      await frSetStatus(it.id, status, { asked: true });
     },
     onOpen: (it) => openRoadmapEdit(it.id),
   });
@@ -8450,6 +8461,7 @@ async function submitRoadmapForm() {
   try {
     if (id) {
       const status = document.getElementById('fr-form-status').value;
+      if (!(await frConfirmPublicMove(_frItems.find(x => x.id === Number(id)), status))) return;
       const brief = document.getElementById('fr-form-brief').value.trim();
       await api(`${FR_API}?id=${id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
