@@ -62,6 +62,7 @@ import { enforcePromptModeration } from '../../src/utils/moderation';
 import { startClip, dropPresenterScene, holdBuild, projectView, readBrief, libraryPictures, sweepStuckProjects, withSetupDefaults, startProject, wakeVideoWorker, wakeRenderWorker, newVersion, sceneLooks, makeOtherShapes, videoResultsFor, type ProjectTimeline } from '../../src/utils/video-producer';
 import { enforceStoryboard, isLongLength, isVideoShape, scriptTooLong, readCutWords, scriptOf, SCENE_SOURCES, type Storyboard, type VideoBrief } from '../../src/lib/storyboard';
 import { addNote, readNotes, sceneTimes } from '../../src/lib/video-notes';
+import { readWordsChange } from '../../src/lib/video-script';
 import { renameChapter, videoChapters } from '../../src/lib/video-chapters';
 import { CAPTION_LANGUAGES, toSrt, toVtt, YT_EXTENDED_SCOPES_FLAG } from '../../src/lib/youtube-extras';
 import { isFeatureEnabled } from '../../src/utils/feature-flags';
@@ -477,14 +478,19 @@ export default withLambda(async (event) => {
     }
     if (action === 'rewrite_script') {
         if (!['planned', 'failed'].includes(row.status) || !row.storyboard) return json(409, { error: 'There is no storyboard waiting to be checked.' });
-        const feedback = typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 600) : '';
-        if (feedback) {
-            const blocked = await enforcePromptModeration({ text: feedback, userId, organisationId: orgId, source: 'video-projects' });
+        // Prod #129: notes and the owner's own script are never cut short; the length grows to speak the script.
+        const words = readWordsChange(body, row.brief as VideoBrief);
+        if (!words.ok) return json(400, { error: words.error });
+        const { feedback, script } = words;
+        const said = [feedback, script].filter(Boolean).join('\n');
+        if (said) {
+            const blocked = await enforcePromptModeration({ text: said, userId, organisationId: orgId, source: 'video-projects' });
             if (blocked) return blocked;
         }
+        const lengthChange = words.lengthS !== (row.brief as VideoBrief).lengthS ? { brief: { ...(row.brief as VideoBrief), lengthS: words.lengthS } } : {};
         // Words only: scene assets stay (planProject mode 'script' keeps every picture).
-        await db.update(videoProjects).set({ status: 'planning', note: null, editCount: row.editCount + 1, updatedAt: new Date() }).where(eq(videoProjects.id, row.id));
-        await wakeVideoWorker({ projectId: row.id, action: 'plan', feedback, mode: 'script' }, headers);
+        await db.update(videoProjects).set({ status: 'planning', note: null, editCount: row.editCount + 1, ...lengthChange, updatedAt: new Date() }).where(eq(videoProjects.id, row.id));
+        await wakeVideoWorker({ projectId: row.id, action: 'plan', feedback, script, mode: 'script' }, headers);
         return json(202, { project: await projectView(db, orgId, (await load(row.id))!) });
     }
 
@@ -587,15 +593,20 @@ export default withLambda(async (event) => {
     if (action === 'replan') {
         if (row.status === 'planning' || row.status === 'building' || row.status === 'reviewing') return json(409, { error: 'It is already working on this video.' });
         if (row.status === 'reviewed') return json(409, { error: 'Tick the edits you want first, then press “Make the storyboard”.' });
-        const feedback = typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 600) : '';
-        if (feedback) {
-            const blocked = await enforcePromptModeration({ text: feedback, userId, organisationId: orgId, source: 'video-projects' });
+        // Prod #129: notes and the owner's own script are never cut short; the length grows to speak the script.
+        const words = readWordsChange(body, row.brief as VideoBrief);
+        if (!words.ok) return json(400, { error: words.error });
+        const { feedback, script } = words;
+        const said = [feedback, script].filter(Boolean).join('\n');
+        if (said) {
+            const blocked = await enforcePromptModeration({ text: said, userId, organisationId: orgId, source: 'video-projects' });
             if (blocked) return blocked;
         }
+        const lengthChange = words.lengthS !== (row.brief as VideoBrief).lengthS ? { brief: { ...(row.brief as VideoBrief), lengthS: words.lengthS } } : {};
         // A new plan means new scenes: what was sourced for the old ones no longer fits.
-        await db.update(videoProjects).set({ status: 'planning', note: null, sceneAssets: {}, voiceoverAssetId: null, editCount: row.editCount + 1, updatedAt: new Date() })
+        await db.update(videoProjects).set({ status: 'planning', note: null, sceneAssets: {}, voiceoverAssetId: null, editCount: row.editCount + 1, ...lengthChange, updatedAt: new Date() })
             .where(eq(videoProjects.id, row.id));
-        await wakeVideoWorker({ projectId: row.id, action: 'plan', feedback }, headers);
+        await wakeVideoWorker({ projectId: row.id, action: 'plan', feedback, script }, headers);
         return json(202, { project: await projectView(db, orgId, (await load(row.id))!) });
     }
 

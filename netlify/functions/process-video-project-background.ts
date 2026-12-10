@@ -17,12 +17,12 @@ import { reviewProject } from '../../src/utils/footage-review';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 export default withLambda(async (event: HandlerEvent) => {
-    let body: { projectId?: number; action?: string; feedback?: string; mode?: string };
+    let body: { projectId?: number; action?: string; feedback?: string; script?: string; mode?: string };
     try { body = JSON.parse(event.body || '{}'); } catch { return { statusCode: 400, body: 'Invalid JSON' }; }
     const projectId = Number(body.projectId);
     if (!Number.isInteger(projectId)) return { statusCode: 400, body: 'Missing projectId' };
     const db = getDb();
-    if (body.action === 'plan') await planProject(db, projectId, { feedback: body.feedback ?? null, mode: body.mode === 'script' || body.mode === 'notes' ? body.mode : null });
+    if (body.action === 'plan') await planProject(db, projectId, { feedback: body.feedback ?? null, script: typeof body.script === 'string' ? body.script : null, mode: body.mode === 'script' || body.mode === 'notes' ? body.mode : null });
     else if (body.action === 'build') await buildProject(db, projectId);
     else if (body.action === 'review') await reviewProject(db, projectId);
     else return { statusCode: 400, body: 'Unknown action' };
