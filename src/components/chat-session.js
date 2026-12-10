@@ -1125,7 +1125,8 @@
         } else if (d.action === 'carousel') {
           // The post editor's "Make it a carousel" — make-carousel.ts, one task, every Instagram /
           // Threads row of the post at once.
-          const r = await postActionCall('make-carousel', { postId: d.postId });
+          // closingSlide false: end on the last numbered point, no closing call-to-action slide (FR#89).
+          const r = await postActionCall('make-carousel', { postId: d.postId, ...(d.closingSlide === false ? { closingSlide: false } : {}) });
           message = `Done — ${r.slideCount} slides: a cover and one per item.${editor.open ? '' : ' Open the post to see them.'}`;
         } else if (d.action === 'video_version') {
           // The Review Queue's "Make a video version" — video-projects.ts `from_post`. Free: it plans

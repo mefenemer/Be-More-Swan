@@ -1,0 +1,227 @@
+// src/utils/carousel-slides.ts — change a carousel's slides as one list: keep, move, remove, reword
+// and add text slides (FR#89, FR#91, owner 2026-12-10).
+//
+// FR#89: "Make it a carousel" always ended on a slide built from the caption's call to action, and the
+// chat had no way to take it off (the editor's × on each slide did, but nobody found it from the chat).
+// FR#91: asked to make the slides less vague, the Social chat could write better words but not put them
+// on the slides, so the user pasted each line into each slide by hand; and no surface could add a text
+// slide at all.
+//
+// One shape covers all of it: THE WHOLE NEW LIST, in order. A slide left out is removed; a slide named
+// with new words is re-rendered with them; an entry with words and no slide is a new text slide. The
+// editor's "+ Text slide" and the chat's `carousel_slides` card both send it to the same server action
+// (netlify/functions/edit-carousel-slides.ts) — one path for GUI and chat (memory: assistant-gui-chat-parity).
+//
+// Two forms of an entry:
+//   the chat (model) form — { slide: <its number as listed>, headline?, subline? } | { headline, subline? }
+//   the server form       — { assetId, headline?, subline? }                       | { headline, subline? }
+// The orchestrator turns the first into the second when it builds the card (resolveCarouselSlidesCard),
+// against the slides the post has at that moment; the server then refuses an assetId no longer on the post,
+// so a card pressed after the slides changed cannot remove or reword the wrong one.
+
+import { MAX_HEADLINE_CHARS, MAX_SUBLINE_CHARS } from '../lib/brand-card';
+
+export const CAROUSEL_SLIDES_TYPE = 'carousel_slides';
+/** The largest any carousel format accepts (post-formats.ts); set-post-slides has the same ceiling. */
+export const MAX_CAROUSEL_SLIDES = 20;
+
+/** A slide of the post as it is now, in order. `card` = a branded text card (its words can change). */
+export interface CurrentSlide {
+    assetId: number;
+    kind: 'card' | 'image' | 'video';
+    headline?: string | null;
+    subline?: string | null;
+}
+
+/** Server form. `headline`/`subline` on a kept slide = new words for that card; absent = unchanged. */
+export type SlideEditEntry =
+    | { assetId: number; headline?: string; subline?: string }
+    | { assetId?: undefined; headline: string; subline?: string };
+
+/** One row of the card as the chat shows it: before → after. */
+export interface CarouselSlidesCardRow {
+    /** Absent on a new slide. */
+    assetId?: number;
+    /** Its number before the change; absent on a new slide. */
+    was?: number;
+    kind: 'card' | 'image' | 'video';
+    /** The words now (a card), for the before side. */
+    before?: { headline: string; subline: string | null };
+    /** Present when the words change, and on every new slide. */
+    headline?: string;
+    subline?: string | null;
+}
+
+export interface CarouselSlidesCard {
+    type: typeof CAROUSEL_SLIDES_TYPE;
+    postId: number;
+    /** The new list, in order. */
+    slides: CarouselSlidesCardRow[];
+    /** Slides that go, by their number before the change. */
+    removed: Array<{ was: number; kind: 'card' | 'image' | 'video'; headline: string | null }>;
+    summary: string | null;
+    /** Set when the change can't be made; the card says it and offers no button. */
+    blocked: string | null;
+}
+
+/** The chat's request before it is checked against the post. */
+export interface CarouselSlidesRequest {
+    postId: number;
+    slides: Array<{ slide?: number; headline?: string; subline?: string }>;
+    summary: string | null;
+}
+
+const line = (v: unknown, max: number): string | undefined => {
+    if (typeof v !== 'string') return undefined;
+    const t = v.replace(/\s+/g, ' ').trim();
+    return t ? t.slice(0, max) : '';
+};
+
+/** Shape check on the model's output. Pure. Null when it is not a usable request. */
+export function carouselSlidesRequestFromUiElement(uiElement: unknown): CarouselSlidesRequest | null {
+    if (!uiElement || typeof uiElement !== 'object') return null;
+    const ui = uiElement as Record<string, unknown>;
+    if (ui.type !== CAROUSEL_SLIDES_TYPE) return null;
+    const postId = Number(String(ui.postId ?? '').replace(/^#/, ''));
+    if (!Number.isInteger(postId) || postId <= 0) return null;
+    if (!Array.isArray(ui.slides) || !ui.slides.length || ui.slides.length > MAX_CAROUSEL_SLIDES) return null;
+    const slides: CarouselSlidesRequest['slides'] = [];
+    for (const raw of ui.slides) {
+        if (!raw || typeof raw !== 'object') return null;
+        const s = raw as Record<string, unknown>;
+        const n = s.slide === undefined || s.slide === null ? undefined : Number(String(s.slide).replace(/^#/, ''));
+        if (n !== undefined && !(Number.isInteger(n) && n >= 1)) return null;
+        const headline = line(s.headline, MAX_HEADLINE_CHARS);
+        const subline = line(s.subline, MAX_SUBLINE_CHARS);
+        // A new slide needs its words; a kept slide may change them, but never to nothing.
+        if (n === undefined && !headline) return null;
+        if (headline === '') return null;
+        slides.push({ ...(n !== undefined ? { slide: n } : {}), ...(headline ? { headline } : {}), ...(subline !== undefined ? { subline } : {}) });
+    }
+    return { postId, slides, summary: line(ui.summary, 300) || null };
+}
+
+/**
+ * Check a server-form list against the post's slides now. Pure; the endpoint's only rulebook.
+ * Returns the error to show, or null when the list can be applied.
+ */
+export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[]): string | null {
+    if (!entries.length) return 'A carousel needs at least one slide. To take every slide off, change the post’s picture instead.';
+    if (entries.length > MAX_CAROUSEL_SLIDES) return `A carousel can have at most ${MAX_CAROUSEL_SLIDES} slides.`;
+    const byId = new Map(current.map((s) => [s.assetId, s]));
+    const seen = new Set<number>();
+    for (const e of entries) {
+        if (e.assetId === undefined) {
+            if (!e.headline?.trim()) return 'A new text slide needs some words.';
+            if (e.headline.length > MAX_HEADLINE_CHARS) return `A slide’s words can be at most ${MAX_HEADLINE_CHARS} characters.`;
+            if ((e.subline ?? '').length > MAX_SUBLINE_CHARS) return `A slide’s smaller line can be at most ${MAX_SUBLINE_CHARS} characters.`;
+            continue;
+        }
+        const slide = byId.get(e.assetId);
+        if (!slide) return 'The slides on this post have changed since this was suggested, so nothing was changed. Ask again for the slides as they are now.';
+        if (seen.has(e.assetId)) return 'The same slide is in the list twice.';
+        seen.add(e.assetId);
+        const rewords = e.headline !== undefined || e.subline !== undefined;
+        if (rewords && slide.kind !== 'card') return 'Only text slides can have their words changed. A photo or video slide can be moved or taken off.';
+        if (e.headline !== undefined && !e.headline.trim()) return 'A slide needs some words.';
+        if ((e.headline ?? '').length > MAX_HEADLINE_CHARS) return `A slide’s words can be at most ${MAX_HEADLINE_CHARS} characters.`;
+        if ((e.subline ?? '').length > MAX_SUBLINE_CHARS) return `A slide’s smaller line can be at most ${MAX_SUBLINE_CHARS} characters.`;
+    }
+    return null;
+}
+
+/** The server form read from a request body. Pure. Null when it isn't a list of entries. */
+export function slideEditEntriesFrom(raw: unknown): SlideEditEntry[] | null {
+    if (!Array.isArray(raw)) return null;
+    const out: SlideEditEntry[] = [];
+    for (const r of raw) {
+        if (!r || typeof r !== 'object') return null;
+        const o = r as Record<string, unknown>;
+        const headline = typeof o.headline === 'string' ? o.headline.replace(/\s+/g, ' ').trim() : undefined;
+        const subline = typeof o.subline === 'string' ? o.subline.replace(/\s+/g, ' ').trim() : undefined;
+        if (o.assetId === undefined || o.assetId === null) {
+            out.push({ headline: headline ?? '', ...(subline !== undefined ? { subline } : {}) });
+            continue;
+        }
+        const assetId = Number(o.assetId);
+        if (!Number.isInteger(assetId) || assetId <= 0) return null;
+        out.push({ assetId, ...(headline !== undefined ? { headline } : {}), ...(subline !== undefined ? { subline } : {}) });
+    }
+    return out;
+}
+
+const sameWords = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim() === (b ?? '').trim();
+
+/**
+ * The chat's request (slide numbers) turned into the card (assetIds, before → after), against the post's
+ * slides now. Pure. Always returns a card; one that can't be made carries `blocked`.
+ */
+export function resolveCarouselSlidesCard(current: CurrentSlide[], req: CarouselSlidesRequest): CarouselSlidesCard {
+    const base = { type: CAROUSEL_SLIDES_TYPE, postId: req.postId, summary: req.summary } as const;
+    const fail = (blocked: string): CarouselSlidesCard => ({ ...base, slides: [], removed: [], blocked });
+    if (current.length < 2) return fail('This post isn’t a carousel yet. Ask me to make it a carousel first, or add slides in the post editor.');
+    const rows: CarouselSlidesCardRow[] = [];
+    const kept = new Set<number>();
+    for (const s of req.slides) {
+        if (s.slide === undefined) {
+            rows.push({ kind: 'card', headline: s.headline!, subline: s.subline || null });
+            continue;
+        }
+        const now = current[s.slide - 1];
+        if (!now) return fail(`This carousel has ${current.length} slides, so there is no slide ${s.slide}.`);
+        if (kept.has(s.slide)) return fail(`Slide ${s.slide} is in the new list twice.`);
+        kept.add(s.slide);
+        const row: CarouselSlidesCardRow = { assetId: now.assetId, was: s.slide, kind: now.kind };
+        if (now.kind === 'card') row.before = { headline: now.headline ?? '', subline: now.subline ?? null };
+        const wantsWords = s.headline !== undefined || s.subline !== undefined;
+        if (wantsWords && now.kind !== 'card') return fail(`Slide ${s.slide} is a ${now.kind === 'video' ? 'video' : 'photo'}, so its words can’t be changed here. It can be moved or taken off.`);
+        if (wantsWords) {
+            const headline = s.headline ?? now.headline ?? '';
+            const subline = s.subline !== undefined ? (s.subline || null) : (now.subline ?? null);
+            if (!sameWords(headline, now.headline) || !sameWords(subline, now.subline)) { row.headline = headline; row.subline = subline; }
+        }
+        rows.push(row);
+    }
+    const removed = current
+        .map((s, i) => ({ s, was: i + 1 }))
+        .filter(({ was }) => !kept.has(was))
+        .map(({ s, was }) => ({ was, kind: s.kind, headline: s.kind === 'card' ? (s.headline ?? null) : null }));
+    const card: CarouselSlidesCard = { ...base, slides: rows, removed, blocked: null };
+    const asEntries: SlideEditEntry[] = rows.map((r) => (r.assetId !== undefined
+        ? { assetId: r.assetId, ...(r.headline !== undefined ? { headline: r.headline, subline: r.subline ?? '' } : {}) }
+        : { headline: r.headline!, subline: r.subline ?? '' }));
+    const err = checkSlideEdit(current, asEntries);
+    if (err) return { ...card, blocked: err };
+    const changes = removed.length || rows.some((r, i) => r.assetId === undefined || r.headline !== undefined || r.was !== i + 1);
+    if (!changes) return { ...card, blocked: 'That list is the same as the slides the post has now, so there is nothing to change.' };
+    return card;
+}
+
+/** The card back in the server form the endpoint takes. Pure. */
+export function slideEditEntriesFromCard(card: Pick<CarouselSlidesCard, 'slides'>): SlideEditEntry[] {
+    return card.slides.map((r) => (r.assetId !== undefined
+        ? { assetId: r.assetId, ...(r.headline !== undefined ? { headline: r.headline, subline: r.subline ?? '' } : {}) }
+        : { headline: r.headline ?? '', subline: r.subline ?? '' }));
+}
+
+/** The post's slides as the chat's prompt lists them, numbered from 1. Pure. */
+export function describeSlides(current: CurrentSlide[]): string[] {
+    return current.slice(0, MAX_CAROUSEL_SLIDES).map((s, i) => {
+        if (s.kind !== 'card') return `${i + 1}. a ${s.kind === 'video' ? 'video' : 'photo'} (its words, if any, are part of it and can’t be changed)`;
+        const sub = (s.subline ?? '').trim();
+        return `${i + 1}. text slide: “${(s.headline ?? '').trim()}”${sub ? ` / smaller line: “${sub}”` : ''}`;
+    });
+}
+
+/** What a stored content_assets row is as a slide. Pure. */
+export function currentSlideFrom(row: { id: number; assetType: string | null; provider: string | null; prompt?: string | null; renderParams: unknown }): CurrentSlide {
+    if (row.provider === 'brand_card') {
+        const rp = (row.renderParams && typeof row.renderParams === 'object' ? row.renderParams : {}) as { headline?: unknown; subline?: unknown };
+        return {
+            assetId: row.id, kind: 'card',
+            headline: typeof rp.headline === 'string' ? rp.headline : (row.prompt ?? ''),
+            subline: typeof rp.subline === 'string' ? rp.subline : null,
+        };
+    }
+    return { assetId: row.id, kind: (row.assetType ?? '').toLowerCase() === 'video' ? 'video' : 'image' };
+}
