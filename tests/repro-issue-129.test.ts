@@ -137,6 +137,24 @@ async function main() {
         assert.deepStrictEqual(grown.scenes.map((s: any) => s.id), grown.scenes.map((_: any, i: number) => `s${i + 1}`));
     });
 
+    await check('a countdown never shows an item twice or loses one for a script (review of #1094)', () => {
+        assert.ok(vs);
+        const sentence = 'Every season of life asks us to grow in a new direction and trust the roots we have.';
+        const long = Array.from({ length: 9 }, () => sentence).join(' ') + ' Let us talk soon.';
+        const cd = { title: 'Top 3', caption: '', scenes: ['Top 3', '#3 Roots', '#2 Light', '#1 Growth'].map((t, i) => ({ id: `s${i + 1}`, beat: 'value', source: 'stock_video', keywords: `k${i}`, targetS: 5, voiceover: 'x', onScreenText: t })) } as any;
+        const brief = { ...BRIEF, lengthS: 60, countdown: true };
+        const tooLong = Array.from({ length: 12 }, () => sentence).join(' ').slice(0, 1150);
+        const r = vs!.withOwnScript(cd, tooLong, brief, { canAddScenes: true });
+        assert.deepStrictEqual(r.storyboard.scenes.map((s: any) => s.onScreenText), ['Top 3', '#3 Roots', '#2 Light', '#1 Growth'], 'no item repeated or dropped');
+        assert.strictEqual(r.fits, false, 'too long for 4 scenes is reported, so planProject refuses it');
+        const ok = vs!.withOwnScript(cd, long, brief, { canAddScenes: true });
+        assert.ok(ok.fits && ok.storyboard.scenes.length === 4 && ok.storyboard.scenes.map((s: any) => s.voiceover).join(' ') === long);
+        const producer = read('src/utils/video-producer.ts');
+        assert.ok(/if \(!own\.fits\) throw new Error\(`Your script doesn't fit/.test(producer), 'planProject refuses a script that does not fit');
+        const ep = read('netlify/functions/video-projects.ts');
+        assert.ok(/countdown && row\.storyboard \? \{ keepScenes:/.test(ep), 'a countdown re-plan checks the script against its scenes first');
+    });
+
     await check('a script with fewer words than scenes is refused with the real reason (review of #1094)', () => {
         assert.ok(vs);
         const tiny = vs!.readWordsChange({ script: 'Grow.' }, BRIEF);

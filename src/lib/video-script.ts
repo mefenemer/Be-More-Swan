@@ -107,17 +107,20 @@ export function splitOwnScript(script: string, n: number, max: number): string[]
  * spoke exactly these words it is returned as it is; otherwise the script is laid over its scenes in
  * order (pictures, on-screen words and timing kept) — never the planner's own rewording.
  */
-export function withOwnScript(sb: Storyboard, script: string, brief: Pick<VideoBrief, 'lengthS'>, opts: { canAddScenes?: boolean } = {}): { storyboard: Storyboard; replaced: boolean } {
+export function withOwnScript(sb: Storyboard, script: string, brief: Pick<VideoBrief, 'lengthS' | 'countdown'>, opts: { canAddScenes?: boolean } = {}): { storyboard: Storyboard; replaced: boolean; fits: boolean } {
     const spoken = sb.scenes.map((s) => s.voiceover).filter(Boolean).join(' ');
     const max = maxLineChars(brief);
-    if (sameWords(spoken, script) && sb.scenes.every((s) => (s.voiceover ?? '').length <= max)) return { storyboard: sb, replaced: false };
+    if (sameWords(spoken, script) && sb.scenes.every((s) => (s.voiceover ?? '').length <= max)) return { storyboard: sb, replaced: false, fits: true };
+    // A countdown's scenes ARE its items (hook, #N … #1, close): showing one twice would show "#3" twice,
+    // and dropping one would change the count (review of #1094). Its scenes stay as planned.
+    const canChangeScenes = !!opts.canAddScenes && !brief.countdown;
     let scenes: Scene[] = sb.scenes.map((s) => ({ ...s }));
     let lines = splitOwnScript(script, scenes.length, max);
     // A FRESH plan with too few scenes for the words: the longest line's scene is shown twice (same
     // picture), until every line fits or the video has its most scenes. Ids are renumbered as
     // enforceStoryboard does — nothing is made for a fresh plan yet, so no asset is keyed to the old ids.
     // A words-only rewrite keeps its scenes; readWordsChange refuses a script that can't fit them.
-    while (opts.canAddScenes && lines.some((l) => l.length > max) && scenes.length < maxScenesFor(brief)) {
+    while (canChangeScenes && lines.some((l) => l.length > max) && scenes.length < maxScenesFor(brief)) {
         const at = lines.reduce((b, l, i) => (l.length > lines[b].length ? i : b), 0);
         scenes.splice(at + 1, 0, { ...scenes[at] });
         scenes = scenes.map((s, i) => ({ ...s, id: `s${i + 1}` }));
@@ -125,9 +128,10 @@ export function withOwnScript(sb: Storyboard, script: string, brief: Pick<VideoB
     }
     // Every scene keeps a line: readWordsChange asks for a word a scene (at least minScenesFor on a fresh
     // plan), so a fresh plan with more scenes than words loses only the spare ones, never below the minimum.
-    if (opts.canAddScenes && lines.length < scenes.length) scenes = scenes.slice(0, lines.length);
+    if (canChangeScenes && lines.length < scenes.length) scenes = scenes.slice(0, lines.length);
+    const fits = lines.length === scenes.length && lines.every((l) => l.length <= max);
     scenes = scenes.map((s, i) => ({ ...s, voiceover: lines[i] ?? '' }));
-    return { storyboard: { ...sb, scenes }, replaced: true };
+    return { storyboard: { ...sb, scenes }, replaced: true, fits };
 }
 
 /** Does this script fit `scenes` lines of at most the brief's line length? */

@@ -594,7 +594,10 @@ export default withLambda(async (event) => {
         if (row.status === 'planning' || row.status === 'building' || row.status === 'reviewing') return json(409, { error: 'It is already working on this video.' });
         if (row.status === 'reviewed') return json(409, { error: 'Tick the edits you want first, then press “Make the storyboard”.' });
         // Prod #129: notes and the owner's own script are never cut short; the length grows to speak the script.
-        const words = readWordsChange(body, row.brief as VideoBrief);
+        const words = readWordsChange(body, row.brief as VideoBrief, {
+            // A countdown keeps one scene per item, so its script must fit the scenes it has (review of #1094).
+            ...((row.brief as VideoBrief).countdown && row.storyboard ? { keepScenes: (row.storyboard as Storyboard).scenes.length } : {}),
+        });
         if (!words.ok) return json(400, { error: words.error });
         const { feedback, script } = words;
         const said = [feedback, script].filter(Boolean).join('\n');

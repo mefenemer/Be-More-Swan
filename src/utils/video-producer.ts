@@ -63,7 +63,7 @@ import { cleanOwnScript, withOwnScript } from '../lib/video-script';
 import { recordPlatformIncident } from './platform-incident';
 import { asOwnVideos, footageStatus, loadFootage, ownVideos } from './footage-review';
 import { describeTightening, footagePlannerBlock, ownSpeechOnTimeline, silentWav, suggestionLine, tightenStoryboard, MAX_VIDEOS_PER_REVIEW, type FootageReview, type SpokenWord as FootageWord } from '../lib/footage';
-import { keepsOwnSound, minScenesFor, isVideoShape, shapeFrame, shapeOrientation, type VideoShape } from '../lib/storyboard';
+import { keepsOwnSound, maxLineChars, minScenesFor, isVideoShape, shapeFrame, shapeOrientation, type VideoShape } from '../lib/storyboard';
 import { isMusicLevel, musicLevelGain, MUSIC_LEVEL_LABELS, readMusicChoice, moodFor, speechWindows, musicTracks, wantsMadeMusic, MUSIC_LABELS, type MusicChoice } from '../lib/video-music';
 import { footageLufs, mixLevels, musicLufs, voiceLufs, TARGET_LUFS } from '../lib/loudness';
 import { LIMIT_CEILING_DB, wavBytes } from '../lib/loudness-measure';
@@ -421,6 +421,9 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
         // Whatever the planner wrote, the owner's script is what is spoken — laid over its scenes if it reworded it.
         if (ownScript) {
             const own = withOwnScript(storyboard, ownScript, brief, { canAddScenes: !mode });
+            // Words that can't sit on these scenes are refused here, never cut by a later edit (a countdown
+            // keeps its scenes; a rewrite was checked before it started).
+            if (!own.fits) throw new Error(`Your script doesn't fit this video's ${storyboard.scenes.length} scenes (at most ${maxLineChars(brief)} characters a scene, and a word for each). Shorten it, or give each item fewer words.`);
             storyboard = own.storyboard;
             changes = [...changes, own.replaced
                 ? 'Your script is used word for word, split across the scenes. Check where each line falls.'
