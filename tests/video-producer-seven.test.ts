@@ -227,7 +227,7 @@ check('approval survives an edit check, a changed line clears it, and Make the v
     const ep = read('netlify/functions/video-projects.ts');
     assert.ok(ep.includes("if (action === 'approve_script')") && ep.includes('scriptApprovedAt: new Date().toISOString()'));
     assert.ok(ep.includes('if (voiceChanged) sb.scriptApprovedAt = null;'));
-    assert.ok(ep.includes("wakeVideoWorker({ projectId: row.id, action: 'plan', feedback, mode: 'script' }"));
+    assert.ok(ep.includes("wakeVideoWorker({ projectId: row.id, action: 'plan', feedback, script, mode: 'script' }"));
     const ui = read('src/components/assistant-videos.js');
     assert.ok(ui.includes('Approve the script — free') && ui.includes('&& !needsScript && !needsRecording;'));
     assert.ok(ui.includes('<p class="text-[10px] font-bold uppercase tracking-wide text-gray-400">Words</p>') && ui.includes('>Picture</p>'), 'words and pictures side by side');

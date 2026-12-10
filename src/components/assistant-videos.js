@@ -1303,10 +1303,24 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     await load();
   }
 
+  // Prod #129: the owner's own words, spoken exactly — the twin of `script` on the chat's cards. Ticked, the
+  // box's text goes as the script (video-projects readWordsChange), not as notes the planner may reword.
+  function ownScriptToggleHtml() {
+    return `<label class="flex items-start gap-1.5 text-xs text-gray-700"><input type="checkbox" name="ownScript" class="mt-0.5">
+        <span>These are my exact words — use them as the script, word for word <span class="text-gray-500">(the video gets longer if they need it)</span></span></label>`;
+  }
+  /** The words a rewrite or re-plan form sends: notes, or the owner's exact script. */
+  function wordsFromForm(f) {
+    const fd = new FormData(f);
+    const text = String(fd.get('feedback') || '');
+    return fd.get('ownScript') ? { script: text } : { feedback: text };
+  }
+
   function rewriteFormHtml(v) {
     return `<form data-vid-rewrite-form data-id="${v.id}" class="mt-2 space-y-2">
         <label class="block"><span class="block text-xs font-bold text-gray-600 mb-1">How should the words change? (optional)</span>
-          <textarea name="feedback" rows="2" maxlength="600" class="w-full text-sm border border-gray-300 rounded-lg px-2 py-1.5" placeholder="e.g. Warmer, and mention free parking"></textarea></label>
+          <textarea name="feedback" rows="2" maxlength="2000" class="w-full text-sm border border-gray-300 rounded-lg px-2 py-1.5" placeholder="e.g. Warmer, and mention free parking"></textarea></label>
+        ${ownScriptToggleHtml()}
         <p class="text-[11px] text-gray-500">Only the words change — every scene keeps its picture. Free.</p>
         <div class="flex gap-2"><button type="submit" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg">Rewrite the words</button>
           <button type="button" data-vid-act="cancel-rewrite" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg">Cancel</button></div>
@@ -1525,7 +1539,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${replanning ? `
           <form data-vid-replan-form data-id="${v.id}" class="mt-3 space-y-2">
             <label class="block"><span class="block text-xs font-bold text-gray-600 mb-1">What should be different? (optional)</span>
-              <textarea name="feedback" rows="2" maxlength="600" class="w-full text-sm border border-gray-300 rounded-lg px-2 py-1.5" placeholder="e.g. More energy, and show the cinnamon buns first"></textarea></label>
+              <textarea name="feedback" rows="2" maxlength="2000" class="w-full text-sm border border-gray-300 rounded-lg px-2 py-1.5" placeholder="e.g. More energy, and show the cinnamon buns first"></textarea></label>
+            ${v.brief && v.brief.voiceover ? ownScriptToggleHtml() : ''}
             <div class="flex gap-2"><button type="submit" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg">Plan it again</button>
               <button type="button" data-vid-act="cancel-replan" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg">Cancel</button></div>
           </form>` : ''}
@@ -2337,7 +2352,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       e.preventDefault();
       const id = Number(f.dataset.id);
       state.rewriting = null;
-      act(id, { action: 'rewrite_script', id, feedback: String(new FormData(f).get('feedback') || '') }, 'Rewriting the words — about a minute. Every scene keeps its picture.');
+      act(id, { action: 'rewrite_script', id, ...wordsFromForm(f) }, 'Rewriting the words — about a minute. Every scene keeps its picture.');
     } else if (f.matches('[data-vid-note-form]')) {
       e.preventDefault();
       const id = Number(f.dataset.id);
@@ -2360,7 +2375,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       e.preventDefault();
       const id = Number(f.dataset.id);
       state.replanning = null;
-      act(id, { action: 'replan', id, feedback: String(new FormData(f).get('feedback') || '') }, 'Planning it again — about a minute.');
+      act(id, { action: 'replan', id, ...wordsFromForm(f) }, 'Planning it again — about a minute.');
     }
   });
 

@@ -59,10 +59,11 @@ import { applyCovers, cornerOf, coverWindow, type TimelineCover } from '../lib/s
 import { AI_PRESENTER_FLAG, PRESENTERS, PRESENTER_AUDIO_TAIL_S, PRESENTER_MODEL, presenterAudioWindow, presenterPieces, presenterById, presenterFaceKey, presenterTasks, presenterVoice, readBriefPresenter } from '../lib/presenters';
 import type { AudioOverlay } from '../lib/audio-overlays';
 import { PAD_RATIO, type Overlay } from '../lib/overlay-geometry';
+import { cleanOwnScript, withOwnScript } from '../lib/video-script';
 import { recordPlatformIncident } from './platform-incident';
 import { asOwnVideos, footageStatus, loadFootage, ownVideos } from './footage-review';
 import { describeTightening, footagePlannerBlock, ownSpeechOnTimeline, silentWav, suggestionLine, tightenStoryboard, MAX_VIDEOS_PER_REVIEW, type FootageReview, type SpokenWord as FootageWord } from '../lib/footage';
-import { keepsOwnSound, minScenesFor, isVideoShape, shapeFrame, shapeOrientation, type VideoShape } from '../lib/storyboard';
+import { keepsOwnSound, maxLineChars, minScenesFor, isVideoShape, shapeFrame, shapeOrientation, type VideoShape } from '../lib/storyboard';
 import { isMusicLevel, musicLevelGain, MUSIC_LEVEL_LABELS, readMusicChoice, moodFor, speechWindows, musicTracks, wantsMadeMusic, MUSIC_LABELS, type MusicChoice } from '../lib/video-music';
 import { footageLufs, mixLevels, musicLufs, voiceLufs, TARGET_LUFS } from '../lib/loudness';
 import { LIMIT_CEILING_DB, wavBytes } from '../lib/loudness-measure';
@@ -328,7 +329,7 @@ export async function libraryPictures(db: Db, orgId: number, limit = 30): Promis
 
 // ── Plan ────────────────────────────────────────────────────────────────────────────────────────
 
-export async function planProject(db: Db, projectId: number, opts: { feedback?: string | null; mode?: 'script' | 'notes' | null } = {}): Promise<void> {
+export async function planProject(db: Db, projectId: number, opts: { feedback?: string | null; mode?: 'script' | 'notes' | null; script?: string | null } = {}): Promise<void> {
     const [p] = await db.select().from(videoProjects).where(eq(videoProjects.id, projectId)).limit(1);
     if (!p || p.status !== 'planning') return;
     const brief = p.brief as VideoBrief;
@@ -336,6 +337,8 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
     const current = p.storyboard as Storyboard | null;
     const mode = current && (opts.mode === 'script' || opts.mode === 'notes') ? opts.mode : null;
     const noted = mode === 'notes' ? notesByScene(readNotes(p.momentNotes)) : {};
+    // The owner's own words (prod #129): spoken exactly, so no word budget may trim or pad them.
+    const ownScript = brief.voiceover ? cleanOwnScript(opts.script) || null : null;
     try {
         const articleRef = readSourceArticle(brief.sourceArticle);
         const [[org], products, library, footage, article] = await Promise.all([
@@ -372,7 +375,7 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
                     footageBlock: footagePlannerBlock(footage), acceptedEdits, declinedEdits, screens,
                     scriptOf: mode === 'script' ? current : null,
                     sceneNotes: mode === 'notes' && current ? { storyboard: current, notes: noted } : null,
-                    articleBlock,
+                    articleBlock, ownScript,
                 }) }],
                 // A long video's plan is up to 20 scenes (Phase 4b): room for all of them, and the time to write them.
                 maxTokens: isLongLength(brief.lengthS) ? 8000 : 2500,
@@ -388,13 +391,13 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
         };
         // A rewrite of the words keeps to the length too: "warmer, and mention X" made a 15-second
         // video's script 45 words — a 26-second video (staging, 2026-11-10).
-        const budgetLine = mode && brief.voiceover ? `Keep the whole voiceover to about ${Math.round(brief.lengthS * wordsPerSecondFor(brief))} words: it is a ${lengthLabel(brief.lengthS)} video.` : null;
+        const budgetLine = mode && brief.voiceover && !ownScript ? `Keep the whole voiceover to about ${Math.round(brief.lengthS * wordsPerSecondFor(brief))} words: it is a ${lengthLabel(brief.lengthS)} video.` : null;
         let { storyboard, changes } = await ask([opts.feedback, budgetLine].filter(Boolean).join(' ') || null);
         // The voiceover sets the video's length, so a long script makes a long video: a "30-second"
         // sample came out at 45 s and outran the render Lambdas (2026-11-01). Over budget by more than
         // a fifth → plan once more, told how many words to lose. Still free; never a third attempt.
         // Words-only changes (script, notes) get the same second try: they used to skip it.
-        const over = scriptOverBudget(storyboard, brief);
+        const over = ownScript ? null : scriptOverBudget(storyboard, brief);
         if (over) {
             const again = await ask([opts.feedback, `The voiceover is ${over.words} words; a ${brief.lengthS}-second video has room for about ${over.budget}. Cut it to ${over.budget} words or fewer — shorter lines, not fewer facts that matter.`].filter(Boolean).join(' '));
             if (again.storyboard.scenes.length >= minScenesFor(brief) && (scriptOverBudget(again.storyboard, brief)?.words ?? 0) < over.words) ({ storyboard, changes } = again);
@@ -404,7 +407,7 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
         // three quarters of the words → plan once more, told how many it needs. Still free; never a third attempt.
         // Only a fresh plan is asked again, and only if it wasn't just re-planned for running long: never a third call, and
         // never "write fuller" back to an owner who asked for shorter words (review of #763). Otherwise just the note.
-        const under = scriptUnderBudget(storyboard, brief);
+        const under = ownScript ? null : scriptUnderBudget(storyboard, brief);
         if (under && !over && !mode) {
             const again = await ask([opts.feedback, `The voiceover is only ${under.words} words; a ${lengthLabel(brief.lengthS)} video needs about ${under.budget}. Write every chapter fuller to reach about ${under.budget} words in all, at most 1200 characters a scene, or add chapters — more useful detail from what the business offers and what the screen recording shows, never padding.`].filter(Boolean).join(' '));
             const wordsOf = (sb: Storyboard) => scriptOf(sb).split(/\s+/).filter(Boolean).length;
@@ -414,6 +417,17 @@ export async function planProject(db: Db, projectId: number, opts: { feedback?: 
         if (under) {
             const still = scriptUnderBudget(storyboard, brief);
             if (still) changes = [...changes, `The script is about ${Math.round(still.words / wordsPerSecondFor(brief))} seconds of speech, shorter than the ${lengthLabel(brief.lengthS)} you chose — the video is as long as what is said. Add to some lines, or ask for more chapters, to fill it.`];
+        }
+        // Whatever the planner wrote, the owner's script is what is spoken — laid over its scenes if it reworded it.
+        if (ownScript) {
+            const own = withOwnScript(storyboard, ownScript, brief, { canAddScenes: !mode });
+            // Words that can't sit on these scenes are refused here, never cut by a later edit (a countdown
+            // keeps its scenes; a rewrite was checked before it started).
+            if (!own.fits) throw new Error(`Your script doesn't fit this video's ${storyboard.scenes.length} scenes (at most ${maxLineChars(brief)} characters a scene, and a word for each). Shorten it, or give each item fewer words.`);
+            storyboard = own.storyboard;
+            changes = [...changes, own.replaced
+                ? 'Your script is used word for word, split across the scenes. Check where each line falls.'
+                : 'Your script is used word for word.'];
         }
         if (storyboard.scenes.length < minScenesFor(brief)) throw new Error('The plan came back too short to make a video from. Try again, or add more detail to the brief.');
         // Footage in its own sound: pauses, "um"s and repeated takes out, from the review's words.

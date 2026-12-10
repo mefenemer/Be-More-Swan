@@ -1696,16 +1696,42 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return el;
   }
   const videoId = (ui) => (Number.isInteger(Number(ui.projectId)) && Number(ui.projectId) > 0 ? Number(ui.projectId) : null);
+  // Prod #129: a card showed the owner's notes cut at 600 characters, and sent them cut — the end of their
+  // script and "make it 60 seconds" never arrived. Notes go whole (the server refuses past 2,000 and says
+  // so); the owner's own words go as `script`, shown IN FULL on the card and spoken word for word.
+  const videoNotes = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const videoScript = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const videoLength = (v) => ([15, 30, 60].includes(Number(v)) ? Number(v) : null);
+  function videoWordsBody(ui) {
+    const out = {};
+    const feedback = videoNotes(ui.feedback);
+    const script = videoScript(ui.script);
+    const lengthS = videoLength(ui.lengthS);
+    if (feedback) out.feedback = feedback;
+    if (script) out.script = script;
+    if (lengthS) out.lengthS = lengthS;
+    return out;
+  }
+  function videoWordsRows(ui) {
+    const w = videoWordsBody(ui);
+    return [
+      w.script ? ['Your script, word for word', w.script] : null,
+      w.feedback ? ['Your notes', w.feedback] : null,
+      w.lengthS ? ['Length', `${w.lengthS} seconds`] : null,
+    ];
+  }
 
-  // { type: 'video_script_proposal', projectId, action: 'approve' | 'rewrite', feedback? }
+  // { type: 'video_script_proposal', projectId, action: 'approve' | 'rewrite', feedback?, script?, lengthS? }
   function renderVideoScriptProposalCard(ui, esc) {
     const id = videoId(ui);
     const rewrite = ui.action === 'rewrite';
-    const feedback = typeof ui.feedback === 'string' ? ui.feedback.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+    const words = videoWordsBody(ui);
     return videoActionCard(esc, rewrite ? {
-      kicker: 'Rewrite the words', rows: [feedback ? ['Your notes', feedback] : null],
-      note: 'Free. Only the words change — every scene keeps its picture. The new script appears on the Videos tab in about a minute for you to approve.',
-      button: 'Rewrite the words', body: id ? { action: 'rewrite_script', id, feedback } : null, done: 'Rewriting. The new words appear on the Videos tab in about a minute.',
+      kicker: words.script ? 'Use your script' : 'Rewrite the words', rows: videoWordsRows(ui),
+      note: words.script
+        ? 'Free. These exact words become the voiceover, and every scene keeps its picture. The video grows longer if your words need it. Check where each line falls on the Videos tab in about a minute, then approve it.'
+        : 'Free. Only the words change — every scene keeps its picture. The new script appears on the Videos tab in about a minute for you to approve.',
+      button: words.script ? 'Use my script' : 'Rewrite the words', body: id ? { action: 'rewrite_script', id, ...words } : null, done: 'Rewriting. The new words appear on the Videos tab in about a minute.',
     } : {
       kicker: 'Approve the script', rows: [],
       note: 'Free, and nothing is made yet. Next you check the pictures beside each line on the Videos tab and press “Make the video”, which shows what it uses.',
@@ -1804,7 +1830,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   }
 
   // { type: 'video_brief_proposal', message, purpose?, lengthS?, cta?, voiceover?, allowAi?, shape?, presenter?, screenAssetIds?, screenTitles? }
-  // { type: 'video_replan_proposal', projectId, feedback? }
+  // { type: 'video_replan_proposal', projectId, feedback?, script?, lengthS? }
   //
   // The chat twins of "New video" and "Plan it again" on the Videos tab — the same video-projects.ts
   // actions. Both are FREE (planning is one model call). Making the video spends credits, so no card
@@ -1934,14 +1960,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
   function renderVideoReplanProposalCard(ui, esc) {
     const projectId = Number(ui.projectId);
-    const feedback = typeof ui.feedback === 'string' ? ui.feedback.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+    const words = videoWordsBody(ui);
     const ok = Number.isInteger(projectId) && projectId > 0;
     const el = document.createElement('div');
     el.className = 'bg-indigo-50/60 border-2 border-indigo-200 rounded-xl shadow-sm p-5 max-w-md';
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Plan the video again · Approval needed</p>
-      ${feedback ? `<p class="text-xs text-gray-700 mt-2"><span class="font-bold">Your notes:</span> ${esc(feedback)}</p>` : ''}
-      <p class="text-xs text-gray-600 mt-2">Free. The new storyboard replaces the current one, and any scenes already made for it are dropped.</p>
+      ${videoWordsRows(ui).filter(Boolean).map(([l, v]) => `<p class="text-xs text-gray-700 mt-2"><span class="font-bold">${esc(l)}:</span> ${esc(v)}</p>`).join('')}
+      <p class="text-xs text-gray-600 mt-2">Free. The new storyboard replaces the current one, and any scenes already made for it are dropped.${words.script ? ' Your script is spoken exactly as written; the video grows longer if your words need it.' : ''}</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <button type="button" data-vrp-go ${ok ? '' : 'disabled'} class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">Plan it again</button>
         <button type="button" data-vrp-cancel class="btn-secondary px-4 py-2 border text-sm font-bold rounded-lg transition disabled:opacity-50">Not now</button>
@@ -1958,7 +1984,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       el.dispatchEvent(new CustomEvent('video:replan', {
         bubbles: true,
         detail: {
-          projectId, feedback,
+          projectId, ...words,
           respond({ ok: done, error }) {
             if (!done) { setBusy(false); say(error || 'Could not re-plan that — please try again.', 'error'); return; }
             say('Re-planning. The new storyboard appears on the Videos tab in about a minute.');
