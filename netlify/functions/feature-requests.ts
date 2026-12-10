@@ -10,6 +10,9 @@
 // GET   /feature-requests?action=catalogue                 → assistant catalogue for the dependent dropdown (US01)
 // POST  /feature-requests  { title, description, category, assistantRef?, chatSessionId? }
 //                                                          → submit a request (defaults to pending_review) (US01)
+//                                                            or, if it closely matches a private request, add
+//                                                            the caller's vote to that instead (FR#93):
+//                                                            200 { ok, alreadyListed: true, message } — no id, no title
 // POST  /feature-requests?action=vote { featureId }        → toggle an upvote (US02)
 //
 // The board is GLOBAL / cross-tenant: every workspace user sees the same approved requests and votes.
@@ -39,6 +42,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { sendEmail } from '../../src/utils/email';
 import { sendSupportAcknowledgement } from '../../src/utils/support-acknowledgement';
 import { adminInbox } from '../../src/utils/admin-inbox';
+import { ALREADY_LISTED_MESSAGE, ALREADY_YOURS_MESSAGE, MATCHABLE_PRIVATE_STATUSES, matchPrivateRequest } from '../../src/utils/feature-match';
 
 const json = (statusCode: number, body: unknown) => ({
     statusCode,
@@ -261,6 +265,29 @@ export default withLambda(async (event) => {
 
     // Org is optional context — submission works regardless of org membership state.
     const org = await resolveActiveOrg(db, userId, session.activeOrganisationId);
+
+    // FR#93 "Already on our list": requests are private until Planned, so customers send ideas we already
+    // have. A confident match on a private request counts their ask there (their vote → their workspace
+    // in its revenue badge) instead of a duplicate. No email to anyone, and the request is never revealed.
+    // An uncertain match, or a failed lookup, falls through to a normal new request.
+    try {
+        const candidates = await db
+            .select({ id: featureRequests.id, title: featureRequests.title, assistantRef: featureRequests.assistantRef, submittedBy: featureRequests.submittedBy })
+            .from(featureRequests)
+            .where(inArray(featureRequests.status, MATCHABLE_PRIVATE_STATUSES as unknown as string[]));
+        const match = matchPrivateRequest({ title, assistantRef, userId }, candidates);
+        if (match.kind === 'confident') {
+            if (!match.mine) {
+                await db.insert(featureRequestVotes).values({ featureId: match.id, userId }).onConflictDoNothing();
+                await syncVoteCount(db, match.id);
+            }
+            if (body.chatSessionId != null) await linkUserReportToNotes(db, { chatSessionId: body.chatSessionId, organisationId: org?.organisationId ?? null, userId, report: { table: 'feature_requests', id: match.id } });
+            console.log(`[feature-requests] FR#93 matched a private request (score ${match.score.toFixed(2)}${match.mine ? ', their own' : ''}); no new request`);
+            return json(200, { ok: true, alreadyListed: true, message: match.mine ? ALREADY_YOURS_MESSAGE : ALREADY_LISTED_MESSAGE });
+        }
+    } catch (e) {
+        console.warn('[feature-requests] already-listed check failed; submitting as new:', e);
+    }
 
     const [created] = await db.insert(featureRequests).values({
         submittedBy: userId,
