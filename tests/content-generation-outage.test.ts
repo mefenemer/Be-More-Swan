@@ -168,7 +168,7 @@ check('it records the model KEY WE INVOKED, not the dated id the API returns', (
     // would match no pricing row and write every drafting call in at $0.00. Which is the hole.
     // calledModel is the key we sent — PRIMARY_MODEL, or a role's chosen model (assistant-model.ts),
     // which is always one of MODEL_OPTIONS' undated ids — never response.model.
-    assert.ok(gateway.includes('usedFallback ? FALLBACK_MODEL : calledModel);'),
+    assert.ok(gateway.includes('usedFallback ? FALLBACK_MODEL : calledModel, cacheTokensOf(response.usage));'),
         'the plain path records a model key that will not price');
     assert.ok(gateway.includes('let calledModel = req.model && modelOption(req.model) ? req.model : PRIMARY_MODEL;'),
         'calledModel must be an offered model key or PRIMARY_MODEL');

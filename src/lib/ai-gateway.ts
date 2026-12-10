@@ -12,6 +12,7 @@ import { sanitizeForModel } from '../utils/text-safe';
 import Anthropic from '@anthropic-ai/sdk';
 import { logAiUsage, serviceUnitPriceUsd, type DataCategory } from '../utils/ai-usage';
 import { adaptForModel, modelOption, replyText, type ThinkingLevel } from '../config/model-options';
+import { backgroundCacheOnFor, cacheTokensOf, systemForCall, type BackgroundCacheJob } from '../utils/prompt-cache';
 
 export interface GatewayRequest {
     system: string;
@@ -60,6 +61,12 @@ export interface GatewayRequest {
      */
     model?: string;
     thinking?: ThinkingLevel;
+    /**
+     * A background job whose system prompt is the same across a burst of calls (src/utils/prompt-cache.ts).
+     * When platform_config `background_prompt_cache_jobs` lists it, the system prompt goes as one cached
+     * block — the same text. Omitted = never cached, exactly as before. gatewayGenerate only.
+     */
+    cacheJob?: BackgroundCacheJob;
     usage?: {
         workspaceId?: number | null;
         userId?: number | null;
@@ -134,12 +141,13 @@ function isFailoverError(err: unknown): boolean {
     return false;
 }
 
-async function callModel(model: string, req: GatewayRequest): Promise<Anthropic.Message> {
+async function callModel(model: string, req: GatewayRequest, cacheOn = false): Promise<Anthropic.Message> {
     const params = {
         model,
         max_tokens: req.maxTokens ?? 1024,
         // Half-emoji in any part of the prompt make the whole request invalid JSON (text-safe.ts).
-        system: sanitizeForModel(req.system),
+        // Cached or not, the same text (src/utils/prompt-cache.ts).
+        system: sanitizeForModel(cacheOn ? systemForCall(req.system, true) : req.system),
         messages: sanitizeForModel(req.messages),
     };
     // A caller's deadline applies to EVERY model (2026-11-05). It used to reach thinking models only, so a
@@ -167,14 +175,15 @@ export async function gatewayGenerate(req: GatewayRequest): Promise<GatewayRespo
     let usedFallback = false;
 
     let calledModel = req.model && modelOption(req.model) ? req.model : PRIMARY_MODEL;
+    const cacheOn = await backgroundCacheOnFor(req.cacheJob);
     try {
         try {
-            response = await callModel(calledModel, req);
+            response = await callModel(calledModel, req, cacheOn);
         } catch (roleErr) {
             if (calledModel === PRIMARY_MODEL || !isRequestRefusal(roleErr)) throw roleErr;
             console.error(`[ai-gateway] ${calledModel} refused the request; retrying on ${PRIMARY_MODEL}`, roleErr instanceof Error ? roleErr.message : roleErr);
             calledModel = PRIMARY_MODEL;
-            response = await callModel(calledModel, req);
+            response = await callModel(calledModel, req, cacheOn);
         }
     } catch (primaryErr) {
         if (!isFailoverError(primaryErr)) {
@@ -183,18 +192,19 @@ export async function gatewayGenerate(req: GatewayRequest): Promise<GatewayRespo
         }
         // AC2: 429 or 503 → route to fallback transparently (AC3)
         console.warn('[ai-gateway] primary model error, failing over to', FALLBACK_MODEL, primaryErr instanceof Error ? primaryErr.message : primaryErr);
-        response = await callModel(FALLBACK_MODEL, req);
+        response = await callModel(FALLBACK_MODEL, req, cacheOn);
         usedFallback = true;
     }
 
     const text = replyText(response.content);
-    await recordUsage(req, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, usedFallback ? FALLBACK_MODEL : calledModel);
+    await recordUsage(req, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, usedFallback ? FALLBACK_MODEL : calledModel, cacheTokensOf(response.usage));
     return {
         text,
         stopReason: response.stop_reason ?? null,
         model: response.model,
         usedFallback,
-        tokensInput:  response.usage?.input_tokens  ?? null,
+        // The whole input, cached parts included, as before caching existed.
+        tokensInput:  response.usage ? (response.usage.input_tokens ?? 0) + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0) : null,
         tokensOutput: response.usage?.output_tokens ?? null,
     };
 }
@@ -213,7 +223,7 @@ export async function gatewayGenerate(req: GatewayRequest): Promise<GatewayRespo
  * exact hole this change exists to close. Still accurate after a failover, because the caller passes
  * the model it actually called.
  */
-async function recordUsage(req: GatewayRequest, inputTokens: number, outputTokens: number, modelKey: string): Promise<void> {
+async function recordUsage(req: GatewayRequest, inputTokens: number, outputTokens: number, modelKey: string, cache: { cacheReadTokens: number; cacheWriteTokens: number } = { cacheReadTokens: 0, cacheWriteTokens: 0 }): Promise<void> {
     const u = req.usage ?? {};
     try {
         await logAiUsage({
@@ -223,6 +233,7 @@ async function recordUsage(req: GatewayRequest, inputTokens: number, outputToken
             model:        modelKey,
             inputTokens,
             outputTokens,
+            ...cache,
             taskRunId:    u.taskRunId    ?? null,
             sessionId:    u.sessionId    ?? null,
             dataCategories: u.dataCategories,

@@ -31,8 +31,11 @@ export const CACHE_CUT = '[[chat-cache-cut]]';
 
 const CUT_WITH_GAP = `\n\n${CACHE_CUT}`;
 
-/** Anthropic caches nothing shorter than this (tokens, model-dependent). Below it a split is pointless. */
-export const MIN_CACHE_CHARS = 8_000;
+/** Shorter than this is not marked. Anthropic's minimum is 512 tokens on the 5.5 models and 1,024 on the
+ *  oldest still in use (Opus 4.8, Sonnet 4.6); ~4,000 characters is about 1,000 tokens. Below the API's minimum
+ *  a mark is simply ignored (no error, no charge), so this only avoids pointless splits. Was 8,000 until
+ *  2026-12-10, which left out the shorter background prompts. */
+export const MIN_CACHE_CHARS = 4_000;
 
 export type SystemBlock = { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } };
 
@@ -92,4 +95,34 @@ export async function chatCacheOnFor(roleKey: string | null | undefined): Promis
     } catch {
         return false;
     }
+}
+
+// ── Background jobs (2026-12-10) ─────────────────────────────────────────────────────────────────
+// Background calls come in bursts: on prod over 30 days, most lead-search scoring calls, Mystery Shopper
+// calls and discussion triage calls followed another of the same kind within the cache's 5 minutes. Where
+// a job's SYSTEM prompt is the same across one burst (the business, its profile, the rules — the item
+// being judged is in the user message), that system prompt goes as one cached block: same text.
+//
+// Left out on purpose, because their system prompts are NOT the same from call to call and caching them
+// would mean reordering the prompt: Social drafting (opens with that post's publish date) and lead
+// research (opens with that lead's current score).
+//
+// ⚠️ Parallel calls cannot read a cache another call is still writing, so the first wave of a burst
+// pays the 1.25× write on each of its calls; the calls after it read at 0.1×.
+export type BackgroundCacheJob = 'lead_scoring' | 'discussion_triage' | 'mystery_shopper';
+
+/** Is prompt caching switched on for this background job? Never throws: any failure is "off". */
+export async function backgroundCacheOnFor(job: BackgroundCacheJob | null | undefined): Promise<boolean> {
+    if (!job) return false;
+    try {
+        const value = await getPlatformConfig(CONFIG_KEYS.BACKGROUND_PROMPT_CACHE_JOBS);
+        return Array.isArray(value) && value.includes(job);
+    } catch {
+        return false;
+    }
+}
+
+/** The cached-token counts of one reply, for logAiUsage (which prices them at their own rates). Pure. */
+export function cacheTokensOf(usage: { cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | null | undefined): { cacheReadTokens: number; cacheWriteTokens: number } {
+    return { cacheReadTokens: usage?.cache_read_input_tokens ?? 0, cacheWriteTokens: usage?.cache_creation_input_tokens ?? 0 };
 }

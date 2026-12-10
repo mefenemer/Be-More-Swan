@@ -6,7 +6,7 @@
 
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { CACHE_CUT, MIN_CACHE_CHARS, messagesForCall, stripCacheCut, systemForCall } from '../src/utils/prompt-cache';
+import { CACHE_CUT, MIN_CACHE_CHARS, backgroundCacheOnFor, cacheTokensOf, messagesForCall, stripCacheCut, systemForCall } from '../src/utils/prompt-cache';
 import { costUsdFor, LIST_PRICE_PER_1K } from '../src/utils/ai-usage';
 import { ROUTES } from '../netlify/functions/chat-orchestrator';
 import { resolveTaskCosts } from '../src/utils/task-costs';
@@ -90,6 +90,29 @@ check('chat-orchestrator: every chat call sends systemParam, the handoff strips 
     assert.strictEqual(src.split('system: sanitizeForModel(systemParam)').length - 1, 2, 'reply + card retry');
     assert.ok(src.includes('messages: sanitizeForModel(messagesForCall(llmMessages, cacheOn)),'), 'reply marks the conversation');
     assert.ok(/messages: sanitizeForModel\(messagesForCall\(\[\.\.\.llmMessages, [^\n]*\], cacheOn\)\),/.test(src), 'card retry marks it too');
+});
+
+check('background jobs: each cached call site sends the same text through systemForCall, behind its own switch', () => {
+    const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+    const gw = read('src/lib/ai-gateway.ts');
+    assert.ok(gw.includes('const cacheOn = await backgroundCacheOnFor(req.cacheJob);'));
+    assert.strictEqual(gw.split(', req, cacheOn)').length - 1, 3, 'role model, primary retry and fallback all send the same cached prompt');
+    assert.ok(gw.includes('cacheTokensOf(response.usage)'), 'cached tokens priced at their own rates');
+    assert.ok(read('src/utils/site-audit.ts').includes("cacheJob: 'mystery_shopper',"));
+    const triage = read('src/lib/discussion-triage.ts');
+    assert.ok(triage.includes("const cacheOn = await backgroundCacheOnFor('discussion_triage');") && triage.includes('system: systemForCall(`${systemPrompt(sender)}\\n\\n${ARRAY_SHAPE}`, cacheOn),'));
+    const scoring = read('src/lib/discovery-scoring.ts');
+    assert.ok(scoring.includes("const cacheOn = await backgroundCacheOnFor('lead_scoring');") && scoring.includes('system: systemForCall(rulesBlock'));
+    assert.ok(read('netlify/functions/process-discovery-jobs.ts').includes('cacheReadTokens: scored.cacheReadTokens ?? 0, cacheWriteTokens: scored.cacheWriteTokens ?? 0,'));
+    // Not cached, because their system prompts change from call to call (reordering is not allowed).
+    assert.ok(!read('netlify/functions/process-content-jobs.ts').includes('cacheJob'), 'drafting opens with the post date');
+    assert.ok(!scoring.slice(scoring.indexOf('export async function rescoreWithIntel')).includes('systemForCall'), 'research opens with the lead score');
+});
+
+check('background switch: no job name = off, without reading anything', async () => {
+    assert.strictEqual(await backgroundCacheOnFor(null), false);
+    assert.deepStrictEqual(cacheTokensOf({ cache_read_input_tokens: 5, cache_creation_input_tokens: 7 }), { cacheReadTokens: 5, cacheWriteTokens: 7 });
+    assert.deepStrictEqual(cacheTokensOf(undefined), { cacheReadTokens: 0, cacheWriteTokens: 0 });
 });
 
 check('cost: cached reads at a tenth, writes at 1.25×, uncached input at full price', () => {
