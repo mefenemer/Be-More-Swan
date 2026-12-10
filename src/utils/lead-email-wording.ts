@@ -36,34 +36,45 @@ export const LEAD_EMAIL_BODY_MAX = 1200;
 export const LEAD_EMAIL_WORDING_BUDGET = 9000;
 /** How many sent first emails the chat sees. */
 export const LEAD_SENT_EMAILS_SHOWN = 5;
+/** How many WAITING emails are quoted word for word, newest first (2026-12-10). The rest keep their line
+ *  (lead, recipient, subject) with the wording left out: on prod org 40, 15 waiting emails were half of
+ *  every Lead Generator turn and used up the budget, so the SENT emails lost their wording. The card
+ *  that shows every word covers the older ones. */
+export const LEAD_WAITING_EMAILS_QUOTED = 5;
 
 const WORDING_LEFT_OUT = '(wording left out to keep this message short — never guess it)';
+const OLDER_LEFT_OUT = '(older — wording left out here; never guess it)';
 
 function quote(body: string): string {
     const clean = body.replace(/\r\n?/g, '\n').trim();
     const cut = clean.length > LEAD_EMAIL_BODY_MAX ? `${clean.slice(0, LEAD_EMAIL_BODY_MAX).trimEnd()} […]` : clean;
-    return cut.split('\n').map((l) => `    > ${l}`).join('\n');
+    return cut.split('\n').map((l) => `> ${l}`).join('\n');
 }
 
 /**
  * The quoted lines for a list of emails, sharing one budget. Returns the text and how much budget
  * is left, so the caller can carry it from the waiting list to the sent list.
+ *
+ * Emails are grouped under their place ("To approve › Waiting for your approval:") so that is said once,
+ * not on every email; within a group they keep the caller's order (newest first). Which emails are quoted
+ * is decided in the caller's order BEFORE grouping: the first `maxQuoted`, and only while the budget lasts
+ * — once it runs out nothing later is quoted, so the order stays honest.
  */
-export function quoteLeadEmails(emails: LeadEmailLine[], budget: number): { text: string; left: number } {
+export function quoteLeadEmails(emails: LeadEmailLine[], budget: number, opts: { maxQuoted?: number } = {}): { text: string; left: number } {
     let left = budget;
-    const out: string[] = [];
-    for (const e of emails) {
-        const head = `- #${e.id} ${e.title} (${e.where}${e.sentAt ? `, sent ${e.sentAt.slice(0, 10)}` : ''}, to ${e.to ?? 'no address'}) — subject: "${e.subject}"`;
+    const max = opts.maxQuoted ?? Infinity;
+    const lines = emails.map((e, i) => {
+        const head = `- #${e.id} ${e.title} (${e.sentAt ? `sent ${e.sentAt.slice(0, 10)}, ` : ''}to ${e.to ?? 'no address'}) — subject: "${e.subject}"`;
+        if (i >= max) return { where: e.where, text: `${head}\n${OLDER_LEFT_OUT}` };
         const q = quote(e.body);
-        if (q.length <= left) {
-            out.push(`${head}\n${q}`);
-            left -= q.length;
-        } else {
-            out.push(`${head}\n    ${WORDING_LEFT_OUT}`);
-            left = 0;
-        }
-    }
-    return { text: out.join('\n'), left };
+        if (q.length <= left) { left -= q.length; return { where: e.where, text: `${head}\n${q}` }; }
+        left = 0;
+        return { where: e.where, text: `${head}\n${WORDING_LEFT_OUT}` };
+    });
+    const groups = new Map<string, string[]>();
+    for (const l of lines) groups.set(l.where, [...(groups.get(l.where) ?? []), l.text]);
+    const text = [...groups].map(([where, items]) => `${where}:\n${items.join('\n')}`).join('\n');
+    return { text, left };
 }
 
 /** The rule that goes with the quoted emails, so the chat answers from them and nothing else. */

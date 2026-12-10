@@ -136,7 +136,7 @@ import { buildSearchQueriesBlock } from '../../src/utils/chat-search-queries';
 import { buildSearchTrendsBlock, SEARCH_TREND_ROLES } from '../../src/utils/chat-search-trends';
 import { resolveSearchTermsCard, SEARCH_TERMS_CARD_TYPE } from '../../src/utils/chat-search-terms-card';
 import { buildMyAccountBlock } from '../../src/utils/chat-my-account';
-import { LEAD_EMAIL_WORDING_BUDGET, LEAD_EMAIL_WORDING_RULE, LEAD_SENT_EMAILS_SHOWN, quoteLeadEmails, type LeadEmailLine } from '../../src/utils/lead-email-wording';
+import { LEAD_EMAIL_WORDING_BUDGET, LEAD_EMAIL_WORDING_RULE, LEAD_SENT_EMAILS_SHOWN, LEAD_WAITING_EMAILS_QUOTED, quoteLeadEmails, type LeadEmailLine } from '../../src/utils/lead-email-wording';
 import { CARD_FORMAT_RETRY, CONFIRM_BELOW_REPLY, JSON_FORMAT_RETRY, pendingCardReply, strictJsonReplyIsProse, cardRetryTimeoutMs, confirmCardReply, droppedCardRecord, firstCard, missingCardReply, MORE_CARDS_NOTE, pictureReply, proseReplyLostItsCard, replyClaimsPicture, siteNoCardReply } from '../../src/utils/confirm-card-reply';
 import { blogBlockEditFromUiElement, type BlogBlockEditCard } from '../../src/utils/blog-block-edit';
 import { normaliseSitePictureCard, SITE_PICTURE_TYPE, MAX_PICTURE_SECTIONS } from '../../src/utils/site-picture-card';
@@ -876,7 +876,9 @@ async function buildLeadsSnapshot(
             if (draft) waitingLines.push({ id: r.id, title: r.title ?? `Lead #${r.id}`, where, to: draft.to, subject: draft.subject, body: draft.body });
             else unwritten.push(`- #${r.id} ${r.title} (${where}, no email written yet)`);
         }
-        const waitingQuoted = quoteLeadEmails(waitingLines, wordingBudget);
+        // Only the newest few waiting emails are quoted (2026-12-10): they were half of every turn and left
+        // the sent emails with no wording. The rest keep their line, wording left out.
+        const waitingQuoted = quoteLeadEmails(waitingLines, wordingBudget, { maxQuoted: LEAD_WAITING_EMAILS_QUOTED });
         wordingBudget = waitingQuoted.left;
         // Closed › No reply, for "try again later" (lead-try-again.ts): which can be tried again now,
         // which not yet (and from when), and which have had their second approach already.
