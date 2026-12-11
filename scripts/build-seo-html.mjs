@@ -233,7 +233,9 @@ function buildFaqJsonLd() {
         '@type': 'FAQPage',
         '@id': `${SITE_ORIGIN}/faq#faq`,
         isPartOf: { '@type': 'WebSite', url: `${SITE_ORIGIN}/` },
-        publisher: { '@id': `${SITE_ORIGIN}/#organization` },
+        // Written out in full, like Job 5d: a crawler reading only this page sees what kind of business
+        // this is. Falls back to the @id reference if index.html has no Organization node.
+        publisher: organizationNode(readFileSync(join(ROOT, 'index.html'), 'utf8')) || { '@id': `${SITE_ORIGIN}/#organization` },
         mainEntity: unique.map(({ q, a }) => ({
             '@type': 'Question',
             name: q,
@@ -759,7 +761,8 @@ function buildHomeFaqJsonLd() {
 // Same rule as Jobs 2 and 5c, for each page's #page-faq section ("Questions people ask"). The
 // publisher is the home page's Organization node written out in full, so each page also says what
 // kind of business this is. Run after bakePlanPrices, like the home page.
-const PAGE_FAQ_PAGES = ['how-it-works.html', 'about.html', 'assistants.html'];
+// register/contact/blog added 2026-12-11 when the Mystery Shopper started scoring them (faq.html is Job 2).
+const PAGE_FAQ_PAGES = ['how-it-works.html', 'about.html', 'assistants.html', 'register.html', 'contact.html', 'blog.html'];
 
 function buildPageFaqJsonLd() {
     const org = organizationNode(readFileSync(join(ROOT, 'index.html'), 'utf8'));

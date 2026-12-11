@@ -95,7 +95,7 @@
             Hand Your Social Media, Blog, Emails<br class="hidden sm:block"> and Leads to Digital Assistants.
         </h1>
         <p class="text-lg md:text-xl text-gray-500 max-w-2xl mx-auto mb-8 fade-up-3">
-            For start-ups and small businesses buried in admin: your assistants write the posts, articles and emails and find the leads, for less than the cost of a single day of agency time.<br>
+            For start-ups and small businesses in the UK and US buried in admin: your assistants write the posts, articles and emails and find the leads, for less than the cost of a single day of agency time.<br>
             Try every assistant <strong class="text-gray-700">free for 14 days — no card needed</strong>. Then one flat monthly fee, no surprise bills.
         </p>
         <div class="mb-8 fade-up-3">
@@ -208,9 +208,9 @@
                 <div class="px-6 pb-6">
                     <a href="#" onclick="event.preventDefault(); choosePlan('starter');"
                        class="pk-btn w-full block text-center px-6 py-3.5 font-bold rounded-xl shadow-sm transition">
-                        Get Started
+                        Start my free 14-day trial
                     </a>
-                    <p class="text-center text-xs text-gray-400 mt-2.5">14 days free · no card needed</p>
+                    <p class="text-center text-xs text-gray-400 mt-2.5">14 days free · no card needed · nothing is charged unless you choose a plan</p>
                 </div>
             </div>
 
@@ -259,9 +259,9 @@
                 <div class="px-6 pb-6">
                     <a href="#" onclick="event.preventDefault(); choosePlan('pro_team');"
                        class="pk-btn w-full block text-center px-6 py-3.5 font-bold rounded-xl shadow-sm transition">
-                        Get Started
+                        Start my free 14-day trial
                     </a>
-                    <p class="text-center text-xs text-gray-400 mt-2.5">14 days free · no card needed</p>
+                    <p class="text-center text-xs text-gray-400 mt-2.5">14 days free · no card needed · nothing is charged unless you choose a plan</p>
                 </div>
             </div>
 
@@ -703,11 +703,11 @@
                             <td class="px-6 py-5"></td>
                             <td class="px-4 py-5 text-center">
                                 <a href="#" onclick="event.preventDefault(); choosePlan('starter');"
-                                   class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Get Started</a>
+                                   class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Start my free 14-day trial</a>
                             </td>
                             <td class="px-4 py-5 text-center pk-col-tint">
                                 <a href="#" onclick="event.preventDefault(); choosePlan('pro_team');"
-                                   class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Get Started</a>
+                                   class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Start my free 14-day trial</a>
                             </td>
                             <td class="px-4 py-5 text-center">
                                 <button onclick="openEnterpriseModal()"
@@ -729,14 +729,16 @@
     <section class="bg-emerald-700 py-8">
         <div class="max-w-3xl mx-auto px-4 py-20 text-center">
             <h2 class="text-3xl font-extrabold text-white mb-3">Ready to reclaim your time?</h2>
-            <p class="text-emerald-100 mb-8 text-lg">Join teams already saving hours every week with their Be More Swan digital assistants.</p>
+            <p class="text-emerald-100 mb-8 text-lg">When the trial ends your assistants simply pause and your work is kept. Nothing is charged unless you choose a plan.</p>
             <div class="flex flex-col sm:flex-row gap-3 justify-center">
                 <!-- Name and price are filled by renderPlanCards()/updatePriceDisplay() from the same
                      source as the cards. They were hardcoded here, so the button kept saying "£79/mo"
                      after a price change in the DB and ignored the monthly/annual toggle entirely. -->
-                <a href="#" onclick="event.preventDefault(); choosePlan('pro_team');"
+                <!-- Logged out (and to crawlers) it offers the free trial; labelTrialButtons() swaps in the
+                     plan name and price for a signed-in visitor, whose click is a real checkout. -->
+                <a href="#" data-final-cta onclick="event.preventDefault(); choosePlan('pro_team');"
                    class="btn-inverse inline-flex items-center justify-center gap-2 px-8 py-4 font-bold rounded-xl shadow-md transition text-base">
-                    Start with <span id="final-cta-name">The Busywork Buster</span> — <span id="final-cta-price">&nbsp;</span>/mo
+                    <span data-trial-label>Try every assistant free for 14 days, no card needed</span><span data-buy-label hidden>Start with <span id="final-cta-name">The Busywork Buster</span> — <span id="final-cta-price">&nbsp;</span>/mo</span>
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/></svg>
                 </a>
                 <button onclick="openEnterpriseModal()"
@@ -1013,8 +1015,8 @@
         // cards; four identical "Choose" buttons threw away the intent the card CTAs establish.
         html += '<tr class="border-t-2 border-gray-200 bg-gray-50">' +
             '<td class="px-6 py-5"></td>' +
-            '<td class="px-4 py-5 text-center"><a href="#" onclick="event.preventDefault(); choosePlan(\'starter\');" class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Get Started</a></td>' +
-            '<td class="px-4 py-5 text-center pk-col-tint"><a href="#" onclick="event.preventDefault(); choosePlan(\'pro_team\');" class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Get Started</a></td>' +
+            '<td class="px-4 py-5 text-center"><a href="#" onclick="event.preventDefault(); choosePlan(\'starter\');" class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Start my free 14-day trial</a></td>' +
+            '<td class="px-4 py-5 text-center pk-col-tint"><a href="#" onclick="event.preventDefault(); choosePlan(\'pro_team\');" class="pk-btn inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Start my free 14-day trial</a></td>' +
             '<td class="px-4 py-5 text-center"><button onclick="openEnterpriseModal()" class="btn-primary inline-block px-5 py-2 text-sm font-bold rounded-lg transition">Book a Call</button></td>' +
             '</tr>';
 
@@ -1141,10 +1143,17 @@
     // Logged out, every plan button starts the free 14-day trial: sign up with NO plan choice, so
     // verify.ts starts the trial instead of routing to a card checkout. The tier they clicked is kept
     // only as a hint for later (nothing reads it as a purchase). Logged in, it is a real checkout.
+    // The HTML ships the trial wording (what crawlers and the Mystery Shopper read); a signed-in
+    // visitor gets "Get Started" and the final button's plan name and price instead.
     function labelTrialButtons() {
-        if (isLoggedIn()) return;
+        if (!isLoggedIn()) return;
         document.querySelectorAll('[onclick*="choosePlan(\'starter\')"], [onclick*="choosePlan(\'pro_team\')"]').forEach((a) => {
-            a.textContent = 'Start 14-Day Free Trial';
+            if (a.hasAttribute('data-final-cta')) {
+                a.querySelectorAll('[data-trial-label]').forEach((el) => { el.hidden = true; });
+                a.querySelectorAll('[data-buy-label]').forEach((el) => { el.hidden = false; });
+                return;
+            }
+            if (a.textContent.trim() !== 'Get Started') a.textContent = 'Get Started';
         });
     }
     labelTrialButtons();

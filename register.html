@@ -50,8 +50,8 @@
     <div class="absolute top-0 left-0 w-full h-2 bg-emerald-700"></div>
 
     <div class="text-center mb-8">
-      <h1 id="registerTitle" class="text-3xl font-extrabold text-gray-900 tracking-tight mb-2">Create Your Account</h1>
-      <p id="registerSubtitle" class="text-gray-500 font-medium">Start your 14-day free trial — every assistant, no card needed.</p>
+      <h1 id="registerTitle" class="text-3xl font-extrabold text-gray-900 tracking-tight mb-2">Create Your Account and Hire Your First Digital Assistant</h1>
+      <p id="registerSubtitle" class="text-gray-500 font-medium">For start-ups and small businesses in the UK and US: digital assistants that draft your social media, blog, email and leads, and you approve what goes out. Start your 14-day free trial — every assistant, no card needed.</p>
     </div>
 
     <!-- Shown instead of the form to someone who is ALREADY signed in (see the start-up script). -->
@@ -116,7 +116,7 @@
       <!-- Submit Button -->
       <button type="submit" id="submitBtn"
               class="btn-primary w-full block text-center px-6 py-4 mt-6 text-lg font-bold rounded-xl shadow-lg hover:shadow-xl transition-all cursor-pointer">
-        Verify Email & Continue
+        Verify Email &amp; Start My Free Trial
       </button>
 
     </form>
@@ -155,6 +155,22 @@
     <p class="text-center text-sm text-gray-500 mt-8">
       Already have an account? <a href="/login.html" class="text-emerald-700 font-bold hover:underline">Sign in</a>
     </p>
+
+    <!-- "Questions people ask": the build turns these into FAQPage JSON-LD (Job 5d, PAGE_FAQ_PAGES). -->
+    <div id="page-faq" class="mt-8 pt-6 border-t border-gray-100 space-y-4 text-left">
+      <div>
+        <h3 class="text-sm font-bold text-gray-900 mb-1">Do I need a card to start?</h3>
+        <p class="text-sm text-gray-600">No. The 14-day free trial needs no card up front, and you get every assistant to try.</p>
+      </div>
+      <div>
+        <h3 class="text-sm font-bold text-gray-900 mb-1">What happens when the trial ends?</h3>
+        <p class="text-sm text-gray-600">Your assistants simply pause and everything you made is kept. Nothing is charged unless you choose a plan.</p>
+      </div>
+      <div>
+        <h3 class="text-sm font-bold text-gray-900 mb-1">What will the assistants do for me?</h3>
+        <p class="text-sm text-gray-600">They draft your social posts, blog articles and emails and find leads, in your voice. Nothing goes out until you approve it.</p>
+      </div>
+    </div>
   </div>
 </main>
 
@@ -273,6 +289,8 @@
     document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('registerTitle').textContent = 'Create your beta tester account';
       document.getElementById('registerSubtitle').textContent = 'Use the same email address you applied with. Free for beta testers — no card needed.';
+      // The trial questions don't apply to the free beta plan.
+      const faq = document.getElementById('page-faq'); if (faq) faq.style.display = 'none';
     });
   }
 
@@ -343,7 +361,7 @@
     }
     function resetButton() {
       submitBtn.disabled = false;
-      submitBtn.innerText = "Verify Email & Continue";
+      submitBtn.innerText = "Verify Email & Start My Free Trial";
       submitBtn.classList.remove('opacity-75', 'cursor-not-allowed');
     }
   }

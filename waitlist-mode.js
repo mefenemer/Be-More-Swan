@@ -6,7 +6,8 @@
  *   - every link to register.html / /register is pointed at /waitlist.html and, where it is a
  *     "Get Started" button, relabelled "Join the waitlist";
  *   - pages ask window.BmsWaitlist.isOn() before drawing a sign-up CTA (assistants.html does).
- *   - elements marked `data-waitlist-show` are revealed (they ship hidden), and links marked
+ *   - elements marked `data-waitlist-show` are revealed (they ship hidden), elements marked
+ *     `data-waitlist-hide` are hidden (e.g. a "14 days free" line under a trial button), and links marked
  *     `data-waitlist-label="…"` take that label and point at /waitlist.html (or `data-waitlist-href`)
  *     — so a page can say
  *     "we're in beta" without a second copy of this logic.
@@ -58,6 +59,8 @@
       shows[k].classList.remove('hidden');
       shows[k].style.display = '';
     }
+    var hides = root.querySelectorAll('[data-waitlist-hide]');
+    for (var h = 0; h < hides.length; h++) hides[h].style.display = 'none';
     var swaps = root.querySelectorAll('a[data-waitlist-label]');
     for (var m = 0; m < swaps.length; m++) {
       swaps[m].setAttribute('href', swaps[m].getAttribute('data-waitlist-href') || '/waitlist.html');
