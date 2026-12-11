@@ -30,7 +30,7 @@ function check(name: string, fn: () => void): void {
     catch (err) { console.error(`  ✗ ${name}`); throw err; }
 }
 
-const PAGES = ['how-it-works', 'about', 'assistants'];
+const PAGES = ['how-it-works', 'about', 'assistants', 'register', 'contact', 'blog'];
 const org = organizationNode(read('index.html'));
 const parse = (s: string) => JSON.parse(s.replace(/^[\s\S]*?<script[^>]*>|<\/script>\s*$/g, ''));
 
@@ -50,7 +50,9 @@ for (const page of PAGES) {
     check(`${page}: #page-faq has 3+ visible questions, no typed prices`, () => {
         const start = html.indexOf('id="page-faq"');
         assert.ok(start > -1, '#page-faq present');
-        const section = html.slice(start, html.indexOf('</section>', start));
+        // register.html's block sits in the form card, not a <section>: end at whichever comes first.
+        const ends = ['</section>', '</main>'].map((t) => html.indexOf(t, start)).filter((i) => i > -1);
+        const section = html.slice(start, Math.min(...ends));
         assert.ok((section.match(/<h3\b/g) || []).length >= 3);
         assert.ok(!section.includes('<details'), 'answers are not collapsed');
         assert.ok(!/£\d/.test(section), 'no typed price');
@@ -61,7 +63,7 @@ for (const page of PAGES) {
         assert.strictEqual(ld['@type'], 'FAQPage');
         assert.strictEqual(ld['@id'], `https://bemoreswan.com/${page}#faq`);
         assert.strictEqual(ld.publisher['@type'], 'Organization');
-        const qs = [...html.matchAll(/id="page-faq"[\s\S]*?<\/section>/g)][0][0]
+        const qs = [...html.matchAll(/id="page-faq"[\s\S]*?<\/(section|main)>/g)][0][0]
             .match(/<h3[^>]*>([\s\S]*?)<\/h3>/g)!.length;
         assert.strictEqual(ld.mainEntity.length, qs);
         for (const q of ld.mainEntity) {
