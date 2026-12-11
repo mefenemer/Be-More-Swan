@@ -96,6 +96,20 @@ check('logged out, the pricing buttons start the trial — no plan choice, so no
     assert.ok(!/sessionStorage\.setItem\('pending_tier'/.test(fn));
 });
 
+check('pricing buttons ship trial wording; only a SIGNED-IN visitor (real checkout) gets "Get Started"', () => {
+    const p = read('pricing.html');
+    const start = p.indexOf('function labelTrialButtons()');
+    assert.ok(start > -1, 'labelTrialButtons present');
+    const fn = p.slice(start, p.indexOf('labelTrialButtons();', start));
+    // Flipping this back would label a Stripe checkout "Start my free 14-day trial".
+    assert.match(fn, /if \(!isLoggedIn\(\)\) return;/);
+    assert.match(fn, /'Get Started'/);
+    assert.ok(!/Start my free 14-day trial|Free Trial/.test(fn), 'never writes trial wording from JS');
+    // Logged out (and to crawlers) the HTML itself carries the trial wording.
+    assert.ok((p.match(/choosePlan\('(starter|pro_team)'\);"[^>]*>Start my free 14-day trial</g) || []).length >= 2);
+    assert.match(p, /<span data-trial-label>[^<]*free for 14 days/);
+});
+
 check('the terms and the FAQ say what the trial is', () => {
     assert.match(read('terms_of_service.html'), /6\.10 — Free trial\./);
     assert.match(read('faq.html'), /14 days free, and no card needed/);
