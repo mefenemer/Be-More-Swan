@@ -63,16 +63,18 @@ export function countArticleItems(markdown: string): number {
 export const CAROUSEL_FORMAT_BY_PLATFORM: Readonly<Record<string, string>> = {
     instagram: 'ig_carousel',
     threads: 'th_carousel',
+    // Facebook has no swipeable carousel for Pages; the same slides go out as one multi-photo post (prod #131).
+    facebook: 'fb_multi_photo',
     // LinkedIn's carousel is a document: the same slides, sent as one PDF (docs/linkedin-document-carousel-plan.md).
     linkedin: 'li_document',
 };
 
-/** The carousel format for a platform, or null where carousels are not live (Facebook, X…). */
+/** The carousel format for a platform, or null where carousels are not live (X, YouTube…). */
 export function carouselFormatFor(platform: string | null | undefined): string | null {
     return CAROUSEL_FORMAT_BY_PLATFORM[String(platform ?? '').toLowerCase()] ?? null;
 }
 
-/** The most slides a live carousel format takes (ig_carousel / th_carousel / li_document maxItems). */
+/** The most slides a live carousel format takes (ig_carousel / th_carousel / li_document / fb_multi_photo maxItems). */
 export const CAROUSEL_MAX_SLIDES = 20;
 
 /** The longest text a slide shows. A brand card is a headline, not a paragraph. */

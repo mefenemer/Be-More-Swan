@@ -100,6 +100,12 @@ export const POST_FORMATS: PostFormatSpec[] = [
     { key: 'fb_feed', platform: 'facebook', label: 'Feed post', blurb: 'Text, a link, an image or a video.',
       media: 'mixed', mediaMandatory: false, minItems: 0, maxItems: 1, aspectRatios: ['1:1', '4:5', '16:9'], charLimit: 63206,
       availability: 'live' },
+    // Several photos in one feed post (prod #131). Facebook has no carousel endpoint: publishFacebook
+    // (social-publish.ts) uploads each photo unpublished and attaches them all to one /feed post.
+    // Images only — Facebook's multi-photo post cannot carry a video.
+    { key: 'fb_multi_photo', platform: 'facebook', label: 'Multi-photo post', blurb: 'Up to 20 photos in one post, shown as a grid people tap through.',
+      media: 'image', mediaMandatory: true, minItems: 2, maxItems: 20, aspectRatios: ['1:1', '4:5'], charLimit: 63206,
+      availability: 'live' },
     { key: 'fb_reel', platform: 'facebook', label: 'Reel', blurb: 'Vertical short-form video, often shared from Instagram.',
       media: 'video', mediaMandatory: true, minItems: 1, maxItems: 1, aspectRatios: ['9:16'], charLimit: 63206,
       availability: 'planned', unavailableReason: 'Facebook Reels use a separate video endpoint from feed posts, which we haven’t connected yet.' },

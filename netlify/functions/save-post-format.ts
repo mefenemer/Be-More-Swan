@@ -14,9 +14,11 @@
 // The format must belong to the post's own platform: 'ig_reel' on a LinkedIn post would misconfigure
 // the editor and mean nothing to the publisher.
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import { getDb } from '../../db/client';
-import { scheduledPosts } from '../../db/schema';
+import { contentAssets, scheduledPosts } from '../../db/schema';
+import { isMediaEditable } from '../../src/config/post-status';
+import { canLendSlides, slidesToBorrow, writePostSlides } from '../../src/utils/post-slides';
 import { requireTenant } from '../../src/utils/tenant';
 import { postFormatSpec, formatBlockedReason } from '../../src/config/post-formats';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -41,7 +43,10 @@ export default withLambda(async (event) => {
     if (!Number.isInteger(postId)) return json(400, { error: 'postId required.' });
 
     const [post] = await db
-        .select({ id: scheduledPosts.id, platform: scheduledPosts.platform })
+        .select({
+            id: scheduledPosts.id, platform: scheduledPosts.platform, status: scheduledPosts.status,
+            contentAssetIds: scheduledPosts.contentAssetIds, crosspostGroupId: scheduledPosts.crosspostGroupId,
+        })
         .from(scheduledPosts)
         .where(and(eq(scheduledPosts.id, postId), eq(scheduledPosts.organisationId, orgId)))
         .limit(1);
@@ -62,9 +67,42 @@ export default withLambda(async (event) => {
         .set({ formatKey: key, updatedAt: new Date() })
         .where(eq(scheduledPosts.id, postId));
 
+    // Prod #131: a row switched to a format that takes several items (Facebook's Multi-photo post)
+    // while it holds fewer takes the slides a sibling of the same cross-post already carries — the
+    // Instagram / LinkedIn carousel it was meant to match. Best-effort: the format is saved either way.
+    let borrowedSlides = 0;
+    const spec = key ? postFormatSpec(key) : null;
+    const ids = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
+    if (spec && post.crosspostGroupId && isMediaEditable(post.status) && ids(post.contentAssetIds).length < spec.minItems) {
+        try {
+            const siblings = await db.select({ id: scheduledPosts.id, status: scheduledPosts.status, contentAssetIds: scheduledPosts.contentAssetIds })
+                .from(scheduledPosts)
+                .where(and(eq(scheduledPosts.organisationId, orgId), or(eq(scheduledPosts.crosspostGroupId, post.crosspostGroupId), eq(scheduledPosts.id, post.id))));
+            const all = [...new Set(siblings.flatMap((s) => ids(s.contentAssetIds)))];
+            const kinds = new Map<number, string>();
+            if (all.length) {
+                const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType })
+                    .from(contentAssets).where(and(eq(contentAssets.organisationId, orgId), inArray(contentAssets.id, all)));
+                for (const r of rows) kinds.set(r.id, String(r.assetType).toLowerCase());
+            }
+            const borrow = slidesToBorrow(
+                { id: post.id, assetIds: ids(post.contentAssetIds) }, spec,
+                siblings.map((s) => ({ id: s.id, status: s.status, assetIds: ids(s.contentAssetIds) })),
+                (id) => kinds.get(id), canLendSlides,
+            );
+            if (borrow) {
+                await writePostSlides(db, [post.id], borrow);
+                borrowedSlides = borrow.length;
+            }
+        } catch (err) {
+            console.warn(`[save-post-format] could not copy slides onto post ${post.id} (non-fatal):`, (err as Error)?.message || err);
+        }
+    }
+
     return json(200, {
         ok: true,
         formatKey: key,
+        borrowedSlides,
         schedulable: !formatBlockedReason(key),
         blockedReason: formatBlockedReason(key),
     });
