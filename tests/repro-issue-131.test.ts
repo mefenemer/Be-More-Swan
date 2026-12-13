@@ -83,12 +83,13 @@ check('switching #6094 to Multi-photo post takes the carousel slides of its sibl
     assert.deepStrictEqual(got, [3011, 3009, 3010, 3012, 3015, 3013]);
 });
 
-check('no borrowing when the row already has enough photos, from a video set, or from a removed sibling; a published one lends', () => {
+check('no borrowing when the row already has enough photos, from a video set, from a removed or published sibling', () => {
     const spec = postFormatSpec('fb_multi_photo')!;
     assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [5, 6] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8, 9] }], images, canLendSlides), null);
     assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], (id) => (id === 8 ? 'Video' : 'image'), canLendSlides), null);
     assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'cancelled', assetIds: [7, 8] }], images, canLendSlides), null);
-    assert.deepStrictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'published', assetIds: [7, 8] }], images, canLendSlides), [7, 8], 'a published carousel still lends its slides (review note)');
+    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'published', assetIds: [7, 8] }], images, canLendSlides), null, 'a published carousel\'s slides are on the retention clock: never lent');
+    assert.deepStrictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'failed', assetIds: [7, 8] }], images, canLendSlides), [7, 8], 'a failed sibling still needs its media, so it can lend');
     assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, postFormatSpec('fb_feed')!, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], images, canLendSlides), null);
 });
 

@@ -10,6 +10,7 @@
 import { inArray } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { scheduledPosts, scheduledPostAssets } from '../../db/schema';
+import { MEDIA_PENDING_STATUSES } from '../config/post-status';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -51,8 +52,13 @@ export async function writePostSlides(
 // The user's intent is plain — the same slides, here too — so the switch takes the slides of a
 // sibling that already carries a full set. Pure: the caller loads the rows and writes the result.
 
-/** A sibling whose slides may be copied: anything still standing, published included. */
-export const canLendSlides = (status: string) => !['rejected', 'cancelled', 'admin_test'].includes(status);
+/**
+ * A sibling whose slides may be copied: one that has NOT gone out yet but still might
+ * (MEDIA_PENDING_STATUSES). A published sibling's slides are on the 30-day retention clock
+ * (markPostMediaPosted) and may already be purged, so they are never lent (review of #1123):
+ * "Make it a carousel" on the row itself is the way there.
+ */
+export const canLendSlides = (status: string) => (MEDIA_PENDING_STATUSES as readonly string[]).includes(status);
 
 export interface SlideSibling {
     id: number;
@@ -63,8 +69,8 @@ export interface SlideSibling {
 /**
  * The slides a row switching to a multi-item format should take, or null to leave its media alone.
  * Only when the row has fewer items than the format needs; only from a sibling of the same cross-post
- * that is still a post (not removed or rejected) whose slides fit the format (count, and kind where the
- * format is images only). The sibling may have gone out already: copying only reads its slides.
+ * that has not gone out yet (canLendSlides) whose slides fit the format (count, and kind where the
+ * format is images only).
  */
 export function slidesToBorrow(
     row: { id: number; assetIds: number[] },
