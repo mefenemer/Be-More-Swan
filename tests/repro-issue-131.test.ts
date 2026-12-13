@@ -17,8 +17,7 @@ import path from 'node:path';
 import { routeAsset } from '../src/utils/format-router';
 import { postFormatSpec } from '../src/config/post-formats';
 import { carouselFormatFor, CAROUSEL_MAX_SLIDES } from '../src/utils/top-lists';
-import { slidesToBorrow } from '../src/utils/post-slides';
-import { isMediaEditable } from '../src/config/post-status';
+import { slidesToBorrow, canLendSlides } from '../src/utils/post-slides';
 
 let passed = 0, total = 0;
 function check(name: string, fn: () => void) {
@@ -80,16 +79,17 @@ const rowsOf6094 = [
 const images = () => 'image';
 
 check('switching #6094 to Multi-photo post takes the carousel slides of its siblings', () => {
-    const got = slidesToBorrow({ id: 6094, assetIds: [3011] }, postFormatSpec('fb_multi_photo')!, rowsOf6094, images, isMediaEditable);
+    const got = slidesToBorrow({ id: 6094, assetIds: [3011] }, postFormatSpec('fb_multi_photo')!, rowsOf6094, images, canLendSlides);
     assert.deepStrictEqual(got, [3011, 3009, 3010, 3012, 3015, 3013]);
 });
 
-check('no borrowing when the row already has enough photos, from a video set, or from a published sibling', () => {
+check('no borrowing when the row already has enough photos, from a video set, or from a removed sibling; a published one lends', () => {
     const spec = postFormatSpec('fb_multi_photo')!;
-    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [5, 6] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8, 9] }], images, isMediaEditable), null);
-    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], (id) => (id === 8 ? 'video' : 'image'), isMediaEditable), null);
-    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'published', assetIds: [7, 8] }], images, isMediaEditable), null);
-    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, postFormatSpec('fb_feed')!, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], images, isMediaEditable), null);
+    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [5, 6] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8, 9] }], images, canLendSlides), null);
+    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], (id) => (id === 8 ? 'Video' : 'image'), canLendSlides), null);
+    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'cancelled', assetIds: [7, 8] }], images, canLendSlides), null);
+    assert.deepStrictEqual(slidesToBorrow({ id: 1, assetIds: [] }, spec, [{ id: 2, status: 'published', assetIds: [7, 8] }], images, canLendSlides), [7, 8], 'a published carousel still lends its slides (review note)');
+    assert.strictEqual(slidesToBorrow({ id: 1, assetIds: [] }, postFormatSpec('fb_feed')!, [{ id: 2, status: 'scheduled', assetIds: [7, 8] }], images, canLendSlides), null);
 });
 
 console.log(`\n${passed}/${total} passed\n`);

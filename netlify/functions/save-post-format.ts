@@ -18,7 +18,7 @@ import { and, eq, inArray, or } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { contentAssets, scheduledPosts } from '../../db/schema';
 import { isMediaEditable } from '../../src/config/post-status';
-import { slidesToBorrow, writePostSlides } from '../../src/utils/post-slides';
+import { canLendSlides, slidesToBorrow, writePostSlides } from '../../src/utils/post-slides';
 import { requireTenant } from '../../src/utils/tenant';
 import { postFormatSpec, formatBlockedReason } from '../../src/config/post-formats';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -83,12 +83,12 @@ export default withLambda(async (event) => {
             if (all.length) {
                 const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType })
                     .from(contentAssets).where(and(eq(contentAssets.organisationId, orgId), inArray(contentAssets.id, all)));
-                for (const r of rows) kinds.set(r.id, String(r.assetType));
+                for (const r of rows) kinds.set(r.id, String(r.assetType).toLowerCase());
             }
             const borrow = slidesToBorrow(
                 { id: post.id, assetIds: ids(post.contentAssetIds) }, spec,
                 siblings.map((s) => ({ id: s.id, status: s.status, assetIds: ids(s.contentAssetIds) })),
-                (id) => kinds.get(id), isMediaEditable,
+                (id) => kinds.get(id), canLendSlides,
             );
             if (borrow) {
                 await writePostSlides(db, [post.id], borrow);
