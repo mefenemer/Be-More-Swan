@@ -1655,7 +1655,7 @@ window.showComplianceModals = function showComplianceModals(force) {
                     <span class="text-[11px] font-bold">Talk it through in chat</span>
                   </button>
                   <!-- Top lists Phase 2: "Make it a carousel" (make-carousel.ts). Shown by _pceSyncCarouselBtn
-                       only on an Instagram / Threads post whose caption holds a numbered list. -->
+                       only on an Instagram / Threads / LinkedIn / Facebook post whose caption holds a numbered list. -->
                   <button type="button" id="pce-carousel-go" onclick="_pceMakeCarousel()"
                     class="hidden btn-assistant w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                     <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path stroke-linecap="round" d="M19 7v10M22 9v6"/></svg>
@@ -12964,6 +12964,41 @@ async function rqReviewRemovePlatform(id) {
     const others = labels.length > 1
         ? labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1]
         : labels[0];
+    // Prod #132: a platform that is already booked (approved, scheduled, paused, or failed) used to be
+    // refused here — set-post-platforms keeps committed rows on purpose — so a scheduled cross-post
+    // could not drop one platform anywhere, and the chat removed the whole post instead. A booked row
+    // is taken out the way the Review tab's Remove does it (scheduled-posts DELETE → Archived, where
+    // "Bring back" restores it); only that row, the other platforms keep their booking.
+    const BOOKED_REMOVABLE = ['approved', 'scheduled', 'paused', 'paused_credits', 'failed'];
+    if (BOOKED_REMOVABLE.includes(post.status)) {
+        const okBooked = await window.confirmModal(
+            `It moves to Archived, where you can bring it back.<br><br>${_rqEsc(others)} ${remaining.length > 1 ? 'keep their' : 'keeps its'} booking, caption and media.`,
+            {
+                title: `Stop posting this to ${_rqEsc(label)}?`,
+                confirmLabel: `Yes, drop ${_rqEsc(label)}`,
+                cancelLabel: 'Keep it',
+            },
+        );
+        if (!okBooked) return;
+        _pcePlatformBusy = true;
+        try {
+            const res = await fetch(`/.netlify/functions/scheduled-posts?ids=${encodeURIComponent(String(id))}`, { method: 'DELETE', credentials: 'same-origin' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not remove it.');
+            if (!(data.cancelledIds || []).map(Number).includes(Number(id))) throw new Error(`${label} is publishing or has already gone out, so it was not removed.`);
+            _pcePlatformBusy = false;
+            const stay = group.find(p => p.id !== id && p.platform);
+            await openPostReview(stay ? stay.id : id, { refresh: true });
+            window.detailRqRefresh?.();
+            window._detailRqRefreshColumnCounts?.();
+            window.showToast?.(`No longer posting this to ${label}. It’s in Archived.`, { icon: '✅' });
+        } catch (err) {
+            _pcePlatformBusy = false;
+            window.showToast?.(err.message || 'Could not remove it.', { icon: '⚠️' });
+        }
+        return;
+    }
+
     const ok = await window.confirmModal(
         `The ${_rqEsc(label)} caption, media and any text placed on it are deleted.<br><br>${_rqEsc(others)} ${remaining.length > 1 ? 'are' : 'is'} untouched.`,
         {
@@ -15418,7 +15453,7 @@ async function _pceDraftWithAI() {
 
 // ── Make it a carousel (Top lists Phase 2) ──────────────────────────────────────────────────────
 // make-carousel.ts turns the numbered items in the caption into a cover + one brand card per item,
-// on every Instagram / Threads row of this post, for one task. The same server action backs the
+// on every Instagram / Threads / LinkedIn / Facebook row of this post, for one task. The same server action backs the
 // chat's `carousel` post action. The button only shows where the server would accept it: an
 // editable post with a carousel platform and a numbered list of 2+ items (the server re-checks).
 
@@ -15438,7 +15473,7 @@ function _pceSyncCarouselBtn(post, editable) {
     const btn = _pceEl('pce-carousel-go');
     if (!btn) return;
     const platforms = [...new Set([post?.platform, ..._rqReviewGroupIds.map(id => _rqPostCache[id]?.platform)].filter(Boolean))];
-    const onCarouselPlatform = platforms.some(p => p === 'instagram' || p === 'threads' || p === 'linkedin');
+    const onCarouselPlatform = platforms.some(p => p === 'instagram' || p === 'threads' || p === 'linkedin' || p === 'facebook');
     const show = !!editable && onCarouselPlatform && _pceListItemCount(post?.caption) >= 2;
     btn.classList.toggle('hidden', !show);
     btn.classList.toggle('flex', show);
@@ -15451,7 +15486,7 @@ function _pceSyncCarouselBtn(post, editable) {
     if (!show || (_pceCarouselPhotos.postId != null && (_pceCarouselPhotos.postId !== post?.id
         || _pceListItemCount(post?.caption) !== _pceCarouselPhotos.need))) _pceCloseCarouselPhotos();
     const cost = window.taskCost ? window.taskCost('carousel') : '';
-    btn.title = `A cover slide plus one branded slide per numbered item, on Instagram, Threads and LinkedIn.${cost ? ` Uses ${cost}.` : ''}`;
+    btn.title = `A cover slide plus one branded slide per numbered item, on Instagram, Threads, LinkedIn and Facebook.${cost ? ` Uses ${cost}.` : ''}`;
 }
 
 async function _pceMakeCarousel(opts = {}) {
@@ -16474,7 +16509,17 @@ async function _pceChooseFormat(key) {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ postId, formatKey: key }),
         });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save the format.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not save the format.');
+        // Prod #131: switching to a format that takes several photos (Facebook's Multi-photo post) copied
+        // the carousel slides from another platform of this post. Reload so the canvas shows them, and the
+        // format check is run on the new slides rather than the one picture it had.
+        if (data.borrowedSlides > 0) {
+            await _pceRefetchPostGroup(post);
+            if (typeof _rqLoadRoutes === 'function') await _rqLoadRoutes(postId, { force: true }).catch(() => {});
+            _rqReviewRenderActive();
+            window.showToast?.(`Copied the ${data.borrowedSlides} slides from this post's other platforms.`, { icon: '✅' });
+        }
     } catch (err) {
         post.formatKey = prev;            // put the picker back where it was rather than lie
         _pceRenderFormats();

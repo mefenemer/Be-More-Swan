@@ -23,6 +23,9 @@
 //
 // A cross-post is one post on several platforms, one row each. The Posts tab acts on the whole
 // group, so the card does too: `postIds` are the rows of the group that the action applies to.
+// Except `remove` with `only` (prod #132): "stop it going to Facebook" names platforms, and the card
+// then takes out only those rows — the others keep their booking. Without `only`, remove still takes
+// the whole post, and the card says so by listing every platform it removes.
 //
 // ⚠️ Never throws.
 
@@ -68,7 +71,8 @@ export const ACTIONABLE: Record<PostAction, readonly string[]> = {
     // restore-post.ts (the post editor's "Bring back"): the two statuses of the Archived column.
     restore: ['rejected', 'cancelled'],
     // make-carousel.ts ("Make it a carousel", Top lists Phase 2): any row whose media can still change
-    // (isMediaEditable). Only Instagram / Threads rows are kept — see the platform filter below.
+    // (isMediaEditable). Only rows with a live carousel format are kept (Instagram, Threads, LinkedIn,
+    // Facebook — carouselFormatFor) — see the platform filter below.
     carousel: ['draft', 'pending_approval', 'in_review', 'approved', 'scheduled', 'paused', 'paused_credits', 'failed'],
 };
 
@@ -86,7 +90,7 @@ const NOT_NOW: Record<PostAction, string> = {
     captions: 'This post can’t change now: it has already gone out, is publishing, or was removed or rejected.',
     time_text: 'This post can’t change now: it has already gone out, is publishing, or was removed or rejected.',
     restore: 'Only a post that was removed or rejected can be brought back, and this one wasn’t.',
-    carousel: 'This post can’t become a carousel now: it has already gone out, is publishing, or was removed or rejected — or it isn’t on Instagram, Threads or LinkedIn.',
+    carousel: 'This post can’t become a carousel now: it has already gone out, is publishing, or was removed or rejected — or it isn’t on Instagram, Threads, LinkedIn or Facebook.',
 };
 
 const TEXT_MAX = 200;
@@ -113,7 +117,12 @@ export interface PostActionRequest {
     closingSlide?: boolean;
     /** Carousel: true = with the user's own My Content photos, picked in the open post editor (FR#90). */
     photos?: boolean;
+    /** Remove: only these platforms of the post (prod #132). Absent = every platform of it. */
+    only?: string[];
 }
+
+/** 'twitter' and 'x' are one platform; everything lower-case. */
+const platformKey = (p: unknown) => { const k = String(p ?? '').trim().toLowerCase(); return k === 'twitter' ? 'x' : k; };
 
 /** Shape check on the model's output. Pure. Null when it is not a usable proposal. */
 export function postActionFromUiElement(uiElement: unknown): PostActionRequest | null {
@@ -129,6 +138,10 @@ export function postActionFromUiElement(uiElement: unknown): PostActionRequest |
     // An action that cannot be carried out without its input is not a proposal.
     if (action === 'reschedule' && !when) return null;
     const base = { action, postId, reason: action === 'reject' ? reason : null, when: action === 'reschedule' || action === 'retry' ? when : null };
+    if (action === 'remove') {
+        const only = [...new Set((Array.isArray(ui.only) ? ui.only : []).map(platformKey).filter(Boolean))].slice(0, 10);
+        return only.length ? { ...base, only } : base;
+    }
     if (action === 'voiceover' || action === 'captions') {
         const script = action === 'voiceover' ? cleanScript(typeof ui.script === 'string' ? ui.script : '') : null;
         if (action === 'voiceover' && (!script || script.length < 5)) return null;
@@ -175,6 +188,10 @@ export interface PostActionCard {
     captions?: boolean | null;
     captionStyle?: CaptionStyle | null;
     timeText?: boolean;
+    /** Remove of some platforms only (prod #132): the platforms asked for, and those the post keeps. */
+    only?: string[];
+    keeps?: string[];
+    keepsBooked?: boolean;
 }
 
 /**
@@ -208,7 +225,20 @@ export async function resolvePostActionProposal(
 
         const allowed = ACTIONABLE[req.action];
         // A carousel only goes on the rows whose platform has a live carousel format (make-carousel.ts).
-        const rows = group.filter((r) => allowed.includes(r.status) && (req.action !== 'carousel' || !!carouselFormatFor(r.platform)));
+        // Remove with `only` (prod #132): just the platforms named, never the rest of the post.
+        const only = req.action === 'remove' && req.only?.length ? new Set(req.only.map(platformKey)) : null;
+        const rows = group.filter((r) => allowed.includes(r.status)
+            && (req.action !== 'carousel' || !!carouselFormatFor(r.platform))
+            && (!only || only.has(platformKey(r.platform))));
+        // What a scoped remove leaves going out — the card says it, so the user never has to trust the prose.
+        const kept = only
+            ? group.filter((r) => !only.has(platformKey(r.platform)) && !['published', 'rejected', 'cancelled', 'missed'].includes(r.status))
+            : [];
+        const keeps = [...new Set(kept.map((r) => r.platform))];
+        // "Keep going out as booked" only when every kept row IS booked; in Review, failed or paused they "stay as they are".
+        const keepsBooked = kept.length > 0 && kept.every((r) => r.status === 'approved' || r.status === 'scheduled');
+        // A scoped remove is about the rows it takes out: their platform and status, not the named row's.
+        const asked = only ? group.filter((r) => only.has(platformKey(r.platform))) : [];
         // Named row first: it is the one reschedule-post-chat reads the user's words for, and the
         // others are aligned to the time it resolves (as the review modal does).
         rows.sort((a, b) => (a.id === post.id ? -1 : b.id === post.id ? 1 : a.id - b.id));
@@ -248,14 +278,19 @@ export async function resolvePostActionProposal(
             action: req.action,
             postId: rows[0]?.id ?? post.id,
             postIds: rows.map((r) => r.id),
-            platforms: [...new Set((rows.length ? rows : [post]).map((r) => r.platform))],
-            status: post.status,
+            platforms: only
+                ? (rows.length ? [...new Set(rows.map((r) => r.platform))] : asked.length ? [...new Set(asked.map((r) => r.platform))] : [...only])
+                : [...new Set((rows.length ? rows : [post]).map((r) => r.platform))],
+            status: only ? (rows[0]?.status ?? asked[0]?.status ?? post.status) : post.status,
             publishDate: post.publishDate ? new Date(post.publishDate).toISOString() : null,
             timezone: timezone ?? null,
             text: gist.length > TEXT_MAX ? `${gist.slice(0, TEXT_MAX)}…` : gist,
             reason: req.reason,
             when: req.when,
-            blocked: rows.length ? videoBlocked : NOT_NOW[req.action],
+            blocked: rows.length ? videoBlocked
+                : only && !group.some((r) => only.has(platformKey(r.platform)))
+                    ? 'This post doesn’t go to that platform, so there is nothing to remove there.'
+                    : NOT_NOW[req.action],
             ...(isVoiceAction ? {
                 script: req.script ?? null,
                 voice: req.voice ?? null,
@@ -266,6 +301,7 @@ export async function resolvePostActionProposal(
             } : {}),
             ...(req.action === 'carousel' && req.closingSlide === false ? { closingSlide: false } : {}),
             ...(req.action === 'carousel' && req.photos === true ? { photos: true } : {}),
+            ...(only ? { only: [...only], keeps, keepsBooked } : {}),
         };
     } catch (err) {
         console.error('[chat-post-action] could not resolve the proposal (non-fatal)', err);

@@ -6160,11 +6160,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       catch { when = new Date(ui.publishDate).toLocaleString('en-GB', opts); }
     }
     const blocked = typeof ui.blocked === 'string' && ui.blocked ? ui.blocked : '';
+    // Remove of some platforms only (prod #132): `only` / `keeps` come from chat-post-action.ts.
+    const scoped = ui.action === 'remove' && Array.isArray(ui.only) && ui.only.length > 0;
     const canOpen = typeof window.openPostReview === 'function';
     const el = document.createElement('div');
     el.className = 'bg-white border-2 border-emerald-100 rounded-xl shadow-sm p-5 max-w-md';
     el.innerHTML = `
-      <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">${esc(copy.head)} · ${ui.settled ? 'Earlier request' : blocked ? 'Can’t be done' : 'Needs your OK'}</p>
+      <p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">${esc(scoped ? `Stop posting to ${labels.join(', ')}` : copy.head)} · ${ui.settled ? 'Earlier request' : blocked ? 'Can’t be done' : 'Needs your OK'}</p>
       <p class="text-xs text-gray-500 mt-2">#${postId}${labels.length ? ` · ${esc(labels.join(', '))}` : ''}${when ? ` · ${esc(when)}` : ''}</p>
       ${ui.text ? `<p class="text-sm text-gray-900 mt-1 break-words">“${esc(ui.text)}”</p>` : ''}
       ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>` : ''}
@@ -6178,7 +6180,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <span>Also keep this as a rule for future posts. A replacement is written either way.</span>
         </label>` : ''}
       ${!blocked && ui.action === 'approve' ? '<p class="text-xs text-gray-600 mt-3">It’s booked into a free slot in your posting schedule.</p>' : ''}
-      ${!blocked && ui.action === 'remove' ? '<p class="text-xs text-gray-600 mt-3">It moves to Archived. Nothing is learned from it and no replacement is written.</p>' : ''}
+      ${!blocked && ui.action === 'remove' ? (() => {
+        // Prod #132: say exactly which platforms go and which stay, so the card never relies on the reply's prose.
+        const keeps = (Array.isArray(ui.keeps) ? ui.keeps : []).map(socialPlatformLabel).filter(Boolean);
+        const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] || '');
+        const keepWords = keeps.length
+          ? ` ${esc(list(keeps))} ${ui.keepsBooked ? (keeps.length > 1 ? 'keep going out as booked' : 'keeps going out as booked') : (keeps.length > 1 ? 'stay as they are' : 'stays as it is')}.`
+          : '';
+        const scope = scoped && keeps.length
+          ? `Only the ${esc(list(labels))} version${labels.length > 1 ? 's are' : ' is'} removed.${keepWords} `
+          : labels.length > 1 ? `<span class="font-bold">This removes the whole post — all ${labels.length} platforms: ${esc(list(labels))}.</span> ` : '';
+        return `<p class="text-xs text-gray-600 mt-3">${scope}It moves to Archived, where you can bring it back. Nothing is learned from it and no replacement is written.</p>`;
+      })() : ''}
       ${!blocked && ui.action === 'restore' ? '<p class="text-xs text-gray-600 mt-3">It goes back to Review for you to check and approve again. Nothing is posted until you approve it.</p>' : ''}
       ${!blocked && ui.action === 'voiceover' ? `
         <p class="text-xs font-bold text-gray-700 mt-3">What it says</p>
