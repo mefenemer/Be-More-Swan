@@ -43,3 +43,38 @@ export async function writePostSlides(
         })
         .where(inArray(scheduledPosts.id, ids));
 }
+
+// ── Borrowing a sibling's slides (prod #131) ─────────────────────────────────────────────────────
+// A cross-post whose Instagram / LinkedIn rows became a carousel left its Facebook row with one
+// picture, because Facebook had no format that takes several. Switching that row to a multi-item
+// format (Facebook's Multi-photo post) with one picture on it would just open on "needs 2 photos".
+// The user's intent is plain — the same slides, here too — so the switch takes the slides of a
+// sibling that already carries a full set. Pure: the caller loads the rows and writes the result.
+
+export interface SlideSibling {
+    id: number;
+    status: string;
+    assetIds: number[];
+}
+
+/**
+ * The slides a row switching to a multi-item format should take, or null to leave its media alone.
+ * Only when the row has fewer items than the format needs; only from an editable sibling of the same
+ * cross-post whose slides fit the format (count, and kind where the format is images only).
+ */
+export function slidesToBorrow(
+    row: { id: number; assetIds: number[] },
+    spec: { minItems: number; maxItems: number; media: string },
+    siblings: readonly SlideSibling[],
+    kindOf: (assetId: number) => string | undefined,
+    editable: (status: string) => boolean,
+): number[] | null {
+    if (spec.maxItems < 2 || spec.minItems < 2) return null;
+    if (row.assetIds.length >= spec.minItems) return null;
+    const fits = (ids: number[]) => ids.length >= spec.minItems && ids.length <= spec.maxItems
+        && (spec.media !== 'image' || ids.every((id) => { const k = kindOf(id); return !k || k === 'image'; }));
+    const donor = siblings
+        .filter((s) => s.id !== row.id && editable(s.status) && fits(s.assetIds))
+        .sort((a, b) => b.assetIds.length - a.assetIds.length || a.id - b.id)[0];
+    return donor ? [...donor.assetIds] : null;
+}

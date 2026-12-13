@@ -68,7 +68,8 @@ export const ACTIONABLE: Record<PostAction, readonly string[]> = {
     // restore-post.ts (the post editor's "Bring back"): the two statuses of the Archived column.
     restore: ['rejected', 'cancelled'],
     // make-carousel.ts ("Make it a carousel", Top lists Phase 2): any row whose media can still change
-    // (isMediaEditable). Only Instagram / Threads rows are kept — see the platform filter below.
+    // (isMediaEditable). Only rows with a live carousel format are kept (Instagram, Threads, LinkedIn,
+    // Facebook — carouselFormatFor) — see the platform filter below.
     carousel: ['draft', 'pending_approval', 'in_review', 'approved', 'scheduled', 'paused', 'paused_credits', 'failed'],
 };
 
@@ -86,7 +87,7 @@ const NOT_NOW: Record<PostAction, string> = {
     captions: 'This post can’t change now: it has already gone out, is publishing, or was removed or rejected.',
     time_text: 'This post can’t change now: it has already gone out, is publishing, or was removed or rejected.',
     restore: 'Only a post that was removed or rejected can be brought back, and this one wasn’t.',
-    carousel: 'This post can’t become a carousel now: it has already gone out, is publishing, or was removed or rejected — or it isn’t on Instagram, Threads or LinkedIn.',
+    carousel: 'This post can’t become a carousel now: it has already gone out, is publishing, or was removed or rejected — or it isn’t on Instagram, Threads, LinkedIn or Facebook.',
 };
 
 const TEXT_MAX = 200;

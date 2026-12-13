@@ -22,10 +22,11 @@
 //
 // ── Which rows ────────────────────────────────────────────────────────────────────────────────────
 // A cross-post is one post on several platforms. The carousel goes on every row of the group whose
-// platform has a live carousel format (Instagram, Threads, LinkedIn) and that can still change —
-// never on Facebook or X, whose feed formats take one picture. The cards are rendered once at 4:5,
-// which all three accept, and shared. LinkedIn's row gets the same slide images with `li_document`;
-// the publisher turns them into one PDF when it posts (publishLinkedInDocument, social-publish.ts).
+// platform has a live carousel format (Instagram, Threads, LinkedIn, Facebook) and that can still
+// change — never on X or YouTube. The cards are rendered once at 4:5, which all four accept, and
+// shared. LinkedIn's row gets the same slide images with `li_document`; the publisher turns them into
+// one PDF when it posts (publishLinkedInDocument, social-publish.ts). Facebook's row gets them with
+// `fb_multi_photo`: one feed post with every slide attached (publishFacebook, prod #131).
 //
 // ── Cost ──────────────────────────────────────────────────────────────────────────────────────────
 // One `carousel` task per press, however many slides or platform rows (decision 4). Asked before
@@ -123,7 +124,7 @@ export default withLambda(async (event) => {
         return json(422, {
             error: onCarouselPlatform
                 ? 'This post has already gone out, so it can’t become a carousel now.'
-                : 'Carousels are made for Instagram, Threads and LinkedIn. Add one of those to this post first.',
+                : 'Carousels are made for Instagram, Threads, LinkedIn and Facebook. Add one of those to this post first.',
         });
     }
 
