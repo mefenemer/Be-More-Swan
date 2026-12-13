@@ -6184,8 +6184,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         // Prod #132: say exactly which platforms go and which stay, so the card never relies on the reply's prose.
         const keeps = (Array.isArray(ui.keeps) ? ui.keeps : []).map(socialPlatformLabel).filter(Boolean);
         const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] || '');
-        const scope = scoped
-          ? `Only the ${esc(list(labels))} version${labels.length > 1 ? 's are' : ' is'} removed.${keeps.length ? ` ${esc(list(keeps))} ${keeps.length > 1 ? 'keep' : 'keeps'} going out as booked.` : ''} `
+        const keepWords = keeps.length
+          ? ` ${esc(list(keeps))} ${ui.keepsBooked ? (keeps.length > 1 ? 'keep going out as booked' : 'keeps going out as booked') : (keeps.length > 1 ? 'stay as they are' : 'stays as it is')}.`
+          : '';
+        const scope = scoped && keeps.length
+          ? `Only the ${esc(list(labels))} version${labels.length > 1 ? 's are' : ' is'} removed.${keepWords} `
           : labels.length > 1 ? `<span class="font-bold">This removes the whole post — all ${labels.length} platforms: ${esc(list(labels))}.</span> ` : '';
         return `<p class="text-xs text-gray-600 mt-3">${scope}It moves to Archived, where you can bring it back. Nothing is learned from it and no replacement is written.</p>`;
       })() : ''}

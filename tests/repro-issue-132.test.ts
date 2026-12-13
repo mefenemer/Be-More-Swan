@@ -89,6 +89,20 @@ async function main() {
         assert.match(String(card!.blocked), /doesn’t go to that platform/);
     });
 
+    await check('review notes: kept rows in Review are not called "booked"; a scoped card reports the removed row', async () => {
+        const inReview = group.map((r) => ({ ...r, status: 'pending_approval' }));
+        const named = { ...post6094, id: 6087, platform: 'instagram', status: 'pending_approval' };
+        const req = postActionFromUiElement({ type: 'post_action_proposal', action: 'remove', postId: 6087, only: ['facebook'] })!;
+        const card = await resolvePostActionProposal(fakeDb([named], inReview), 40, 4, req);
+        assert.deepStrictEqual(card!.postIds, [6094]);
+        assert.deepStrictEqual(card!.platforms, ['facebook'], 'header names the platform being removed, not the named row');
+        assert.strictEqual(card!.keepsBooked, false);
+        const booked = await resolvePostActionProposal(fakeDb([post6094], group), 40, 4, req);
+        assert.strictEqual(booked!.keepsBooked, true);
+        const none = await resolvePostActionProposal(fakeDb([post6094], group), 40, 4, { ...req, only: ['x'] });
+        assert.deepStrictEqual(none!.platforms, ['x']);
+    });
+
     await check('the chat is told how to drop one platform, and never to promise the others stay without "only"', () => {
         const o = read('netlify/functions/chat-orchestrator.ts');
         assert.ok(o.includes('set "only": ["facebook"] and the card takes out just that platform'));

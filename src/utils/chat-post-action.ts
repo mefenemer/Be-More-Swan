@@ -190,6 +190,7 @@ export interface PostActionCard {
     /** Remove of some platforms only (prod #132): the platforms asked for, and those the post keeps. */
     only?: string[];
     keeps?: string[];
+    keepsBooked?: boolean;
 }
 
 /**
@@ -229,9 +230,14 @@ export async function resolvePostActionProposal(
             && (req.action !== 'carousel' || !!carouselFormatFor(r.platform))
             && (!only || only.has(platformKey(r.platform))));
         // What a scoped remove leaves going out — the card says it, so the user never has to trust the prose.
-        const keeps = only
-            ? [...new Set(group.filter((r) => !only.has(platformKey(r.platform)) && !['published', 'rejected', 'cancelled', 'missed'].includes(r.status)).map((r) => r.platform))]
+        const kept = only
+            ? group.filter((r) => !only.has(platformKey(r.platform)) && !['published', 'rejected', 'cancelled', 'missed'].includes(r.status))
             : [];
+        const keeps = [...new Set(kept.map((r) => r.platform))];
+        // "Keep going out as booked" only when every kept row IS booked; in Review, failed or paused they "stay as they are".
+        const keepsBooked = kept.length > 0 && kept.every((r) => r.status === 'approved' || r.status === 'scheduled');
+        // A scoped remove is about the rows it takes out: their platform and status, not the named row's.
+        const asked = only ? group.filter((r) => only.has(platformKey(r.platform))) : [];
         // Named row first: it is the one reschedule-post-chat reads the user's words for, and the
         // others are aligned to the time it resolves (as the review modal does).
         rows.sort((a, b) => (a.id === post.id ? -1 : b.id === post.id ? 1 : a.id - b.id));
@@ -271,8 +277,10 @@ export async function resolvePostActionProposal(
             action: req.action,
             postId: rows[0]?.id ?? post.id,
             postIds: rows.map((r) => r.id),
-            platforms: [...new Set((rows.length ? rows : [post]).map((r) => r.platform))],
-            status: post.status,
+            platforms: only
+                ? (rows.length ? [...new Set(rows.map((r) => r.platform))] : asked.length ? [...new Set(asked.map((r) => r.platform))] : [...only])
+                : [...new Set((rows.length ? rows : [post]).map((r) => r.platform))],
+            status: only ? (rows[0]?.status ?? asked[0]?.status ?? post.status) : post.status,
             publishDate: post.publishDate ? new Date(post.publishDate).toISOString() : null,
             timezone: timezone ?? null,
             text: gist.length > TEXT_MAX ? `${gist.slice(0, TEXT_MAX)}…` : gist,
@@ -292,7 +300,7 @@ export async function resolvePostActionProposal(
             } : {}),
             ...(req.action === 'carousel' && req.closingSlide === false ? { closingSlide: false } : {}),
             ...(req.action === 'carousel' && req.photos === true ? { photos: true } : {}),
-            ...(only ? { only: [...only], keeps } : {}),
+            ...(only ? { only: [...only], keeps, keepsBooked } : {}),
         };
     } catch (err) {
         console.error('[chat-post-action] could not resolve the proposal (non-fatal)', err);
