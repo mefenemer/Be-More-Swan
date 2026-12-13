@@ -38,10 +38,10 @@ const WEBP = Buffer.from('RIFF\x00\x00\x00\x00WEBPVP8 ', 'latin1');
         assert.deepEqual(spec.aspectRatios, ['4:5', '1:1']);
     });
 
-    await check('LinkedIn\'s carousel format is the document; Facebook and X still have none', () => {
+    await check('LinkedIn\'s carousel format is the document; Facebook\'s is the multi-photo post (prod #131); X still has none', () => {
         assert.equal(carouselFormatFor('linkedin'), 'li_document');
         assert.equal(carouselFormatFor('LinkedIn'), 'li_document');
-        assert.equal(carouselFormatFor('facebook'), null);
+        assert.equal(carouselFormatFor('facebook'), 'fb_multi_photo');
         assert.equal(carouselFormatFor('x'), null);
         assert.equal(isLinkedInDocument('li_document'), true);
         assert.equal(isLinkedInDocument('li_feed'), false);

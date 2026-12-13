@@ -82,12 +82,13 @@ check('never more than 20 slides: the cover plus at most 19 items', () => {
     assert.strictEqual(1 + t.items.length, CAROUSEL_MAX_SLIDES);
 });
 
-check('carousels only where the format is live: Instagram, Threads and LinkedIn (document)', () => {
+check('carousels only where the format is live: Instagram, Threads, LinkedIn (document) and Facebook (multi-photo, prod #131)', () => {
     assert.strictEqual(carouselFormatFor('instagram'), 'ig_carousel');
     assert.strictEqual(carouselFormatFor('Threads'), 'th_carousel');
     assert.strictEqual(carouselFormatFor('linkedin'), 'li_document');
-    for (const p of ['facebook', 'x', 'youtube', '', null]) assert.strictEqual(carouselFormatFor(p), null, String(p));
-    for (const key of ['ig_carousel', 'th_carousel', 'li_document']) {
+    assert.strictEqual(carouselFormatFor('facebook'), 'fb_multi_photo');
+    for (const p of ['x', 'youtube', '', null]) assert.strictEqual(carouselFormatFor(p), null, String(p));
+    for (const key of ['ig_carousel', 'th_carousel', 'li_document', 'fb_multi_photo']) {
         const spec = postFormatSpec(key)!;
         assert.strictEqual(spec.availability, 'live', key);
         assert.ok(spec.maxItems >= CAROUSEL_MAX_SLIDES, `${key} takes ${CAROUSEL_MAX_SLIDES}`);
@@ -129,7 +130,7 @@ check('chat: a `carousel` post action, offered for Instagram / Threads / LinkedI
     assert.match(pa, /req\.action === 'carousel' && rows\.length && !carouselSlideTexts\(/);
     const orch = read('netlify/functions/chat-orchestrator.ts');
     assert.match(orch, /"time_text" \| "carousel"/);
-    assert.match(orch, /action "carousel" — only for a post on Instagram, Threads or LinkedIn/);
+    assert.match(orch, /action "carousel" — only for a post on Instagram, Threads, LinkedIn or Facebook/);
     assert.match(read('src/components/disruptive-ui-registry.js'), /carousel: \{ head: 'Make it a carousel'/);
     assert.match(read('src/components/chat-session.js'), /postActionCall\('make-carousel', \{ postId: d\.postId(?:, \.\.\.\(d\.closingSlide === false \? \{ closingSlide: false \} : \{\}\))? \}\)/);
 });

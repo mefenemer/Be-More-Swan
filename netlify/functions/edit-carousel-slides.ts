@@ -14,7 +14,7 @@
 //
 // ── Which rows ────────────────────────────────────────────────────────────────────────────────────
 // make-carousel puts ONE set of slides on every carousel row of a cross-post (Instagram, Threads,
-// LinkedIn) and none on Facebook or X. So the new list goes on the rows of the same cross-post (same
+// LinkedIn, Facebook) and none on X. So the new list goes on the rows of the same cross-post (same
 // status, media editable — mediaTargetPostIds) that carry the SAME slides as this one, never on a
 // sibling with its own picture.
 //
