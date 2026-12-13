@@ -12964,6 +12964,41 @@ async function rqReviewRemovePlatform(id) {
     const others = labels.length > 1
         ? labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1]
         : labels[0];
+    // Prod #132: a platform that is already booked (approved, scheduled, paused, or failed) used to be
+    // refused here — set-post-platforms keeps committed rows on purpose — so a scheduled cross-post
+    // could not drop one platform anywhere, and the chat removed the whole post instead. A booked row
+    // is taken out the way the Review tab's Remove does it (scheduled-posts DELETE → Archived, where
+    // "Bring back" restores it); only that row, the other platforms keep their booking.
+    const BOOKED_REMOVABLE = ['approved', 'scheduled', 'paused', 'paused_credits', 'failed'];
+    if (BOOKED_REMOVABLE.includes(post.status)) {
+        const okBooked = await window.confirmModal(
+            `It moves to Archived, where you can bring it back.<br><br>${_rqEsc(others)} ${remaining.length > 1 ? 'keep their' : 'keeps its'} booking, caption and media.`,
+            {
+                title: `Stop posting this to ${_rqEsc(label)}?`,
+                confirmLabel: `Yes, drop ${_rqEsc(label)}`,
+                cancelLabel: 'Keep it',
+            },
+        );
+        if (!okBooked) return;
+        _pcePlatformBusy = true;
+        try {
+            const res = await fetch(`/.netlify/functions/scheduled-posts?ids=${encodeURIComponent(String(id))}`, { method: 'DELETE', credentials: 'same-origin' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not remove it.');
+            if (!(data.cancelledIds || []).map(Number).includes(Number(id))) throw new Error(`${label} is publishing or has already gone out, so it was not removed.`);
+            _pcePlatformBusy = false;
+            const stay = group.find(p => p.id !== id && p.platform);
+            await openPostReview(stay ? stay.id : id, { refresh: true });
+            window.detailRqRefresh?.();
+            window._detailRqRefreshColumnCounts?.();
+            window.showToast?.(`No longer posting this to ${label}. It’s in Archived.`, { icon: '✅' });
+        } catch (err) {
+            _pcePlatformBusy = false;
+            window.showToast?.(err.message || 'Could not remove it.', { icon: '⚠️' });
+        }
+        return;
+    }
+
     const ok = await window.confirmModal(
         `The ${_rqEsc(label)} caption, media and any text placed on it are deleted.<br><br>${_rqEsc(others)} ${remaining.length > 1 ? 'are' : 'is'} untouched.`,
         {
