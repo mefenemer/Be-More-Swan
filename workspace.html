@@ -14030,6 +14030,10 @@ function _pceSlideSwapTarget() {
     // ones with no format_key, used to fall through to the full replace (issue #133 follow-up).
     const ids = _pceSlideIds(post);
     if (ids.length < 2) return null;
+    // A one-item VIDEO format (a Reel) is never a carousel, even if old data left several asset ids on it.
+    // (A carousel with no saved format falls back to a picture or text format, never a video one.)
+    const fmt = _pceActiveFormat(post);
+    if (fmt && fmt.m === 'video' && fmt.max === 1) return null;
     return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
 }
 
@@ -24053,8 +24057,9 @@ function gpAiPollVideo(jobId, swap = null) {
                 }
                 if (swap) {
                     // Checked again now: "apply to all" or the format may have changed while the clip was
-                    // made, and set-post-slides has no video check of its own.
-                    if (!_pceSlidesTakeVideo(swap)) {
+                    // made, and set-post-slides has no video check of its own. A different post open now is
+                    // _pceSwapSlide's own "you moved" answer, so that goes first.
+                    if (_rqReviewPostId === swap.postId && !_pceSlidesTakeVideo(swap)) {
                         gpAiMediaBusy(false);
                         gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}, so the clip wasn\u2019t put on the post. It is in My Content.`, 'error');
                         return;

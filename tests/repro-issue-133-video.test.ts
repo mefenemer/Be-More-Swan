@@ -162,6 +162,26 @@ await check('review: a drafted carousel with NO saved format and a clip first st
     assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
 });
 
+await check('review: a Reel left with two asset ids is still not a carousel', async () => {
+    const { ctx, post, persisted } = sandbox({ m: 'video', max: 1 }, { firstIsVideo: true, platform: 'instagram' });
+    ctx._gpAiMediaType = 'image';
+    await ctx.gpAiSelectPexels({ url: 'p', title: 'photo' });
+    assert.strictEqual(persisted.length, 0, 'a slide was written into a Reel');
+    void post;
+});
+
+await check('review: moved to another post while the AI clip was made → "you moved", not a platform refusal', async () => {
+    const { ctx, statuses } = sandbox(TH);
+    const realFetch = ctx.fetch;
+    ctx.fetch = async (url: string, o: any) => {
+        if (url.includes('generate-ai-video?jobId=')) { ctx._rqReviewPostId = 9999; ctx._rqPostCache[9999] = { id: 9999, platform: 'instagram' }; }
+        return realFetch(url, o);
+    };
+    await ctx.gpAiGenerateVideo();
+    for (let i = 0; i < 5; i++) await settle();
+    assert.ok(statuses.some(m => m.startsWith('You moved to another post')), statuses.join(' | '));
+});
+
 await check('a one-video post (a Reel) still replaces, as before', async () => {
     const { ctx, post, calls, persisted } = sandbox({ m: 'video', max: 1 }, { firstIsVideo: true });
     post.slides = [{ assetId: 5000, url: 'u5000' }];
