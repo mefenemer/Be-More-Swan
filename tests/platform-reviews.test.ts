@@ -257,6 +257,16 @@ check('admin: Workspaces detail has the Ask for a review button, for platform_co
     assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
+check('only the opening form works out free access (it may ask Stripe); the ask check does not', () => {
+    const fn = read('netlify/functions/platform-review.ts');
+    assert.ok(fn.includes("const forForm = event.queryStringParameters?.form === '1';"));
+    assert.ok(fn.includes('forForm ? freeAccessFor(db, organisationId) : Promise.resolve(null),'));
+    const ui = read('src/components/platform-review.js');
+    assert.ok(ui.includes('await load(true);'), 'open() asks for the form');
+    const check = ui.slice(ui.indexOf('function check()'), ui.indexOf('/** The link in an admin'));
+    assert.ok(check.includes('await load();') && !check.includes('load(true)'), 'the session ask check does not');
+});
+
 console.log('\nA 100%-off Stripe coupon (isFreeByDiscount)');
 
 const terms = (monthly: number, discount: string | null) => ({ billed: { monthly, currency: 'GBP', discount, interval: 'month' as const } });

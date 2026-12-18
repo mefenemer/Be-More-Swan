@@ -1,7 +1,8 @@
 // netlify/functions/platform-review.ts
 // The signed-in person's own review OF Be More Swan (src/utils/platform-reviews.ts).
 //
-//   GET                                          → { setUp, ask, review, destinations, isBeta, freeAccess, incentiveNote }
+//   GET [?form=1]                                → { setUp, ask, review, destinations, isBeta, freeAccess, incentiveNote }
+//        (free access is worked out only with ?form=1: it may ask Stripe)
 //   POST { action: 'shown' | 'later' | 'never' }  → { ok }       the in-app ask appeared / maybe later / don't ask again
 //   POST { action: 'submit', rating, body, displayName?, displayDetail?, consentToPublish?, source? } → { review, destinations }
 //        source 'email' when they came from an admin's emailed request (workspace.html?review=1)
@@ -44,10 +45,13 @@ export default withLambda(async (event) => {
 
     try {
         if (method === 'GET') {
+            // ?form=1 = the form is opening and needs the free-access note. The once-a-session ask
+            // check (no form) only needs `ask`, so it never waits on Stripe.
+            const forForm = event.queryStringParameters?.form === '1';
             const [input, [review], freeAccess, dest] = await Promise.all([
                 askInputFor(db, userId, organisationId, !!ctx.impersonation),
                 db.select().from(platformReviews).where(eq(platformReviews.userId, userId)).limit(1),
-                freeAccessFor(db, organisationId),
+                forForm ? freeAccessFor(db, organisationId) : Promise.resolve(null),
                 destinations(),
             ]);
             return json(200, {

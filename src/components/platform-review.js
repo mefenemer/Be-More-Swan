@@ -27,8 +27,10 @@
     let fromAsk = false;   // opened from the bubble / email: offer "maybe later" and "don't ask again"
     let source = 'in_app';
 
-    async function load() {
-        const res = await fetch(API, { credentials: 'same-origin' });
+    // form=1 only when the form opens: working out free access may ask Stripe, which the
+    // once-a-session "is it time to ask?" check must not do for every signed-in person.
+    async function load(form) {
+        const res = await fetch(form ? `${API}?form=1` : API, { credentials: 'same-origin' });
         if (!res.ok) throw new Error('Could not load your review.');
         state = await res.json();
         return state;
@@ -173,7 +175,7 @@
         fromAsk = !!(opts && opts.fromAsk);
         source = (opts && opts.source) || 'in_app';
         try {
-            await load();
+            await load(true);
             if (state.setUp === false) { toast('Reviews are not switched on yet.'); return; }
             renderForm();
         } catch (e) { toast(e.message); }

@@ -171,16 +171,6 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
     return !!row;
 }
 
-/** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
- *  read on its own, so a table not yet created on one database never hides the beta answer.
- *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
- *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked
- *    arbitrarily (admin-billing-override.ts) — even one where they are only a member — so it is used
- *    only for an old row with no targetUserId. An owner of several workspaces may over-disclose;
- *    a paying owner is never labelled for a comp given to one of their members.
- *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
- *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
- *    free access, and a workspace whose subscription predates the invite was not the free one. */
 /** Reads one subscription's billed terms from Stripe; null when it cannot. Injected in tests. */
 export type StripeCheck = (subscriptionId: string) => Promise<SubscriptionTerms | null>;
 export interface FreeAccessDetail {
@@ -205,6 +195,16 @@ export function defaultStripeCheck(): StripeCheck | null {
     return (id) => readSubscriptionTerms(stripe, id, 4000);
 }
 
+/** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
+ *  read on its own, so a table not yet created on one database never hides the beta answer.
+ *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
+ *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked
+ *    arbitrarily (admin-billing-override.ts) — even one where they are only a member — so it is used
+ *    only for an old row with no targetUserId. An owner of several workspaces may over-disclose;
+ *    a paying owner is never labelled for a comp given to one of their members.
+ *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
+ *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
+ *    free access, and a workspace whose subscription predates the invite was not the free one. */
 export async function freeAccessDetail(db: Db, organisationId: number, stripeCheck: StripeCheck | null = defaultStripeCheck()): Promise<FreeAccessDetail> {
     if (await wasOnBeta(db, organisationId)) return { access: 'beta', stripeUnchecked: false };
     const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
