@@ -137,6 +137,8 @@
                 });
                 state.review = d.review;
                 state.destinations = d.destinations || [];
+                // The save's own free-access answer wins: the thank-you screen asks them to mention it.
+                if ('incentiveNote' in d) { state.incentiveNote = d.incentiveNote; state.freeAccess = d.freeAccess; }
                 renderThanks();
             } catch (ex) {
                 err.textContent = ex.message;

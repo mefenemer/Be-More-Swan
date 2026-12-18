@@ -20,7 +20,6 @@ import type { getDb } from '../../db/client';
 import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
 import { FREE_PLAN_TYPES } from '../config/beta-plan';
-import Stripe from 'stripe';
 import { readSubscriptionTerms, type SubscriptionTerms } from './admin-workspace-stripe';
 
 type Db = ReturnType<typeof getDb>;
@@ -37,8 +36,9 @@ export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
  * extension (Admin → Override subscription), or a subscription Stripe bills at £0 because of a
  * discount (a 100%-off coupon added by hand — owner, 2026-12-18, after Kudzu Collaborations). NOT
  * counted: the ordinary free trial (open to everyone, nothing given to them in particular) and
- * referral reward months (earned by referring, not given by us). A coupon that has already run out
- * is gone from the subscription, so Stripe no longer shows it.
+ * referral reward months (earned by referring, not given by us). Only a discount on the subscription
+ * itself is read (as the Workspaces page does): a coupon on the Stripe customer or on one item, or
+ * one that has already run out, is not seen.
  */
 export type FreeAccess = 'beta' | 'comped' | null;
 /** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
@@ -187,12 +187,16 @@ export const CURRENT_PLAN_STATUSES = ['active', 'past_due', 'cancelling', 'downg
  *  discount is not something we gave them. */
 export const isFreeByDiscount = (t: Pick<SubscriptionTerms, 'billed'>): boolean => !!t.billed.discount && t.billed.monthly === 0;
 
-/** Same key and client the Workspaces page uses (admin-api.ts). No key → no check. */
+/** Same key and client the Workspaces page uses (admin-api.ts). No key → no check. The Stripe
+ *  library loads only when a check actually runs, so functions that import this file for other
+ *  reasons (get-reviews, admin-beta …) don't carry it into their cold start. */
 export function defaultStripeCheck(): StripeCheck | null {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key) return null;
-    const stripe = new Stripe(key, { apiVersion: '2026-05-27.dahlia' });
-    return (id) => readSubscriptionTerms(stripe, id, 4000);
+    return async (id) => {
+        const { default: Stripe } = await import('stripe');
+        return readSubscriptionTerms(new Stripe(key, { apiVersion: '2026-05-27.dahlia' }), id, 4000);
+    };
 }
 
 /** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is

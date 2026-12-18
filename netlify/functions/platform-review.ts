@@ -93,7 +93,9 @@ export default withLambda(async (event) => {
         const values = { ...c.value, organisationId, incentiveNote, status: 'pending', decidedBy: null, decidedAt: null, updatedAt: now };
         const [row] = await db.insert(platformReviews).values({ userId, source: body.source === 'email' ? 'email' : 'in_app', ...values })
             .onConflictDoUpdate({ target: platformReviews.userId, set: values }).returning();
-        return json(200, { review: publicReview(row), destinations: await destinations() });
+        // The free-access answer from THIS save (Stripe asked again), so the thank-you screen asks them
+        // to mention it on Trustpilot / G2 even if the form's own check timed out.
+        return json(200, { review: publicReview(row), destinations: await destinations(), freeAccess: free.access, incentiveNote });
     } catch (err) {
         // Until db/z-platform-reviews.sql runs on this database, nobody is asked and nothing breaks.
         if (isMissingTable(err)) return method === 'GET' ? json(200, { setUp: false, ask: false, review: null, destinations: [] }) : json(503, { error: 'Reviews are not set up yet.' });

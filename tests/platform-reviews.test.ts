@@ -267,6 +267,19 @@ check('only the opening form works out free access (it may ask Stripe); the ask 
     assert.ok(check.includes('await load();') && !check.includes('load(true)'), 'the session ask check does not');
 });
 
+check('the thank-you screen uses the save\'s own free-access answer', () => {
+    assert.ok(read('netlify/functions/platform-review.ts').includes('destinations: await destinations(), freeAccess: free.access, incentiveNote });'));
+    const ui = read('src/components/platform-review.js');
+    const at = ui.indexOf("if ('incentiveNote' in d) { state.incentiveNote = d.incentiveNote; state.freeAccess = d.freeAccess; }");
+    assert.ok(at > 0 && at < ui.indexOf('renderThanks();', at), 'set before renderThanks');
+});
+
+check('the Stripe library loads only when a check runs', () => {
+    const src = read('src/utils/platform-reviews.ts');
+    assert.ok(!/^import Stripe from 'stripe'/m.test(src));
+    assert.ok(src.includes("const { default: Stripe } = await import('stripe');"));
+});
+
 console.log('\nA 100%-off Stripe coupon (isFreeByDiscount)');
 
 const terms = (monthly: number, discount: string | null) => ({ billed: { monthly, currency: 'GBP', discount, interval: 'month' as const } });
