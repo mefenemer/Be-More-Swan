@@ -66,6 +66,8 @@ function sandbox(slideIds: number[], slideIndex: number) {
         gpAiMirrorToSiblings: () => {},
         gpAiShowThumb: () => {},
         gpAiAttachedMsg: () => 'Media attached.',
+        _gpAiMediaType: 'image',
+        _pceActiveFormat: () => ({ m: 'image', max: 20 }),
     };
     vm.createContext(ctx);
     const src = ['_pceSlideSwapTarget', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
@@ -143,6 +145,14 @@ await check('review: a failed swap clears the busy state and says the slides are
     assert.ok(statuses.includes('That picture couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
 });
 
+await check('review: a video is refused on a pictures-only carousel, slides untouched', async () => {
+    const { ctx, calls, persisted, statuses } = sandbox(SLIDES, 0);
+    ctx._gpAiMediaType = 'video';
+    assert.strictEqual(await ctx.gpAiSelectOwn(4000), false);
+    assert.strictEqual(calls.length + persisted.length, 0);
+    assert.ok(statuses.includes('This carousel takes pictures, not video. Your slides are unchanged.'));
+});
+
 await check('review: a picture that moves from another slide says so', async () => {
     const { ctx, statuses } = sandbox(SLIDES, 0);
     await ctx.gpAiSelectOwn(3032);
@@ -152,7 +162,7 @@ await check('review: a picture that moves from another slide says so', async () 
 await check('the library bar names the slide, and one ticked picture can be added as a slide', () => {
     const sync = fnSource('_pceSyncOwnSelection');
     assert.ok(sync.includes('rep.textContent = swap ? `Replace slide ${swap.index + 1}` : \'Replace with this\';'));
-    assert.ok(sync.includes('const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && n >= 1;'));
+    assert.ok(sync.includes('const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && (n > 1 || (n === 1 && slides.have > 0));'), 'one picture adds only to existing slides');
 });
 
 console.log(`\n${passed} passed`);

@@ -13948,7 +13948,8 @@ function _pceSyncOwnSelection() {
     const fresh = slides ? _pceOwnPicked.filter(id => !slides.ids.includes(id)).length : 0;
     // The button acts on the post open in the editor; from the generate-post sheet with no post open
     // it could only say "open the post", so it doesn't show there.
-    const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && n >= 1;
+    // One ticked picture only ADDS to slides already there: alone it would make a one-slide carousel.
+    const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && (n > 1 || (n === 1 && slides.have > 0));
     // Replacing is one picture's job — with several ticked there is no single answer to "with
     // what" — and it needs something to replace.
     const canReplace = !_pcePickerAddOnly && n === 1 && (!canAdd || _pceHasClipToAddTo());
@@ -14069,7 +14070,7 @@ async function _pceSwapSlide(target, assetId) {
 window._pceOwnUseAsSlides = async function () {
     const slides = _pceOwnSlideLimits();
     const picked = _pceOwnPicked.slice();
-    if (!slides || !picked.length) return;
+    if (!slides || !picked.length || (picked.length === 1 && !slides.have)) return;
     if (slides.picturesOnly && picked.some(id => (_pceOwnAssets[id] || {}).type === 'video')) return;
     const post = _pcePickerPost();
     if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) {
@@ -23553,7 +23554,17 @@ async function gpAiUseOwn() {
 async function gpAiSelectOwn(assetId) {
     if (!_gpCurrentPostId) return false;
     const swap = _pceSlideSwapTarget();
-    if (swap) { gpAiMediaStatus('Replacing the slide…'); return _pceSwapSlide(swap, assetId); }
+    if (swap) {
+        // A pictures-only carousel (Facebook multi-photo, Instagram carousel) can't publish a video slide.
+        const fmt = _pceActiveFormat(_rqPostCache[swap.postId]);
+        if (_gpAiMediaType === 'video' && fmt?.m === 'image') {
+            gpAiMediaBusy(false);
+            gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+            return false;
+        }
+        gpAiMediaStatus('Replacing the slide…');
+        return _pceSwapSlide(swap, assetId);
+    }
     gpAiMediaStatus('Attaching media…');
     try {
         const res = await fetch('/.netlify/functions/attach-draft-media', {
