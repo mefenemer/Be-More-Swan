@@ -1,9 +1,10 @@
 // tests/repro-issue-133-video.test.ts
 // Issue #133 follow-up (owner, 2026-12-18): after #1127, ONE picture picked for a carousel swaps only the
-// slide on screen. But a stock VIDEO or an AI VIDEO picked for an Instagram/Threads carousel (formats that
-// take video slides) still went through attach-draft-media and emptied every slide, and a carousel whose
-// first slide was a clip skipped the swap altogether. Now both swap one slide on a mixed carousel and are
-// refused BEFORE anything is made or charged on a pictures-only one (Facebook multi-photo, LinkedIn).
+// slide on screen. But a stock VIDEO or an AI VIDEO picked for an Instagram carousel still went through
+// attach-draft-media and emptied every slide, and a carousel whose first slide was a clip skipped the swap
+// altogether. Instagram's publisher refuses video slides (publish-instagram.ts), so there the video is now
+// refused BEFORE anything is made or charged, as on a pictures-only carousel. Threads, whose publisher does
+// send video slides, swaps one slide — unless the save also reaches a platform that can't take it.
 // Runs the REAL functions from workspace.html in a sandbox with the network and editor stubbed.
 // Run:  npx tsx tests/repro-issue-133-video.test.ts
 
@@ -29,17 +30,20 @@ function fnSource(name: string): string {
 }
 
 const SLIDES = [3019, 3018, 3020, 3021];
-const IG = { m: 'mixed', max: 20 };       // Instagram carousel: pictures and videos
+const IG = { m: 'mixed', max: 20 };       // Instagram carousel: format says mixed, publisher refuses video slides
+const TH = { m: 'mixed', max: 20 };       // Threads carousel: publishes video slides
 const FB = { m: 'image', max: 20 };       // Facebook multi-photo: pictures only
 
-function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean } = {}) {
+function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean; platform?: string; siblings?: Array<{ id: number; platform: string; fmt: { m: string; max: number } }> } = {}) {
     const calls: { url: string; body: any }[] = [];
     const persisted: number[][] = [];
     const statuses: string[] = [];
-    const post: any = { id: 6095, platform: 'instagram', mediaType: opts.firstIsVideo ? 'video' : 'image', slides: SLIDES.map(id => ({ assetId: id, url: `u${id}` })) };
+    const platform = opts.platform ?? (fmt === TH ? 'threads' : fmt === FB ? 'facebook' : 'instagram');
+    const post: any = { id: 6095, platform, mediaType: opts.firstIsVideo ? 'video' : 'image', slides: SLIDES.map(id => ({ assetId: id, url: `u${id}` })) };
     const el = () => ({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {}, textContent: '', src: '' });
     const ctx: any = {
-        _gpCurrentPostId: 6095, _rqReviewPostId: 6095, _rqPostCache: { 6095: post },
+        _gpCurrentPostId: 6095, _rqReviewPostId: 6095, _rqPostCache: { 6095: post, ...Object.fromEntries((opts.siblings || []).map(x => [x.id, { id: x.id, platform: x.platform, fmt: x.fmt }])) },
+        _rqReviewGroupIds: [6095, ...(opts.siblings || []).map(x => x.id)],
         _pceClipAddMode: false, _pcePickerAddOnly: false, _pceSlideIndex: 1, _gpAiMediaType: 'video', _gpAiMediaPrompt: '', _gpCap: null,
         _pceOwnAssets: {},
         document: { getElementById: el, querySelectorAll: () => [] },
@@ -60,7 +64,7 @@ function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean
         _pceSlideIds: (p: any) => (p?.slides || []).map((s: any) => s.assetId),
         _pcePickerPost: () => post,
         _pcePostIsVideo: (p: any) => p?.mediaType === 'video',
-        _pceActiveFormat: () => fmt,
+        _pceActiveFormat: (p: any) => (p && p.fmt) || fmt,
         _rqReviewRenderActive: () => {},
         _pceAppendClipAssets: async () => {}, _pceExitClipAddMode: () => {}, _pceCloseMediaPicker: () => {},
         _gpAiGenTyped: () => 'a calm beach',
@@ -69,24 +73,24 @@ function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean
         gpAiMediaBusy: () => {}, gpAiMirrorToSiblings: () => {}, gpAiShowThumb: () => {}, gpAiAttachedMsg: () => 'Media attached.',
     };
     vm.createContext(ctx);
-    const names = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceSwapSlide', 'gpAiSelectPexels', 'gpAiGenerateVideo', 'gpAiPollVideo'];
-    vm.runInContext(names.map(fnSource).join('\n') + '\nthis.gpAiSelectPexels = gpAiSelectPexels; this.gpAiGenerateVideo = gpAiGenerateVideo;', ctx);
+    const names = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectPexels', 'gpAiGenerateVideo', 'gpAiPollVideo'];
+    vm.runInContext('const _PCE_VIDEO_SLIDE_PLATFORMS = ' + /const _PCE_VIDEO_SLIDE_PLATFORMS = (\[[^\]]*\]);/.exec(html)![1] + ';\n' + names.map(fnSource).join('\n') + '\nthis.gpAiSelectPexels = gpAiSelectPexels; this.gpAiGenerateVideo = gpAiGenerateVideo;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 const ids = (post: any) => post.slides.map((s: any) => s.assetId);
 const settle = () => new Promise(r => setImmediate(r));
 
 (async () => {
-await check('a stock video on an Instagram carousel replaces slide 2 only', async () => {
-    const { ctx, post, calls } = sandbox(IG);
+await check('a stock video on a Threads carousel replaces slide 2 only', async () => {
+    const { ctx, post, calls } = sandbox(TH);
     await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
     assert.ok(!calls.some(c => c.url.includes('attach-draft-media')), 'attach-draft-media (empties the carousel) was called');
     assert.strictEqual(calls.find(c => c.url.includes('pexels-search'))?.body.append, true, 'the stock asset was put on the post by the server');
     assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
 });
 
-await check('an AI video on an Instagram carousel replaces slide 2 only', async () => {
-    const { ctx, post, calls } = sandbox(IG);
+await check('an AI video on a Threads carousel replaces slide 2 only', async () => {
+    const { ctx, post, calls } = sandbox(TH);
     await ctx.gpAiGenerateVideo();
     for (let i = 0; i < 5; i++) await settle();
     assert.ok(!calls.some(c => c.url.includes('attach-draft-media')), 'attach-draft-media (empties the carousel) was called');
@@ -94,7 +98,7 @@ await check('an AI video on an Instagram carousel replaces slide 2 only', async 
 });
 
 await check('a carousel whose media type reads as video still swaps one slide', async () => {
-    const { ctx, post } = sandbox(IG, { firstIsVideo: true });
+    const { ctx, post } = sandbox(TH, { firstIsVideo: true });
     await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
     assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
 });
@@ -113,6 +117,28 @@ await check('a pictures-only carousel refuses an AI video before anything is mad
     assert.strictEqual(calls.length, 0, 'generate-ai-video was called');
     assert.deepStrictEqual(ids(post), SLIDES);
     assert.ok(statuses.some(s => s.startsWith('This carousel takes pictures, not video. Nothing was made')), statuses.join(' | '));
+});
+
+await check('review: an Instagram carousel refuses a stock or AI video up front (its publisher refuses video slides), slides kept', async () => {
+    const a = sandbox(IG);
+    await a.ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+    assert.strictEqual(a.calls.length, 0);
+    assert.deepStrictEqual(ids(a.post), SLIDES);
+    assert.ok(a.statuses.some(m => m.startsWith('Instagram carousels can\u2019t publish video slides yet')), a.statuses.join(' | '));
+    const b = sandbox(IG);
+    await b.ctx.gpAiGenerateVideo();
+    assert.strictEqual(b.calls.length, 0, 'generate-ai-video was called (tasks spent)');
+    assert.ok(b.statuses.some(m => m.endsWith('Nothing was made and no tasks were used.')), b.statuses.join(' | '));
+});
+
+await check('review: a Threads carousel that also goes to Facebook multi-photo refuses a video (the save reaches both)', async () => {
+    const { ctx, post, calls } = sandbox(TH, { siblings: [{ id: 6096, platform: 'facebook', fmt: FB }] });
+    await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+    assert.strictEqual(calls.length, 0);
+    assert.deepStrictEqual(ids(post), SLIDES);
+    ctx.gpApplyToGroup = () => false;   // "just this platform": only the Threads post is written
+    await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+    assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
 });
 
 await check('a one-video post (a Reel) still replaces, as before', async () => {
