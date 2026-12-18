@@ -15,6 +15,10 @@
 // Two forms of an entry:
 //   the chat (model) form — { slide: <its number as listed>, headline?, subline? } | { headline, subline? }
 //   the server form       — { assetId, headline?, subline? }                       | { headline, subline? }
+// A third chat form, { asset: <My Content #id> } (issue #133), puts one of the workspace's own pictures in as
+// a slide: the Social chat could not put a carousel back after one photo replaced its slides, and kept
+// sending the user to a picture window that only replaced. In the server form it is just { assetId } of a
+// picture not on the post; the endpoint lets that through only for this org's own, unpurged library items.
 // The orchestrator turns the first into the second when it builds the card (resolveCarouselSlidesCard),
 // against the slides the post has at that moment; the server then refuses an assetId no longer on the post,
 // so a card pressed after the slides changed cannot remove or reword the wrong one.
@@ -31,6 +35,13 @@ export interface CurrentSlide {
     kind: 'card' | 'image' | 'video';
     headline?: string | null;
     subline?: string | null;
+}
+
+/** A My Content item the list may ADD as a slide (issue #133). Only ever this org's own, read by the server. */
+export interface LibraryPicture {
+    assetId: number;
+    kind: 'card' | 'image' | 'video';
+    name: string | null;
 }
 
 /** Server form. `headline`/`subline` on a kept slide = new words for that card; absent = unchanged. */
@@ -50,6 +61,8 @@ export interface CarouselSlidesCardRow {
     /** Present when the words change, and on every new slide. */
     headline?: string;
     subline?: string | null;
+    /** A picture from My Content going in as a slide (issue #133): its name, for the card. */
+    fromLibrary?: { name: string | null };
 }
 
 export interface CarouselSlidesCard {
@@ -74,7 +87,7 @@ export interface CarouselSlidesCard {
 /** The chat's request before it is checked against the post. */
 export interface CarouselSlidesRequest {
     postId: number;
-    slides: Array<{ slide?: number; headline?: string; subline?: string }>;
+    slides: Array<{ slide?: number; asset?: number; headline?: string; subline?: string }>;
     summary: string | null;
 }
 
@@ -98,6 +111,13 @@ export function carouselSlidesRequestFromUiElement(uiElement: unknown): Carousel
         const s = raw as Record<string, unknown>;
         const n = s.slide === undefined || s.slide === null ? undefined : Number(String(s.slide).replace(/^#/, ''));
         if (n !== undefined && !(Number.isInteger(n) && n >= 1)) return null;
+        // { asset: N } — a My Content picture as it is: no words, and never with a slide number too.
+        if (s.asset !== undefined && s.asset !== null) {
+            const a = Number(String(s.asset).replace(/^#/, ''));
+            if (!Number.isInteger(a) || a <= 0 || n !== undefined || s.headline !== undefined || s.subline !== undefined) return null;
+            slides.push({ asset: a });
+            continue;
+        }
         const headline = line(s.headline, MAX_HEADLINE_CHARS);
         const subline = line(s.subline, MAX_SUBLINE_CHARS);
         // A new slide needs its words; a kept slide may change them, but never to nothing.
@@ -112,7 +132,7 @@ export function carouselSlidesRequestFromUiElement(uiElement: unknown): Carousel
  * Check a server-form list against the post's slides now. Pure; the endpoint's only rulebook.
  * Returns the error to show, or null when the list can be applied.
  */
-export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[], opts: { maxSlides?: number; basedOn?: number[] | null } = {}): string | null {
+export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[], opts: { maxSlides?: number; basedOn?: number[] | null; library?: ReadonlyMap<number, LibraryPicture>; picturesOnly?: boolean } = {}): string | null {
     if (opts.basedOn && (opts.basedOn.length !== current.length || opts.basedOn.some((id, i) => id !== current[i].assetId))) {
         return 'The slides on this post have changed since this was made (it may already have been used), so nothing was changed. Ask again for the slides as they are now.';
     }
@@ -129,9 +149,16 @@ export function checkSlideEdit(current: CurrentSlide[], entries: SlideEditEntry[
             continue;
         }
         const slide = byId.get(e.assetId);
-        if (!slide) return 'The slides on this post have changed since this was suggested, so nothing was changed. Ask again for the slides as they are now.';
         if (seen.has(e.assetId)) return 'The same slide is in the list twice.';
         seen.add(e.assetId);
+        if (!slide) {
+            // Not on the post: only a picture from this workspace's own My Content, as it is (issue #133).
+            const pic = opts.library?.get(e.assetId);
+            if (!pic) return 'The slides on this post have changed since this was suggested, so nothing was changed. Ask again for the slides as they are now.';
+            if (e.headline !== undefined || e.subline !== undefined) return 'A picture from My Content goes in as it is; its words can’t be changed here.';
+            if (opts.picturesOnly && pic.kind === 'video') return 'This post’s format takes pictures only, so a video can’t be one of its slides.';
+            continue;
+        }
         const rewords = e.headline !== undefined || e.subline !== undefined;
         if (rewords && slide.kind !== 'card') return 'Only text slides can have their words changed. A photo or video slide can be moved or taken off.';
         if (e.headline !== undefined && !e.headline.trim()) return 'A slide needs some words.';
@@ -167,13 +194,35 @@ const sameWords = (a: string | null | undefined, b: string | null | undefined) =
  * The chat's request (slide numbers) turned into the card (assetIds, before → after), against the post's
  * slides now. Pure. Always returns a card; one that can't be made carries `blocked`.
  */
-export function resolveCarouselSlidesCard(current: CurrentSlide[], req: CarouselSlidesRequest, maxSlides?: number): CarouselSlidesCard {
+export function resolveCarouselSlidesCard(
+    current: CurrentSlide[], req: CarouselSlidesRequest, maxSlides?: number,
+    opts: { library?: ReadonlyMap<number, LibraryPicture>; picturesOnly?: boolean } = {},
+): CarouselSlidesCard {
     const base = { type: CAROUSEL_SLIDES_TYPE, postId: req.postId, summary: req.summary, basedOn: current.map((s) => s.assetId) } as const;
     const fail = (blocked: string): CarouselSlidesCard => ({ ...base, slides: [], removed: [], blocked });
-    if (current.length < 2) return fail('This post isn’t a carousel yet. Ask me to make it a carousel first, or add slides in the post editor.');
+    // A post whose FORMAT holds several items is a carousel even when it is down to one (issue #133: one
+    // photo had replaced all seven slides, and this refused to put them back).
+    const multiFormat = (maxSlides ?? 0) > 1;
+    if (current.length < 2 && !multiFormat) return fail('This post isn’t a carousel yet. Ask me to make it a carousel first, or add slides in the post editor.');
     const rows: CarouselSlidesCardRow[] = [];
     const kept = new Set<number>();
     for (const s of req.slides) {
+        if (s.asset !== undefined) {
+            // Already one of its slides: the same as naming that slide's number.
+            const at = current.findIndex((c) => c.assetId === s.asset);
+            if (at >= 0) {
+                if (kept.has(at + 1)) return fail(`Slide ${at + 1} is in the new list twice.`);
+                kept.add(at + 1);
+                const now = current[at];
+                rows.push({ assetId: now.assetId, was: at + 1, kind: now.kind, ...(now.kind === 'card' ? { before: { headline: now.headline ?? '', subline: now.subline ?? null } } : {}) });
+                continue;
+            }
+            const pic = opts.library?.get(s.asset);
+            if (!pic) return fail(`I can’t find picture #${s.asset} in your My Content, so nothing has changed. Tell me which picture you mean.`);
+            if (rows.some((r) => r.assetId === pic.assetId)) return fail(`Picture #${s.asset} is in the new list twice.`);
+            rows.push({ assetId: pic.assetId, kind: pic.kind, fromLibrary: { name: pic.name } });
+            continue;
+        }
         if (s.slide === undefined) {
             rows.push({ kind: 'card', headline: s.headline!, subline: s.subline || null });
             continue;
@@ -201,9 +250,9 @@ export function resolveCarouselSlidesCard(current: CurrentSlide[], req: Carousel
     const asEntries: SlideEditEntry[] = rows.map((r) => (r.assetId !== undefined
         ? { assetId: r.assetId, ...(r.headline !== undefined ? { headline: r.headline, subline: r.subline ?? '' } : {}) }
         : { headline: r.headline!, subline: r.subline ?? '' }));
-    const err = checkSlideEdit(current, asEntries, { maxSlides });
+    const err = checkSlideEdit(current, asEntries, { maxSlides, library: opts.library, picturesOnly: opts.picturesOnly });
     if (err) return { ...card, blocked: err };
-    const changes = removed.length || rows.some((r, i) => r.assetId === undefined || r.headline !== undefined || r.was !== i + 1);
+    const changes = removed.length || rows.some((r, i) => r.assetId === undefined || r.fromLibrary || r.headline !== undefined || r.was !== i + 1);
     if (!changes) return { ...card, blocked: 'That list is the same as the slides the post has now, so there is nothing to change.' };
     return card;
 }
@@ -222,6 +271,11 @@ export function describeSlides(current: CurrentSlide[]): string[] {
         const sub = (s.subline ?? '').trim();
         return `${i + 1}. text slide: “${(s.headline ?? '').trim()}”${sub ? ` / smaller line: “${sub}”` : ''}`;
     });
+}
+
+/** The My Content pictures the chat may add, as its prompt lists them. Pure. */
+export function describeLibrary(pictures: LibraryPicture[]): string[] {
+    return pictures.map((p) => `#${p.assetId} ${p.kind === 'card' ? 'text slide' : p.kind === 'video' ? 'video' : 'photo'}${p.name ? `: “${p.name.replace(/\s+/g, ' ').trim().slice(0, 90)}”` : ''}`);
 }
 
 /** What a stored content_assets row is as a slide. Pure. */

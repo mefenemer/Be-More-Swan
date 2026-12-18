@@ -149,7 +149,7 @@ import { DESIGN_EDIT_TYPE, designEditFromUiElement, type DesignEditCard } from '
 import { AI_PICTURE_ANSWER, startDesignFromChat, userChoseAiPicture } from '../../src/utils/brief-from-chat';
 import { describeTextBoxes, postPartCardFromUiElement, POST_PICTURE_TYPE, POST_TEXT_EDIT_TYPE, type PostPartCard } from '../../src/utils/chat-post-parts';
 import { postFormatSpec } from '../../src/config/post-formats';
-import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeSlides, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide } from '../../src/utils/carousel-slides';
+import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeLibrary, describeSlides, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide, type LibraryPicture } from '../../src/utils/carousel-slides';
 import { whyNowState, whyNowAgeLabel, WHY_NOW_FRESH_DAYS, WHY_NOW_GONE_DAYS } from '../../src/config/lead-why-now';
 import { isInOutreachReview, leadAssistantStep, LEAD_NEXT_STEP_BULK_MAX } from '../../src/config/lead-recipient';
 import { leadOutreachState } from '../../src/config/lead-outreach-state';
@@ -1399,7 +1399,7 @@ const EDITABLE_POST_STATUSES = ['draft', 'pending_approval', 'in_review', 'appro
 /** A post's slides (its media, in publishing order), each read through this org's own assets. Never throws. */
 async function loadPostSlides(db: ReturnType<typeof getDb>, orgId: number, contentAssetIds: unknown): Promise<CurrentSlide[]> {
     const ids = (Array.isArray(contentAssetIds) ? contentAssetIds : []).map(Number).filter(Number.isInteger).slice(0, 20);
-    if (ids.length < 2) return [];
+    if (!ids.length) return [];
     try {
         const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType, provider: contentAssets.provider, prompt: contentAssets.prompt, renderParams: contentAssets.renderParams })
             .from(contentAssets).where(and(inArray(contentAssets.id, ids), eq(contentAssets.organisationId, orgId)));
@@ -1411,21 +1411,53 @@ async function loadPostSlides(db: ReturnType<typeof getDb>, orgId: number, conte
     }
 }
 
+/** Library listing cap for the open-post block (issue #133): the newest pictures, never the whole library. */
+const LIBRARY_LIST_MAX = 30;
+
+/** My Content pictures this org could add as slides, newest first, or those named by id. Never throws. */
+async function loadLibraryPictures(db: ReturnType<typeof getDb>, orgId: number, opts: { ids?: number[]; picturesOnly?: boolean } = {}): Promise<LibraryPicture[]> {
+    if (opts.ids && !opts.ids.length) return [];
+    try {
+        const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType, provider: contentAssets.provider, name: contentAssets.name })
+            .from(contentAssets)
+            .where(and(
+                eq(contentAssets.organisationId, orgId), isNull(contentAssets.purgedAt),
+                opts.picturesOnly ? eq(contentAssets.assetType, 'image') : inArray(contentAssets.assetType, ['image', 'video']),
+                ...(opts.ids ? [inArray(contentAssets.id, opts.ids)] : []),
+            ))
+            .orderBy(desc(contentAssets.createdAt))
+            .limit(opts.ids ? opts.ids.length : LIBRARY_LIST_MAX);
+        return rows.map((r) => ({ assetId: r.id, kind: r.provider === 'brand_card' ? 'card' : (r.assetType === 'video' ? 'video' : 'image'), name: r.name }));
+    } catch (err) {
+        console.warn('[chat-orchestrator] could not read My Content pictures:', err instanceof Error ? err.message : err);
+        return [];
+    }
+}
+
 /** The carousel_slides card's part of the open-post block (FR#89, FR#91). Empty when the post isn't a carousel. */
-function carouselSlidesPromptLines(target: { id: number; slides?: string[] }): string {
-    if (!target.slides || target.slides.length < 2) return '';
-    return `ITS SLIDES — this post is a carousel of ${target.slides.length} slides, in order:
-${target.slides.map((t) => `- ${t}`).join('\n')}
+function carouselSlidesPromptLines(target: { id: number; slides?: string[]; library?: string[] }): string {
+    if (!target.slides || !target.slides.length) return '';
+    // Issue #133: a post whose format holds several can be down to ONE item (a photo picked in the picture
+    // window replaced every slide). It is still a carousel the user can fill again from My Content.
+    const lead = target.slides.length > 1
+        ? `ITS SLIDES — this post is a carousel of ${target.slides.length} slides, in order:`
+        : 'ITS SLIDES — this post\'s format takes several slides, but it has only 1 now:';
+    const library = target.library && target.library.length
+        ? `\nTHEIR MY CONTENT — the newest pictures they could put in as slides, each by its "#" number (only these numbers exist for you; never guess one, and never name one as a slide it isn't):\n${target.library.map((t) => `- ${t}`).join('\n')}\nTo put one in, or put a carousel BACK after its slides were replaced ("put the branded slides back", "use my photos #3018 and #3020"), add { "asset": <its # number> } to the list at its place. A picture from My Content goes in as it is (its words can't be changed on this card). When they don't say which, ask, listing the likely ones by number and words.`
+        : '';
+    return `${lead}
+${target.slides.map((t) => `- ${t}`).join('\n')}${library}
 When they ask to change the slides — reword them ("make the slides less vague", "punchier headlines"), take one off ("remove the last slide", "end on the last point"), move them, or add a text slide — use ONE card with the WHOLE new list, in order:
 { "type": "carousel_slides", "postId": ${target.id}, "slides": [ { "slide": 1 }, { "slide": 2, "headline": "<new words>", "subline": "<new smaller line, or \"\" for none>" }, { "headline": "<a NEW text slide's words>", "subline": "<optional>" } ], "summary": "<one sentence: what changes>" }
 - { "slide": N } keeps slide N as it is; add "headline" and/or "subline" to change a text slide's words (only text slides — a photo or video can only be kept, moved or left out).
 - A slide you leave out of the list is taken off. An entry with words and no "slide" is a new text slide, at that place.
 - Words: at most 120 characters for "headline" (keep a numbered slide's "1. " number at the front), at most 160 for "subline". Keep their facts and voice; invent nothing (no new numbers, prices, names or claims).
 - Give every slide that stays, even unchanged ones, so the list is complete. One card per reply.
+- When they want their slides back or a picture from My Content as a slide, this card is the way — never send them to the picture window for it.
 The user presses the card to make the change; it costs no tasks. Say the card is there for them to use; never say the slides have been changed.`;
 }
 
-function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[]; slides?: string[]; otherPlatforms?: string[] }): string {
+function draftTargetPromptBlock(target: { id: number; platform: string | null; caption: string | null; hashtags: string | null; textBoxes?: string[]; slides?: string[]; library?: string[]; otherPlatforms?: string[] }): string {
     const { platform } = target;
     return [
         `IMPORTANT — this conversation is about a ${platform ? `${platform} post` : 'post'} the user already has open in the post editor. This OVERRIDES anything above about drafted posts being saved automatically.`,
@@ -3654,8 +3686,17 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
     const targetSlides: CurrentSlide[] = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
         ? await loadPostSlides(db, orgId, targetRow.contentAssetIds)
         : [];
+    // Issue #133: a format that holds several is a carousel even at one item; the chat lists the slides and
+    // their newest My Content pictures, so it can put slides back with the carousel_slides card.
+    const targetFormat = postFormatSpec(targetRow?.formatKey);
+    const targetMulti = (targetFormat?.maxItems ?? 0) > 1;
+    const targetPicturesOnly = targetFormat?.media === 'image';
+    const showSlides = targetSlides.length > 1 || (targetMulti && targetSlides.length > 0);
+    const targetLibrary: LibraryPicture[] = showSlides && assistantRow.roleKey === 'social_media_manager'
+        ? await loadLibraryPictures(db, orgId, { picturesOnly: targetPicturesOnly })
+        : [];
     const draftTarget = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
-        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), slides: targetSlides.length > 1 ? describeSlides(targetSlides) : [], otherPlatforms: targetOtherPlatforms }
+        ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), slides: showSlides ? describeSlides(targetSlides) : [], library: describeLibrary(targetLibrary), otherPlatforms: targetOtherPlatforms }
         : null;
 
     // Every route's prompt is grounded in this — the business the assistant actually works
@@ -4953,8 +4994,12 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         let slidesCard: CarouselSlidesCard | null = null;
         const slidesReq = route === ROUTES.social_media_manager && draftTarget ? carouselSlidesRequestFromUiElement(uiElement) : null;
         if (slidesReq) {
+            // A My Content picture the card names is read again here, through this org only: the model can
+            // only add what is really theirs, whatever number it wrote (issue #133).
+            const askedIds = slidesReq.slides.map((x) => x.asset).filter((x): x is number => x !== undefined && !targetSlides.some((t) => t.assetId === x));
+            const library = new Map((await loadLibraryPictures(db, orgId, { ids: [...new Set(askedIds)] })).map((p) => [p.assetId, p]));
             slidesCard = slidesReq.postId === draftTarget!.id
-                ? resolveCarouselSlidesCard(targetSlides, slidesReq, postFormatSpec(targetRow?.formatKey)?.maxItems)
+                ? resolveCarouselSlidesCard(targetSlides, slidesReq, targetFormat?.maxItems, { library, picturesOnly: targetPicturesOnly })
                 : { type: CAROUSEL_SLIDES_TYPE, postId: slidesReq.postId, slides: [], removed: [], summary: slidesReq.summary, basedOn: [], blocked: 'I can only change the slides of the post you have open here. Open that post and ask me again; nothing has changed.' };
             uiElement = slidesCard;
         } else if ((uiElement as { type?: unknown } | null)?.type === CAROUSEL_SLIDES_TYPE) {
