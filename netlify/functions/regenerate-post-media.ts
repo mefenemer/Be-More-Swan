@@ -2,7 +2,7 @@
 // Epic 3 US7: "Regenerate Media" on an AI-review-queue draft. Generates a fresh AI image for the
 // post (charging 1 credit) and swaps it in for the currently-attached asset.
 //
-// POST { postId, prompt? }  → { assetId, thumbnailUrl, balance, postIds, overlays }
+// POST { postId, prompt?, append? }  → { assetId, thumbnailUrl, balance, postIds, overlays, appended?, wordsDropped? }
 //   Auth: aura_session. The post must belong to the caller's org. Charges only on success.
 //
 // Image only. Video regeneration runs through the async composer flow (generate-ai-video).
@@ -32,7 +32,7 @@ export default withLambda(async (event) => {
     if ('error' in ctx) return ctx.error;
     const { userId, organisationId: orgId } = ctx;
 
-    let body: { postId?: number; prompt?: string; applyToGroup?: boolean };
+    let body: { postId?: number; prompt?: string; applyToGroup?: boolean; append?: boolean };
     try { body = JSON.parse(event.body || '{}'); }
     catch { return { statusCode: 400, body: JSON.stringify({ error: 'Invalid JSON.' }) }; }
 
@@ -114,6 +114,25 @@ export default withLambda(async (event) => {
     // One generated image covers the whole cross-post by default — the credit was charged once, and
     // leaving the other platforms on their old picture is not what "regenerate this post's media"
     // means. See src/utils/crosspost-media.ts.
+    // append: make the picture and leave the post alone (issue #133). The editor sends it for a post with
+    // several slides: it puts this picture in ONE slide itself through set-post-slides. Swapping here
+    // would empty every slide first, and planned words saved on the post would be baked at approval
+    // through attach-draft-media, emptying them again. So no words either: they belong to one picture,
+    // and a carousel's text lives on its slides. `wordsDropped` lets the editor say so.
+    if (body.append === true) {
+        const [made] = await db.select({ storageKey: contentAssets.storageKey, externalUrl: contentAssets.externalUrl })
+            .from(contentAssets).where(eq(contentAssets.id, assetId)).limit(1);
+        let url: string | null = null;
+        if (made?.storageKey) { try { url = await presignR2Get(made.storageKey); } catch { /* ignore */ } }
+        if (!url && made?.externalUrl) url = made.externalUrl;
+        const bal = await getBalance(db, orgId);
+        return {
+            statusCode: 200,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ assetId, thumbnailUrl: url, balance: bal.balance, postIds: [postId], overlays: [], appended: true, wordsDropped: overlays.length > 0 }),
+        };
+    }
+
     const targetIds = await mediaTargetPostIds(db, { postId, orgId, applyToGroup: body.applyToGroup });
 
     // Swap the attached media: drop the old junction rows, attach the new asset.
