@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Be More Swan vs ChatGPT, Claude or Building Your Own AI Agents | Be More Swan</title>
+    <!-- SEO: canonical + social share metadata -->
+    <meta name="description" content="Why small businesses use Be More Swan instead of ChatGPT, Claude or home-made AI agents: it knows your business, does the work, and waits for your approval.">
+    <link rel="canonical" href="https://bemoreswan.com/be-more-swan-vs-chatgpt">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Be More Swan">
+    <meta property="og:title" content="Be More Swan vs ChatGPT, Claude or Building Your Own AI Agents">
+    <meta property="og:description" content="A chatbot gives you words. Be More Swan gives you a team that already knows your business, does the work, and waits for your OK.">
+    <meta property="og:url" content="https://bemoreswan.com/be-more-swan-vs-chatgpt">
+    <meta property="og:image" content="https://bemoreswan.com/images/og-default.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="607">
+    <meta property="og:image:alt" content="Be More Swan — your digital workforce">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Be More Swan vs ChatGPT, Claude or Building Your Own AI Agents">
+    <meta name="twitter:description" content="A chatbot gives you words. Be More Swan gives you a team that already knows your business, does the work, and waits for your OK.">
+    <meta name="twitter:image" content="https://bemoreswan.com/images/og-default.png">
+    <meta name="twitter:image:alt" content="Be More Swan — your digital workforce">
+    <!-- /SEO -->
+    <!-- style.css @imports this font, which made it wait for style.css first (Lighthouse, 2026-11-22). The preload starts it now, in parallel. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&amp;display=swap">
+    <link href="./style.css" rel="stylesheet">
+    <script src="/site-theme.js"></script>
+    <link rel="icon" href="/favicon/favicon.ico" sizes="any">
+    <link rel="apple-touch-icon" href="/favicon/apple-touch-icon.png">
+    <link rel="manifest" href="/public.webmanifest">
+    <meta name="theme-color" content="#ffffff">
+    <script src="/src/i18n.js"></script>
+  <script src="/waitlist-mode.js" defer></script>
+  <script src="/visit-count.js" defer></script>
+    <!-- Comparison page (owner, 2026-12-18): Be More Swan vs ChatGPT, Claude or building your own AI
+         agents. Mockup: docs/mockups/vs-chatgpt-mockup.html (main checkout).
+
+         Claims checked before writing (memory: public-copy-claims-vs-system):
+         · posting to Facebook, Instagram, LinkedIn, X and YouTube — all Live on connections.html.
+           LinkedIn's higher API tier is still in review, so we say connections are "built", not "approved".
+         · emails go from the customer's own Gmail or Outlook only — no Be More Swan sender exists.
+         · NOT claimed: the online shop (not public yet), WordPress/Ghost blog publishing (withheld),
+           best-time posting, per-platform image sizing, data isolation (trust.html makes that promise,
+           so we link to it), "unlimited" anything, Europe.
+         · Anthropic is a named sub-processor in privacy.html, so "built on Claude" is already public.
+         · No prices on this page: point at pricing.html rather than restate DB-driven numbers.
+
+         Styles are plain CSS on the site's theme tokens, as in be-more-swan-vs-marketing-agency.html:
+         style.css is a compiled Tailwind build, and a utility class it doesn't already contain fails
+         silently. -->
+    <style>
+        .vs-wrap { max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
+        .vs-narrow { max-width: 46rem; margin: 0 auto; }
+        .vs-eyebrow { display:inline-block; padding:.25rem .75rem; border-radius:9999px; font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; background:var(--color-emerald-50); color:var(--color-emerald-700); border:1px solid var(--color-emerald-100); }
+        .vs-h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; color: #111827; margin: 1.25rem 0; }
+        .vs-h1 em { font-style: normal; color: var(--color-emerald-700); }
+        .vs-h2 { font-size: clamp(1.6rem, 3.5vw, 2.3rem); font-weight: 800; line-height: 1.15; letter-spacing: -.015em; color: #111827; margin: 0 0 1rem; }
+        .vs-lead { font-size: 1.15rem; line-height: 1.65; color: #4b5563; }
+        .vs-p { font-size: 1.05rem; line-height: 1.7; color: #4b5563; margin: 0 0 1rem; }
+        .vs-section { padding: 4.5rem 0; }
+        .vs-section-white { background: #fff; border-top: 1px solid #f0ebe0; border-bottom: 1px solid #f0ebe0; }
+        .vs-center { text-align: center; }
+        .vs-small { font-size: .9rem; color: #6b7280; margin-top: 1rem; }
+        .vs-ctas { display:flex; flex-wrap:wrap; gap:.75rem; justify-content:center; margin-top:2rem; }
+
+        /* The comparison table scrolls inside its own box on a phone; the page never does. */
+        .vs-table-box { margin-top: 2.5rem; overflow-x: auto; -webkit-overflow-scrolling: touch; border:1px solid #f0ebe0; border-radius:1.25rem; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+        .vs-table { width: 100%; min-width: 44rem; border-collapse: collapse; font-size: .95rem; }
+        .vs-table th, .vs-table td { padding: .9rem 1rem; text-align: left; vertical-align: top; border-bottom: 1px solid #f3efe6; line-height: 1.5; }
+        .vs-table thead th { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; background: #fcfbf8; }
+        .vs-table tbody th { font-weight: 700; color: #111827; width: 22%; }
+        /* Row labels stay put while the other columns swipe past them on a phone. */
+        .vs-table th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; }
+        .vs-table thead th:first-child { background: #fcfbf8; }
+        .vs-table td { color: #4b5563; }
+        .vs-table .vs-us { background: var(--color-emerald-50); color: #111827; font-weight: 600; }
+        .vs-table thead .vs-us { color: var(--color-emerald-700); }
+        .vs-table tr:last-child th, .vs-table tr:last-child td { border-bottom: 0; }
+        .vs-scroll-hint { display:block; font-size:.8rem; color:#9ca3af; margin-top:.6rem; text-align:center; }
+        @media (min-width: 768px) { .vs-scroll-hint { display:none; } }
+
+        /* Cost cards */
+        .vs-costs { display:grid; grid-template-columns:1fr; gap:1rem; margin-top:2.5rem; }
+        @media (min-width: 768px) { .vs-costs { grid-template-columns:repeat(3,1fr); } }
+        .vs-cost { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.5rem; }
+        .vs-cost strong { display:block; font-size:1rem; color:#111827; margin-bottom:.25rem; }
+        .vs-cost .vs-num { display:block; font-size:1.9rem; font-weight:800; color:#6b7280; margin:.5rem 0; letter-spacing:-.01em; }
+        .vs-cost p { margin:0; color:#4b5563; line-height:1.55; font-size:.95rem; }
+        .vs-cost.vs-cost-us { background: var(--color-emerald-50); border-color: var(--color-emerald-100); }
+        .vs-cost.vs-cost-us .vs-num { color: var(--color-emerald-700); }
+
+        /* Promise cards */
+        .vs-cards { display:grid; grid-template-columns:1fr; gap:1rem; margin-top:2.5rem; }
+        @media (min-width: 768px) { .vs-cards { grid-template-columns:repeat(2,1fr); } }
+        .vs-card { background:#fff; border:1px solid #f0ebe0; border-radius:1rem; padding:1.5rem; }
+        .vs-card h3 { font-size:1.1rem; font-weight:800; color:#111827; margin:0 0 .5rem; }
+        .vs-card p { margin:0; color:#4b5563; line-height:1.6; }
+
+        /* When to hire people */
+        .vs-honest { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.75rem; margin-top:2rem; }
+        .vs-honest ul { margin:.5rem 0 1rem; padding:0; list-style:none; }
+        .vs-honest li { position:relative; padding-left:1.4rem; margin:.7rem 0; color:#4b5563; line-height:1.6; }
+        .vs-honest li::before { content:''; position:absolute; left:0; top:.6em; width:.55rem; height:.55rem; border-radius:9999px; background:var(--color-emerald-700); opacity:.75; }
+        .vs-honest li strong { color:#111827; }
+
+        /* Questions */
+        .vs-faq { margin-top:2rem; }
+        .vs-faq details { background:#fff; border:1px solid #f0ebe0; border-radius:1rem; padding:1.1rem 1.25rem; margin-bottom:.75rem; }
+        .vs-faq summary { cursor:pointer; font-weight:700; color:#111827; list-style:none; }
+        .vs-faq summary::-webkit-details-marker { display:none; }
+        .vs-faq summary::after { content:'+'; float:right; color:var(--color-emerald-700); font-weight:800; }
+        .vs-faq details[open] summary::after { content:'−'; }
+        .vs-faq details p { margin:.75rem 0 0; color:#4b5563; line-height:1.65; }
+
+        .vs-band { background: var(--color-emerald-700); color:#fff; border-radius:1.75rem; padding:3rem 1.5rem; text-align:center; }
+        @media (min-width: 768px) { .vs-band { padding:4rem; } }
+        .vs-band h2 { color:#fff; }
+        .vs-band p { color:rgba(255,255,255,.92); font-size:1.1rem; line-height:1.7; margin:0 auto 1rem; max-width:40rem; }
+        .vs-band a.vs-band-link { color:#fff; text-decoration:underline; }
+
+        .vs-sources { font-size:.8rem; color:#9ca3af; line-height:1.6; margin-top:2rem; }
+        .vs-sources a { color:#6b7280; text-decoration:underline; }
+
+        .vs-num-badge { display:inline-flex; width:1.8rem; height:1.8rem; align-items:center; justify-content:center; border-radius:9999px; background:var(--color-emerald-50); color:var(--color-emerald-700); font-weight:800; font-size:.85rem; margin-bottom:.75rem; border:1px solid var(--color-emerald-100); }
+    /* ---- new for this page: "same request, two outcomes" ---- */
+        .vs-duo { display:grid; grid-template-columns:1fr; gap:1.25rem; margin-top:2.5rem; }
+        @media (min-width: 900px) { .vs-duo { grid-template-columns:1fr 1fr; } }
+        .vs-pane { border-radius:1.25rem; padding:1.5rem; border:1px solid #e5e7eb; background:#fff; }
+        .vs-pane-head { font-size:.75rem; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:#6b7280; margin-bottom:1rem; }
+        .vs-pane.us { border-color:var(--color-emerald-100); background:var(--color-emerald-50); }
+        .vs-pane.us .vs-pane-head { color:var(--color-emerald-700); }
+        .vs-ask { background:#f3f4f6; border-radius:1rem 1rem .25rem 1rem; padding:.75rem 1rem; margin-left:auto; max-width:85%; color:#111827; font-size:.95rem; }
+        .vs-reply { background:#fff; border:1px solid #e5e7eb; border-radius:1rem 1rem 1rem .25rem; padding:.9rem 1rem; margin-top:.75rem; max-width:90%; color:#374151; font-size:.92rem; line-height:1.55; }
+        .vs-reply .q { color:#6b7280; font-style:italic; }
+        .vs-todo { margin:1.25rem 0 0; padding:0; list-style:none; }
+        .vs-todo li { display:flex; gap:.6rem; align-items:flex-start; padding:.45rem 0; color:#4b5563; font-size:.93rem; border-top:1px dashed #e5e7eb; }
+        .vs-todo li::before { content:''; flex:none; width:1rem; height:1rem; margin-top:.15rem; border:2px solid #d1d5db; border-radius:.25rem; }
+        .vs-todo-title { font-weight:700; color:#111827; font-size:.9rem; margin-top:1.25rem; }
+        .vs-post { background:#fff; border:1px solid var(--color-emerald-100); border-radius:1rem; overflow:hidden; box-shadow:0 4px 14px rgba(0,0,0,.05); }
+        .vs-post-img { height:9rem; background:linear-gradient(135deg,#fde2ec,#fff4e0 60%,#e9f5ef); display:flex; align-items:center; justify-content:center; color:#9ca3af; font-size:.8rem; }
+        .vs-post-body { padding:1rem; font-size:.92rem; color:#374151; line-height:1.55; }
+        .vs-chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.75rem 0 0; }
+        .vs-chip { font-size:.75rem; font-weight:700; padding:.2rem .55rem; border-radius:9999px; background:#f3f4f6; color:#374151; }
+        .vs-chip.on { background:var(--color-emerald-50); color:var(--color-emerald-700); border:1px solid var(--color-emerald-100); }
+        .vs-post-foot { display:flex; gap:.5rem; padding:.75rem 1rem; border-top:1px solid #f3efe6; background:#fcfbf8; }
+        .vs-fake-btn { font-size:.85rem; font-weight:700; padding:.45rem .9rem; border-radius:.5rem; border:1px solid #e5e7eb; background:#fff; color:#374151; }
+        .vs-fake-btn.go { background:var(--color-emerald-700); border-color:var(--color-emerald-700); color:#fff; }
+        .vs-done { margin:1.25rem 0 0; padding:0; list-style:none; }
+        .vs-done li { display:flex; gap:.6rem; padding:.45rem 0; color:#111827; font-size:.93rem; border-top:1px dashed var(--color-emerald-100); }
+        .vs-done li::before { content:'✓'; flex:none; width:1rem; height:1rem; margin-top:.1rem; border-radius:.25rem; background:var(--color-emerald-700); color:#fff; font-size:.7rem; font-weight:800; display:flex; align-items:center; justify-content:center; }
+        .vs-quote { font-size:1.35rem; line-height:1.5; font-weight:700; color:#111827; }
+    </style>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Isn’t Be More Swan just ChatGPT with a different look?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. The writing uses leading AI models, but the difference is everything around them: your business set up once, specialist assistants that work together, connections to your accounts, a review queue, scheduling and goal tracking."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "I already pay for ChatGPT or Claude. Do I need both?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Many owners keep both: a chatbot for one-off questions, and Be More Swan for the everyday marketing and admin it actually carries out."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can’t ChatGPT remember my business too?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It can remember things you’ve told it. Be More Swan goes further: your products, prices, brand rules and goals are shared by every assistant, and they see what the others have done."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Couldn’t I build this myself with a Custom GPT or an automation tool?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You could build parts of it. The hard bits are the ones you don’t see in a demo: getting approved access to each social platform, keeping connections signed in, an approval step, scheduling, pictures, goal tracking, and fixing it all when something changes. Be More Swan has done that work, so you can spend your time on your business."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does anything get published without me seeing it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not by default. Every post, article and email waits for your approval. You can let a platform publish on its own later, and switch that off whenever you like."
+          }
+        }
+      ]
+    }
+    </script>
+</head>
+<body class="font-sans text-gray-800 antialiased bg-gray-50 flex flex-col min-h-screen">
+
+<div id="nav-placeholder"></div>
+
+<main class="flex-grow">
+
+    <!-- Hero -->
+        <section class="vs-section">
+            <div class="vs-wrap vs-center">
+                <div class="vs-narrow">
+                    <span class="vs-eyebrow">Compare</span>
+                    <h1 class="vs-h1">Be More Swan vs <em>ChatGPT, Claude</em> or <em>building your own AI agents</em></h1>
+                    <p class="vs-lead">A chatbot gives you words. Be More Swan gives you a team that already knows your business, does the work, and waits for your OK before anything goes out.</p>
+                    <div class="vs-ctas">
+                        <a href="register.html" data-waitlist-label="Join the waitlist" class="btn-primary inline-block px-8 py-4 text-lg font-bold rounded-lg shadow-lg hover:shadow-xl transition">Start your free trial</a>
+                        <a href="pricing.html" class="btn-secondary inline-block px-8 py-4 text-lg font-bold rounded-lg border transition">See pricing</a>
+                    </div>
+                    <p class="vs-small">14 days free &middot; no card needed</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Same request, two outcomes -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">Same request, two very different Mondays</h2>
+                    <p class="vs-lead">You ask for a post about your winter offer. Here’s what you’re left holding.</p>
+                </div>
+                <div class="vs-duo">
+                    <div class="vs-pane">
+                        <div class="vs-pane-head">A general AI chatbot</div>
+                        <div class="vs-ask">Write an Instagram post about our winter offer</div>
+                        <div class="vs-reply">Sure! Here’s a post you could use:<br><span class="q">“❄️ Winter is here, and so is our biggest offer of the year…”</span><br>Want me to make it shorter, or add hashtags?</div>
+                        <div class="vs-todo-title">Still on your list:</div>
+                        <ul class="vs-todo">
+                            <li>Remind it what the offer is, what it costs and who it’s for</li>
+                            <li>Find or make a picture</li>
+                            <li>Copy it into Instagram, then Facebook, then LinkedIn</li>
+                            <li>Remember to post at a good time</li>
+                            <li>Do it all again next week</li>
+                            <li>Guess whether any of it worked</li>
+                        </ul>
+                    </div>
+                    <div class="vs-pane us">
+                        <div class="vs-pane-head">Be More Swan</div>
+                        <div class="vs-post">
+                            <div class="vs-post-img">[ picture made for this post, in your brand colours ]</div>
+                            <div class="vs-post-body">
+                                Winter offer post, written from your product list and your brand voice.
+                                <div class="vs-chips">
+                                    <span class="vs-chip on">Instagram</span><span class="vs-chip on">Facebook</span><span class="vs-chip on">LinkedIn</span><span class="vs-chip">Tue 9:00</span>
+                                </div>
+                            </div>
+                            <div class="vs-post-foot">
+                                <span class="vs-fake-btn go">Approve</span><span class="vs-fake-btn">Change</span><span class="vs-fake-btn">Not this one</span>
+                            </div>
+                        </div>
+                        <div class="vs-todo-title">Already done for you:</div>
+                        <ul class="vs-done">
+                            <li>Knew your offer, prices and tone without being told</li>
+                            <li>Made the picture to go with it</li>
+                            <li>Scheduled it on every platform you picked</li>
+                            <li>Lined up next week’s posts to match</li>
+                            <li>Tracks the results against your goals</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- At a glance -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">The short version</h2>
+                </div>
+                <div class="vs-table-box">
+                    <table class="vs-table" style="min-width:52rem;">
+                        <thead>
+                            <tr>
+                                <th scope="col"><span class="sr-only">Compared on</span></th>
+                                <th scope="col" class="vs-us">Be More Swan</th>
+                                <th scope="col">ChatGPT or Claude on their own</th>
+                                <th scope="col">Building your own agents</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><th scope="row">What you get</th><td class="vs-us">Finished work: posted, sent, booked, published</td><td>Text and ideas to copy and paste</td><td>Whatever you manage to build and keep working</td></tr>
+                            <tr><th scope="row">Your business</th><td class="vs-us">Set up once, shared by every assistant</td><td>Whatever you remember to tell it</td><td>You build the memory and keep it up to date</td></tr>
+                            <tr><th scope="row">Who does the work</th><td class="vs-us">A team of specialists that hand work to each other</td><td>One general chat</td><td>One agent per job, each built and tested by you</td></tr>
+                            <tr><th scope="row">When it works</th><td class="vs-us">In the background, on a schedule</td><td>Only while you’re typing</td><td>On a schedule, once you’ve set up hosting and triggers</td></tr>
+                            <tr><th scope="row">Your accounts</th><td class="vs-us">Connects to your social accounts, Gmail or Outlook, and Search Console</td><td>You do the posting and sending</td><td>You register apps, pass platform reviews and renew access</td></tr>
+                            <tr><th scope="row">Staying in control</th><td class="vs-us">One review queue. Nothing goes out until you approve it</td><td>Nothing goes out at all unless you post it yourself</td><td>Only if you build an approval step</td></tr>
+                            <tr><th scope="row">Knowing it worked</th><td class="vs-us">Progress tracked against your goals</td><td>Not its job</td><td>You build the tracking and reports</td></tr>
+                            <tr><th scope="row">Skills needed</th><td class="vs-us">Answer a few questions. No prompts to learn</td><td>Better prompts get better answers</td><td>Prompts, tools, APIs and debugging</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <span class="vs-scroll-hint">Swipe the table to see all three side by side</span>
+            </div>
+        </section>
+
+        <!-- Eight reasons -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">Why owners choose Be More Swan for the everyday work</h2>
+                </div>
+                <div class="vs-cards">
+                    <div class="vs-card"><span class="vs-num-badge">1</span><h3>It does the job, not just the draft</h3><p>Writes the post, makes the picture, schedules it and publishes it to Facebook, Instagram, LinkedIn, X and YouTube once you approve.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">2</span><h3>It already knows your business</h3><p>Your brand, products, prices, voice and rules are set up once. Every assistant uses them, so you never paste your “about us” into a chat again.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">3</span><h3>A team of specialists, not one chat box</h3><p>Social, Blog, Email, Website, Note Taker, Mystery Shopper and more each know their job, and what the rest of the team did this week.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">4</span><h3>It keeps working when you don’t</h3><p>Drafts, schedules and follow-ups happen in the background. You check in, and the work is waiting for you.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">5</span><h3>Nothing goes out without your OK</h3><p>Everything waits in your review queue. Emails go from your own Gmail or Outlook, never from an address you don’t control.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">6</span><h3>Measured against your goals</h3><p>Set goals like more enquiries, bookings or search clicks, and see progress against them. A chatbot can’t tell you if last month’s posts did anything.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">7</span><h3>Real tools behind it</h3><p>Your website, bookings, forms and quizzes, meeting notes and a website score. A chatbot can describe these. Be More Swan runs them.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">8</span><h3>No prompts to learn</h3><p>You set it up by answering questions in a conversation, the way you’d brief a new hire.</p></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DIY agents -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <span class="vs-eyebrow">Thinking of building your own?</span>
+                    <h2 class="vs-h2" style="margin-top:1rem;">Building your own AI agents is a second job</h2>
+                    <p class="vs-lead">Custom GPTs, Claude Projects and automation tools make a demo easy. Keeping one running for your business, every week, is the hard part.</p>
+                </div>
+                <div class="vs-duo">
+                    <div class="vs-pane">
+                        <div class="vs-pane-head">What you’d build, then keep running</div>
+                        <ul class="vs-todo" style="margin-top:0;">
+                            <li>Write and test a prompt for every job, and rewrite them when the AI model changes</li>
+                            <li>Get approved access to post to Facebook, Instagram, LinkedIn, X and YouTube. Platform reviews can take weeks or months</li>
+                            <li>Keep every connection signed in, and fix it when a token expires</li>
+                            <li>Give each agent your business details, and keep them in step when your prices change</li>
+                            <li>Build an approval step so nothing goes out by mistake</li>
+                            <li>Host it, schedule it, and notice when a run fails at 3am</li>
+                            <li>Make pictures and videos, and store them somewhere</li>
+                            <li>Track what worked, against goals you can see</li>
+                            <li>Keep your customers’ data safe, and know where it lives</li>
+                            <li>Pay for every model, tool and service separately, and watch the bills</li>
+                        </ul>
+                    </div>
+                    <div class="vs-pane us">
+                        <div class="vs-pane-head">Be More Swan, on day one</div>
+                        <ul class="vs-done" style="margin-top:0;">
+                            <li>Specialist assistants, already written and tested, and kept up to date as AI models improve</li>
+                            <li>Connections to the platforms are already built. You just sign in</li>
+                            <li>We watch the connections and tell you if one needs you</li>
+                            <li>Your business set up once and shared by every assistant</li>
+                            <li>One review queue for everything</li>
+                            <li>Runs in the background, and we watch it so you don’t have to</li>
+                            <li>Pictures and video made for you</li>
+                            <li>Goals and progress on every plan</li>
+                            <li>How we look after your data is set out on our <a href="trust.html" class="underline">Trust page</a></li>
+                            <li>One monthly price that includes the AI. No surprise bills</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="vs-narrow">
+                    <div class="vs-honest">
+                        <p class="vs-p" style="margin-bottom:0;">Building your own can make sense if:</p>
+                        <ul>
+                            <li><strong>You enjoy the technical side and have the time.</strong> Building agents is a real skill, and a fun one.</li>
+                            <li><strong>You need something very specific to your trade</strong> that no ready-made assistant does.</li>
+                        </ul>
+                        <p class="vs-p" style="margin:0;">You can also do both. Be More Swan connects to Zapier and Make, so your own automations can sit alongside your assistants.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Honest -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow">
+                    <div class="vs-center">
+                        <p class="vs-quote">Be More Swan is built on leading AI models, including Anthropic’s Claude. We just put them to work on your business.</p>
+                    </div>
+                    <div class="vs-honest">
+                        <p class="vs-p" style="margin-bottom:0;">Keep using ChatGPT or Claude for:</p>
+                        <ul>
+                            <li><strong>One-off questions.</strong> Quick research, a tricky email to think through, explaining something new.</li>
+                            <li><strong>Work that isn’t about your business.</strong> Planning a trip, help with a spreadsheet formula, brainstorming for fun.</li>
+                        </ul>
+                        <p class="vs-p" style="margin:0;">Use Be More Swan for the work that has to happen every week to keep your business visible: posts, articles, emails, follow-ups and your website.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Questions -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-narrow">
+                    <h2 class="vs-h2 vs-center">Common questions</h2>
+                    <div class="vs-faq">
+                        <details><summary>Isn’t Be More Swan just ChatGPT with a different look?</summary><p>No. The writing uses leading AI models, but the difference is everything around them: your business set up once, specialist assistants that work together, connections to your accounts, a review queue, scheduling and goal tracking.</p></details>
+                        <details><summary>I already pay for ChatGPT or Claude. Do I need both?</summary><p>Many owners keep both: a chatbot for one-off questions, and Be More Swan for the everyday marketing and admin it actually carries out.</p></details>
+                        <details><summary>Can’t ChatGPT remember my business too?</summary><p>It can remember things you’ve told it. Be More Swan goes further: your products, prices, brand rules and goals are shared by every assistant, and they see what the others have done.</p></details>
+                        <details><summary>Couldn’t I build this myself with a Custom GPT or an automation tool?</summary><p>You could build parts of it. The hard bits are the ones you don’t see in a demo: getting approved access to each social platform, keeping connections signed in, an approval step, scheduling, pictures, goal tracking, and fixing it all when something changes. Be More Swan has done that work, so you can spend your time on your business.</p></details>
+                        <details><summary>Does anything get published without me seeing it?</summary><p>Not by default. Every post, article and email waits for your approval. You can let a platform publish on its own later, and switch that off whenever you like.</p></details>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Closing -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-band">
+                    <h2 class="vs-h2">Stop copying, pasting and building. Start approving.</h2>
+                    <p>Try every assistant free for 14 days. No card needed, and you can cancel any time.</p>
+                    <div class="vs-ctas"><a href="register.html" data-waitlist-label="Join the waitlist" class="btn-inverse inline-block px-8 py-4 text-lg font-bold rounded-lg shadow-lg hover:shadow-xl transition">Start your free trial</a></div>
+                </div>
+                <p class="vs-small vs-center">Also compare: <a href="be-more-swan-vs-marketing-agency.html" class="underline">Be More Swan vs a marketing agency or freelancer</a> &middot; <a href="be-more-swan-vs-website-builders.html" class="underline">our Website Assistant vs Squarespace, Wix, Webador and Lovable</a></p>
+                <p class="vs-sources vs-center">ChatGPT and Custom GPTs are trademarks of OpenAI. Claude and Claude Projects are trademarks of Anthropic. Zapier and Make are trademarks of their owners. Be More Swan uses Anthropic&rsquo;s Claude models but is not endorsed by Anthropic or OpenAI.</p>
+            </div>
+        </section>
+
+</main>
+
+<div id="footer-placeholder"></div>
+
+<script src="./mobileMenu.js"></script>
+<script>
+    async function loadComponent(id, path) {
+        try {
+            const r = await fetch(path);
+            if (r.ok) document.getElementById(id).innerHTML = await r.text();
+        } catch {}
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        await loadComponent('nav-placeholder', './components/nav.html');
+        loadComponent('footer-placeholder', './components/footer.html');
+        if (window.i18n) window.i18n.apply();
+        setupMobileMenu();
+    });
+</script>
+</body>
+</html>
