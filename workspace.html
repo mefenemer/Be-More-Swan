@@ -14039,6 +14039,7 @@ async function _pceSwapSlide(target, assetId) {
     const post = _rqPostCache[target.postId];
     const now = _pceSlideIds(post);
     if (!took || !now.includes(id)) {
+        gpAiMediaBusy(false);
         gpAiMediaStatus('That picture couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
         return false;
     }
@@ -14053,7 +14054,10 @@ async function _pceSwapSlide(target, assetId) {
     document.getElementById('gp-ai-pexels')?.classList.add('hidden');
     gpAiMediaBusy(false);
     const others = now.length - 1;
-    gpAiMediaStatus(`Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
+    const movedFrom = target.ids.indexOf(id);
+    gpAiMediaStatus(movedFrom >= 0 && movedFrom !== target.index
+        ? `That picture was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
+        : `Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
     return true;
 }
 
@@ -23881,13 +23885,20 @@ async function gpAiRunGenerate() {
             headers: { 'Content-Type': 'application/json' },
             // Typed words win; blank lets the assistant decide (the server falls back to the drafter's
             // own picture idea, then the caption — regenerate-post-media.ts).
-            body: JSON.stringify({ postId: _gpCurrentPostId, prompt: typed || _gpAiMediaPrompt || undefined, applyToGroup: gpApplyToGroup() }),
+            body: JSON.stringify({ postId: _gpCurrentPostId, prompt: typed || _gpAiMediaPrompt || undefined, applyToGroup: gpApplyToGroup(), append: !!swap }),
         });
         const d = await res.json().catch(() => ({}));
         if (res.status === 402) { gpAiMediaStatus(_gpCap && _gpCap.unifiedTaskMetering ? "Your monthly tasks are used up — they reset on the 1st, or upgrade for more." : "You're out of image credits — upgrade to generate more.", 'error'); gpAiMediaBusy(false); return; }
         if (res.status === 422) { gpAiMediaStatus(d.error || 'That description was flagged. Try different wording.', 'error'); gpAiMediaBusy(false); return; }
         if (!res.ok) { gpAiMediaStatus(d.error || 'Could not generate an image.', 'error'); gpAiMediaBusy(false); return; }
-        if (swap && d.assetId) { await _pceSwapSlide(swap, d.assetId); return; }
+        // append: the server made the picture without touching the post, so a failed swap really
+        // does leave the slides as they were.
+        if (swap && d.assetId) {
+            if (await _pceSwapSlide(swap, d.assetId) && d.wordsDropped) {
+                gpAiMediaStatus(`Slide ${_pceSlideIndex + 1} replaced. The words you asked for aren\u2019t on it: add them with "Add text" on the slide.`, 'ok');
+            }
+            return;
+        }
         gpAiMirrorToSiblings(d.postIds, d.thumbnailUrl, 'image');
         gpAiShowThumb(d.thumbnailUrl, 'image');
         // Picture first, words second: words the request asked to see ON the picture come back as

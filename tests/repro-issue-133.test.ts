@@ -120,7 +120,33 @@ await check('stock and AI pictures take the same swap on a carousel', () => {
     assert.ok(stock.indexOf('if (swap) {') < stock.indexOf('gpAiShowThumb('), 'swap happens before the one-picture path');
     const ai = fnSource('gpAiRunGenerate');
     assert.ok(ai.indexOf('const swap = _pceSlideSwapTarget();') < ai.indexOf("fetch('/.netlify/functions/regenerate-post-media'"), 'target read before the server empties the slides');
-    assert.ok(ai.includes('if (swap && d.assetId) { await _pceSwapSlide(swap, d.assetId); return; }'));
+    assert.ok(ai.includes('applyToGroup: gpApplyToGroup(), append: !!swap }),'), 'AI picture made without touching the post');
+    assert.ok(ai.includes('if (await _pceSwapSlide(swap, d.assetId) && d.wordsDropped) {'));
+});
+
+await check('review: AI append never writes the post, so nothing is left to bake over the slides at approval', () => {
+    const fn = readFileSync(new URL('../netlify/functions/regenerate-post-media.ts', import.meta.url), 'utf8');
+    const early = fn.indexOf('if (body.append === true) {');
+    assert.ok(early > 0 && early < fn.indexOf('await db.delete(scheduledPostAssets)'), 'returns before the swap');
+    assert.ok(early < fn.indexOf('imageOverlays: overlays.length'), 'returns before words are saved on the post');
+    assert.ok(early > fn.indexOf('await settleHold(db, { orgId, amount: IMAGE_CREDIT_COST, success: true'), 'the charge still settles');
+    assert.ok(fn.slice(early, early + 1500).includes('overlays: [], appended: true, wordsDropped: overlays.length > 0'));
+});
+
+await check('review: a failed swap clears the busy state and says the slides are unchanged', async () => {
+    const { ctx, statuses } = sandbox(SLIDES, 6);
+    let busy: boolean | null = null;
+    ctx.gpAiMediaBusy = (b: boolean) => { busy = b; };
+    ctx._pcePersistSlides = async () => false;
+    assert.strictEqual(await ctx.gpAiSelectOwn(3033), false);
+    assert.strictEqual(busy, false);
+    assert.ok(statuses.includes('That picture couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
+});
+
+await check('review: a picture that moves from another slide says so', async () => {
+    const { ctx, statuses } = sandbox(SLIDES, 0);
+    await ctx.gpAiSelectOwn(3032);
+    assert.ok(statuses.includes('That picture was slide 7, so it moved to slide 1. The carousel now has 6 slides.'), statuses.join(' | '));
 });
 
 await check('the library bar names the slide, and one ticked picture can be added as a slide', () => {
