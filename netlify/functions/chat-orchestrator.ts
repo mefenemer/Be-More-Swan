@@ -1454,7 +1454,7 @@ function carouselSlidesPromptLines(target: { id: number; slides?: string[]; libr
         ? `ITS SLIDES — this post is a carousel of ${target.slides.length} slides, in order:`
         : 'ITS SLIDES — this post\'s format takes several slides, but it has only 1 now:';
     const library = target.library && target.library.length
-        ? `\nTHEIR MY CONTENT — pictures they could put in as slides, each by its "#" number: any they named in their last message (by number or by a word of its name), then their newest (only these numbers, and ones you listed earlier in this conversation, exist for you; never guess one, and never name one as a slide it isn't):\n${target.library.map((t) => `- ${t}`).join('\n')}\nTo put one in, or put a carousel BACK after its slides were replaced ("put the branded slides back", "use my photos #3018 and #3020"), add { "asset": <its # number> } to the list at its place. A picture from My Content goes in as it is (its words can't be changed on this card). When they don't say which, ask, listing the likely ones by number and words. This is not their whole library: when the one they mean isn't here, ask for a word from its name in My Content (or its # number), and it is looked up on their next message.`
+        ? `\nTHEIR MY CONTENT — pictures they could put in as slides, each by its "#" number: any whose # number is in their last message, then any whose name shares a word with it (a match on a word, not necessarily the one they mean — check its name before offering it), then their newest (only these numbers, and ones you listed earlier in this conversation, exist for you; never guess one, and never name one as a slide it isn't):\n${target.library.map((t) => `- ${t}`).join('\n')}\nTo put one in, or put a carousel BACK after its slides were replaced ("put the branded slides back", "use my photos #3018 and #3020"), add { "asset": <its # number> } to the list at its place. A picture from My Content goes in as it is (its words can't be changed on this card). When they don't say which, ask, listing the likely ones by number and words. This is not their whole library: when the one they mean isn't here, ask for a word from its name in My Content (or its # number), and it is looked up on their next message.`
         : '';
     return `${lead}
 ${target.slides.map((t) => `- ${t}`).join('\n')}${library}
@@ -3707,13 +3707,11 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
     // so "put my shop front photo back" reaches a picture past the newest (issue #133 follow-up).
     const libraryLookup = libraryLookupFromMessage(typed);
     const targetLibrary: LibraryPicture[] = showSlides && assistantRow.roleKey === 'social_media_manager'
-        ? mergeLibraryPictures(
-            [
-                ...await loadLibraryPictures(db, orgId, { ids: libraryLookup.ids, picturesOnly: targetPicturesOnly }),
-                ...await loadLibraryPictures(db, orgId, { words: libraryLookup.words, picturesOnly: targetPicturesOnly }),
-            ],
-            await loadLibraryPictures(db, orgId, { picturesOnly: targetPicturesOnly }),
-        )
+        ? await Promise.all([
+            loadLibraryPictures(db, orgId, { ids: libraryLookup.ids, picturesOnly: targetPicturesOnly }),
+            loadLibraryPictures(db, orgId, { words: libraryLookup.words, picturesOnly: targetPicturesOnly }),
+            loadLibraryPictures(db, orgId, { picturesOnly: targetPicturesOnly }),
+        ]).then(([byNumber, byName, newest]) => mergeLibraryPictures([...byNumber, ...byName], newest))
         : [];
     const draftTarget = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
         ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), slides: showSlides ? describeSlides(targetSlides) : [], library: describeLibrary(targetLibrary), otherPlatforms: targetOtherPlatforms }
