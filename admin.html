@@ -6519,6 +6519,7 @@ function _wsDetailHtml(d) {
     owner ? `<button type="button" onclick="wsOpenOwner(${Number(owner.userId)})" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">Open owner in Users</button>` : '',
     owner && owner.email ? `<button type="button" onclick="wsOverride(${Number(owner.userId)})" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">💳 Override subscription</button>` : '',
     plan && plan.stripeCustomerUrl ? `<a href="${_wsEsc(plan.stripeCustomerUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg">Open in Stripe ↗</a>` : '',
+    owner && owner.email && (_adminPermissions || []).includes('platform_config') ? `<button type="button" onclick="wsAskReview(${Number(w.id)})" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer" title="Email the owner asking for an honest review of Be More Swan on Trustpilot or G2">⭐ Ask for a review</button>` : '',
     c.billingReviewRequired && (_adminPermissions || []).includes('view_security_abuse') ? `<button type="button" onclick="adminGoTo('security-abuse')" class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer">🚩 Security &amp; Abuse</button>` : '',
   ].filter(Boolean).join('');
 
@@ -11862,7 +11863,7 @@ async function betaAskReview(orgId) {
   if (!w) return;
   const ok = await window.confirmModal(
     `Email <strong>${escAdm(w.ownerEmail || '')}</strong> (${escAdm(w.organisationName)}) asking for an honest review of Be More Swan?<br><br>` +
-    'The email says their review will mention their free beta access. The app then asks them once, next time they open it. No reward is offered.',
+    'The email has Trustpilot and G2 buttons and reminds them to mention their free beta access. The app then asks them once, next time they open it. No reward is offered.',
     { title: 'Ask for a review', confirmLabel: 'Send email' });
   if (!ok) return;
   try {
@@ -11873,6 +11874,24 @@ async function betaAskReview(orgId) {
 
 // ── Reviews of Be More Swan (admin-platform-reviews.ts) ───────────────────────
 const PR_API = '/.netlify/functions/admin-platform-reviews';
+// Workspaces → a workspace → Ask for a review. Any workspace, beta or not (platform-review-request.ts
+// picks the beta or customer wording). Both buttons in the email go to everyone alike: no review gating.
+async function wsAskReview(orgId) {
+  const d = _wsDetail;
+  if (!d || Number(d.workspace?.id) !== Number(orgId)) return;
+  const owner = d.members.find((m) => m.role === 'owner');
+  if (!owner?.email) return;
+  const ok = await window.confirmModal(
+    `Email <strong>${escAdm(owner.email)}</strong> (${escAdm(d.workspace.name || '')}) asking for an honest review of Be More Swan?<br><br>` +
+    'The email has two buttons, <strong>Review on Trustpilot</strong> and <strong>Review on G2</strong>, the same for everyone, plus a link to write it in the app. ' +
+    'Beta testers are reminded to mention their free access. No reward is offered.',
+    { title: 'Ask for a review', confirmLabel: 'Send email' });
+  if (!ok) return;
+  try {
+    await api(PR_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'request_review', organisationId: Number(orgId) }) });
+    window.showToast?.('Email sent.', { icon: '✅' });
+  } catch (e) { window.showToast?.(e.message, { icon: '⚠️' }); }
+}
 async function loadPlatformReviews() {
   const tbody = document.getElementById('pr-tbody');
   tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-8 text-center text-gray-400 animate-pulse">Loading…</td></tr>';

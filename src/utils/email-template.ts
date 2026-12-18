@@ -226,6 +226,9 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     { key: 'feature.title', label: 'Feature request title', group: 'Support', sample: 'Bulk post scheduling' },
     { key: 'feature.your_part', label: '"you suggested" or "you voted for"', group: 'Support', sample: 'you suggested' },
     { key: 'feature.into_title', label: 'Request it was combined into (Merge)', group: 'Support', sample: 'Schedule posts in bulk' },
+    // Review requests (src/utils/platform-review-request.ts) — Be More Swan's own links, from Admin → Reviews.
+    { key: 'review.trustpilot_url', label: 'Trustpilot review link', group: 'System', sample: 'https://uk.trustpilot.com/evaluate/bemoreswan.com' },
+    { key: 'review.g2_url', label: 'G2 review link', group: 'System', sample: 'https://www.g2.com/products/be-more-swan/take_survey' },
     { key: 'link.action_url', label: 'Primary action URL', group: 'System', sample: `${BASE_URL}/dashboard.html` },
     { key: 'system.app_url', label: 'App URL', group: 'System', sample: BASE_URL },
 ];

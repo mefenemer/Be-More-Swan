@@ -12,6 +12,8 @@ import {
     ASK_RULES, BETA_INCENTIVE_NOTE, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
+import { EMAIL_VARIABLES } from '../src/utils/email-template';
+import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars } from '../src/utils/platform-review-request';
 
 let passed = 0;
 let total = 0;
@@ -156,6 +158,65 @@ check('admin: Reviews view, nav entry, loader and beta-tester button', () => {
     assert.ok(a.includes("if (view === 'platform-reviews') loadPlatformReviews();"));
     assert.ok(a.includes('betaAskReview('));
     assert.ok(read('netlify/functions/admin-beta.ts').includes("action === 'review_request'"));
+});
+
+console.log('\nAsking any workspace by email (platform-review-request.ts)');
+
+const DEST = { trustpilot: 'https://uk.trustpilot.com/evaluate/bemoreswan.com', g2: 'https://www.g2.com/products/be-more-swan/take_survey' };
+const tpl = (k: string) => TEMPLATE_DEFAULTS.find((x) => x.triggerKey === k)!;
+
+check('both emails send everyone straight to Trustpilot AND G2, plus the in-app form', () => {
+    for (const k of Object.values(REVIEW_REQUEST_TRIGGERS)) {
+        const t = tpl(k);
+        assert.ok(t, `${k} is in the catalog`);
+        assert.ok(t.bodyHtml.includes('href="{{review.trustpilot_url}}"'), `${k}: Trustpilot button`);
+        assert.ok(t.bodyHtml.includes('href="{{review.g2_url}}"'), `${k}: G2 button`);
+        assert.ok(t.bodyHtml.includes('href="{{link.action_url}}"'), `${k}: in-app link`);
+        assert.ok(!/(voucher|gift card|discount|prize|reward)/i.test(t.bodyHtml), `${k}: no reward offered`);
+    }
+});
+
+check('the customer email never mentions a beta or free access; the beta one always does', () => {
+    assert.ok(!/(beta|free access|testing)/i.test(tpl(REVIEW_REQUEST_TRIGGERS.customer).bodyHtml));
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /free access/i);
+});
+
+check('every merge tag in both emails is a declared variable', () => {
+    const declared = new Set(EMAIL_VARIABLES.map((v) => v.key));
+    for (const k of Object.values(REVIEW_REQUEST_TRIGGERS)) {
+        const tags = [...(tpl(k).bodyHtml + tpl(k).subject).matchAll(/\{\{\s*([\w.]+)/g)].map((m) => m[1]);
+        for (const tag of tags) assert.ok(declared.has(tag), `${k}: {{${tag}}} is declared`);
+    }
+});
+
+check('refuses to send unless both links are set (a button must never be empty)', () => {
+    assert.strictEqual(missingDestinations(DEST), null);
+    assert.match(missingDestinations({ trustpilot: DEST.trustpilot })!, /G2 review link/);
+    assert.match(missingDestinations({})!, /Trustpilot and G2 review links/);
+});
+
+check('the merge values carry both links and nothing about the person\'s rating', () => {
+    const v = reviewRequestVars({ firstName: 'Sam', workspaceName: 'Acme', baseUrl: 'https://bemoreswan.com', destinations: DEST });
+    assert.deepStrictEqual(v.review, { trustpilot_url: DEST.trustpilot, g2_url: DEST.g2 });
+    assert.strictEqual(v.link.action_url, 'https://bemoreswan.com/workspace.html?review=1');
+    const src = read('src/utils/platform-review-request.ts');
+    assert.ok(!/rating/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the sender never looks at a rating');
+});
+
+check('the beta email is chosen by wasOnBeta; both admin paths share one sender', () => {
+    const src = read('src/utils/platform-review-request.ts');
+    assert.ok(src.includes('(await wasOnBeta(db, o.organisationId)) ? REVIEW_REQUEST_TRIGGERS.beta : REVIEW_REQUEST_TRIGGERS.customer'));
+    assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
+    const fn = read('netlify/functions/admin-platform-reviews.ts');
+    assert.ok(fn.includes("action === 'request_review'"));
+    assert.ok(fn.includes('await sendReviewRequest(db,'));
+});
+
+check('admin: Workspaces detail has the Ask for a review button, for platform_config admins', () => {
+    const a = read('admin.html');
+    assert.ok(a.includes("includes('platform_config') ? `<button type=\"button\" onclick=\"wsAskReview("));
+    assert.ok(a.includes('async function wsAskReview(orgId)'));
+    assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
 console.log(`\n${passed}/${total} passed`);
