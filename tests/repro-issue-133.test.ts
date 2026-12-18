@@ -71,7 +71,7 @@ function sandbox(slideIds: number[], slideIndex: number) {
     };
     vm.createContext(ctx);
     const src = ['_pceSlideSwapTarget', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
-    vm.runInContext(src + '\nthis.gpAiSelectOwn = gpAiSelectOwn;', ctx);
+    vm.runInContext(src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 
@@ -151,6 +151,15 @@ await check('review: a video is refused on a pictures-only carousel, slides unto
     assert.strictEqual(await ctx.gpAiSelectOwn(4000), false);
     assert.strictEqual(calls.length + persisted.length, 0);
     assert.ok(statuses.includes('This carousel takes pictures, not video. Your slides are unchanged.'));
+});
+
+await check('review: slides changed while an AI picture was made are not undone', async () => {
+    const { ctx, post, persisted } = sandbox(SLIDES, 6);
+    const target = ctx._pceSlideSwapTarget();
+    // While generating, the user removes slide 2 and moves the closing slide (3032) to the front.
+    post.slides = [3032, 3019, 3020, 3021, 3022, 3024].map(id => ({ assetId: id, url: `u${id}` }));
+    await ctx._pceSwapSlide(target, 5000);
+    assert.deepStrictEqual(persisted[0], [5000, 3019, 3020, 3021, 3022, 3024], 'the slide that was on screen is swapped where it is now; the removal stays');
 });
 
 await check('review: a picture that moves from another slide says so', async () => {

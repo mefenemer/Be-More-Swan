@@ -14033,9 +14033,16 @@ function _pceSlideSwapTarget() {
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
 async function _pceSwapSlide(target, assetId) {
     const id = Number(assetId);
+    // The slides as they are NOW: an AI picture takes ~20 s, and a slide moved, added or removed in
+    // the meantime must not be undone by writing back the list read before it. The slot is found by
+    // the picture that was on screen, so it follows that slide if it moved.
+    const current = _pceSlideIds(_rqPostCache[target.postId]);
+    if (current.length < 2) { gpAiMediaBusy(false); gpAiMediaStatus('The slides changed while that was being made. Nothing was replaced.', 'error'); return false; }
+    const was = current.indexOf(target.ids[target.index]);
+    const slot = was >= 0 ? was : Math.min(target.index, current.length - 1);
     // set-post-slides de-dupes, so a picture that is already another slide MOVES here instead of
     // the save quietly dropping one of the two.
-    const wanted = target.ids.map((x, i) => (i === target.index ? id : x)).filter((x, i) => i === target.index || x !== id);
+    const wanted = current.map((x, i) => (i === slot ? id : x)).filter((x, i) => i === slot || x !== id);
     const took = await _pcePersistSlides(wanted);
     const post = _rqPostCache[target.postId];
     const now = _pceSlideIds(post);
@@ -14055,8 +14062,8 @@ async function _pceSwapSlide(target, assetId) {
     document.getElementById('gp-ai-pexels')?.classList.add('hidden');
     gpAiMediaBusy(false);
     const others = now.length - 1;
-    const movedFrom = target.ids.indexOf(id);
-    gpAiMediaStatus(movedFrom >= 0 && movedFrom !== target.index
+    const movedFrom = current.indexOf(id);
+    gpAiMediaStatus(movedFrom >= 0 && movedFrom !== slot
         ? `That picture was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
         : `Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
     return true;
@@ -23629,9 +23636,12 @@ async function gpAiUploadSelected(e) {
             gpAiMediaStatus(failures[0]?.message || 'Upload failed. Please try again.', 'error');
             return;
         }
+        const swapping = !!_pceSlideSwapTarget();
         const attached = await gpAiSelectOwn(assets[0].id);
         const spare = assets.length - 1;
-        if (attached && spare > 0) {
+        if (attached && spare > 0 && swapping) {
+            gpAiMediaStatus(`Slide ${_pceSlideIndex + 1} replaced with ${assets[0].name}. Your other slides are kept; the other ${spare} ${spare === 1 ? 'file is' : 'files are'} in My Content.`, 'ok');
+        } else if (attached && spare > 0) {
             gpAiMediaStatus(`Attached ${assets[0].name}. The other ${spare} ${spare === 1 ? 'file is' : 'files are'} saved in My Content.`);
         }
         if (attached && failures.length) {
