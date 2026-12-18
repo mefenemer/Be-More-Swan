@@ -183,7 +183,7 @@ await check('review: a video tile ticked in picture mode is refused on a picture
 await check('review: a picture that moves from another slide says so', async () => {
     const { ctx, statuses } = sandbox(SLIDES, 0);
     await ctx.gpAiSelectOwn(3032);
-    assert.ok(statuses.includes('That picture was slide 7, so it moved to slide 1. The carousel now has 6 slides.'), statuses.join(' | '));
+    assert.ok(statuses.includes('That was slide 7, so it moved to slide 1. The carousel now has 6 slides.'), statuses.join(' | '));
 });
 
 await check('the library bar names the slide, and one ticked picture can be added as a slide', () => {
