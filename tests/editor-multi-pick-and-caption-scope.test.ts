@@ -30,7 +30,7 @@ check('several ticked pictures on a multi-picture format show it; the bar is no 
     assert.ok(sync.includes("bar?.classList.toggle('hidden', n === 0 || (!canAdd && !canReplace && !canSlides));"));
     assert.ok(sync.includes('const over = fresh > room;') && sync.includes('sl.disabled = over || pickedVideo || fresh === 0;'), 'counts only new pictures; over the room left or nothing new: disabled and says so');
     assert.ok(sync.includes('const fresh = slides ? _pceOwnPicked.filter(id => !slides.ids.includes(id)).length : 0;'));
-    assert.ok(sync.includes('const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && n > 1;'), 'hidden where it cannot act');
+    assert.ok(sync.includes('const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && (n > 1 || (n === 1 && slides.have > 0));'), 'hidden where it cannot act; one ticked picture adds to existing slides (issue #133)');
 });
 
 check('multi-picture means an image/mixed format with max > 1 — never video or one-picture formats', () => {
