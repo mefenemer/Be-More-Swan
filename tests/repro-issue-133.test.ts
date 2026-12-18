@@ -72,8 +72,9 @@ function sandbox(slideIds: number[], slideIndex: number) {
         _rqReviewGroupIds: [6108],
     };
     vm.createContext(ctx);
-    const src = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
-    vm.runInContext('const _PCE_VIDEO_SLIDE_PLATFORMS = ["threads"];\n' + src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
+    const src = ['_pceIsEditablePost', '_pceSlideSaveTargets', '_pceVideoSlideBlocker', '_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
+    const consts = ['_PCE_VIDEO_SLIDE_PLATFORMS', '_PCE_VIDEO_SLIDE_PLATFORM_NAMES'].map((c) => new RegExp(`^const ${c} = [^;]*;`, 'm').exec(html)?.[0] ?? '').join('\n');
+    vm.runInContext(consts + '\n' + src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 
@@ -152,7 +153,7 @@ await check('review: a video is refused on a pictures-only carousel, slides unto
     ctx._gpAiMediaType = 'video';
     assert.strictEqual(await ctx.gpAiSelectOwn(4000), false);
     assert.strictEqual(calls.length + persisted.length, 0);
-    assert.ok(statuses.includes('This carousel takes pictures, not video. Your slides are unchanged.'));
+    assert.ok(statuses.includes('Facebook can\u2019t publish a video as a carousel slide. Your slides are unchanged.'), statuses.join(' | '));
 });
 
 await check('review: slides changed while an AI picture was made are not undone', async () => {
