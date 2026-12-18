@@ -34,15 +34,15 @@ const IG = { m: 'mixed', max: 20 };       // Instagram carousel: format says mix
 const TH = { m: 'mixed', max: 20 };       // Threads carousel: publishes video slides
 const FB = { m: 'image', max: 20 };       // Facebook multi-photo: pictures only
 
-function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean; platform?: string; siblings?: Array<{ id: number; platform: string; fmt: { m: string; max: number } }> } = {}) {
+function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean; platform?: string; siblings?: Array<{ id: number; platform: string; fmt: { m: string; max: number }; status?: string }> } = {}) {
     const calls: { url: string; body: any }[] = [];
     const persisted: number[][] = [];
     const statuses: string[] = [];
     const platform = opts.platform ?? (fmt === TH ? 'threads' : fmt === FB ? 'facebook' : 'instagram');
-    const post: any = { id: 6095, platform, mediaType: opts.firstIsVideo ? 'video' : 'image', slides: SLIDES.map(id => ({ assetId: id, url: `u${id}` })) };
+    const post: any = { id: 6095, platform, status: 'scheduled', mediaType: opts.firstIsVideo ? 'video' : 'image', slides: SLIDES.map(id => ({ assetId: id, url: `u${id}` })) };
     const el = () => ({ classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {}, textContent: '', src: '' });
     const ctx: any = {
-        _gpCurrentPostId: 6095, _rqReviewPostId: 6095, _rqPostCache: { 6095: post, ...Object.fromEntries((opts.siblings || []).map(x => [x.id, { id: x.id, platform: x.platform, fmt: x.fmt }])) },
+        _gpCurrentPostId: 6095, _rqReviewPostId: 6095, _rqPostCache: { 6095: post, ...Object.fromEntries((opts.siblings || []).map(x => [x.id, { id: x.id, platform: x.platform, fmt: x.fmt, status: x.status ?? 'scheduled' }])) },
         _rqReviewGroupIds: [6095, ...(opts.siblings || []).map(x => x.id)],
         _pceClipAddMode: false, _pcePickerAddOnly: false, _pceSlideIndex: 1, _gpAiMediaType: 'video', _gpAiMediaPrompt: '', _gpCap: null,
         _pceOwnAssets: {},
@@ -73,8 +73,9 @@ function sandbox(fmt: { m: string; max: number }, opts: { firstIsVideo?: boolean
         gpAiMediaBusy: () => {}, gpAiMirrorToSiblings: () => {}, gpAiShowThumb: () => {}, gpAiAttachedMsg: () => 'Media attached.',
     };
     vm.createContext(ctx);
-    const names = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectPexels', 'gpAiGenerateVideo', 'gpAiPollVideo'];
-    vm.runInContext('const _PCE_VIDEO_SLIDE_PLATFORMS = ' + /const _PCE_VIDEO_SLIDE_PLATFORMS = (\[[^\]]*\]);/.exec(html)![1] + ';\n' + names.map(fnSource).join('\n') + '\nthis.gpAiSelectPexels = gpAiSelectPexels; this.gpAiGenerateVideo = gpAiGenerateVideo;', ctx);
+    const names = ['_pceIsEditablePost', '_pceSlideSaveTargets', '_pceVideoSlideBlocker', '_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectPexels', 'gpAiGenerateVideo', 'gpAiPollVideo'];
+    const consts = ['_PCE_VIDEO_SLIDE_PLATFORMS', '_PCE_VIDEO_SLIDE_PLATFORM_NAMES'].map((c) => new RegExp(`^const ${c} = [^;]*;`, 'm').exec(html)?.[0] ?? '').join('\n');
+    vm.runInContext(consts + '\n' + names.map(fnSource).join('\n') + '\nthis.gpAiSelectPexels = gpAiSelectPexels; this.gpAiGenerateVideo = gpAiGenerateVideo;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 const ids = (post: any) => post.slides.map((s: any) => s.assetId);
@@ -108,7 +109,7 @@ await check('a pictures-only carousel refuses a stock video before anything is f
     await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
     assert.strictEqual(calls.length, 0);
     assert.deepStrictEqual(ids(post), SLIDES);
-    assert.ok(statuses.includes('This carousel takes pictures, not video. Your slides are unchanged.'), statuses.join(' | '));
+    assert.ok(statuses.includes('Facebook can\u2019t publish a video as a carousel slide. Your slides are unchanged.'), statuses.join(' | '));
 });
 
 await check('a pictures-only carousel refuses an AI video before anything is made or charged', async () => {
@@ -116,7 +117,7 @@ await check('a pictures-only carousel refuses an AI video before anything is mad
     await ctx.gpAiGenerateVideo();
     assert.strictEqual(calls.length, 0, 'generate-ai-video was called');
     assert.deepStrictEqual(ids(post), SLIDES);
-    assert.ok(statuses.some(s => s.startsWith('This carousel takes pictures, not video. Nothing was made')), statuses.join(' | '));
+    assert.ok(statuses.some(s => s.startsWith('Facebook can\u2019t publish a video as a carousel slide. Nothing was made')), statuses.join(' | '));
 });
 
 await check('review: an Instagram carousel refuses a stock or AI video up front (its publisher refuses video slides), slides kept', async () => {
@@ -180,6 +181,29 @@ await check('review: moved to another post while the AI clip was made → "you m
     await ctx.gpAiGenerateVideo();
     for (let i = 0; i < 5; i++) await settle();
     assert.ok(statuses.some(m => m.startsWith('You moved to another post')), statuses.join(' | '));
+});
+
+await check('quirk 1: an already-published Instagram version does not block a Threads video swap (the save never writes it)', async () => {
+    const { ctx, post, calls } = sandbox(TH, { siblings: [{ id: 6096, platform: 'instagram', fmt: IG, status: 'published' }] });
+    await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+    assert.ok(calls.some(c => c.url.includes('pexels-search')), 'the stock video was refused');
+    assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
+});
+
+await check('quirk 1: an Instagram version the save DOES write still blocks it, and the message says how to get past', async () => {
+    const { ctx, post, calls, statuses } = sandbox(TH, { siblings: [{ id: 6096, platform: 'instagram', fmt: IG }] });
+    await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+    assert.strictEqual(calls.length, 0);
+    assert.deepStrictEqual(ids(post), SLIDES);
+    assert.ok(statuses.some(m => m.startsWith('Instagram carousels can\u2019t publish video slides yet') && m.includes('untick the "apply to all" box')), statuses.join(' | '));
+});
+
+await check('quirk 2: a single X or LinkedIn carousel names its platform as the reason, not "takes pictures"', async () => {
+    for (const [plat, name] of [['twitter', 'X'], ['linkedin', 'LinkedIn']]) {
+        const { ctx, statuses } = sandbox({ m: 'mixed', max: 4 }, { platform: plat });
+        await ctx.gpAiSelectPexels({ url: 'v', title: 'clip' });
+        assert.ok(statuses.includes(`${name} can\u2019t publish a video as a carousel slide. Your slides are unchanged.`), statuses.join(' | '));
+    }
 });
 
 await check('a one-video post (a Reel) still replaces, as before', async () => {

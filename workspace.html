@@ -14046,27 +14046,51 @@ function _pceSlideSwapTarget() {
 const _PCE_VIDEO_SLIDE_PLATFORMS = ['threads'];
 
 /**
- * Whether a video may go in as a slide: every post the save will write must be on a platform that
- * publishes video slides, with a format that takes video. With "apply to all" on, set-post-slides writes
- * the same list to the other platforms of the post too, so they are checked as well, not just this tab.
+ * The posts a slide save will write: the open one, and with "apply to all" on, its other platforms in
+ * the SAME status whose media can still change. That is set-post-slides' own rule (mediaTargetPostIds in
+ * src/utils/crosspost-media.ts): the editor's group also holds versions in other statuses (a published
+ * Instagram row beside a scheduled Threads one), which the save never touches, so they mustn't block it.
  */
-function _pceSlidesTakeVideo(target) {
-    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
-    return ids.every((id) => {
+function _pceSlideSaveTargets(target) {
+    const post = _rqPostCache[target.postId];
+    if (!gpApplyToGroup() || !_rqReviewGroupIds.length || !_pceIsEditablePost(post)) return [target.postId];
+    return [target.postId, ..._rqReviewGroupIds.filter((id) => {
         const p = _rqPostCache[id];
-        if (!p) return false;
-        const plat = p.platform === 'twitter' ? 'x' : p.platform;
-        return _PCE_VIDEO_SLIDE_PLATFORMS.includes(plat) && _pceActiveFormat(p)?.m !== 'image';
-    });
+        return id !== target.postId && p && p.status === post.status && _pceIsEditablePost(p);
+    })];
 }
 
-/** Why a video can't be a slide here, for the message. */
+/** The first post the save would write that can't publish a video slide, or null when all can. */
+function _pceVideoSlideBlocker(target) {
+    for (const id of _pceSlideSaveTargets(target)) {
+        const p = _rqPostCache[id];
+        if (!p) return { id, plat: null };
+        const plat = p.platform === 'twitter' ? 'x' : p.platform;
+        if (!_PCE_VIDEO_SLIDE_PLATFORMS.includes(plat) || _pceActiveFormat(p)?.m === 'image') return { id, plat };
+    }
+    return null;
+}
+
+/**
+ * Whether a video may go in as a slide: every post the save will write must be on a platform that
+ * publishes video slides, with a format that takes video.
+ */
+function _pceSlidesTakeVideo(target) {
+    return !_pceVideoSlideBlocker(target);
+}
+
+const _PCE_VIDEO_SLIDE_PLATFORM_NAMES = { instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', x: 'X', youtube: 'YouTube', tiktok: 'TikTok', threads: 'Threads', pinterest: 'Pinterest' };
+
+/** Why a video can't be a slide here, naming the platform that refuses it. For the message. */
 function _pceNoVideoSlideWhy(target) {
-    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
-    if (ids.some((id) => _rqPostCache[id]?.platform === 'instagram')) return 'Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)';
-    if (ids.length === 1) return 'This carousel takes pictures, not video';
-    // A sibling the save also writes (with "apply to all") can't take it: say so, so untick is the way out.
-    return 'Not every platform this post goes to can publish a video slide (untick the "apply to all" box to change this platform only)';
+    const b = _pceVideoSlideBlocker(target);
+    const other = b && b.id !== target.postId;
+    const untick = other ? ' (untick the "apply to all" box to change this platform only)' : '';
+    if (!b || !b.plat) return `Not every platform this post goes to can publish a video slide${untick}`;
+    const name = _PCE_VIDEO_SLIDE_PLATFORM_NAMES[b.plat] || 'This platform';
+    if (b.plat === 'instagram') return `Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)${untick}`;
+    if (!_PCE_VIDEO_SLIDE_PLATFORMS.includes(b.plat)) return `${name} can\u2019t publish a video as a carousel slide${untick}`;
+    return `${other ? `The ${name} version` : 'This carousel'} takes pictures, not video${untick}`;
 }
 
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
