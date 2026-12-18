@@ -11,8 +11,9 @@ import Stripe from 'stripe';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { eq } from 'drizzle-orm';
 import { getDb } from '../../db/client';
-import { masterPlans } from '../../db/schema';
+import { masterPlans, users } from '../../db/schema';
 import { annualAmountGbp } from '../../src/utils/stripe-price';
+import { promoCodeIsForSomeoneElse } from '../../src/utils/coupon-rules';
 
 const jwtSecret    = process.env.JWT_SECRET!;
 const stripeSecret = process.env.STRIPE_SECRET_KEY!;
@@ -55,7 +56,7 @@ export default withLambda(async (event) => {
             code: code.trim().toUpperCase(),
             active: true,
             limit: 1,
-            expand: ['data.promotion.coupon'],
+            expand: ['data.promotion.coupon', 'data.customer'],
         });
         promoCodes = result.data;
     } catch (err: any) {
@@ -80,6 +81,18 @@ export default withLambda(async (event) => {
             statusCode: 200,
             body: JSON.stringify({ valid: false, error: 'This code is not valid or has expired.' }),
         };
+    }
+
+    // A code Stripe has tied to one customer (a free workspace invite) is for that email only.
+    // Same words as an unknown code: say nothing about who it belongs to.
+    if (promoCode.customer) {
+        const [me] = await getDb().select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+        if (promoCodeIsForSomeoneElse(promoCode.customer as any, me?.email)) {
+            return {
+                statusCode: 200,
+                body: JSON.stringify({ valid: false, error: 'This code is not valid or has expired.' }),
+            };
+        }
     }
 
     // Calculate the discounted amount

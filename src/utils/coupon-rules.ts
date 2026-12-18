@@ -113,6 +113,22 @@ export function stripePromotionCodeParams(c: CouponInput, stripeCouponId: string
     };
 }
 
+/**
+ * Is this promotion code tied to a different person? Stripe can restrict a code to one customer
+ * (`promotion_code.customer`); a free workspace invite does that, so the code works only for the
+ * email it was sent to (admin-free-workspaces.ts). Pass the code's `customer` EXPANDED: an id
+ * we could not read counts as someone else, never as an open code.
+ */
+export function promoCodeIsForSomeoneElse(
+    customer: string | { email?: string | null; deleted?: boolean } | null | undefined,
+    userEmail: string | null | undefined,
+): boolean {
+    if (!customer) return false;                       // an ordinary code anyone may use
+    if (typeof customer === 'string' || customer.deleted) return true;
+    const own = (customer.email || '').trim().toLowerCase();
+    return !own || own !== (userEmail || '').trim().toLowerCase();
+}
+
 /** "30% off for 12 months", "£10 off once", "50% off forever" — the line the admin list shows. */
 export function describeCoupon(c: { percentOff: number | string | null; amountOffPence: number | null; duration: string; durationInMonths: number | null }): string {
     const off = c.percentOff != null

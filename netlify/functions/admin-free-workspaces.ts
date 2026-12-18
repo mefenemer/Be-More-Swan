@@ -223,10 +223,31 @@ export default withLambda(async (event) => {
     let coupon: Stripe.Coupon;
     try { coupon = await stripe.coupons.create(stripeCouponParams(c)); }
     catch (err) { return json(502, { error: stripeMessage(err) }); }
+    // The code is tied to the invited email IN STRIPE: a promotion code restricted to one customer
+    // works for nobody else, on our checkout or Stripe's hosted page. create-subscription.ts finds
+    // the customer by email, so the invitee's checkout uses this same customer. Reuse one that
+    // already has this email rather than make a second.
+    let customerId: string;
+    let madeCustomer = false;
+    try {
+        const found = await stripe.customers.list({ email: input.email, limit: 1 });
+        if (found.data[0]) customerId = found.data[0].id;
+        else {
+            const made = await stripe.customers.create({
+                email: input.email, name: input.companyName, metadata: { bmsFreeWorkspaceInvite: 'true' },
+            });
+            customerId = made.id;
+            madeCustomer = true;
+        }
+    } catch (err) {
+        await stripe.coupons.del(coupon.id).catch((e) => console.error('[admin-free-workspaces] rollback of coupon failed', coupon.id, e));
+        return json(502, { error: stripeMessage(err) });
+    }
     let promo: Stripe.PromotionCode;
-    try { promo = await stripe.promotionCodes.create(stripePromotionCodeParams(c, coupon.id)); }
+    try { promo = await stripe.promotionCodes.create({ ...stripePromotionCodeParams(c, coupon.id), customer: customerId }); }
     catch (err) {
         await stripe.coupons.del(coupon.id).catch((e) => console.error('[admin-free-workspaces] rollback of coupon failed', coupon.id, e));
+        if (madeCustomer) await stripe.customers.del(customerId).catch((e) => console.error('[admin-free-workspaces] rollback of customer failed', customerId, e));
         return json(502, { error: stripeMessage(err) });
     }
 
