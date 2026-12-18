@@ -155,6 +155,13 @@ await check('review: an AI clip is checked again when it arrives — "apply to a
     assert.ok(statuses.some(m => m.endsWith('so the clip wasn\u2019t put on the post. It is in My Content.')), statuses.join(' | '));
 });
 
+await check('review: a drafted carousel with NO saved format and a clip first still swaps one slide', async () => {
+    const { ctx, post } = sandbox({ m: 'image', max: 1 }, { firstIsVideo: true, platform: 'threads' });   // ig_feed/th_text fallback: one item
+    ctx._gpAiMediaType = 'image';
+    await ctx.gpAiSelectPexels({ url: 'p', title: 'photo' });
+    assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
+});
+
 await check('a one-video post (a Reel) still replaces, as before', async () => {
     const { ctx, post, calls, persisted } = sandbox({ m: 'video', max: 1 }, { firstIsVideo: true });
     post.slides = [{ assetId: 5000, url: 'u5000' }];
