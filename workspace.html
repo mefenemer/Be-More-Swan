@@ -14024,10 +14024,10 @@ function _pceSlideSwapTarget() {
     if (_pceClipAddMode || _pcePickerAddOnly) return null;
     const post = _pcePickerPost();
     if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) return null;
-    // A one-video post (a Reel and its cut) replaces. A carousel stays a carousel even when the slide
-    // its media type is read from is a video: an Instagram carousel whose first slide was a clip used to
-    // fall through to the full replace (issue #133 follow-up).
-    if (_pcePostIsVideo(post) && !((_pceActiveFormat(post)?.max || 1) > 1)) return null;
+    // Two or more items on the post IS a carousel, whatever its media type reads as or whether it has a
+    // saved format: a one-video post (a Reel) keeps ONE attached asset and its other clips in the edit
+    // list (video_edit), so it never gets here. Carousels whose first slide was a clip, including drafted
+    // ones with no format_key, used to fall through to the full replace (issue #133 follow-up).
     const ids = _pceSlideIds(post);
     if (ids.length < 2) return null;
     return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
@@ -14058,9 +14058,11 @@ function _pceSlidesTakeVideo(target) {
 
 /** Why a video can't be a slide here, for the message. */
 function _pceNoVideoSlideWhy(target) {
-    const ig = (gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId])
-        .some((id) => _rqPostCache[id]?.platform === 'instagram');
-    return ig ? 'Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)' : 'This carousel takes pictures, not video';
+    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
+    if (ids.some((id) => _rqPostCache[id]?.platform === 'instagram')) return 'Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)';
+    if (ids.length === 1) return 'This carousel takes pictures, not video';
+    // A sibling the save also writes (with "apply to all") can't take it: say so, so untick is the way out.
+    return 'Not every platform this post goes to can publish a video slide (untick the "apply to all" box to change this platform only)';
 }
 
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
@@ -14094,9 +14096,17 @@ async function _pceSwapSlide(target, assetId) {
     const at = now.indexOf(id);
     _pceSlideIndex = at;
     _rqReviewRenderActive();
-    const url = _pceSlides(post)[at]?.url;
+    const slide = _pceSlides(post)[at];
+    const url = slide?.url;
+    const asVideo = slide?.kind === 'video';
     const img = document.getElementById('gp-ai-media-thumb-img');
-    if (url && img) { img.src = url; img.classList.remove('hidden'); document.getElementById('gp-ai-media-thumb')?.classList.remove('hidden'); }
+    const vid = document.getElementById('gp-ai-media-thumb-video');
+    if (url) {
+        // The picture window's own thumbnail, as the slide is: a video slide in the video player.
+        if (asVideo) { if (vid) { vid.src = url; vid.classList.remove('hidden'); } img?.classList.add('hidden'); }
+        else { if (img) { img.src = url; img.classList.remove('hidden'); } vid?.classList.add('hidden'); }
+        document.getElementById('gp-ai-media-thumb')?.classList.remove('hidden');
+    }
     document.getElementById('gp-ai-own')?.classList.add('hidden');
     document.getElementById('gp-ai-own-bar')?.classList.add('hidden');
     document.getElementById('gp-ai-pexels')?.classList.add('hidden');
