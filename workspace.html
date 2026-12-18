@@ -14033,6 +14033,13 @@ function _pceSlideSwapTarget() {
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
 async function _pceSwapSlide(target, assetId) {
     const id = Number(assetId);
+    // _pcePersistSlides saves to the post open NOW. If the user switched tab or post while an AI
+    // picture was being made, that is not the post this list belongs to: stop rather than overwrite it.
+    if (_rqReviewPostId !== target.postId) {
+        gpAiMediaBusy(false);
+        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. The picture is in My Content.', 'error');
+        return false;
+    }
     // The slides as they are NOW: an AI picture takes ~20 s, and a slide moved, added or removed in
     // the meantime must not be undone by writing back the list read before it. The slot is found by
     // the picture that was on screen, so it follows that slide if it moved.
@@ -23564,7 +23571,8 @@ async function gpAiSelectOwn(assetId) {
     if (swap) {
         // A pictures-only carousel (Facebook multi-photo, Instagram carousel) can't publish a video slide.
         const fmt = _pceActiveFormat(_rqPostCache[swap.postId]);
-        if (_gpAiMediaType === 'video' && fmt?.m === 'image') {
+        const pickedVideo = _gpAiMediaType === 'video' || (_pceOwnAssets[assetId] || {}).type === 'video';
+        if (pickedVideo && fmt?.m === 'image') {
             gpAiMediaBusy(false);
             gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
             return false;

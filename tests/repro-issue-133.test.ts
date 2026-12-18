@@ -67,6 +67,7 @@ function sandbox(slideIds: number[], slideIndex: number) {
         gpAiShowThumb: () => {},
         gpAiAttachedMsg: () => 'Media attached.',
         _gpAiMediaType: 'image',
+        _pceOwnAssets: {},
         _pceActiveFormat: () => ({ m: 'image', max: 20 }),
     };
     vm.createContext(ctx);
@@ -160,6 +161,22 @@ await check('review: slides changed while an AI picture was made are not undone'
     post.slides = [3032, 3019, 3020, 3021, 3022, 3024].map(id => ({ assetId: id, url: `u${id}` }));
     await ctx._pceSwapSlide(target, 5000);
     assert.deepStrictEqual(persisted[0], [5000, 3019, 3020, 3021, 3022, 3024], 'the slide that was on screen is swapped where it is now; the removal stays');
+});
+
+await check('review: switching post while an AI picture is made never writes this list to the other post', async () => {
+    const { ctx, persisted, statuses } = sandbox(SLIDES, 6);
+    const target = ctx._pceSlideSwapTarget();
+    ctx._rqReviewPostId = 6095;   // the user opened the Instagram tab
+    assert.strictEqual(await ctx._pceSwapSlide(target, 5000), false);
+    assert.strictEqual(persisted.length, 0);
+    assert.ok(statuses.some(m => m.startsWith('You moved to another post')), statuses.join(' | '));
+});
+
+await check('review: a video tile ticked in picture mode is refused on a pictures-only carousel', async () => {
+    const { ctx, persisted } = sandbox(SLIDES, 0);
+    ctx._pceOwnAssets[4001] = { type: 'video' };
+    assert.strictEqual(await ctx.gpAiSelectOwn(4001), false);
+    assert.strictEqual(persisted.length, 0);
 });
 
 await check('review: a picture that moves from another slide says so', async () => {
