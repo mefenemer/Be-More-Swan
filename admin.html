@@ -468,6 +468,7 @@
             <option value="comp_credit">Comp Credit</option>
             <option value="refund_issued">Refund Issued</option>
             <option value="coupon_create">Coupon Created</option>
+            <option value="free_workspace_invite">Free Workspace Invited</option>
             <option value="coupon_update">Coupon Updated</option>
             <option value="coupon_delete">Coupon Deleted</option>
             <option value="kill_switch_toggle">Kill Switch Toggle</option>
@@ -2162,8 +2163,10 @@
             <h2 class="text-lg font-extrabold text-gray-900">Workspaces</h2>
             <p class="text-sm text-gray-500 mt-0.5">Every workspace: who owns it, its plan, when someone last signed in, and what needs a look.</p>
           </div>
+          <button id="fw-open" type="button" onclick="fwOpen()" class="hidden btn-primary px-4 py-2 text-sm font-bold rounded-lg">＋ Create a free workspace</button>
         </div>
         <div id="ws-list-wrap">
+        <div id="fw-invites" class="hidden mb-4"></div>
         <div id="ws-totals" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4"></div>
         <div class="flex items-center gap-3 flex-wrap mb-4">
           <input id="ws-q" type="search" placeholder="Search name, owner, email, website…" aria-label="Search workspaces"
@@ -3034,6 +3037,63 @@
       </div>
       <div id="coupon-error" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
       <button id="coupon-save" type="button" onclick="couponSave()" class="btn-primary w-full py-2.5 text-sm font-bold rounded-lg">Create coupon</button>
+    </div>
+  </div>
+</div>
+
+<!-- Create a free workspace — outside every .admin-view, see view-workspaces. -->
+<div id="fw-modal" data-dialog class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm">
+  <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 relative max-h-[90vh] overflow-y-auto">
+    <button type="button" data-dialog-cancel onclick="fwClose()" class="absolute top-4 right-4 text-gray-400 hover:text-gray-700 text-xl font-bold" aria-label="Close">✕</button>
+    <h3 class="text-base font-bold text-gray-900 mb-1">Create a free workspace</h3>
+    <p class="text-xs text-gray-500 mb-4">Makes a single-use 100%-off code in Stripe and emails the company a sign-up link. They sign up with this email, land on checkout with the code applied, and pay £0. No card needed.</p>
+    <div class="space-y-3">
+      <div>
+        <label for="fw-company" class="text-xs font-bold text-gray-500 uppercase">Company name <span class="text-red-500">*</span></label>
+        <input id="fw-company" maxlength="80" placeholder="Acme Bakery" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="fw-first" class="text-xs font-bold text-gray-500 uppercase">Contact first name</label>
+          <input id="fw-first" maxlength="60" placeholder="Sam" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label for="fw-email" class="text-xs font-bold text-gray-500 uppercase">Their email <span class="text-red-500">*</span></label>
+          <input id="fw-email" type="email" placeholder="sam@acme.co.uk" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        </div>
+      </div>
+      <p class="text-[11px] text-gray-400 -mt-1">They must sign up with this email. The invite only works for it.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="fw-tier" class="text-xs font-bold text-gray-500 uppercase">Plan</label>
+          <select id="fw-tier" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></select>
+        </div>
+        <div>
+          <label for="fw-for" class="text-xs font-bold text-gray-500 uppercase">Free for</label>
+          <select id="fw-for" onchange="fwSyncForm()" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <option value="forever">As long as they stay</option>
+            <option value="months">A number of months</option>
+          </select>
+        </div>
+      </div>
+      <div id="fw-months-wrap" class="hidden">
+        <label for="fw-months" class="text-xs font-bold text-gray-500 uppercase">Months</label>
+        <input id="fw-months" type="number" min="1" max="36" step="1" placeholder="12" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        <p class="text-[11px] text-gray-400 mt-1">After that, Stripe charges the plan's normal price unless they cancel.</p>
+      </div>
+      <div>
+        <label for="fw-notes" class="text-xs font-bold text-gray-500 uppercase">Notes (admins only)</label>
+        <textarea id="fw-notes" rows="2" placeholder="Why they are free, who agreed it…" class="mt-1 block w-full border border-gray-200 rounded-lg px-3 py-2 text-sm resize-none"></textarea>
+      </div>
+      <div id="fw-preview" class="hidden border border-gray-200 rounded-lg overflow-hidden">
+        <p id="fw-preview-head" class="text-xs text-gray-600 bg-gray-50 border-b border-gray-200 px-3 py-2"></p>
+        <iframe id="fw-preview-frame" title="Email preview" sandbox="" class="w-full bg-white" style="height:360px;border:0"></iframe>
+      </div>
+      <div id="fw-error" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
+      <div class="flex gap-2">
+        <button id="fw-preview-btn" type="button" onclick="fwPreview()" class="btn-secondary flex-1 py-2.5 text-sm font-bold rounded-lg border">Preview email</button>
+        <button id="fw-save" type="button" onclick="fwCreate()" class="btn-primary flex-1 py-2.5 text-sm font-bold rounded-lg">Create and send</button>
+      </div>
     </div>
   </div>
 </div>
@@ -6065,6 +6125,7 @@ function _wsBilledLine(w) {
 }
 
 function loadWorkspaces() {
+  _fwInit();
   const q = document.getElementById('ws-q');
   if (q && !q._wsBound) {
     q._wsBound = true;
@@ -6201,6 +6262,153 @@ function wsClose() {
   u.searchParams.delete('workspace');
   history.pushState({ view: 'workspaces' }, '', u.toString());
   _wsShowList();
+}
+
+// ── Create a free workspace (admin-free-workspaces.ts) ────────────────────────────────────────────
+// A single-use 100%-off code + an emailed sign-up link. Needs manage_coupons: it makes a coupon.
+const FW_API = '/.netlify/functions/admin-free-workspaces';
+const _fw = { invites: [], tiers: [] };
+const _fwEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const FW_STATUS = {
+  invited:   ['Invited', 'bg-amber-50 text-amber-700'],
+  signed_up: ['Signed up, not on plan yet', 'bg-blue-50 text-blue-700'],
+  on_plan:   ['On the free plan', 'bg-green-50 text-green-700'],
+  cancelled: ['Cancelled', 'bg-gray-100 text-gray-500'],
+};
+
+function _fwInit() {
+  const can = _can('manage_coupons');
+  document.getElementById('fw-open')?.classList.toggle('hidden', !can);
+  if (can) fwLoad();
+}
+
+async function fwLoad() {
+  const host = document.getElementById('fw-invites');
+  if (!host) return;
+  try {
+    const d = await api(FW_API);
+    _fw.invites = d.invites || [];
+    _fw.tiers = d.tiers || [];
+  } catch (e) {
+    console.warn('[free-workspaces] list failed', e);
+    return;
+  }
+  const open = _fw.invites.filter((i) => i.status !== 'cancelled' && i.status !== 'on_plan');
+  if (!_fw.invites.length) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+  const rows = _fw.invites.map((i) => {
+    const [label, cls] = FW_STATUS[i.status] || [i.status, 'bg-gray-100 text-gray-600'];
+    const sent = i.lastSentAt ? new Date(i.lastSentAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'not sent';
+    const actions = i.status === 'cancelled' || i.status === 'on_plan' ? '' : `
+      <button type="button" onclick="fwResend(${i.id})" class="text-xs font-bold text-pink-700 hover:underline cursor-pointer">Resend</button>
+      <button type="button" onclick="fwCancel(${i.id})" class="text-xs font-bold text-gray-500 hover:underline cursor-pointer ml-3">Cancel</button>`;
+    return `<tr class="border-t border-gray-100">
+      <td class="px-3 py-2"><span class="font-semibold text-gray-900">${_fwEsc(i.companyName)}</span><span class="block text-xs text-gray-500">${_fwEsc(i.email)}</span></td>
+      <td class="px-3 py-2 text-xs text-gray-600">${_fwEsc(i.plan)}<span class="block text-gray-400">${_fwEsc(i.summary)} · <span class="font-mono">${_fwEsc(i.code)}</span></span></td>
+      <td class="px-3 py-2"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${cls}">${label}</span></td>
+      <td class="px-3 py-2 text-xs text-gray-500">${_fwEsc(sent)}</td>
+      <td class="px-3 py-2 text-right whitespace-nowrap">${actions}</td>
+    </tr>`;
+  }).join('');
+  host.innerHTML = `<details class="bg-white rounded-2xl border border-gray-200" ${open.length ? 'open' : ''}>
+    <summary class="px-4 py-3 text-sm font-bold text-gray-900 cursor-pointer">Free workspace invites <span class="text-gray-400 font-semibold">· ${open.length} waiting</span></summary>
+    <div class="overflow-x-auto"><table class="w-full text-sm" style="min-width:640px">
+      <thead class="text-xs text-gray-500 text-left"><tr><th class="px-3 py-2">Company</th><th class="px-3 py-2">Plan and code</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Last emailed</th><th class="px-3 py-2"></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+  </details>`;
+  host.classList.remove('hidden');
+}
+
+function fwSyncForm() {
+  document.getElementById('fw-months-wrap').classList.toggle('hidden', document.getElementById('fw-for').value !== 'months');
+}
+
+function _fwBody() {
+  const val = (id) => document.getElementById(id).value.trim();
+  return {
+    companyName: val('fw-company'), contactFirstName: val('fw-first'), email: val('fw-email'),
+    tierKey: val('fw-tier'), freeFor: val('fw-for'), freeMonths: val('fw-months'), notes: val('fw-notes'),
+  };
+}
+
+function _fwError(msg) {
+  const el = document.getElementById('fw-error');
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+
+async function fwOpen() {
+  if (!_fw.tiers.length) await fwLoad();
+  ['fw-company', 'fw-first', 'fw-email', 'fw-months', 'fw-notes'].forEach((id) => { document.getElementById(id).value = ''; });
+  document.getElementById('fw-tier').innerHTML = _fw.tiers.map((t) =>
+    `<option value="${_fwEsc(t.tierKey)}">${_fwEsc(t.name)} · £${_fwEsc(t.monthlyPriceGbp)}/mo</option>`).join('');
+  document.getElementById('fw-for').value = 'forever';
+  fwSyncForm();
+  document.getElementById('fw-preview').classList.add('hidden');
+  _fwError('');
+  document.getElementById('fw-modal').classList.remove('hidden');
+  document.getElementById('fw-company').focus();
+}
+
+function fwClose() { document.getElementById('fw-modal').classList.add('hidden'); }
+
+async function fwPreview() {
+  const btn = document.getElementById('fw-preview-btn');
+  btn.disabled = true; _fwError('');
+  try {
+    const d = await api(FW_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ..._fwBody(), action: 'preview' }) });
+    document.getElementById('fw-preview-head').innerHTML = `To <strong>${_fwEsc(d.to)}</strong> · ${_fwEsc(d.subject)}`;
+    // A data: URL, not srcdoc — a sandboxed srcdoc iframe renders blank in Edge.
+    document.getElementById('fw-preview-frame').src = 'data:text/html;charset=utf-8,' + encodeURIComponent(d.html);
+    document.getElementById('fw-preview').classList.remove('hidden');
+  } catch (e) { _fwError(e.message); }
+  finally { btn.disabled = false; }
+}
+
+async function fwCreate() {
+  const b = _fwBody();
+  const tier = _fw.tiers.find((t) => t.tierKey === b.tierKey);
+  const howLong = b.freeFor === 'months' ? `free for ${_fwEsc(b.freeMonths || '?')} months` : 'free for as long as they stay';
+  const ok = await window.confirmModal(
+    `Create a single-use 100%-off code in Stripe for <strong>${_fwEsc(b.companyName || 'this company')}</strong> on ${_fwEsc(tier ? tier.name : 'the plan')}, ${howLong}, and email the sign-up link to <strong>${_fwEsc(b.email)}</strong>?`,
+    { title: 'Create and send', confirmLabel: 'Create and send' });
+  if (!ok) return;
+  const btn = document.getElementById('fw-save');
+  btn.disabled = true; _fwError('');
+  try {
+    const d = await api(FW_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    fwClose();
+    window.showToast?.(d.emailSent
+      ? `Free workspace invite sent to ${b.email} (code ${d.code}).`
+      : `Code ${d.code} made, but the email did not send. Press Resend in the list.`, d.emailSent ? undefined : { icon: '⚠️' });
+    fwLoad();
+  } catch (e) { _fwError(e.message); }
+  finally { btn.disabled = false; }
+}
+
+async function fwResend(id) {
+  const i = _fw.invites.find((x) => x.id === id);
+  if (!i) return;
+  const ok = await window.confirmModal(`Email the sign-up link to <strong>${_fwEsc(i.email)}</strong> again?`, { title: 'Resend invite', confirmLabel: 'Resend' });
+  if (!ok) return;
+  try {
+    await api(FW_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'resend', id }) });
+    window.showToast?.(`Invite sent to ${i.email} again.`);
+    fwLoad();
+  } catch (e) { window.showToast?.(e.message, { icon: '⚠️' }); }
+}
+
+async function fwCancel(id) {
+  const i = _fw.invites.find((x) => x.id === id);
+  if (!i) return;
+  const ok = await window.confirmModal(
+    `Cancel the free workspace invite for <strong>${_fwEsc(i.companyName)}</strong>? Code <span class="font-mono">${_fwEsc(i.code)}</span> is switched off in Stripe and the sign-up link stops giving a free plan. Nobody is emailed.`,
+    { title: 'Cancel invite', confirmLabel: 'Cancel invite' });
+  if (!ok) return;
+  try {
+    await api(FW_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cancel', id }) });
+    window.showToast?.('Invite cancelled.');
+    fwLoad();
+  } catch (e) { window.showToast?.(e.message, { icon: '⚠️' }); }
 }
 
 function _wsShowList(refresh) {

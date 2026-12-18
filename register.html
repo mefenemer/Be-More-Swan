@@ -294,6 +294,19 @@
     });
   }
 
+  // A free workspace invite arrives on register.html?free=1 (the email an admin sent from Admin →
+  // Workspaces). The edge lets it through while sign-ups are locked; register.ts checks the email was
+  // invited, picks the plan and sends them to a £0 checkout. Any plan chosen earlier is not theirs.
+  const IS_FREE_INVITE = new URLSearchParams(window.location.search).get('free') === '1';
+  if (IS_FREE_INVITE) {
+    try { sessionStorage.removeItem('pending_tier'); } catch (e) {}
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('registerTitle').textContent = 'Set up your free workspace';
+      document.getElementById('registerSubtitle').textContent = 'Use the email address your invite was sent to. Your plan is free — no card needed.';
+      const faq = document.getElementById('page-faq'); if (faq) faq.style.display = 'none';
+    });
+  }
+
   async function handleRegistration(event) {
 
     event.preventDefault(); // Stop default form submission

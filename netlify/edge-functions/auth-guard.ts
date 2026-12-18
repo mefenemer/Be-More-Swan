@@ -189,7 +189,9 @@ export default async (request: Request, context: Context) => {
             // ?partner=<token> is an approved partner's private sign-up link (src/utils/partner-applications.ts),
             // let through for the same reason: register.ts accepts it only with a live token and the
             // email that applied, and refuses everyone else.
-            if (cfg.registrationLocked && path === '/register' && url.searchParams.get('beta') !== '1' && !url.searchParams.get('partner')) {
+            // ?free=1 is a free workspace invite (Admin → Workspaces): register.ts lets past the lock
+            // only an email an admin invited (src/utils/free-workspace-invites.ts).
+            if (cfg.registrationLocked && path === '/register' && url.searchParams.get('beta') !== '1' && !url.searchParams.get('partner') && url.searchParams.get('free') !== '1') {
                 return Response.redirect(new URL('/waitlist.html', request.url), 302);
             }
         }

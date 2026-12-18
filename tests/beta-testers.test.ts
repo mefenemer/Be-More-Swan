@@ -35,7 +35,8 @@ check('register: the lock is checked AFTER the beta check, and skipped for beta 
     const lock = landmark(REGISTER, 'await isRegistrationLocked()');
     assert.ok(beta < lock, 'the lock runs before we know whether this email is a beta applicant — every tester is turned away');
     // An approved partner's private link is the one other exemption (partner-applications.ts, 2026-10-18).
-    assert.match(REGISTER, /if \(!isBeta && !partnerInvite && await isRegistrationLocked\(\)\)/, 'the lock must exempt beta applicants');
+    // …and an email an admin invited from Admin → Workspaces (free-workspace-invites.ts, 2026-12-18).
+    assert.match(REGISTER, /if \(!isBeta && !partnerInvite && !freeInvite && await isRegistrationLocked\(\)\)/, 'the lock must exempt beta applicants');
 });
 
 check('register: a beta applicant never carries a paid plan to checkout, and gets the beta plan', () => {

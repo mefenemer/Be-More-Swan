@@ -73,15 +73,15 @@ check('a token is random and only its hash is kept; it lasts 14 days', () => {
     assert.strictEqual(a.expiresAt.getTime() - now.getTime(), INVITE_TTL_DAYS * 86_400_000);
 });
 
-check('the edge lets ONLY ?beta=1 and ?partner= past the lock', () => {
+check('the edge lets ONLY ?beta=1, ?partner= and ?free=1 past the lock', () => {
     const guard = read('netlify/edge-functions/auth-guard.ts');
-    assert.ok(guard.includes("if (cfg.registrationLocked && path === '/register' && url.searchParams.get('beta') !== '1' && !url.searchParams.get('partner')) {"));
+    assert.ok(guard.includes("if (cfg.registrationLocked && path === '/register' && url.searchParams.get('beta') !== '1' && !url.searchParams.get('partner') && url.searchParams.get('free') !== '1') {"));
 });
 
 check('register.ts: the link opens the lock for the applicant\'s own email only, and a bad link is refused', () => {
     const reg = read('netlify/functions/register.ts');
     const check = reg.indexOf("phase = 'partner-check';");
-    const lock = reg.indexOf('if (!isBeta && !partnerInvite && await isRegistrationLocked()) {');
+    const lock = reg.indexOf('if (!isBeta && !partnerInvite && !freeInvite && await isRegistrationLocked()) {');
     assert.ok(check > 0 && lock > check, 'the partner check must run before the lock');
     assert.ok(reg.includes("if (partnerToken && !partnerInvite) {"), 'a bad/spent link must not fall through to an ordinary sign-up');
     assert.ok(reg.includes("if (partnerInvite && (partnerInvite.applicantEmail || '').toLowerCase() !== email) {"));

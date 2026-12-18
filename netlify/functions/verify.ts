@@ -13,6 +13,7 @@ import { findReferralOffer } from '../../src/utils/referral-offer';
 import { startTrialIfEligible } from '../../src/utils/trial';
 import { sendNewTrialAlert } from '../../src/utils/founder-alerts';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
+import { findOpenFreeInvite, freeCheckoutPath } from '../../src/utils/free-workspace-invites';
 import { recordLogin } from '../../src/utils/login-events';
 import { isSameLoginBrowser, maskEmail, readLoginRef, sessionUserId } from '../../src/utils/login-link';
 import jwt from 'jsonwebtoken';
@@ -349,6 +350,16 @@ export default withLambda(async (event) => {
             // than the standalone pricing page. Honour an explicit post-login redirect if present.
             // A referred friend's code rides along so the gate shows the "first month free" banner
             // (the discount itself is applied server-side at checkout either way).
+            // A free workspace invite (Admin → Workspaces) who came back without the sign-up link's
+            // plan: their checkout, code applied — not the plan picker, which knows nothing of the code.
+            const freeInvite = postLoginRedirect ? null : await findOpenFreeInvite(db, user.email);
+            if (freeInvite) {
+                return {
+                    statusCode: 200,
+                    headers: getHeaders(sessionCookie),
+                    body: JSON.stringify({ success: true, redirect: `${baseUrl}${freeCheckoutPath(freeInvite)}` })
+                };
+            }
             const referralOffer = await findReferralOffer(db, user.id).catch(() => null);
             const refSuffix = referralOffer ? `&ref=${encodeURIComponent(referralOffer.referralCode)}` : '';
             return {
@@ -358,10 +369,16 @@ export default withLambda(async (event) => {
             };
         }
 
+        // Free workspace invite: the same checkout with their 100%-off code already applied, so they
+        // pay £0 without typing anything (src/utils/free-workspace-invites.ts).
+        const freeInvite = await findOpenFreeInvite(db, user.email);
+        const checkoutPath = freeInvite && freeInvite.tierKey === pendingTier
+            ? freeCheckoutPath(freeInvite)
+            : `/checkout.html?tier=${pendingTier}`;
         return {
             statusCode: 200,
             headers: getHeaders(sessionCookie),
-            body: JSON.stringify({ success: true, redirect: `${baseUrl}/checkout.html?tier=${pendingTier}` })
+            body: JSON.stringify({ success: true, redirect: `${baseUrl}${checkoutPath}` })
         };
     } catch (error: any) {
         // BUG-P1-5: Log full error server-side; never return internal detail to the client.

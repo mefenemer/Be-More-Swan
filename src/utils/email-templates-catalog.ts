@@ -249,6 +249,24 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
             button('View billing', 'billing.portal_url') + signoff,
     },
 
+    // ── Free workspace (Admin → Workspaces → Create a free workspace; admin-free-workspaces.ts).
+    //    Sent ONLY by an admin. The link is the sign-up page; the 100%-off code is applied at checkout
+    //    without them typing it (verify.ts), so the email never needs to show it. ──────────────────
+    {
+        triggerKey: 'free_workspace_invite',
+        name: 'Free Workspace Invite',
+        category: 'Billing',
+        transactional: true,
+        subject: 'Your free Be More Swan workspace for {{workspace.name}}',
+        preheader: 'Your account is ready to set up — no card needed.',
+        bodyHtml: greet +
+            p('We’ve set up a free Be More Swan workspace for <strong>{{workspace.name}}</strong>.') +
+            p('You’re on <strong>{{free.plan_name}}</strong>, {{free.free_for}}.') +
+            p('Sign up with <strong>{{free.email}}</strong> (it has to be this address) and the free plan is applied for you. There’s nothing to pay and no card to enter.') +
+            button('Set up my workspace', 'link.action_url') +
+            p('Questions? Just reply to this email.') + signoff,
+    },
+
     // ── End of beta (src/utils/beta-ending.ts; sent ONLY by an admin from Customers → Beta testers,
     //    except beta_ended, sent by end-beta-sweep on the end date the admin set) ──────────────────
     {
