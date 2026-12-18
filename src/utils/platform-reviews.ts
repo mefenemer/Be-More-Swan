@@ -15,10 +15,11 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
+import { FREE_PLAN_TYPES } from '../config/beta-plan';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -164,16 +165,32 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
 }
 
 /** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
- *  read on its own, so a table not yet created on one database never hides the beta answer. */
+ *  read on its own, so a table not yet created on one database never hides the beta answer.
+ *  • Comp month: billing_overrides.workspace_id is one of the comped user's workspaces picked
+ *    arbitrarily (admin-billing-override.ts), so a comp for this workspace's OWNER counts too. For an
+ *    owner of several workspaces that may over-disclose, never under-disclose.
+ *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
+ *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
+ *    free access, and a workspace whose subscription predates the invite was not the free one. */
 export async function freeAccessFor(db: Db, organisationId: number): Promise<FreeAccess> {
     if (await wasOnBeta(db, organisationId)) return 'beta';
     const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
+    const ownerIds = sql`(SELECT uo.user_id::text FROM user_organisations uo WHERE uo.organisation_id = ${organisationId} AND uo.role = 'owner')`;
     const [[comp], [invite]] = await Promise.all([
         quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
-            .where(and(eq(billingOverrides.workspaceId, organisationId), eq(billingOverrides.action, 'comp_month'))).limit(1)),
+            .where(and(eq(billingOverrides.action, 'comp_month'), or(
+                eq(billingOverrides.workspaceId, organisationId),
+                sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`,
+            ))).limit(1)),
         quiet(db.select({ id: freeWorkspaceInvites.id }).from(freeWorkspaceInvites)
             .innerJoin(userOrganisations, eq(userOrganisations.userId, freeWorkspaceInvites.registeredUserId))
-            .where(and(eq(userOrganisations.organisationId, organisationId), eq(userOrganisations.role, 'owner'), isNull(freeWorkspaceInvites.cancelledAt))).limit(1)),
+            .innerJoin(plans, eq(plans.organisationId, userOrganisations.organisationId))
+            .where(and(
+                eq(userOrganisations.organisationId, organisationId), eq(userOrganisations.role, 'owner'),
+                isNull(freeWorkspaceInvites.cancelledAt), isNotNull(freeWorkspaceInvites.registeredAt),
+                isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES]),
+                gte(plans.createdAt, freeWorkspaceInvites.registeredAt),
+            )).limit(1)),
     ]);
     return comp || invite ? 'comped' : null;
 }

@@ -13,6 +13,8 @@ import {
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
+import { drizzle } from 'drizzle-orm/pg-proxy';
+import { freeAccessFor } from '../src/utils/platform-reviews';
 import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars, triggerFor } from '../src/utils/platform-review-request';
 
 let passed = 0;
@@ -198,8 +200,10 @@ check('comped = an admin comp month or an owner who joined through a free-worksp
     const fn = src.slice(src.indexOf('export async function freeAccessFor'), src.indexOf('/** Everything shouldAsk needs'));
     assert.ok(fn.length > 200, 'freeAccessFor found');
     assert.ok(fn.includes("eq(billingOverrides.action, 'comp_month')"));
-    assert.ok(fn.includes("eq(userOrganisations.role, 'owner'), isNull(freeWorkspaceInvites.cancelledAt)"));
-    assert.ok(!/trial/i.test(fn), 'a free trial is open to all, so it is not an incentive');
+    assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
+    assert.ok(fn.includes("isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES])"), 'an invite counts only once they checked out');
+    assert.ok(fn.includes('gte(plans.createdAt, freeWorkspaceInvites.registeredAt)'), 'not a workspace whose subscription predates the invite');
+    assert.ok(!/'trial'/.test(fn), 'a free trial is open to all, so it is not an incentive');
     assert.ok(fn.includes('if (isMissingTable(err)) return []'), 'a missing table never breaks the form');
 });
 
@@ -246,4 +250,41 @@ check('admin: Workspaces detail has the Ask for a review button, for platform_co
     assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
-console.log(`\n${passed}/${total} passed`);
+// freeAccessFor runs for real against a stand-in database that answers by table.
+async function runFreeAccess(answers: { beta?: boolean; comp?: boolean; invite?: boolean | 'missing' }) {
+    const seen: string[] = [];
+    const db = drizzle(async (q: string) => {
+        seen.push(q);
+        const hit = (yes: boolean | undefined) => ({ rows: yes ? [[1]] : [] });
+        if (q.includes('from "free_workspace_invites"')) {
+            if (answers.invite === 'missing') throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+            return hit(answers.invite === true);
+        }
+        if (q.includes('from "billing_overrides"')) return hit(answers.comp);
+        if (q.includes('from "plans"')) return hit(answers.beta);
+        throw new Error('unexpected query: ' + q);
+    });
+    return { result: await freeAccessFor(db as any, 42), seen };
+}
+
+(async () => {
+    console.log('\nfreeAccessFor, run');
+    const cases: Array<[string, Parameters<typeof runFreeAccess>[0], string | null]> = [
+        ['ever on the beta → beta (and nothing else is read)', { beta: true, comp: true }, 'beta'],
+        ['an admin comp month → comped', { comp: true }, 'comped'],
+        ['an invite they checked out with → comped', { invite: true }, 'comped'],
+        ['nothing given → null', {}, null],
+        ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped'],
+    ];
+    for (const [name, answers, want] of cases) {
+        total++;
+        try {
+            const { result, seen } = await runFreeAccess(answers);
+            assert.strictEqual(result, want);
+            if (want === 'beta') assert.strictEqual(seen.length, 1, 'beta answers on the first read');
+            else assert.ok(seen.some((q) => q.includes(`"metadata"->>'targetUserId' IN`)) && seen.some((q) => q.includes('"plans"."created_at" >= "free_workspace_invites"."registered_at"')));
+            passed++; console.log(`  ✓ ${name}`);
+        } catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+    }
+    console.log(`\n${passed}/${total} passed`);
+})();
