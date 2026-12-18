@@ -5,13 +5,15 @@
 //   GET                                                  → { setUp, reviews, stats, asks, destinations }
 //   POST { action: 'decide', id, status: 'published' | 'hidden' | 'pending' }
 //   POST { action: 'save_destinations', trustpilot?, g2? }   our own "write a review" links
+//   POST { action: 'request_review', organisationId }   email ANY workspace's owner asking for a review
+//        (Admin → Workspaces → a workspace; src/utils/platform-review-request.ts)
 //
 // Publishing, hiding or unhiding rebuilds the public site (SITE_REBUILD_HOOK), which bakes the
 // published reviews into the home and pricing pages (scripts/build-seo-html.mjs, Job 9).
 // Publishing needs the author's consent — the server refuses otherwise. Hidden reviews stay in the
 // average. Nothing here edits a reviewer's words. Gated on `platform_config`, an existing permission,
-// so no role data has to change before it works. Asking a beta tester by email lives on the Beta
-// testers page (admin-beta.ts, action 'review_request').
+// so no role data has to change before it works. The Beta testers page asks through admin-beta.ts
+// (action 'review_request'); both share sendReviewRequest.
 
 import jwt from 'jsonwebtoken';
 import { desc, eq, sql } from 'drizzle-orm';
@@ -22,6 +24,8 @@ import { hasPermission } from '../../src/utils/rbac';
 import { insertAdminAuditLog, getAdminIp } from '../../src/utils/admin-audit';
 import { CONFIG_KEYS, getPlatformConfig, setPlatformConfig } from '../../src/utils/platform-config';
 import { triggerSiteRebuild } from '../../src/utils/trigger-site-rebuild';
+import { sendReviewRequest, workspaceOwner } from '../../src/utils/platform-review-request';
+import { resolveBaseUrl } from '../../src/utils/base-url';
 import { cleanDestinations, isMissingTable, REVIEW_STATUSES, reviewStats, type ReviewStatus } from '../../src/utils/platform-reviews';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -85,6 +89,24 @@ export default withLambda(async (event) => {
                 previousState: (before ?? undefined) as Record<string, unknown> | undefined, newState: d.value, ipAddress: ip, userAgent: ua,
             });
             return json(200, { destinations: d.value });
+        }
+
+        if (action === 'request_review') {
+            const orgId = Number(body.organisationId);
+            if (!Number.isInteger(orgId) || orgId <= 0) return json(400, { error: 'organisationId is required.' });
+            const owner = await workspaceOwner(db, orgId);
+            if (!owner) return json(404, { error: 'That workspace has no owner to ask.' });
+            const baseUrl = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>) || 'https://bemoreswan.com';
+            const r = await sendReviewRequest(db, {
+                organisationId: orgId, ownerUserId: owner.userId, ownerEmail: owner.email, ownerFirstName: owner.firstName,
+                workspaceName: owner.orgName, adminId: admin.id, baseUrl,
+            });
+            if (!r.ok) return json(r.status, { error: r.error });
+            await insertAdminAuditLog({
+                adminId: admin.id, action: 'platform_review_requested', targetType: 'organisation', targetId: orgId,
+                newState: { to: r.to, email: r.triggerKey }, ipAddress: ip, userAgent: ua,
+            });
+            return json(200, { ok: true, to: r.to });
         }
 
         if (action !== 'decide') return json(400, { error: 'Unknown action.' });

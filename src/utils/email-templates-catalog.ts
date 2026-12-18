@@ -35,6 +35,13 @@ const signoff = p('— The Be More Swan Team');
 const button = (label: string, urlVar: string) =>
     `<p style="margin:24px 0;"><a href="{{${urlVar}}}" style="background:#0f766e;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:700;display:inline-block;">${label}</a></p>`;
 
+// Review requests: Trustpilot and G2 side by side, the same pair for everyone.
+const reviewButtons = `<p style="margin:24px 0;">` +
+    `<a href="{{review.trustpilot_url}}" style="background:#0f766e;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:700;display:inline-block;margin:0 8px 8px 0;">Review on Trustpilot</a> ` +
+    `<a href="{{review.g2_url}}" style="background:#0f766e;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:700;display:inline-block;margin:0 8px 8px 0;">Review on G2</a></p>` +
+    p('Pick whichever suits you. Trustpilot takes a couple of minutes; G2 asks you to sign in with your work email and add a screenshot.');
+const reviewInApp = p('Rather tell us first? <a href="{{link.action_url}}" style="color:#0f766e;">Write it in Be More Swan</a> — you can also find it any time under your initials, top right, then <strong>Leave a review</strong>. If you would rather not be asked, there is a button for that on the form.');
+
 export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
     // ── Onboarding & assistant lifecycle ─────────────────────────────────────
     {
@@ -309,21 +316,49 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
             button('Choose a plan', 'link.action_url') + signoff,
     },
 
-    // ── Asking for a review of Be More Swan (src/utils/platform-reviews.ts; sent ONLY by an admin
-    //    from Customers → Beta testers). Free access is mentioned up front: the review form shows it
-    //    beside their review too (DMCC Act 2024). No reward is offered for reviewing. ─────────────
+    // ── Asking for a review of Be More Swan (src/utils/platform-review-request.ts; sent ONLY by an
+    //    admin, from Customers → Beta testers or a workspace's page). The two main buttons go straight
+    //    to Trustpilot and G2, the same two for everyone (no review gating). The small link opens the
+    //    in-app form. Anyone we gave free access (beta, or comped — freeAccessFor in platform-reviews.ts)
+    //    is asked to say so in their review (DMCC Act 2024).
+    //    No reward is offered for reviewing, in either email. ─────────────────────────────────────
     {
         triggerKey: 'platform_review_request',
-        name: 'Review Request — Be More Swan',
+        name: 'Review Request — Be More Swan (beta testers)',
         category: 'Engagement',
         subject: 'Would you tell others how Be More Swan has worked for you?',
         preheader: 'Two minutes, in your own words — good or bad.',
         bodyHtml: greet +
             p('Thank you for testing Be More Swan with <strong>{{workspace.name | "your business"}}</strong>.') +
             p('Small businesses find tools like ours by reading what other owners say. Would you write a short, honest review? Good or bad, in your own words — it helps the next owner decide, and it tells us what to fix.') +
-            button('Write a review', 'link.action_url') +
-            p('Because you had free access during the beta, your review will say so. That is the law, and it keeps reviews trustworthy.') +
-            p('You can also find it any time under your initials, top right, then <strong>Leave a review</strong>. If you would rather not be asked, there is a button for that on the form.') + signoff,
+            reviewButtons +
+            p('Because you had free access during the beta, please say so in your review. That is the law, and it keeps reviews trustworthy.') +
+            reviewInApp + signoff,
+    },
+    {
+        triggerKey: 'platform_review_request_free',
+        name: 'Review Request — Be More Swan (given free access)',
+        category: 'Engagement',
+        subject: 'Would you tell others how Be More Swan has worked for you?',
+        preheader: 'Two minutes, in your own words — good or bad.',
+        bodyHtml: greet +
+            p('Thank you for using Be More Swan with <strong>{{workspace.name | "your business"}}</strong>.') +
+            p('Small businesses find tools like ours by reading what other owners say. Would you write a short, honest review? Good or bad, in your own words — it helps the next owner decide, and it tells us what to fix.') +
+            reviewButtons +
+            p('Because Be More Swan gave you free access, please say so in your review. That is the law, and it keeps reviews trustworthy.') +
+            reviewInApp + signoff,
+    },
+    {
+        triggerKey: 'platform_review_request_customer',
+        name: 'Review Request — Be More Swan (customers)',
+        category: 'Engagement',
+        subject: 'Would you tell others how Be More Swan has worked for you?',
+        preheader: 'Two minutes, in your own words — good or bad.',
+        bodyHtml: greet +
+            p('Thank you for using Be More Swan with <strong>{{workspace.name | "your business"}}</strong>.') +
+            p('Small businesses find tools like ours by reading what other owners say. Would you write a short, honest review? Good or bad, in your own words — it helps the next owner decide, and it tells us what to fix.') +
+            reviewButtons +
+            reviewInApp + signoff,
     },
 
     // ── Free 14-day trial (src/utils/trial.ts; sent by trial-sweep.ts) ─────────────────────────
