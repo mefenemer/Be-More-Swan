@@ -69,10 +69,11 @@ function sandbox(slideIds: number[], slideIndex: number) {
         _gpAiMediaType: 'image',
         _pceOwnAssets: {},
         _pceActiveFormat: () => ({ m: 'image', max: 20 }),
+        _rqReviewGroupIds: [6108],
     };
     vm.createContext(ctx);
-    const src = ['_pceSlideSwapTarget', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
-    vm.runInContext(src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
+    const src = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
+    vm.runInContext('const _PCE_VIDEO_SLIDE_PLATFORMS = ["threads"];\n' + src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 
@@ -143,7 +144,7 @@ await check('review: a failed swap clears the busy state and says the slides are
     ctx._pcePersistSlides = async () => false;
     assert.strictEqual(await ctx.gpAiSelectOwn(3033), false);
     assert.strictEqual(busy, false);
-    assert.ok(statuses.includes('That picture couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
+    assert.ok(statuses.includes('That couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
 });
 
 await check('review: a video is refused on a pictures-only carousel, slides untouched', async () => {

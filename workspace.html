@@ -14033,9 +14033,34 @@ function _pceSlideSwapTarget() {
     return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
 }
 
-/** Whether a carousel's format takes videos as slides (Instagram, Threads); pictures-only ones (Facebook multi-photo, LinkedIn) don't. */
+/**
+ * Platforms whose PUBLISHER puts a video slide in a carousel. Only Threads (social-publish.ts waits for
+ * each video child). Instagram's format is marked 'mixed', but publish-instagram.ts refuses any carousel
+ * with a video slide, unretried; Facebook multi-photo and LinkedIn take pictures only. Add a platform
+ * here only once its publisher sends video slides.
+ */
+const _PCE_VIDEO_SLIDE_PLATFORMS = ['threads'];
+
+/**
+ * Whether a video may go in as a slide: every post the save will write must be on a platform that
+ * publishes video slides, with a format that takes video. With "apply to all" on, set-post-slides writes
+ * the same list to the other platforms of the post too, so they are checked as well, not just this tab.
+ */
 function _pceSlidesTakeVideo(target) {
-    return _pceActiveFormat(_rqPostCache[target.postId])?.m !== 'image';
+    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
+    return ids.every((id) => {
+        const p = _rqPostCache[id];
+        if (!p) return false;
+        const plat = p.platform === 'twitter' ? 'x' : p.platform;
+        return _PCE_VIDEO_SLIDE_PLATFORMS.includes(plat) && _pceActiveFormat(p)?.m !== 'image';
+    });
+}
+
+/** Why a video can't be a slide here, for the message. */
+function _pceNoVideoSlideWhy(target) {
+    const ig = (gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId])
+        .some((id) => _rqPostCache[id]?.platform === 'instagram');
+    return ig ? 'Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)' : 'This carousel takes pictures, not video';
 }
 
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
@@ -14045,7 +14070,7 @@ async function _pceSwapSlide(target, assetId) {
     // picture was being made, that is not the post this list belongs to: stop rather than overwrite it.
     if (_rqReviewPostId !== target.postId) {
         gpAiMediaBusy(false);
-        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. The picture is in My Content.', 'error');
+        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. It is in My Content.', 'error');
         return false;
     }
     // The slides as they are NOW: an AI picture takes ~20 s, and a slide moved, added or removed in
@@ -14063,7 +14088,7 @@ async function _pceSwapSlide(target, assetId) {
     const now = _pceSlideIds(post);
     if (!took || !now.includes(id)) {
         gpAiMediaBusy(false);
-        gpAiMediaStatus('That picture couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
+        gpAiMediaStatus('That couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
         return false;
     }
     const at = now.indexOf(id);
@@ -23578,11 +23603,10 @@ async function gpAiSelectOwn(assetId) {
     const swap = _pceSlideSwapTarget();
     if (swap) {
         // A pictures-only carousel (Facebook multi-photo, Instagram carousel) can't publish a video slide.
-        const fmt = _pceActiveFormat(_rqPostCache[swap.postId]);
         const pickedVideo = _gpAiMediaType === 'video' || (_pceOwnAssets[assetId] || {}).type === 'video';
-        if (pickedVideo && fmt?.m === 'image') {
+        if (pickedVideo && !_pceSlidesTakeVideo(swap)) {
             gpAiMediaBusy(false);
-            gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+            gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Your slides are unchanged.`, 'error');
             return false;
         }
         gpAiMediaStatus('Replacing the slide…');
@@ -23842,7 +23866,7 @@ async function gpAiSelectPexels(candidate) {
     // too, where the carousel takes video (Instagram, Threads); a pictures-only one refuses it first.
     const swap = _pceSlideSwapTarget();
     if (swap && _gpAiMediaType === 'video' && !_pceSlidesTakeVideo(swap)) {
-        gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Your slides are unchanged.`, 'error');
         return;
     }
     try {
@@ -23973,7 +23997,7 @@ async function gpAiGenerateVideo() {
     // where the carousel takes pictures only.
     const swap = _pceSlideSwapTarget();
     if (swap && !_pceSlidesTakeVideo(swap)) {
-        gpAiMediaStatus('This carousel takes pictures, not video. Nothing was made and no tasks were used.', 'error');
+        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Nothing was made and no tasks were used.`, 'error');
         return;
     }
     gpAiMediaBusy(true);
