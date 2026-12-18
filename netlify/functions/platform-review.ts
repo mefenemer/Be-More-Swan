@@ -1,7 +1,8 @@
 // netlify/functions/platform-review.ts
 // The signed-in person's own review OF Be More Swan (src/utils/platform-reviews.ts).
 //
-//   GET                                          → { setUp, ask, review, destinations, isBeta, freeAccess, incentiveNote }
+//   GET [?form=1]                                → { setUp, ask, review, destinations, isBeta, freeAccess, incentiveNote }
+//        (free access is worked out only with ?form=1: it may ask Stripe)
 //   POST { action: 'shown' | 'later' | 'never' }  → { ok }       the in-app ask appeared / maybe later / don't ask again
 //   POST { action: 'submit', rating, body, displayName?, displayDetail?, consentToPublish?, source? } → { review, destinations }
 //        source 'email' when they came from an admin's emailed request (workspace.html?review=1)
@@ -19,7 +20,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import { CONFIG_KEYS, getPlatformConfig } from '../../src/utils/platform-config';
 import {
     askInputFor, cleanDestinations, cleanPlatformReview, DESTINATION_KEYS, destinationList,
-    freeAccessFor, incentiveNoteFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
+    freeAccessDetail, freeAccessFor, incentiveNoteFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
 } from '../../src/utils/platform-reviews';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -44,10 +45,13 @@ export default withLambda(async (event) => {
 
     try {
         if (method === 'GET') {
+            // ?form=1 = the form is opening and needs the free-access note. The once-a-session ask
+            // check (no form) only needs `ask`, so it never waits on Stripe.
+            const forForm = event.queryStringParameters?.form === '1';
             const [input, [review], freeAccess, dest] = await Promise.all([
                 askInputFor(db, userId, organisationId, !!ctx.impersonation),
                 db.select().from(platformReviews).where(eq(platformReviews.userId, userId)).limit(1),
-                freeAccessFor(db, organisationId),
+                forForm ? freeAccessFor(db, organisationId) : Promise.resolve(null),
                 destinations(),
             ]);
             return json(200, {
@@ -81,11 +85,17 @@ export default withLambda(async (event) => {
         const c = cleanPlatformReview(body);
         if (!c.ok) return json(400, { error: c.error });
         const now = new Date();
-        const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));
+        // A review saved without its free-access note would under-disclose, so a Stripe that is slow
+        // or down stops the send (the form shows the error and they can press Send again).
+        const free = await freeAccessDetail(db, organisationId);
+        if (free.stripeUnchecked && !free.noStripeKey) return json(503, { error: 'We could not finish saving your review just now. Please try again in a minute — your words are still in the box.' });
+        const incentiveNote = incentiveNoteFor(free.access);
         const values = { ...c.value, organisationId, incentiveNote, status: 'pending', decidedBy: null, decidedAt: null, updatedAt: now };
         const [row] = await db.insert(platformReviews).values({ userId, source: body.source === 'email' ? 'email' : 'in_app', ...values })
             .onConflictDoUpdate({ target: platformReviews.userId, set: values }).returning();
-        return json(200, { review: publicReview(row), destinations: await destinations() });
+        // The free-access answer from THIS save (Stripe asked again), so the thank-you screen asks them
+        // to mention it on Trustpilot / G2 even if the form's own check timed out.
+        return json(200, { review: publicReview(row), destinations: await destinations(), freeAccess: free.access, incentiveNote });
     } catch (err) {
         // Until db/z-platform-reviews.sql runs on this database, nobody is asked and nothing breaks.
         if (isMissingTable(err)) return method === 'GET' ? json(200, { setUp: false, ask: false, review: null, destinations: [] }) : json(503, { error: 'Reviews are not set up yet.' });
