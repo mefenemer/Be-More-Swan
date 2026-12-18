@@ -149,7 +149,7 @@ import { DESIGN_EDIT_TYPE, designEditFromUiElement, type DesignEditCard } from '
 import { AI_PICTURE_ANSWER, startDesignFromChat, userChoseAiPicture } from '../../src/utils/brief-from-chat';
 import { describeTextBoxes, postPartCardFromUiElement, POST_PICTURE_TYPE, POST_TEXT_EDIT_TYPE, type PostPartCard } from '../../src/utils/chat-post-parts';
 import { postFormatSpec } from '../../src/config/post-formats';
-import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeLibrary, describeSlides, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide, type LibraryPicture } from '../../src/utils/carousel-slides';
+import { CAROUSEL_SLIDES_TYPE, carouselSlidesRequestFromUiElement, currentSlideFrom, describeLibrary, describeSlides, libraryLookupFromMessage, mergeLibraryPictures, resolveCarouselSlidesCard, type CarouselSlidesCard, type CurrentSlide, type LibraryPicture } from '../../src/utils/carousel-slides';
 import { whyNowState, whyNowAgeLabel, WHY_NOW_FRESH_DAYS, WHY_NOW_GONE_DAYS } from '../../src/config/lead-why-now';
 import { isInOutreachReview, leadAssistantStep, LEAD_NEXT_STEP_BULK_MAX } from '../../src/config/lead-recipient';
 import { leadOutreachState } from '../../src/config/lead-outreach-state';
@@ -1414,19 +1414,30 @@ async function loadPostSlides(db: ReturnType<typeof getDb>, orgId: number, conte
 /** Library listing cap for the open-post block (issue #133): the newest pictures, never the whole library. */
 const LIBRARY_LIST_MAX = 30;
 
-/** My Content pictures this org could add as slides, newest first, or those named by id. Never throws. */
-async function loadLibraryPictures(db: ReturnType<typeof getDb>, orgId: number, opts: { ids?: number[]; picturesOnly?: boolean } = {}): Promise<LibraryPicture[]> {
+/** Most My Content items a name-word lookup adds (issue #133 follow-up). */
+const LIBRARY_WORD_MATCH_MAX = 15;
+
+/**
+ * My Content pictures this org could add as slides, newest first; or those named by id; or those whose
+ * name contains one of `words` (case-insensitive, the words' own % and _ escaped). Never throws.
+ */
+async function loadLibraryPictures(db: ReturnType<typeof getDb>, orgId: number, opts: { ids?: number[]; words?: string[]; picturesOnly?: boolean } = {}): Promise<LibraryPicture[]> {
     if (opts.ids && !opts.ids.length) return [];
+    if (opts.words && !opts.words.length) return [];
     try {
+        const wordMatch = opts.words
+            ? sql`(${sql.join(opts.words.map((w) => sql`${contentAssets.name} ILIKE ${'%' + w.replace(/[\\%_]/g, (c) => '\\' + c) + '%'}`), sql` OR `)})`
+            : null;
         const rows = await db.select({ id: contentAssets.id, assetType: contentAssets.assetType, provider: contentAssets.provider, name: contentAssets.name })
             .from(contentAssets)
             .where(and(
                 eq(contentAssets.organisationId, orgId), isNull(contentAssets.purgedAt),
                 opts.picturesOnly ? eq(contentAssets.assetType, 'image') : inArray(contentAssets.assetType, ['image', 'video']),
                 ...(opts.ids ? [inArray(contentAssets.id, opts.ids)] : []),
+                ...(wordMatch ? [wordMatch] : []),
             ))
             .orderBy(desc(contentAssets.createdAt))
-            .limit(opts.ids ? opts.ids.length : LIBRARY_LIST_MAX);
+            .limit(opts.ids ? opts.ids.length : wordMatch ? LIBRARY_WORD_MATCH_MAX : LIBRARY_LIST_MAX);
         return rows.map((r) => ({ assetId: r.id, kind: r.provider === 'brand_card' ? 'card' : (r.assetType === 'video' ? 'video' : 'image'), name: r.name }));
     } catch (err) {
         console.warn('[chat-orchestrator] could not read My Content pictures:', err instanceof Error ? err.message : err);
@@ -1443,7 +1454,7 @@ function carouselSlidesPromptLines(target: { id: number; slides?: string[]; libr
         ? `ITS SLIDES — this post is a carousel of ${target.slides.length} slides, in order:`
         : 'ITS SLIDES — this post\'s format takes several slides, but it has only 1 now:';
     const library = target.library && target.library.length
-        ? `\nTHEIR MY CONTENT — the newest pictures they could put in as slides, each by its "#" number (only these numbers exist for you; never guess one, and never name one as a slide it isn't):\n${target.library.map((t) => `- ${t}`).join('\n')}\nTo put one in, or put a carousel BACK after its slides were replaced ("put the branded slides back", "use my photos #3018 and #3020"), add { "asset": <its # number> } to the list at its place. A picture from My Content goes in as it is (its words can't be changed on this card). When they don't say which, ask, listing the likely ones by number and words.`
+        ? `\nTHEIR MY CONTENT — pictures they could put in as slides, each by its "#" number: any they named in their last message (by number or by a word of its name), then their newest (only these numbers, and ones you listed earlier in this conversation, exist for you; never guess one, and never name one as a slide it isn't):\n${target.library.map((t) => `- ${t}`).join('\n')}\nTo put one in, or put a carousel BACK after its slides were replaced ("put the branded slides back", "use my photos #3018 and #3020"), add { "asset": <its # number> } to the list at its place. A picture from My Content goes in as it is (its words can't be changed on this card). When they don't say which, ask, listing the likely ones by number and words. This is not their whole library: when the one they mean isn't here, ask for a word from its name in My Content (or its # number), and it is looked up on their next message.`
         : '';
     return `${lead}
 ${target.slides.map((t) => `- ${t}`).join('\n')}${library}
@@ -3692,8 +3703,17 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
     const targetMulti = (targetFormat?.maxItems ?? 0) > 1;
     const targetPicturesOnly = targetFormat?.media === 'image';
     const showSlides = targetSlides.length > 1 || (targetMulti && targetSlides.length > 0);
+    // The newest 30, plus any older one the user names in this message — by "#N" or by a word of its name —
+    // so "put my shop front photo back" reaches a picture past the newest (issue #133 follow-up).
+    const libraryLookup = libraryLookupFromMessage(typed);
     const targetLibrary: LibraryPicture[] = showSlides && assistantRow.roleKey === 'social_media_manager'
-        ? await loadLibraryPictures(db, orgId, { picturesOnly: targetPicturesOnly })
+        ? mergeLibraryPictures(
+            [
+                ...await loadLibraryPictures(db, orgId, { ids: libraryLookup.ids, picturesOnly: targetPicturesOnly }),
+                ...await loadLibraryPictures(db, orgId, { words: libraryLookup.words, picturesOnly: targetPicturesOnly }),
+            ],
+            await loadLibraryPictures(db, orgId, { picturesOnly: targetPicturesOnly }),
+        )
         : [];
     const draftTarget = targetRow && EDITABLE_POST_STATUSES.includes(targetRow.status ?? '')
         ? { id: targetRow.id, platform: targetRow.platform ?? null, caption: targetRow.caption ?? null, hashtags: targetRow.hashtags ?? null, textBoxes: describeTextBoxes(targetRow.imageOverlays), slides: showSlides ? describeSlides(targetSlides) : [], library: describeLibrary(targetLibrary), otherPlatforms: targetOtherPlatforms }
