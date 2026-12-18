@@ -15,7 +15,7 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, eq, gte, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
@@ -31,12 +31,15 @@ export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
 /**
  * Free access we gave this workspace, which a review must disclose (DMCC Act 2024). Owner, 2026-12-18:
  * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
- * a free-workspace invite (a 100%-off coupon made for them) or a complimentary month (Admin →
- * Override subscription). NOT counted: the free trial (open to everyone, nothing given to them in
- * particular) and referral reward months (earned by referring, not given by us). A 100%-off coupon an
+ * a free-workspace invite (a 100%-off coupon made for them), a complimentary month or a trial
+ * extension (Admin → Override subscription). NOT counted: the ordinary free trial (open to everyone,
+ * nothing given to them in particular) and referral reward months (earned by referring, not given by us). A 100%-off coupon an
  * admin handed out by hand, outside a free-workspace invite, is only in Stripe and is not seen here.
  */
 export type FreeAccess = 'beta' | 'comped' | null;
+/** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
+ *  counts (owner, 2026-12-18): unlike the ordinary trial, it was given to them in particular. */
+export const COMPED_OVERRIDE_ACTIONS = ['comp_month', 'extend_trial'] as const;
 export const incentiveNoteFor = (f: FreeAccess): string | null =>
     f === 'beta' ? BETA_INCENTIVE_NOTE : f === 'comped' ? COMPED_INCENTIVE_NOTE : null;
 
@@ -166,7 +169,7 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
 
 /** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
  *  read on its own, so a table not yet created on one database never hides the beta answer.
- *  • Comp month: billing_overrides.workspace_id is one of the comped user's workspaces picked
+ *  • Comp month / trial extension: billing_overrides.workspace_id is one of the comped user's workspaces picked
  *    arbitrarily (admin-billing-override.ts), so a comp for this workspace's OWNER counts too. For an
  *    owner of several workspaces that may over-disclose, never under-disclose.
  *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
@@ -178,7 +181,7 @@ export async function freeAccessFor(db: Db, organisationId: number): Promise<Fre
     const ownerIds = sql`(SELECT uo.user_id::text FROM user_organisations uo WHERE uo.organisation_id = ${organisationId} AND uo.role = 'owner')`;
     const [[comp], [invite]] = await Promise.all([
         quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
-            .where(and(eq(billingOverrides.action, 'comp_month'), or(
+            .where(and(inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS]), or(
                 eq(billingOverrides.workspaceId, organisationId),
                 sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`,
             ))).limit(1)),

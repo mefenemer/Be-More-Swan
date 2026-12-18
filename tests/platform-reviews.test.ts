@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    ASK_RULES, BETA_INCENTIVE_NOTE, COMPED_INCENTIVE_NOTE, incentiveNoteFor, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
+    ASK_RULES, BETA_INCENTIVE_NOTE, COMPED_INCENTIVE_NOTE, COMPED_OVERRIDE_ACTIONS, incentiveNoteFor, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
@@ -195,11 +195,12 @@ check('free access picks the email and the note on the review (beta, comped, or 
     assert.match(COMPED_INCENTIVE_NOTE, /free access/i);
 });
 
-check('comped = an admin comp month or an owner who joined through a free-workspace invite; trials do not count', () => {
+check('comped = an admin comp month or trial extension, or an owner who joined through a free-workspace invite; trials do not count', () => {
     const src = read('src/utils/platform-reviews.ts');
     const fn = src.slice(src.indexOf('export async function freeAccessFor'), src.indexOf('/** Everything shouldAsk needs'));
     assert.ok(fn.length > 200, 'freeAccessFor found');
-    assert.ok(fn.includes("eq(billingOverrides.action, 'comp_month')"));
+    assert.ok(fn.includes('inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS])'));
+    assert.deepStrictEqual([...COMPED_OVERRIDE_ACTIONS], ['comp_month', 'extend_trial'], 'a comp month and an admin trial extension both count');
     assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
     assert.ok(fn.includes("isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES])"), 'an invite counts only once they checked out');
     assert.ok(fn.includes('gte(plans.createdAt, freeWorkspaceInvites.registeredAt)'), 'not a workspace whose subscription predates the invite');
@@ -260,7 +261,10 @@ async function runFreeAccess(answers: { beta?: boolean; comp?: boolean; invite?:
             if (answers.invite === 'missing') throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
             return hit(answers.invite === true);
         }
-        if (q.includes('from "billing_overrides"')) return hit(answers.comp);
+        if (q.includes('from "billing_overrides"')) {
+            assert.ok(q.includes('"billing_overrides"."action" in ('), 'filters on the comped actions');
+            return hit(answers.comp);
+        }
         if (q.includes('from "plans"')) return hit(answers.beta);
         throw new Error('unexpected query: ' + q);
     });
