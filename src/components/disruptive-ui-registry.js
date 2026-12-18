@@ -6268,12 +6268,17 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const words = (h, s) => `<span class="font-semibold text-gray-900">${esc(h || '')}</span>${s ? `<span class="block text-xs text-gray-600">${esc(s)}</span>` : ''}`;
     const rows = slides.map((r, i) => {
       const isNew = r.assetId == null;
-      const changed = !isNew && typeof r.headline === 'string';
-      const moved = !isNew && Number(r.was) !== i + 1;
-      const tag = isNew ? '<span class="text-[10px] font-bold uppercase text-emerald-700">New</span>'
+      // A picture from My Content going in as a slide (issue #133): named, with its # number.
+      const lib = !isNew && r.fromLibrary ? r.fromLibrary : null;
+      const changed = !isNew && !lib && typeof r.headline === 'string';
+      const moved = !isNew && !lib && Number(r.was) !== i + 1;
+      const tag = lib ? '<span class="text-[10px] font-bold uppercase text-emerald-700">From My Content</span>'
+        : isNew ? '<span class="text-[10px] font-bold uppercase text-emerald-700">New</span>'
         : changed ? '<span class="text-[10px] font-bold uppercase text-emerald-700">New words</span>'
         : moved ? `<span class="text-[10px] font-bold uppercase text-gray-500">Was ${esc(String(r.was))}</span>` : '';
-      const body = isNew || changed
+      const body = lib
+        ? `<span class="text-gray-900">${esc(kindWord(r.kind))} #${esc(String(r.assetId))}</span>${lib.name ? `<span class="block text-xs text-gray-600">${esc(lib.name)}</span>` : ''}`
+        : isNew || changed
         ? `${changed && r.before ? `<span class="block text-xs text-gray-400 line-through">${esc(r.before.headline || '')}${r.before.subline ? ` — ${esc(r.before.subline)}` : ''}</span>` : ''}${words(r.headline, r.subline)}`
         : r.kind === 'card' && r.before ? words(r.before.headline, r.before.subline) : `<span class="text-gray-600">${esc(kindWord(r.kind))}</span>`;
       return `<li class="flex gap-2 py-1.5 border-t border-gray-100 first:border-t-0">
@@ -6316,7 +6321,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           // can't be applied twice or over slides added in the editor (review of #1095).
           ...(Array.isArray(ui.basedOn) ? { basedOn: ui.basedOn } : {}),
           slides: slides.map((r) => (r.assetId != null
-            ? { assetId: r.assetId, ...(typeof r.headline === 'string' ? { headline: r.headline, subline: r.subline || '' } : {}) }
+            ? { assetId: r.assetId, ...(!r.fromLibrary && typeof r.headline === 'string' ? { headline: r.headline, subline: r.subline || '' } : {}) }
             : { headline: r.headline || '', subline: r.subline || '' })),
         };
         const res = await fetch('/.netlify/functions/edit-carousel-slides', {

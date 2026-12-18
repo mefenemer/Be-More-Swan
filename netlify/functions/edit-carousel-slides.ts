@@ -6,7 +6,9 @@
 //   basedOn: the slides the caller's list was made from; refused unless the post still has exactly these.
 //   → { ok, slides: [{ assetId, url, kind }], postIds, added, reworded, removed }
 //   Auth: aura_session (requireTenant). The post must be this org's and its media still editable;
-//   every assetId must be one of its slides NOW (a stale list is refused, never half-applied).
+//   every assetId must be one of its slides NOW (a stale list is refused, never half-applied), or a
+//   picture from this org's own My Content, added as it is (issue #133: the chat could not put a
+//   carousel back after one photo replaced it). A video only where the format takes video.
 //
 // Callers: the post editor's "+ Text slide" (workspace.html) and the chat's `carousel_slides` card
 // (disruptive-ui-registry.js), on the user's click. Removing and reordering without new words is the
@@ -26,7 +28,7 @@
 // of its neighbour, as consecutive slides alternate. No AI is used, so it costs no tasks, like the
 // editor's own card edits.
 
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { contentAssets, organisations, scheduledPosts, scheduledPostAssets } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
@@ -42,7 +44,7 @@ import type { AspectRatio } from '../../src/lib/fal-gateway';
 import { mapWithConcurrency, CARD_RENDER_CONCURRENCY } from '../../src/utils/carousel-copy';
 import { loadCardPhoto, CardPhotoError } from '../../src/lib/card-photo';
 import { postFormatSpec } from '../../src/config/post-formats';
-import { checkSlideEdit, currentSlideFrom, slideEditEntriesFrom, type CurrentSlide } from '../../src/utils/carousel-slides';
+import { checkSlideEdit, currentSlideFrom, slideEditEntriesFrom, type CurrentSlide, type LibraryPicture } from '../../src/utils/carousel-slides';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, body: unknown) => ({
@@ -92,8 +94,21 @@ export default withLambda(async (event) => {
     const rowById = new Map(rows.map((r) => [r.id, r]));
     const current: CurrentSlide[] = currentIds.filter((id) => rowById.has(id)).map((id) => currentSlideFrom(rowById.get(id)!));
 
+    // Pictures the list adds from My Content (issue #133): read through THIS org only, never purged.
+    const libraryIds = [...new Set(entries.map((e) => e.assetId).filter((id): id is number => id !== undefined && !rowById.has(id)))];
+    const libraryRows = libraryIds.length
+        ? await db
+            .select({ id: contentAssets.id, assetType: contentAssets.assetType, provider: contentAssets.provider, name: contentAssets.name })
+            .from(contentAssets)
+            .where(and(inArray(contentAssets.id, libraryIds), eq(contentAssets.organisationId, orgId), isNull(contentAssets.purgedAt)))
+        : [];
+    const library = new Map<number, LibraryPicture>(libraryRows
+        .filter((r) => ['image', 'video'].includes((r.assetType ?? '').toLowerCase()))
+        .map((r) => [r.id, { assetId: r.id, kind: r.provider === 'brand_card' ? 'card' : ((r.assetType ?? '').toLowerCase() === 'video' ? 'video' : 'image'), name: r.name }]));
+
     // The format's own ceiling (an X post takes 4), not only the 20 every carousel shares (review of #1095).
-    const problem = checkSlideEdit(current, entries, { maxSlides: postFormatSpec(post.formatKey)?.maxItems, basedOn });
+    const spec = postFormatSpec(post.formatKey);
+    const problem = checkSlideEdit(current, entries, { maxSlides: spec?.maxItems, basedOn, library, picturesOnly: spec?.media === 'image' });
     if (problem) return json(422, { error: problem });
 
     const currentById = new Map(current.map((s) => [s.assetId, s]));

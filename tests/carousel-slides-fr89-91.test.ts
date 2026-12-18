@@ -134,7 +134,7 @@ const CURRENT = [
         assert.match(m.checkSlideEdit(after, m.slideEditEntriesFromCard(card).filter((e) => e.assetId === undefined || after.some((s) => s.assetId === e.assetId)), { basedOn: card.basedOn }) || '', /changed since/);
         assert.strictEqual(m.checkSlideEdit(CURRENT, m.slideEditEntriesFromCard(card), { basedOn: card.basedOn }), null);
         const fn = read('netlify/functions/edit-carousel-slides.ts');
-        assert.ok(fn.includes('basedOn })'), 'the endpoint ignores basedOn');
+        assert.ok(fn.includes('basedOn, library,'), 'the endpoint ignores basedOn');
         assert.ok(read('src/components/disruptive-ui-registry.js').includes('{ basedOn: ui.basedOn }'), 'the card never sends it');
         assert.ok(read('workspace.html').includes('body: JSON.stringify({ postId, slides, basedOn: ids })'), 'the editor never sends it');
     });
@@ -143,8 +143,8 @@ const CURRENT = [
         const four = CURRENT.slice(0, 4);
         const card = m.resolveCarouselSlidesCard(four, { postId: 1, slides: [{ slide: 1 }, { slide: 2 }, { slide: 3 }, { slide: 4 }, { headline: 'Fifth' }], summary: null }, 4);
         assert.match(card.blocked || '', /at most 4 slides/);
-        assert.ok(read('netlify/functions/edit-carousel-slides.ts').includes('maxSlides: postFormatSpec(post.formatKey)?.maxItems'));
-        assert.ok(read('netlify/functions/chat-orchestrator.ts').includes('postFormatSpec(targetRow?.formatKey)?.maxItems'));
+        assert.ok(read('netlify/functions/edit-carousel-slides.ts').includes('const spec = postFormatSpec(post.formatKey);') && read('netlify/functions/edit-carousel-slides.ts').includes('maxSlides: spec?.maxItems'));
+        assert.ok(read('netlify/functions/chat-orchestrator.ts').includes('const targetFormat = postFormatSpec(targetRow?.formatKey);') && read('netlify/functions/chat-orchestrator.ts').includes('targetFormat?.maxItems, { library'));
     });
     await check('review of #1095: a bad list beside an open post isn\'t answered with "open the post"', () => {
         assert.ok(read('netlify/functions/chat-orchestrator.ts').includes("I couldn\\'t set that up as a change to the slides"));
@@ -155,7 +155,7 @@ const CURRENT = [
         assert.strictEqual(lines[1], '2. text slide: “1. A set time” / smaller line: “It is protected.”');
         assert.match(lines[4], /^5\. a photo/);
         const chat = read('netlify/functions/chat-orchestrator.ts');
-        assert.ok(chat.includes('slides: targetSlides.length > 1 ? describeSlides(targetSlides) : []'), 'the open post\'s slides never reach the prompt');
+        assert.ok(chat.includes('slides: showSlides ? describeSlides(targetSlides) : []'), 'the open post\'s slides never reach the prompt');
         assert.ok(chat.includes('carouselSlidesPromptLines(target),'), 'the slides block is not part of the open-post block');
         assert.ok(chat.includes('"type": "carousel_slides"'), 'the card is never described');
     });
