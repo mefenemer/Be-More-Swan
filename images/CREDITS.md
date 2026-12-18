@@ -19,13 +19,17 @@ as the fallback. Both are the same pixel dimensions.
 
 | File | Rendered at | Stored | Source |
 |---|---|---|---|
-| `home-hero-relaxing.{webp,jpg}` | ~600&nbsp;px wide | 1200×800 | [Pexels 3755021](https://www.pexels.com/photo/3755021/) |
+| `home-hero-relaxing.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | ~600&nbsp;px wide | 1200×800 | [Pexels 3755021](https://www.pexels.com/photo/3755021/) |
+| `home-hero-soup.{webp,jpg}` | ~520×176 (draft card in the hero, since 2026-12-18) | 1040×520 | [Unsplash `w6ftFbPCs9I`](https://unsplash.com/photos/soup-bowls-with-feta-and-seeds-w6ftFbPCs9I) ("Autumn Soup" by Cala; `photo-1476718406336-bb5a9690ee2a`, `&w=1040&h=520&fit=crop&crop=entropy&q=72`) |
 | `home-case-study-prints.{webp,jpg}` | ~568×450 | 1140×760 | [Pexels 4050291](https://www.pexels.com/photo/4050291/) |
-| `home-step-1-select.{webp,jpg}` | 80×80 | 160×160 | [Unsplash `photo-1499750310107-5fef28a66643`](https://unsplash.com/photos/1499750310107-5fef28a66643) |
-| `home-step-2-connect.{webp,jpg}` | 80×80 | 160×160 | [Unsplash `photo-1552664730-d307ca884978`](https://unsplash.com/photos/1552664730-d307ca884978) |
-| `home-step-3-track.{webp,jpg}` | 80×80 | 160×160 | [Unsplash `photo-1522202176988-66273c2fd55f`](https://unsplash.com/photos/1522202176988-66273c2fd55f) |
+| `home-step-1-select.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | 80×80 | 160×160 | [Unsplash `photo-1499750310107-5fef28a66643`](https://unsplash.com/photos/1499750310107-5fef28a66643) |
+| `home-step-2-connect.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | 80×80 | 160×160 | [Unsplash `photo-1552664730-d307ca884978`](https://unsplash.com/photos/1552664730-d307ca884978) |
+| `home-step-3-track.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | 80×80 | 160×160 | [Unsplash `photo-1522202176988-66273c2fd55f`](https://unsplash.com/photos/1522202176988-66273c2fd55f) |
 
 Stored at 2× the rendered size so they stay sharp on high-DPI displays.
+
+`flag-gb.svg` and `flag-us.svg` (the hero's UK & US label) are drawn by us, not stock. They are images
+rather than 🇬🇧 🇺🇸 emoji because Windows shows those emoji as the letters "GB" and "US".
 
 ### Licensing
 

@@ -55,7 +55,8 @@ check('approval copy keeps the opt-out', () => {
 });
 
 check('the opening paragraph names who and where, with no placeholder brackets', () => {
-    assert.ok(html.includes('Pre-trained online assistants for your social media, blog, email, leads, website and more, for start-ups and small businesses in the UK and US.'));
+    // The 2026-12-18 hero: who and where in the first line under the headline (UK and US in bold).
+    assert.match(html, /A team of AI assistants for <strong[^>]*>UK and US<\/strong> start-ups and small businesses\./);
     assert.ok(!/\[the UK|countries you serve\]/.test(html), 'no Mystery Shopper placeholder shipped');
 });
 
