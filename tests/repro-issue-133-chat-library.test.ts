@@ -28,7 +28,8 @@ check('words from their message are looked up in names; filler words are not', (
     assert.ok(lookup, 'libraryLookupFromMessage is missing');
     const { words } = lookup!('Please put the branded Retirement slides back on this post');
     assert.deepStrictEqual(words, ['retirement']);
-    assert.deepStrictEqual(lookup!("my shop-front photo").words, ['shop-front']);
+    assert.deepStrictEqual(lookup!("my shop-front photo").words, ['shop', 'front']);
+    assert.deepStrictEqual(lookup!('move the second one to first and keep the last').words, [], 'slide-editing words searched');
 });
 
 check('the lookup is capped (no prompt flood from a pasted list)', () => {
@@ -50,6 +51,7 @@ check('the orchestrator looks up the named ones in the whole library before the 
     assert.ok(at > 0);
     const block = orch.slice(at, at + 700);
     assert.ok(block.includes('mergeLibraryPictures('), 'named pictures are not merged in');
+    assert.ok(block.includes('Promise.all(['), 'the three lookups run one after another');
     assert.ok(block.includes('ids: libraryLookup.ids') && block.includes('words: libraryLookup.words'));
     assert.ok(orch.includes('const libraryLookup = libraryLookupFromMessage(typed);'));
 });

@@ -283,6 +283,11 @@ const LOOKUP_STOPWORDS = new Set([
     'picture', 'pictures', 'please', 'post', 'should', 'slide', 'slides', 'some', 'than', 'that', 'their', 'them',
     'then', 'there', 'these', 'they', 'this', 'those', 'want', 'were', 'what', 'when', 'which', 'with', 'would',
     'your', 'content', 'library', 'video', 'videos', 'instead', 'replace', 'swap', 'change', 'put', 'use', 'using',
+    // Slide-editing words: "move the second one to first" names no picture.
+    'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'last', 'next',
+    'cover', 'start', 'beginning', 'move', 'here', 'keep', 'remove', 'delete', 'take', 'order', 'reorder', 'place',
+    'add', 'shorter', 'longer', 'punchier', 'less', 'vague', 'headline', 'headlines', 'text', 'words', 'thanks',
+    'thank', 'okay', 'great', 'good', 'yes', 'sure', 'also', 'still', 'does', 'doesn', "don't", 'didn', 'show',
 ]);
 
 /**
@@ -295,7 +300,8 @@ export function libraryLookupFromMessage(message: string): { ids: number[]; word
     const text = String(message ?? '');
     const ids = [...new Set([...text.matchAll(/#\s?(\d{1,9})\b/g)].map((m) => Number(m[1])).filter((n) => Number.isSafeInteger(n) && n > 0))]
         .slice(0, LIBRARY_NAMED_MAX);
-    const words = [...new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'-]{3,}/gu) ?? [])
+    // Hyphens split: "shop-front" finds a picture named "Shop front".
+    const words = [...new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}']{3,}/gu) ?? [])
         .map((w) => w.replace(/^'+|'+$/g, ''))
         .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !LOOKUP_STOPWORDS.has(w)))]
         .slice(0, LIBRARY_WORDS_MAX);
