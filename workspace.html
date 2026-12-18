@@ -13948,7 +13948,8 @@ function _pceSyncOwnSelection() {
     const fresh = slides ? _pceOwnPicked.filter(id => !slides.ids.includes(id)).length : 0;
     // The button acts on the post open in the editor; from the generate-post sheet with no post open
     // it could only say "open the post", so it doesn't show there.
-    const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && n > 1;
+    // One ticked picture only ADDS to slides already there: alone it would make a one-slide carousel.
+    const canSlides = !!slides && slides.editable && !_pcePickerAddOnly && (n > 1 || (n === 1 && slides.have > 0));
     // Replacing is one picture's job — with several ticked there is no single answer to "with
     // what" — and it needs something to replace.
     const canReplace = !_pcePickerAddOnly && n === 1 && (!canAdd || _pceHasClipToAddTo());
@@ -13975,7 +13976,14 @@ function _pceSyncOwnSelection() {
         add.classList.toggle('hidden', !canAdd);
         add.textContent = n === 1 ? 'Add' : `Add ${n} clips`;
     }
-    if (rep) rep.classList.toggle('hidden', !canReplace);
+    if (rep) {
+        rep.classList.toggle('hidden', !canReplace);
+        // Say which slide goes (issue #133): "Replace with this" on a carousel read as "use this
+        // picture", and swapped out every slide.
+        const swap = canReplace ? _pceSlideSwapTarget() : null;
+        rep.textContent = swap ? `Replace slide ${swap.index + 1}` : 'Replace with this';
+        rep.title = swap ? `Swaps slide ${swap.index + 1} of ${swap.ids.length} for this picture. The other slides stay.` : '';
+    }
 }
 
 window._pceOwnAdd = async function () {
@@ -14006,6 +14014,69 @@ function _pceOwnSlideLimits() {
 }
 
 /**
+ * Issue #133: ONE picture chosen for a post that already has several slides swaps the slide on screen
+ * and keeps the rest. Every single-picture door in the picture window (library Replace, upload, Canva,
+ * stock, AI) used to go through attach-draft-media, which empties the post's media first: a 7-slide
+ * branded carousel became one photo, with nothing to say the other six were going. Returns the slide
+ * list and the slot to swap, or null when the post holds one item (where replacing IS the answer).
+ */
+function _pceSlideSwapTarget() {
+    if (_pceClipAddMode || _pcePickerAddOnly) return null;
+    const post = _pcePickerPost();
+    if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) return null;
+    if (_pcePostIsVideo(post)) return null;
+    const ids = _pceSlideIds(post);
+    if (ids.length < 2) return null;
+    return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
+}
+
+/** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
+async function _pceSwapSlide(target, assetId) {
+    const id = Number(assetId);
+    // _pcePersistSlides saves to the post open NOW. If the user switched tab or post while an AI
+    // picture was being made, that is not the post this list belongs to: stop rather than overwrite it.
+    if (_rqReviewPostId !== target.postId) {
+        gpAiMediaBusy(false);
+        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. The picture is in My Content.', 'error');
+        return false;
+    }
+    // The slides as they are NOW: an AI picture takes ~20 s, and a slide moved, added or removed in
+    // the meantime must not be undone by writing back the list read before it. The slot is found by
+    // the picture that was on screen, so it follows that slide if it moved.
+    const current = _pceSlideIds(_rqPostCache[target.postId]);
+    if (current.length < 2) { gpAiMediaBusy(false); gpAiMediaStatus('The slides changed while that was being made. Nothing was replaced.', 'error'); return false; }
+    const was = current.indexOf(target.ids[target.index]);
+    const slot = was >= 0 ? was : Math.min(target.index, current.length - 1);
+    // set-post-slides de-dupes, so a picture that is already another slide MOVES here instead of
+    // the save quietly dropping one of the two.
+    const wanted = current.map((x, i) => (i === slot ? id : x)).filter((x, i) => i === slot || x !== id);
+    const took = await _pcePersistSlides(wanted);
+    const post = _rqPostCache[target.postId];
+    const now = _pceSlideIds(post);
+    if (!took || !now.includes(id)) {
+        gpAiMediaBusy(false);
+        gpAiMediaStatus('That picture couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
+        return false;
+    }
+    const at = now.indexOf(id);
+    _pceSlideIndex = at;
+    _rqReviewRenderActive();
+    const url = _pceSlides(post)[at]?.url;
+    const img = document.getElementById('gp-ai-media-thumb-img');
+    if (url && img) { img.src = url; img.classList.remove('hidden'); document.getElementById('gp-ai-media-thumb')?.classList.remove('hidden'); }
+    document.getElementById('gp-ai-own')?.classList.add('hidden');
+    document.getElementById('gp-ai-own-bar')?.classList.add('hidden');
+    document.getElementById('gp-ai-pexels')?.classList.add('hidden');
+    gpAiMediaBusy(false);
+    const others = now.length - 1;
+    const movedFrom = current.indexOf(id);
+    gpAiMediaStatus(movedFrom >= 0 && movedFrom !== slot
+        ? `That picture was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
+        : `Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
+    return true;
+}
+
+/**
  * The ticked pictures are ADDED after the post's existing slides, in tick order, through the one slide
  * write path — the same as the slide panel's "From your library" (it never replaces what is there).
  * Ticks are kept until the save has really taken, so a failure leaves the selection to retry.
@@ -14013,7 +14084,7 @@ function _pceOwnSlideLimits() {
 window._pceOwnUseAsSlides = async function () {
     const slides = _pceOwnSlideLimits();
     const picked = _pceOwnPicked.slice();
-    if (!slides || picked.length < 2) return;
+    if (!slides || !picked.length || (picked.length === 1 && !slides.have)) return;
     if (slides.picturesOnly && picked.some(id => (_pceOwnAssets[id] || {}).type === 'video')) return;
     const post = _pcePickerPost();
     if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) {
@@ -23496,6 +23567,19 @@ async function gpAiUseOwn() {
 // My Content" without stepping on an error message.
 async function gpAiSelectOwn(assetId) {
     if (!_gpCurrentPostId) return false;
+    const swap = _pceSlideSwapTarget();
+    if (swap) {
+        // A pictures-only carousel (Facebook multi-photo, Instagram carousel) can't publish a video slide.
+        const fmt = _pceActiveFormat(_rqPostCache[swap.postId]);
+        const pickedVideo = _gpAiMediaType === 'video' || (_pceOwnAssets[assetId] || {}).type === 'video';
+        if (pickedVideo && fmt?.m === 'image') {
+            gpAiMediaBusy(false);
+            gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+            return false;
+        }
+        gpAiMediaStatus('Replacing the slide…');
+        return _pceSwapSlide(swap, assetId);
+    }
     gpAiMediaStatus('Attaching media…');
     try {
         const res = await fetch('/.netlify/functions/attach-draft-media', {
@@ -23560,9 +23644,12 @@ async function gpAiUploadSelected(e) {
             gpAiMediaStatus(failures[0]?.message || 'Upload failed. Please try again.', 'error');
             return;
         }
+        const swapping = !!_pceSlideSwapTarget();
         const attached = await gpAiSelectOwn(assets[0].id);
         const spare = assets.length - 1;
-        if (attached && spare > 0) {
+        if (attached && spare > 0 && swapping) {
+            gpAiMediaStatus(`Slide ${_pceSlideIndex + 1} replaced with ${assets[0].name}. Your other slides are kept; the other ${spare} ${spare === 1 ? 'file is' : 'files are'} in My Content.`, 'ok');
+        } else if (attached && spare > 0) {
             gpAiMediaStatus(`Attached ${assets[0].name}. The other ${spare} ${spare === 1 ? 'file is' : 'files are'} saved in My Content.`);
         }
         if (attached && failures.length) {
@@ -23743,6 +23830,8 @@ async function gpAiSelectPexels(candidate) {
     const noun = _gpAiMediaType === 'video' ? 'video' : 'photo';
     const Noun = noun[0].toUpperCase() + noun.slice(1);
     gpAiMediaStatus(`Attaching ${noun}…`);
+    // A carousel swaps one slide (issue #133): append makes the asset without touching the post.
+    const swap = _gpAiMediaType === 'video' ? null : _pceSlideSwapTarget();
     try {
         const res = await fetch('/.netlify/functions/pexels-search', {
             method: 'POST',
@@ -23750,10 +23839,16 @@ async function gpAiSelectPexels(candidate) {
             // append:true makes the server create the asset WITHOUT putting it on the post, so an
             // added clip does not replace the clip it is being added to. The credit line is applied
             // either way — the footage publishes inside the render just the same.
-            body: JSON.stringify({ action: 'select', postId: _gpCurrentPostId, candidate, mediaType: _gpAiMediaType, applyToGroup: gpApplyToGroup(), append: _pceClipAddMode }),
+            body: JSON.stringify({ action: 'select', postId: _gpCurrentPostId, candidate, mediaType: _gpAiMediaType, applyToGroup: gpApplyToGroup(), append: _pceClipAddMode || !!swap }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { gpAiMediaStatus(d.error || `Could not attach the ${noun}.`, 'error'); return; }
+        if (swap) {
+            if (await _pceSwapSlide(swap, d.assetId) && d.attributionAppended) {
+                gpAiMediaStatus(`Slide ${_pceSlideIndex + 1} replaced, and a credit line was added to your caption. Your other slides are kept.`, 'ok');
+            }
+            return;
+        }
         if (_pceClipAddMode) {
             await _pceAppendClipAssets([{ id: d.assetId, url: candidate.url, name: candidate.title || 'Stock clip' }]);
             _pceExitClipAddMode();
@@ -23810,18 +23905,29 @@ async function gpAiRunGenerate() {
     const typed = _gpAiGenTyped();
     gpAiMediaBusy(true);
     gpAiMediaStatus('Generating an image… this usually takes ~20 seconds.');
+    // Read BEFORE the call: the server puts the new picture on the post on its own, and on a carousel
+    // that empties every slide. Put them back with the new picture in this one's place (issue #133).
+    const swap = _pceSlideSwapTarget();
     try {
         const res = await fetch('/.netlify/functions/regenerate-post-media', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             // Typed words win; blank lets the assistant decide (the server falls back to the drafter's
             // own picture idea, then the caption — regenerate-post-media.ts).
-            body: JSON.stringify({ postId: _gpCurrentPostId, prompt: typed || _gpAiMediaPrompt || undefined, applyToGroup: gpApplyToGroup() }),
+            body: JSON.stringify({ postId: _gpCurrentPostId, prompt: typed || _gpAiMediaPrompt || undefined, applyToGroup: gpApplyToGroup(), append: !!swap }),
         });
         const d = await res.json().catch(() => ({}));
         if (res.status === 402) { gpAiMediaStatus(_gpCap && _gpCap.unifiedTaskMetering ? "Your monthly tasks are used up — they reset on the 1st, or upgrade for more." : "You're out of image credits — upgrade to generate more.", 'error'); gpAiMediaBusy(false); return; }
         if (res.status === 422) { gpAiMediaStatus(d.error || 'That description was flagged. Try different wording.', 'error'); gpAiMediaBusy(false); return; }
         if (!res.ok) { gpAiMediaStatus(d.error || 'Could not generate an image.', 'error'); gpAiMediaBusy(false); return; }
+        // append: the server made the picture without touching the post, so a failed swap really
+        // does leave the slides as they were.
+        if (swap && d.assetId) {
+            if (await _pceSwapSlide(swap, d.assetId) && d.wordsDropped) {
+                gpAiMediaStatus(`Slide ${_pceSlideIndex + 1} replaced. The words you asked for aren\u2019t on it: add them with "Add text" on the slide.`, 'ok');
+            }
+            return;
+        }
         gpAiMirrorToSiblings(d.postIds, d.thumbnailUrl, 'image');
         gpAiShowThumb(d.thumbnailUrl, 'image');
         // Picture first, words second: words the request asked to see ON the picture come back as
