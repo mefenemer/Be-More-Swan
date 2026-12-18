@@ -20,7 +20,7 @@ as the fallback. Both are the same pixel dimensions.
 | File | Rendered at | Stored | Source |
 |---|---|---|---|
 | `home-hero-relaxing.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | ~600&nbsp;px wide | 1200×800 | [Pexels 3755021](https://www.pexels.com/photo/3755021/) |
-| `home-hero-soup.{webp,jpg}` | ~520×176 (draft card in the hero, since 2026-12-18) | 1040×520 | [Unsplash `w6ftFbPCs9I`](https://unsplash.com/photos/soup-bowls-with-feta-and-seeds-w6ftFbPCs9I) ("Autumn Soup" by Cala; `photo-1476718406336-bb5a9690ee2a`, `&w=1040&h=520&fit=crop&crop=entropy&q=72`) |
+| `home-hero-soup.{webp,jpg}` | ~520×176 (draft card in the hero, since 2026-12-18) | 1040×520 | [Unsplash `w6ftFbPCs9I`](https://unsplash.com/photos/soup-bowls-with-feta-and-seeds-w6ftFbPCs9I) ("Autumn Soup" by Cala; `photo-1476718406336-bb5a9690ee2a`, `&w=1040&h=520&fit=crop&crop=entropy`, JPEG at `&q=72`, WebP at `&q=60&fm=webp` so the WebP stays the smaller file) |
 | `home-case-study-prints.{webp,jpg}` | ~568×450 | 1140×760 | [Pexels 4050291](https://www.pexels.com/photo/4050291/) |
 | `home-step-1-select.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | 80×80 | 160×160 | [Unsplash `photo-1499750310107-5fef28a66643`](https://unsplash.com/photos/1499750310107-5fef28a66643) |
 | `home-step-2-connect.{webp,jpg}` — not on the home page since the 2026-12-18 hero rebuild; kept in case it returns | 80×80 | 160×160 | [Unsplash `photo-1552664730-d307ca884978`](https://unsplash.com/photos/1552664730-d307ca884978) |
