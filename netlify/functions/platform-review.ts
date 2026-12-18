@@ -1,7 +1,7 @@
 // netlify/functions/platform-review.ts
 // The signed-in person's own review OF Be More Swan (src/utils/platform-reviews.ts).
 //
-//   GET                                          → { setUp, ask, review, destinations, isBeta, incentiveNote }
+//   GET                                          → { setUp, ask, review, destinations, isBeta, freeAccess, incentiveNote }
 //   POST { action: 'shown' | 'later' | 'never' }  → { ok }       the in-app ask appeared / maybe later / don't ask again
 //   POST { action: 'submit', rating, body, displayName?, displayDetail?, consentToPublish?, source? } → { review, destinations }
 //        source 'email' when they came from an admin's emailed request (workspace.html?review=1)
@@ -18,8 +18,8 @@ import { platformReviews } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { CONFIG_KEYS, getPlatformConfig } from '../../src/utils/platform-config';
 import {
-    askInputFor, BETA_INCENTIVE_NOTE, cleanDestinations, cleanPlatformReview, DESTINATION_KEYS, destinationList,
-    isMissingTable, recordAsk, shouldAsk, wasOnBeta, type DestinationKey,
+    askInputFor, cleanDestinations, cleanPlatformReview, DESTINATION_KEYS, destinationList,
+    freeAccessFor, incentiveNoteFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
 } from '../../src/utils/platform-reviews';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -44,15 +44,15 @@ export default withLambda(async (event) => {
 
     try {
         if (method === 'GET') {
-            const [input, [review], isBeta, dest] = await Promise.all([
+            const [input, [review], freeAccess, dest] = await Promise.all([
                 askInputFor(db, userId, organisationId, !!ctx.impersonation),
                 db.select().from(platformReviews).where(eq(platformReviews.userId, userId)).limit(1),
-                wasOnBeta(db, organisationId),
+                freeAccessFor(db, organisationId),
                 destinations(),
             ]);
             return json(200, {
                 setUp: true, ask: shouldAsk(input).ask, review: review ? publicReview(review) : null,
-                destinations: dest, isBeta, incentiveNote: isBeta ? BETA_INCENTIVE_NOTE : null,
+                destinations: dest, isBeta: freeAccess === 'beta', freeAccess, incentiveNote: incentiveNoteFor(freeAccess),
             });
         }
 
@@ -81,7 +81,7 @@ export default withLambda(async (event) => {
         const c = cleanPlatformReview(body);
         if (!c.ok) return json(400, { error: c.error });
         const now = new Date();
-        const incentiveNote = (await wasOnBeta(db, organisationId)) ? BETA_INCENTIVE_NOTE : null;
+        const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));
         const values = { ...c.value, organisationId, incentiveNote, status: 'pending', decidedBy: null, decidedAt: null, updatedAt: now };
         const [row] = await db.insert(platformReviews).values({ userId, source: body.source === 'email' ? 'email' : 'in_app', ...values })
             .onConflictDoUpdate({ target: platformReviews.userId, set: values }).returning();

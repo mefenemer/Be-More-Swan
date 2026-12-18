@@ -15,9 +15,9 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { plans, platformReviewAsks, platformReviews, scheduledPosts, users } from '../../db/schema';
+import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
 
 type Db = ReturnType<typeof getDb>;
@@ -25,6 +25,19 @@ type Db = ReturnType<typeof getDb>;
 export const REVIEW_TEXT_MAX = 2000;
 export const NAME_MAX = 80;
 export const BETA_INCENTIVE_NOTE = 'Received free access during beta';
+export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
+
+/**
+ * Free access we gave this workspace, which a review must disclose (DMCC Act 2024). Owner, 2026-12-18:
+ * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
+ * a free-workspace invite (a 100%-off coupon made for them) or a complimentary month (Admin →
+ * Override subscription). NOT counted: the free trial (open to everyone, nothing given to them in
+ * particular) and referral reward months (earned by referring, not given by us). A 100%-off coupon an
+ * admin handed out by hand, outside a free-workspace invite, is only in Stripe and is not seen here.
+ */
+export type FreeAccess = 'beta' | 'comped' | null;
+export const incentiveNoteFor = (f: FreeAccess): string | null =>
+    f === 'beta' ? BETA_INCENTIVE_NOTE : f === 'comped' ? COMPED_INCENTIVE_NOTE : null;
 
 export const ASK_RULES = {
     minAccountDays: 14,
@@ -148,6 +161,21 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
     const [row] = await db.select({ id: plans.id }).from(plans)
         .where(and(eq(plans.organisationId, organisationId), eq(plans.planType, BETA_PLAN_TYPE))).limit(1);
     return !!row;
+}
+
+/** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
+ *  read on its own, so a table not yet created on one database never hides the beta answer. */
+export async function freeAccessFor(db: Db, organisationId: number): Promise<FreeAccess> {
+    if (await wasOnBeta(db, organisationId)) return 'beta';
+    const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
+    const [[comp], [invite]] = await Promise.all([
+        quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
+            .where(and(eq(billingOverrides.workspaceId, organisationId), eq(billingOverrides.action, 'comp_month'))).limit(1)),
+        quiet(db.select({ id: freeWorkspaceInvites.id }).from(freeWorkspaceInvites)
+            .innerJoin(userOrganisations, eq(userOrganisations.userId, freeWorkspaceInvites.registeredUserId))
+            .where(and(eq(userOrganisations.organisationId, organisationId), eq(userOrganisations.role, 'owner'), isNull(freeWorkspaceInvites.cancelledAt))).limit(1)),
+    ]);
+    return comp || invite ? 'comped' : null;
 }
 
 /** Everything shouldAsk needs, read in one go. */

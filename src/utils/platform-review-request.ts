@@ -8,22 +8,28 @@
 // how happy they seem is review gating, which both sites and UK law forbid. A smaller link still
 // opens the in-app form, which is the only place a review becomes quotable on our own pages.
 //
-// Which email: anyone whose workspace was ever on the beta gets the beta wording (it must say they
-// had free access — DMCC Act 2024); everyone else gets the customer wording, which offers nothing.
+// Which email (freeAccessFor): beta testers get the beta wording, workspaces an admin gave free access
+// get the "free access from Be More Swan" wording — both ask them to say so (DMCC Act 2024) — and
+// everyone else gets the customer wording, which offers nothing.
 
 import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { organisations, platformReviewAsks, platformReviews, userOrganisations, users } from '../../db/schema';
 import { sendTemplatedEmail } from './email';
 import { CONFIG_KEYS, getPlatformConfig } from './platform-config';
-import { cleanDestinations, recordRequest, wasOnBeta, type Destinations } from './platform-reviews';
+import { cleanDestinations, freeAccessFor, recordRequest, type Destinations, type FreeAccess } from './platform-reviews';
 
 type Db = ReturnType<typeof getDb>;
 
 export const REVIEW_REQUEST_TRIGGERS = {
     beta: 'platform_review_request',
+    free: 'platform_review_request_free',
     customer: 'platform_review_request_customer',
 } as const;
+
+/** Pure: which email. Anyone we gave free access to must be asked to disclose it. */
+export const triggerFor = (f: FreeAccess) =>
+    f === 'beta' ? REVIEW_REQUEST_TRIGGERS.beta : f === 'comped' ? REVIEW_REQUEST_TRIGGERS.free : REVIEW_REQUEST_TRIGGERS.customer;
 
 export type ReviewRequestResult =
     | { ok: true; to: string; triggerKey: string }
@@ -75,7 +81,7 @@ export async function sendReviewRequest(db: Db, o: {
     const missing = missingDestinations(destinations);
     if (missing) return { ok: false, status: 409, error: missing };
 
-    const triggerKey = (await wasOnBeta(db, o.organisationId)) ? REVIEW_REQUEST_TRIGGERS.beta : REVIEW_REQUEST_TRIGGERS.customer;
+    const triggerKey = triggerFor(await freeAccessFor(db, o.organisationId));
     const sent = await sendTemplatedEmail({
         triggerKey, to: o.ownerEmail,
         vars: reviewRequestVars({ firstName: o.ownerFirstName, workspaceName: o.workspaceName, baseUrl: o.baseUrl, destinations }),

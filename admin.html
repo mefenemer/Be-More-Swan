@@ -11884,7 +11884,7 @@ async function wsAskReview(orgId) {
   const ok = await window.confirmModal(
     `Email <strong>${escAdm(owner.email)}</strong> (${escAdm(d.workspace.name || '')}) asking for an honest review of Be More Swan?<br><br>` +
     'The email has two buttons, <strong>Review on Trustpilot</strong> and <strong>Review on G2</strong>, the same for everyone, plus a link to write it in the app. ' +
-    'Beta testers are reminded to mention their free access. No reward is offered.',
+    'If we gave them free access (beta, a free workspace or a comped month), the email asks them to say so. No reward is offered.',
     { title: 'Ask for a review', confirmLabel: 'Send email' });
   if (!ok) return;
   try {

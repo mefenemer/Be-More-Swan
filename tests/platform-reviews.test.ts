@@ -9,11 +9,11 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    ASK_RULES, BETA_INCENTIVE_NOTE, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
+    ASK_RULES, BETA_INCENTIVE_NOTE, COMPED_INCENTIVE_NOTE, incentiveNoteFor, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
-import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars } from '../src/utils/platform-review-request';
+import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars, triggerFor } from '../src/utils/platform-review-request';
 
 let passed = 0;
 let total = 0;
@@ -127,7 +127,7 @@ console.log('\nThe law and the wiring');
 check('beta testers\' reviews say they had free access', () => {
     assert.match(BETA_INCENTIVE_NOTE, /free access/i);
     const fn = read('netlify/functions/platform-review.ts');
-    assert.ok(fn.includes('wasOnBeta(db, organisationId)) ? BETA_INCENTIVE_NOTE'), 'submit stamps the note server-side');
+    assert.ok(fn.includes('const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));'), 'submit stamps the note server-side');
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'platform_review_request');
     assert.ok(t, 'platform_review_request is in the catalog');
     assert.match(t!.bodyHtml, /free access/i);
@@ -176,9 +176,36 @@ check('both emails send everyone straight to Trustpilot AND G2, plus the in-app 
     }
 });
 
-check('the customer email never mentions a beta or free access; the beta one always does', () => {
+check('the customer email never mentions a beta or free access; the beta and free ones always do', () => {
     assert.ok(!/(beta|free access|testing)/i.test(tpl(REVIEW_REQUEST_TRIGGERS.customer).bodyHtml));
-    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /free access/i);
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /free access during the beta/i);
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml, /gave you free access, please say so/i);
+    assert.ok(!/beta/i.test(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml), 'the free email does not call them beta testers');
+});
+
+check('free access picks the email and the note on the review (beta, comped, or none)', () => {
+    assert.strictEqual(triggerFor('beta'), REVIEW_REQUEST_TRIGGERS.beta);
+    assert.strictEqual(triggerFor('comped'), REVIEW_REQUEST_TRIGGERS.free);
+    assert.strictEqual(triggerFor(null), REVIEW_REQUEST_TRIGGERS.customer);
+    assert.strictEqual(incentiveNoteFor('beta'), BETA_INCENTIVE_NOTE);
+    assert.strictEqual(incentiveNoteFor('comped'), COMPED_INCENTIVE_NOTE);
+    assert.strictEqual(incentiveNoteFor(null), null);
+    assert.match(COMPED_INCENTIVE_NOTE, /free access/i);
+});
+
+check('comped = an admin comp month or an owner who joined through a free-workspace invite; trials do not count', () => {
+    const src = read('src/utils/platform-reviews.ts');
+    const fn = src.slice(src.indexOf('export async function freeAccessFor'), src.indexOf('/** Everything shouldAsk needs'));
+    assert.ok(fn.length > 200, 'freeAccessFor found');
+    assert.ok(fn.includes("eq(billingOverrides.action, 'comp_month')"));
+    assert.ok(fn.includes("eq(userOrganisations.role, 'owner'), isNull(freeWorkspaceInvites.cancelledAt)"));
+    assert.ok(!/trial/i.test(fn), 'a free trial is open to all, so it is not an incentive');
+    assert.ok(fn.includes('if (isMissingTable(err)) return []'), 'a missing table never breaks the form');
+});
+
+check('the in-app form names the right kind of free access', () => {
+    const ui = read('src/components/platform-review.js');
+    assert.strictEqual((ui.match(/state\.freeAccess === 'beta' \? 'during the beta' : 'from Be More Swan'/g) || []).length, 2);
 });
 
 check('every merge tag in both emails is a declared variable', () => {
@@ -203,9 +230,9 @@ check('the merge values carry both links and nothing about the person\'s rating'
     assert.ok(!/rating/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the sender never looks at a rating');
 });
 
-check('the beta email is chosen by wasOnBeta; both admin paths share one sender', () => {
+check('the email is chosen by freeAccessFor; both admin paths share one sender', () => {
     const src = read('src/utils/platform-review-request.ts');
-    assert.ok(src.includes('(await wasOnBeta(db, o.organisationId)) ? REVIEW_REQUEST_TRIGGERS.beta : REVIEW_REQUEST_TRIGGERS.customer'));
+    assert.ok(src.includes('const triggerKey = triggerFor(await freeAccessFor(db, o.organisationId));'));
     assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
     const fn = read('netlify/functions/admin-platform-reviews.ts');
     assert.ok(fn.includes("action === 'request_review'"));
