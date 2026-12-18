@@ -191,7 +191,7 @@ export const CARD_LABELS: Record<string, string> = {
     campaign_edit_proposal: "Change a campaign's details",
     campaign_learning_proposal: 'Keep a lesson from a campaign',
     campaign_strategy_proposal: 'Start a campaign or add orders to one',
-    carousel_slides: "Change a carousel's slides: reword, remove, move or add text slides",
+    carousel_slides: "Change a carousel's slides: reword, remove, move or add text slides, or put pictures from My Content in as slides (also to put a carousel back)",
     campaign_task_update: 'Update a task for a person on a campaign',
     chat_questions: 'Ask a few quick questions with tap-to-answer choices',
     class_sessions: 'Add class or event sessions',
