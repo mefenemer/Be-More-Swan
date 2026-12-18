@@ -17,7 +17,7 @@ import type { getDb } from '../../db/client';
 import { organisations, platformReviewAsks, platformReviews, userOrganisations, users } from '../../db/schema';
 import { sendTemplatedEmail } from './email';
 import { CONFIG_KEYS, getPlatformConfig } from './platform-config';
-import { cleanDestinations, freeAccessFor, recordRequest, type Destinations, type FreeAccess } from './platform-reviews';
+import { cleanDestinations, freeAccessDetail, recordRequest, type Destinations, type FreeAccess } from './platform-reviews';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -81,7 +81,10 @@ export async function sendReviewRequest(db: Db, o: {
     const missing = missingDestinations(destinations);
     if (missing) return { ok: false, status: 409, error: missing };
 
-    const triggerKey = triggerFor(await freeAccessFor(db, o.organisationId));
+    // Under-disclosing is the risk, so a Stripe we could not read stops the send (freeAccessDetail).
+    const free = await freeAccessDetail(db, o.organisationId);
+    if (free.stripeUnchecked) return { ok: false, status: 503, error: 'Could not check Stripe for a free coupon just now, so nothing was sent. Try again in a minute.' };
+    const triggerKey = triggerFor(free.access);
     const sent = await sendTemplatedEmail({
         triggerKey, to: o.ownerEmail,
         vars: reviewRequestVars({ firstName: o.ownerFirstName, workspaceName: o.workspaceName, baseUrl: o.baseUrl, destinations }),

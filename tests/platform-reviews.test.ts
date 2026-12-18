@@ -14,7 +14,7 @@ import {
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
 import { drizzle } from 'drizzle-orm/pg-proxy';
-import { freeAccessFor } from '../src/utils/platform-reviews';
+import { freeAccessDetail, isFreeByDiscount, type StripeCheck } from '../src/utils/platform-reviews';
 import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars, triggerFor } from '../src/utils/platform-review-request';
 
 let passed = 0;
@@ -197,8 +197,8 @@ check('free access picks the email and the note on the review (beta, comped, or 
 
 check('comped = an admin comp month or trial extension, or an owner who joined through a free-workspace invite; trials do not count', () => {
     const src = read('src/utils/platform-reviews.ts');
-    const fn = src.slice(src.indexOf('export async function freeAccessFor'), src.indexOf('/** Everything shouldAsk needs'));
-    assert.ok(fn.length > 200, 'freeAccessFor found');
+    const fn = src.slice(src.indexOf('export async function freeAccessDetail'), src.indexOf('/** Best effort: Stripe unreadable'));
+    assert.ok(fn.length > 200, 'freeAccessDetail found');
     assert.ok(fn.includes('inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS])'));
     assert.deepStrictEqual([...COMPED_OVERRIDE_ACTIONS], ['comp_month', 'extend_trial'], 'a comp month and an admin trial extension both count');
     assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
@@ -237,9 +237,11 @@ check('the merge values carry both links and nothing about the person\'s rating'
     assert.ok(!/rating/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the sender never looks at a rating');
 });
 
-check('the email is chosen by freeAccessFor; both admin paths share one sender', () => {
+check('the email is chosen by freeAccessDetail; both admin paths share one sender', () => {
     const src = read('src/utils/platform-review-request.ts');
-    assert.ok(src.includes('const triggerKey = triggerFor(await freeAccessFor(db, o.organisationId));'));
+    assert.ok(src.includes('const free = await freeAccessDetail(db, o.organisationId);'));
+    assert.ok(src.includes("if (free.stripeUnchecked) return { ok: false, status: 503,"), 'Stripe unreadable stops the send: never under-disclose');
+    assert.ok(src.includes('const triggerKey = triggerFor(free.access);'));
     assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
     const fn = read('netlify/functions/admin-platform-reviews.ts');
     assert.ok(fn.includes("action === 'request_review'"));
@@ -253,9 +255,21 @@ check('admin: Workspaces detail has the Ask for a review button, for platform_co
     assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
-// freeAccessFor runs for real against a stand-in database that answers by table.
-async function runFreeAccess(answers: { beta?: boolean; comp?: boolean; invite?: boolean | 'missing' }) {
+console.log('\nA 100%-off Stripe coupon (isFreeByDiscount)');
+
+const terms = (monthly: number, discount: string | null) => ({ billed: { monthly, currency: 'GBP', discount, interval: 'month' as const } });
+check('£0 because of a discount is free access; a part discount or a £0 price with no discount is not', () => {
+    assert.strictEqual(isFreeByDiscount(terms(0, 'DDREOG55 100% off')), true);
+    assert.strictEqual(isFreeByDiscount(terms(55.3, 'FOUNDER30 30% off')), false);
+    assert.strictEqual(isFreeByDiscount(terms(0, null)), false);
+    assert.strictEqual(isFreeByDiscount(terms(79, null)), false);
+});
+
+// freeAccessDetail runs for real against a stand-in database that answers by table, and a stand-in Stripe.
+type Answers = { beta?: boolean; comp?: boolean; invite?: boolean | 'missing'; sub?: string; stripe?: 'free' | 'part' | 'down' };
+async function runFreeAccess(answers: Answers) {
     const seen: string[] = [];
+    const stripeCalls: string[] = [];
     const db = drizzle(async (q: string) => {
         seen.push(q);
         const hit = (yes: boolean | undefined) => ({ rows: yes ? [[1]] : [] });
@@ -267,26 +281,41 @@ async function runFreeAccess(answers: { beta?: boolean; comp?: boolean; invite?:
             assert.ok(q.includes('"billing_overrides"."action" in ('), 'filters on the comped actions');
             return hit(answers.comp);
         }
+        if (q.includes('select "stripe_subscription_id" from "plans"')) {
+            assert.ok(q.includes('"plans"."status" in (') && q.includes('"plans"."plan_type" not in ('), 'the current paid subscription only');
+            return { rows: answers.sub ? [[answers.sub]] : [] };
+        }
         if (q.includes('from "plans"')) return hit(answers.beta);
         throw new Error('unexpected query: ' + q);
     });
-    return { result: await freeAccessFor(db as any, 42), seen };
+    const stripeCheck: StripeCheck = async (id) => {
+        stripeCalls.push(id);
+        if (answers.stripe === 'down') return null;
+        return terms(answers.stripe === 'free' ? 0 : 41.3, answers.stripe === 'free' ? 'DDREOG55 100% off' : 'FOUNDER30 30% off') as any;
+    };
+    return { detail: await freeAccessDetail(db as any, 42, stripeCheck), seen, stripeCalls };
 }
 
 (async () => {
-    console.log('\nfreeAccessFor, run');
-    const cases: Array<[string, Parameters<typeof runFreeAccess>[0], string | null]> = [
-        ['ever on the beta → beta (and nothing else is read)', { beta: true, comp: true }, 'beta'],
-        ['an admin comp month → comped', { comp: true }, 'comped'],
-        ['an invite they checked out with → comped', { invite: true }, 'comped'],
-        ['nothing given → null', {}, null],
-        ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped'],
+    console.log('\nfreeAccessDetail, run');
+    const cases: Array<[string, Answers, string | null, boolean, number]> = [
+        // name, answers, access, stripeUnchecked, Stripe calls
+        ['ever on the beta → beta (and nothing else is read)', { beta: true, comp: true, sub: 'sub_1', stripe: 'free' }, 'beta', false, 0],
+        ['an admin comp month → comped, without asking Stripe', { comp: true, sub: 'sub_1', stripe: 'free' }, 'comped', false, 0],
+        ['an invite they checked out with → comped', { invite: true }, 'comped', false, 0],
+        ['a 100%-off coupon added in Stripe (Kudzu) → comped', { sub: 'sub_kudzu', stripe: 'free' }, 'comped', false, 1],
+        ['a 30%-off coupon → not free access', { sub: 'sub_1', stripe: 'part' }, null, false, 1],
+        ['Stripe unreadable → unknown, flagged as unchecked', { sub: 'sub_1', stripe: 'down' }, null, true, 1],
+        ['no subscription → null, Stripe not asked', {}, null, false, 0],
+        ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped', false, 0],
     ];
-    for (const [name, answers, want] of cases) {
+    for (const [name, answers, want, unchecked, calls] of cases) {
         total++;
         try {
-            const { result, seen } = await runFreeAccess(answers);
-            assert.strictEqual(result, want);
+            const { detail, seen, stripeCalls } = await runFreeAccess(answers);
+            assert.strictEqual(detail.access, want);
+            assert.strictEqual(detail.stripeUnchecked, unchecked);
+            assert.strictEqual(stripeCalls.length, calls, 'Stripe calls');
             if (want === 'beta') assert.strictEqual(seen.length, 1, 'beta answers on the first read');
             else assert.ok(seen.some((q) => q.includes(`"metadata"->>'targetUserId' IN`)) && seen.some((q) => q.includes('"plans"."created_at" >= "free_workspace_invites"."registered_at"')));
             passed++; console.log(`  ✓ ${name}`);

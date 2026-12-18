@@ -15,11 +15,13 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
 import { FREE_PLAN_TYPES } from '../config/beta-plan';
+import Stripe from 'stripe';
+import { readSubscriptionTerms, type SubscriptionTerms } from './admin-workspace-stripe';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -32,9 +34,11 @@ export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
  * Free access we gave this workspace, which a review must disclose (DMCC Act 2024). Owner, 2026-12-18:
  * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
  * a free-workspace invite (a 100%-off coupon made for them), a complimentary month or a trial
- * extension (Admin → Override subscription). NOT counted: the ordinary free trial (open to everyone,
- * nothing given to them in particular) and referral reward months (earned by referring, not given by us). A 100%-off coupon an
- * admin handed out by hand, outside a free-workspace invite, is only in Stripe and is not seen here.
+ * extension (Admin → Override subscription), or a subscription Stripe bills at £0 because of a
+ * discount (a 100%-off coupon added by hand — owner, 2026-12-18, after Kudzu Collaborations). NOT
+ * counted: the ordinary free trial (open to everyone, nothing given to them in particular) and
+ * referral reward months (earned by referring, not given by us). A coupon that has already run out
+ * is gone from the subscription, so Stripe no longer shows it.
  */
 export type FreeAccess = 'beta' | 'comped' | null;
 /** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
@@ -177,8 +181,26 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
  *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
  *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
  *    free access, and a workspace whose subscription predates the invite was not the free one. */
-export async function freeAccessFor(db: Db, organisationId: number): Promise<FreeAccess> {
-    if (await wasOnBeta(db, organisationId)) return 'beta';
+/** Reads one subscription's billed terms from Stripe; null when it cannot. Injected in tests. */
+export type StripeCheck = (subscriptionId: string) => Promise<SubscriptionTerms | null>;
+export interface FreeAccessDetail { access: FreeAccess; stripeUnchecked: boolean }
+/** Plan statuses that mean "this is the subscription they are on now". */
+export const CURRENT_PLAN_STATUSES = ['active', 'past_due', 'cancelling', 'downgrading'] as const;
+
+/** Pure: Stripe bills nothing BECAUSE of a discount — a 100%-off coupon. A £0 price with no
+ *  discount is not something we gave them. */
+export const isFreeByDiscount = (t: Pick<SubscriptionTerms, 'billed'>): boolean => !!t.billed.discount && t.billed.monthly === 0;
+
+/** Same key and client the Workspaces page uses (admin-api.ts). No key → no check. */
+export function defaultStripeCheck(): StripeCheck | null {
+    const key = process.env.STRIPE_SECRET_KEY;
+    if (!key) return null;
+    const stripe = new Stripe(key, { apiVersion: '2026-05-27.dahlia' });
+    return (id) => readSubscriptionTerms(stripe, id, 4000);
+}
+
+export async function freeAccessDetail(db: Db, organisationId: number, stripeCheck: StripeCheck | null = defaultStripeCheck()): Promise<FreeAccessDetail> {
+    if (await wasOnBeta(db, organisationId)) return { access: 'beta', stripeUnchecked: false };
     const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
     const ownerIds = sql`(SELECT uo.user_id::text FROM user_organisations uo WHERE uo.organisation_id = ${organisationId} AND uo.role = 'owner')`;
     const [[comp], [invite]] = await Promise.all([
@@ -197,7 +219,25 @@ export async function freeAccessFor(db: Db, organisationId: number): Promise<Fre
                 gte(plans.createdAt, freeWorkspaceInvites.registeredAt),
             )).limit(1)),
     ]);
-    return comp || invite ? 'comped' : null;
+    if (comp || invite) return { access: 'comped', stripeUnchecked: false };
+
+    // A 100%-off coupon added in Stripe by hand is only in Stripe. Read the current subscription.
+    const [sub] = await db.select({ id: plans.stripeSubscriptionId }).from(plans)
+        .where(and(eq(plans.organisationId, organisationId), isNotNull(plans.stripeSubscriptionId),
+            inArray(plans.status, [...CURRENT_PLAN_STATUSES]), notInArray(plans.planType, [...FREE_PLAN_TYPES])))
+        .orderBy(desc(plans.createdAt)).limit(1);
+    if (!sub?.id) return { access: null, stripeUnchecked: false };
+    const terms = stripeCheck ? await stripeCheck(sub.id) : null;
+    if (!terms) return { access: null, stripeUnchecked: true };
+    return { access: isFreeByDiscount(terms) ? 'comped' : null, stripeUnchecked: false };
+}
+
+/** Best effort: Stripe unreadable counts as no Stripe discount. The emailed request uses
+ *  freeAccessDetail instead, and refuses to send when Stripe could not be checked. */
+export async function freeAccessFor(db: Db, organisationId: number, stripeCheck?: StripeCheck | null): Promise<FreeAccess> {
+    const d = await freeAccessDetail(db, organisationId, stripeCheck === undefined ? defaultStripeCheck() : stripeCheck);
+    if (d.stripeUnchecked) console.warn('[platform-reviews] Stripe unreadable; free access by coupon not checked for org', organisationId);
+    return d.access;
 }
 
 /** Everything shouldAsk needs, read in one go. */
