@@ -91,6 +91,10 @@ export type AdminAction =
     | 'coupon_create'
     | 'coupon_update'
     | 'coupon_delete'
+    // Free workspaces (Admin → Workspaces → Create a free workspace): a 100%-off code + an email.
+    | 'free_workspace_invite'
+    | 'free_workspace_resend'
+    | 'free_workspace_cancel'
     // End of beta (Admin → Customers → Beta testers): emails customers and decides when they pause.
     | 'beta_ending_update'
     | 'beta_notice_sent'

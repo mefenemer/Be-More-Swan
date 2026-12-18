@@ -9,9 +9,13 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    ASK_RULES, BETA_INCENTIVE_NOTE, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
+    ASK_RULES, BETA_INCENTIVE_NOTE, COMPED_INCENTIVE_NOTE, COMPED_OVERRIDE_ACTIONS, incentiveNoteFor, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
+import { EMAIL_VARIABLES } from '../src/utils/email-template';
+import { drizzle } from 'drizzle-orm/pg-proxy';
+import { freeAccessFor } from '../src/utils/platform-reviews';
+import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars, triggerFor } from '../src/utils/platform-review-request';
 
 let passed = 0;
 let total = 0;
@@ -125,7 +129,7 @@ console.log('\nThe law and the wiring');
 check('beta testers\' reviews say they had free access', () => {
     assert.match(BETA_INCENTIVE_NOTE, /free access/i);
     const fn = read('netlify/functions/platform-review.ts');
-    assert.ok(fn.includes('wasOnBeta(db, organisationId)) ? BETA_INCENTIVE_NOTE'), 'submit stamps the note server-side');
+    assert.ok(fn.includes('const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));'), 'submit stamps the note server-side');
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'platform_review_request');
     assert.ok(t, 'platform_review_request is in the catalog');
     assert.match(t!.bodyHtml, /free access/i);
@@ -158,4 +162,135 @@ check('admin: Reviews view, nav entry, loader and beta-tester button', () => {
     assert.ok(read('netlify/functions/admin-beta.ts').includes("action === 'review_request'"));
 });
 
-console.log(`\n${passed}/${total} passed`);
+console.log('\nAsking any workspace by email (platform-review-request.ts)');
+
+const DEST = { trustpilot: 'https://uk.trustpilot.com/evaluate/bemoreswan.com', g2: 'https://www.g2.com/products/be-more-swan/take_survey' };
+const tpl = (k: string) => TEMPLATE_DEFAULTS.find((x) => x.triggerKey === k)!;
+
+check('both emails send everyone straight to Trustpilot AND G2, plus the in-app form', () => {
+    for (const k of Object.values(REVIEW_REQUEST_TRIGGERS)) {
+        const t = tpl(k);
+        assert.ok(t, `${k} is in the catalog`);
+        assert.ok(t.bodyHtml.includes('href="{{review.trustpilot_url}}"'), `${k}: Trustpilot button`);
+        assert.ok(t.bodyHtml.includes('href="{{review.g2_url}}"'), `${k}: G2 button`);
+        assert.ok(t.bodyHtml.includes('href="{{link.action_url}}"'), `${k}: in-app link`);
+        assert.ok(!/(voucher|gift card|discount|prize|reward)/i.test(t.bodyHtml), `${k}: no reward offered`);
+    }
+});
+
+check('the customer email never mentions a beta or free access; the beta and free ones always do', () => {
+    assert.ok(!/(beta|free access|testing)/i.test(tpl(REVIEW_REQUEST_TRIGGERS.customer).bodyHtml));
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /free access during the beta/i);
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml, /gave you free access, please say so/i);
+    assert.ok(!/beta/i.test(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml), 'the free email does not call them beta testers');
+});
+
+check('free access picks the email and the note on the review (beta, comped, or none)', () => {
+    assert.strictEqual(triggerFor('beta'), REVIEW_REQUEST_TRIGGERS.beta);
+    assert.strictEqual(triggerFor('comped'), REVIEW_REQUEST_TRIGGERS.free);
+    assert.strictEqual(triggerFor(null), REVIEW_REQUEST_TRIGGERS.customer);
+    assert.strictEqual(incentiveNoteFor('beta'), BETA_INCENTIVE_NOTE);
+    assert.strictEqual(incentiveNoteFor('comped'), COMPED_INCENTIVE_NOTE);
+    assert.strictEqual(incentiveNoteFor(null), null);
+    assert.match(COMPED_INCENTIVE_NOTE, /free access/i);
+});
+
+check('comped = an admin comp month or trial extension, or an owner who joined through a free-workspace invite; trials do not count', () => {
+    const src = read('src/utils/platform-reviews.ts');
+    const fn = src.slice(src.indexOf('export async function freeAccessFor'), src.indexOf('/** Everything shouldAsk needs'));
+    assert.ok(fn.length > 200, 'freeAccessFor found');
+    assert.ok(fn.includes('inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS])'));
+    assert.deepStrictEqual([...COMPED_OVERRIDE_ACTIONS], ['comp_month', 'extend_trial'], 'a comp month and an admin trial extension both count');
+    assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
+    assert.ok(fn.includes("and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId))"), 'the filed workspace counts only for an old row with no target user');
+    assert.ok(!/or\(\s*eq\(billingOverrides\.workspaceId/.test(fn), 'a comp for a mere member never labels the paying owner');
+    assert.ok(fn.includes("isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES])"), 'an invite counts only once they checked out');
+    assert.ok(fn.includes('gte(plans.createdAt, freeWorkspaceInvites.registeredAt)'), 'not a workspace whose subscription predates the invite');
+    assert.ok(!/'trial'/.test(fn), 'a free trial is open to all, so it is not an incentive');
+    assert.ok(fn.includes('if (isMissingTable(err)) return []'), 'a missing table never breaks the form');
+});
+
+check('the in-app form names the right kind of free access', () => {
+    const ui = read('src/components/platform-review.js');
+    assert.strictEqual((ui.match(/state\.freeAccess === 'beta' \? 'during the beta' : 'from Be More Swan'/g) || []).length, 2);
+});
+
+check('every merge tag in both emails is a declared variable', () => {
+    const declared = new Set(EMAIL_VARIABLES.map((v) => v.key));
+    for (const k of Object.values(REVIEW_REQUEST_TRIGGERS)) {
+        const tags = [...(tpl(k).bodyHtml + tpl(k).subject).matchAll(/\{\{\s*([\w.]+)/g)].map((m) => m[1]);
+        for (const tag of tags) assert.ok(declared.has(tag), `${k}: {{${tag}}} is declared`);
+    }
+});
+
+check('refuses to send unless both links are set (a button must never be empty)', () => {
+    assert.strictEqual(missingDestinations(DEST), null);
+    assert.match(missingDestinations({ trustpilot: DEST.trustpilot })!, /G2 review link/);
+    assert.match(missingDestinations({})!, /Trustpilot and G2 review links/);
+});
+
+check('the merge values carry both links and nothing about the person\'s rating', () => {
+    const v = reviewRequestVars({ firstName: 'Sam', workspaceName: 'Acme', baseUrl: 'https://bemoreswan.com', destinations: DEST });
+    assert.deepStrictEqual(v.review, { trustpilot_url: DEST.trustpilot, g2_url: DEST.g2 });
+    assert.strictEqual(v.link.action_url, 'https://bemoreswan.com/workspace.html?review=1');
+    const src = read('src/utils/platform-review-request.ts');
+    assert.ok(!/rating/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the sender never looks at a rating');
+});
+
+check('the email is chosen by freeAccessFor; both admin paths share one sender', () => {
+    const src = read('src/utils/platform-review-request.ts');
+    assert.ok(src.includes('const triggerKey = triggerFor(await freeAccessFor(db, o.organisationId));'));
+    assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
+    const fn = read('netlify/functions/admin-platform-reviews.ts');
+    assert.ok(fn.includes("action === 'request_review'"));
+    assert.ok(fn.includes('await sendReviewRequest(db,'));
+});
+
+check('admin: Workspaces detail has the Ask for a review button, for platform_config admins', () => {
+    const a = read('admin.html');
+    assert.ok(a.includes("includes('platform_config') ? `<button type=\"button\" onclick=\"wsAskReview("));
+    assert.ok(a.includes('async function wsAskReview(orgId)'));
+    assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
+});
+
+// freeAccessFor runs for real against a stand-in database that answers by table.
+async function runFreeAccess(answers: { beta?: boolean; comp?: boolean; invite?: boolean | 'missing' }) {
+    const seen: string[] = [];
+    const db = drizzle(async (q: string) => {
+        seen.push(q);
+        const hit = (yes: boolean | undefined) => ({ rows: yes ? [[1]] : [] });
+        if (q.includes('from "free_workspace_invites"')) {
+            if (answers.invite === 'missing') throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+            return hit(answers.invite === true);
+        }
+        if (q.includes('from "billing_overrides"')) {
+            assert.ok(q.includes('"billing_overrides"."action" in ('), 'filters on the comped actions');
+            return hit(answers.comp);
+        }
+        if (q.includes('from "plans"')) return hit(answers.beta);
+        throw new Error('unexpected query: ' + q);
+    });
+    return { result: await freeAccessFor(db as any, 42), seen };
+}
+
+(async () => {
+    console.log('\nfreeAccessFor, run');
+    const cases: Array<[string, Parameters<typeof runFreeAccess>[0], string | null]> = [
+        ['ever on the beta → beta (and nothing else is read)', { beta: true, comp: true }, 'beta'],
+        ['an admin comp month → comped', { comp: true }, 'comped'],
+        ['an invite they checked out with → comped', { invite: true }, 'comped'],
+        ['nothing given → null', {}, null],
+        ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped'],
+    ];
+    for (const [name, answers, want] of cases) {
+        total++;
+        try {
+            const { result, seen } = await runFreeAccess(answers);
+            assert.strictEqual(result, want);
+            if (want === 'beta') assert.strictEqual(seen.length, 1, 'beta answers on the first read');
+            else assert.ok(seen.some((q) => q.includes(`"metadata"->>'targetUserId' IN`)) && seen.some((q) => q.includes('"plans"."created_at" >= "free_workspace_invites"."registered_at"')));
+            passed++; console.log(`  ✓ ${name}`);
+        } catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
+    }
+    console.log(`\n${passed}/${total} passed`);
+})();

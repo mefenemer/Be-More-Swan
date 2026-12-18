@@ -10,6 +10,7 @@ import { checkRateLimit, getClientIp } from '../../src/utils/rate-limit';
 import { isRegistrationLocked } from '../../src/utils/platform-config';
 import { BETA_PLAN_TYPE, getBetaMasterPlan, isBetaApplicant } from '../../src/utils/beta-testers';
 import { claimPartnerInvite, findPartnerByInviteToken } from '../../src/utils/partner-applications';
+import { findOpenFreeInvite, markFreeInviteRegistered } from '../../src/utils/free-workspace-invites';
 import { resolveInviteCode } from '../../src/utils/invite-codes';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { businessDomainOf } from '../../src/utils/email-domain';
@@ -103,8 +104,16 @@ export default withLambda(async (event) => {
         }
         if (partnerInvite) planTier = null;   // a partner account starts on the normal free trial, no checkout
 
+        // FREE WORKSPACES (src/utils/free-workspace-invites.ts): an admin invited this email from
+        // Admin → Workspaces. It may register while registration is locked, and it goes to checkout
+        // for the invited plan, where verify.ts adds the 100%-off code. The admin's choice beats the
+        // beta plan — it was made for this person on purpose.
+        phase = 'free-invite-check';
+        const freeInvite = partnerInvite ? null : await findOpenFreeInvite(db, email);
+        if (freeInvite) { isBeta = false; planTier = freeInvite.tierKey; }
+
         // US-ADM-3.2.1: New registration lock
-        if (!isBeta && !partnerInvite && await isRegistrationLocked()) {
+        if (!isBeta && !partnerInvite && !freeInvite && await isRegistrationLocked()) {
             // `waitlist: true` sends register.html on to /waitlist — the edge redirect is the first
             // line, but it fails open, so this is the one that actually holds. The beta hint is for
             // the beta sign-up link (register.html?beta=1), which is let past the edge.
@@ -348,6 +357,9 @@ export default withLambda(async (event) => {
             try { await claimPartnerInvite(db, partnerInvite.id, resultUser.id); }
             catch (err) { console.error('[register] partner claim failed — link the account in Admin → Partners:', err); }
         }
+
+        // Free workspace invite: note that they have signed up (Admin → Workspaces shows it).
+        if (freeInvite && resultUser) await markFreeInviteRegistered(db, freeInvite.id, resultUser.id);
 
         // US-GAP-8.2: Record workspace referral if signup came from a referral link
         if (referralRef && resultUser) {

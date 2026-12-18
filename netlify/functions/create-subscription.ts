@@ -1,6 +1,7 @@
 import { config } from 'dotenv';
 import * as path from 'path';
 import Stripe from 'stripe';
+import { promoCodeIsForSomeoneElse } from '../../src/utils/coupon-rules';
 
 config({ path: path.resolve(process.cwd(), '.env') });
 
@@ -81,9 +82,18 @@ export default withLambda(async (event) => {
     // SC3: Apply promotion code discount if provided (validated by validate-promo.ts)
     let chargeGbp        = baseChargeGbp;
     let discountAmountGbp: number | null = null;
+    let promoForSomeoneElse = false;
+    // The Stripe customer a tied code belongs to (a free workspace invite). Stripe checks the code
+    // against this exact customer, so the subscription must be made on it, not on whichever
+    // customer with this email happens to be newest.
+    let promoCustomer: Stripe.Customer | null = null;
     if (promotionCodeId) {
         try {
-            const promoCode = await stripe.promotionCodes.retrieve(promotionCodeId, { expand: ['promotion.coupon'] });
+            const promoCode = await stripe.promotionCodes.retrieve(promotionCodeId, { expand: ['promotion.coupon', 'customer'] });
+            // A code tied to one customer (a free workspace invite) is for that email only. Stripe
+            // would refuse it below too; this says so before a subscription is made.
+            if (promoCodeIsForSomeoneElse(promoCode.customer as any, user.email)) promoForSomeoneElse = true;
+            else if (promoCode.customer && typeof promoCode.customer !== 'string') promoCustomer = promoCode.customer as Stripe.Customer;
             const coupon    = promoCode.promotion.coupon;
             if (coupon && typeof coupon !== 'string' && coupon.valid) {
                 if (coupon.percent_off) {
@@ -98,6 +108,9 @@ export default withLambda(async (event) => {
         } catch (promoErr: any) {
             console.warn('[create-subscription] Could not retrieve promo code — ignoring:', promoErr.message);
         }
+        if (promoForSomeoneElse) {
+            return { statusCode: 400, body: JSON.stringify({ error: 'This code is not valid or has expired.' }) };
+        }
     }
 
     const billingCycleLabel = billingCycle === 'annual'
@@ -110,9 +123,10 @@ export default withLambda(async (event) => {
     // index), so a customer created moments ago is found on the very next call.
     const customerName = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email;
     let customer: Stripe.Customer;
-    const existingCustomers = await stripe.customers.list({ email: user.email, limit: 1 });
-    if (existingCustomers.data.length > 0) {
-      customer = existingCustomers.data[0];
+    const existingCustomers = promoCustomer ? null : await stripe.customers.list({ email: user.email, limit: 1 });
+    const reuse = promoCustomer ?? existingCustomers?.data[0] ?? null;
+    if (reuse) {
+      customer = reuse;
       // Ensure our linking metadata is present (customers created elsewhere may lack it).
       if (customer.metadata?.auraUserId !== user.id.toString()) {
         customer = await stripe.customers.update(customer.id, {

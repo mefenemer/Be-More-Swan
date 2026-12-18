@@ -40,7 +40,8 @@ console.log('homepage-faq-2026-11-03');
 
 check('every question is a visible H3 followed by its answer', () => {
     assert.ok(start > -1, '#home-faq present');
-    assert.strictEqual((faq.match(/<h3\b/g) || []).length, 8);
+    // 9 since 2026-12-18: "Why not just use ChatGPT or Claude, or build my own agents?" (links to /be-more-swan-vs-chatgpt).
+    assert.strictEqual((faq.match(/<h3\b/g) || []).length, 9);
     assert.ok(!faq.includes('<details'), 'answers are not collapsed');
 });
 
@@ -82,10 +83,18 @@ check('connectors named as working are Live on connections.html, and the Coming-
     if (!live('Notion')) assert.ok(!/\bNotion\b/.test(read('index.html')), 'the homepage names Notion only once it is Live');
 });
 
+check('the ChatGPT / own-agents answer links to its comparison page', () => {
+    const i = faq.indexOf('Why not just use ChatGPT or Claude, or build my own agents?');
+    assert.ok(i > -1, 'question present');
+    const answer = faq.slice(i, faq.indexOf('</p>', i));
+    assert.ok(answer.includes('href="be-more-swan-vs-chatgpt.html"'), 'links to the comparison page');
+    assert.ok(/own inbox/.test(answer), 'email is from the customer\'s own mailbox, never ours');
+});
+
 check('the JSON-LD matches the questions, with prices once baked', () => {
     const data = ld(bakePlanPriceSlots(html, PLANS).html);
     assert.strictEqual(data['@type'], 'FAQPage');
-    assert.strictEqual(data.mainEntity.length, 8);
+    assert.strictEqual(data.mainEntity.length, 9);
     const cost = data.mainEntity.find((e: { name: string }) => e.name === 'What does it cost?');
     assert.match(cost.acceptedAnswer.text, /^The Workflow Saver is £29\/month and The Busywork Buster is £69\/month\. /);
 });

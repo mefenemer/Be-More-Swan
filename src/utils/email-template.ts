@@ -198,6 +198,10 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     { key: 'digest.hours_saved', label: 'Hours saved (7 days)', group: 'Digest', sample: '6.5' },
     { key: 'digest.tasks_used', label: 'Tasks used this month', group: 'Digest', sample: '118' },
     { key: 'digest.task_allowance', label: 'Monthly task allowance', group: 'Digest', sample: '500' },
+    // Free workspace invite (src/utils/free-workspace-invites.ts) — filled per invite by the admin.
+    { key: 'free.plan_name', label: 'Free plan name', group: 'Billing', sample: 'The Workflow Saver' },
+    { key: 'free.free_for', label: 'How long it is free', group: 'Billing', sample: 'free for as long as you’re with us' },
+    { key: 'free.email', label: 'Email they must sign up with', group: 'Billing', sample: 'owner@example.com' },
     // End of beta (src/utils/beta-ending.ts) — the offer is worked out per workspace before sending.
     { key: 'beta.ends_on', label: 'Beta end date', group: 'Billing', sample: 'Friday 13 November 2026' },
     { key: 'beta.plan_name', label: 'Plan offered', group: 'Billing', sample: 'The Workflow Saver' },
@@ -222,6 +226,9 @@ export const EMAIL_VARIABLES: EmailVariable[] = [
     { key: 'feature.title', label: 'Feature request title', group: 'Support', sample: 'Bulk post scheduling' },
     { key: 'feature.your_part', label: '"you suggested" or "you voted for"', group: 'Support', sample: 'you suggested' },
     { key: 'feature.into_title', label: 'Request it was combined into (Merge)', group: 'Support', sample: 'Schedule posts in bulk' },
+    // Review requests (src/utils/platform-review-request.ts) — Be More Swan's own links, from Admin → Reviews.
+    { key: 'review.trustpilot_url', label: 'Trustpilot review link', group: 'System', sample: 'https://uk.trustpilot.com/evaluate/bemoreswan.com' },
+    { key: 'review.g2_url', label: 'G2 review link', group: 'System', sample: 'https://www.g2.com/products/be-more-swan/take_survey' },
     { key: 'link.action_url', label: 'Primary action URL', group: 'System', sample: `${BASE_URL}/dashboard.html` },
     { key: 'system.app_url', label: 'App URL', group: 'System', sample: BASE_URL },
 ];

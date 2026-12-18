@@ -2988,6 +2988,25 @@ export const billingCoupons = pgTable("billing_coupons", {
   deletedAt: timestamp("deleted_at"),
 });
 
+// ── Free workspace invites — Admin → Workspaces → "Create a free workspace" ─────────────────
+// See db/z-free-workspace-invites.sql. The free part is a single-use 100%-off billing_coupons row;
+// this row says who it is for and which plan. One open invite per email per Stripe account.
+export const freeWorkspaceInvites = pgTable("free_workspace_invites", {
+  id: serial().primaryKey(),
+  email: text("email").notNull(),
+  companyName: text("company_name").notNull(),
+  contactFirstName: text("contact_first_name"),
+  tierKey: text("tier_key").notNull(),
+  couponId: integer("coupon_id").notNull().references(() => billingCoupons.id),
+  livemode: boolean("livemode").notNull(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  lastSentAt: timestamp("last_sent_at"),
+  registeredUserId: integer("registered_user_id").references(() => users.id, { onDelete: "set null" }),
+  registeredAt: timestamp("registered_at"),
+  cancelledAt: timestamp("cancelled_at"),
+});
+
 // ── Plan moves — Admin → Customers → Plan moves ──────────────────────────────────────
 // See db/z-plan-moves.sql. One row per customer per bulk move; the Stripe subscription schedule does
 // the switch at renewal and stripe-webhook.ts marks the row applied. One 'scheduled' row per org.

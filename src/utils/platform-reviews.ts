@@ -15,16 +15,33 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { plans, platformReviewAsks, platformReviews, scheduledPosts, users } from '../../db/schema';
+import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
+import { FREE_PLAN_TYPES } from '../config/beta-plan';
 
 type Db = ReturnType<typeof getDb>;
 
 export const REVIEW_TEXT_MAX = 2000;
 export const NAME_MAX = 80;
 export const BETA_INCENTIVE_NOTE = 'Received free access during beta';
+export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
+
+/**
+ * Free access we gave this workspace, which a review must disclose (DMCC Act 2024). Owner, 2026-12-18:
+ * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
+ * a free-workspace invite (a 100%-off coupon made for them), a complimentary month or a trial
+ * extension (Admin → Override subscription). NOT counted: the ordinary free trial (open to everyone,
+ * nothing given to them in particular) and referral reward months (earned by referring, not given by us). A 100%-off coupon an
+ * admin handed out by hand, outside a free-workspace invite, is only in Stripe and is not seen here.
+ */
+export type FreeAccess = 'beta' | 'comped' | null;
+/** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
+ *  counts (owner, 2026-12-18): unlike the ordinary trial, it was given to them in particular. */
+export const COMPED_OVERRIDE_ACTIONS = ['comp_month', 'extend_trial'] as const;
+export const incentiveNoteFor = (f: FreeAccess): string | null =>
+    f === 'beta' ? BETA_INCENTIVE_NOTE : f === 'comped' ? COMPED_INCENTIVE_NOTE : null;
 
 export const ASK_RULES = {
     minAccountDays: 14,
@@ -148,6 +165,39 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
     const [row] = await db.select({ id: plans.id }).from(plans)
         .where(and(eq(plans.organisationId, organisationId), eq(plans.planType, BETA_PLAN_TYPE))).limit(1);
     return !!row;
+}
+
+/** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
+ *  read on its own, so a table not yet created on one database never hides the beta answer.
+ *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
+ *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked
+ *    arbitrarily (admin-billing-override.ts) — even one where they are only a member — so it is used
+ *    only for an old row with no targetUserId. An owner of several workspaces may over-disclose;
+ *    a paying owner is never labelled for a comp given to one of their members.
+ *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
+ *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
+ *    free access, and a workspace whose subscription predates the invite was not the free one. */
+export async function freeAccessFor(db: Db, organisationId: number): Promise<FreeAccess> {
+    if (await wasOnBeta(db, organisationId)) return 'beta';
+    const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
+    const ownerIds = sql`(SELECT uo.user_id::text FROM user_organisations uo WHERE uo.organisation_id = ${organisationId} AND uo.role = 'owner')`;
+    const [[comp], [invite]] = await Promise.all([
+        quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
+            .where(and(inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS]), or(
+                sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`,
+                and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId)),
+            ))).limit(1)),
+        quiet(db.select({ id: freeWorkspaceInvites.id }).from(freeWorkspaceInvites)
+            .innerJoin(userOrganisations, eq(userOrganisations.userId, freeWorkspaceInvites.registeredUserId))
+            .innerJoin(plans, eq(plans.organisationId, userOrganisations.organisationId))
+            .where(and(
+                eq(userOrganisations.organisationId, organisationId), eq(userOrganisations.role, 'owner'),
+                isNull(freeWorkspaceInvites.cancelledAt), isNotNull(freeWorkspaceInvites.registeredAt),
+                isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES]),
+                gte(plans.createdAt, freeWorkspaceInvites.registeredAt),
+            )).limit(1)),
+    ]);
+    return comp || invite ? 'comped' : null;
 }
 
 /** Everything shouldAsk needs, read in one go. */

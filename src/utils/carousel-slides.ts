@@ -273,6 +273,47 @@ export function describeSlides(current: CurrentSlide[]): string[] {
     });
 }
 
+/** Most My Content items the user can name by # in one message (the rest of their message is ignored). */
+export const LIBRARY_NAMED_MAX = 20;
+/** Most words from their message looked up in My Content names. */
+export const LIBRARY_WORDS_MAX = 5;
+const LOOKUP_STOPWORDS = new Set([
+    'about', 'after', 'again', 'back', 'been', 'before', 'both', 'branded', 'carousel', 'could', 'from', 'have',
+    'image', 'images', 'into', 'just', 'like', 'make', 'mine', 'more', 'need', 'only', 'other', 'photo', 'photos',
+    'picture', 'pictures', 'please', 'post', 'should', 'slide', 'slides', 'some', 'than', 'that', 'their', 'them',
+    'then', 'there', 'these', 'they', 'this', 'those', 'want', 'were', 'what', 'when', 'which', 'with', 'would',
+    'your', 'content', 'library', 'video', 'videos', 'instead', 'replace', 'swap', 'change', 'put', 'use', 'using',
+    // Slide-editing words: "move the second one to first" names no picture.
+    'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'last', 'next',
+    'cover', 'start', 'beginning', 'move', 'here', 'keep', 'remove', 'delete', 'take', 'order', 'reorder', 'place',
+    'add', 'shorter', 'longer', 'punchier', 'less', 'vague', 'headline', 'headlines', 'text', 'words', 'thanks',
+    'thank', 'okay', 'great', 'good', 'yes', 'sure', 'also', 'still', 'does', 'doesn', "don't", 'didn', 'show',
+]);
+
+/**
+ * Issue #133 follow-up: the chat lists only the newest pictures, so an older one the user means ("put my
+ * shop front photo back", "use #812") was invisible. What in their message to look up in the WHOLE library:
+ * every "#N" they name, and a few name words. Pure; the caller still reads each through the org's own
+ * library, so nothing named here is trusted.
+ */
+export function libraryLookupFromMessage(message: string): { ids: number[]; words: string[] } {
+    const text = String(message ?? '');
+    const ids = [...new Set([...text.matchAll(/#\s?(\d{1,9})\b/g)].map((m) => Number(m[1])).filter((n) => Number.isSafeInteger(n) && n > 0))]
+        .slice(0, LIBRARY_NAMED_MAX);
+    // Hyphens split: "shop-front" finds a picture named "Shop front".
+    const words = [...new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}']{3,}/gu) ?? [])
+        .map((w) => w.replace(/^'+|'+$/g, ''))
+        .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !LOOKUP_STOPWORDS.has(w)))]
+        .slice(0, LIBRARY_WORDS_MAX);
+    return { ids, words };
+}
+
+/** The pictures the user named first, then the newest, each once. Pure. */
+export function mergeLibraryPictures(named: LibraryPicture[], newest: LibraryPicture[]): LibraryPicture[] {
+    const seen = new Set<number>();
+    return [...named, ...newest].filter((p) => (seen.has(p.assetId) ? false : (seen.add(p.assetId), true)));
+}
+
 /** The My Content pictures the chat may add, as its prompt lists them. Pure. */
 export function describeLibrary(pictures: LibraryPicture[]): string[] {
     return pictures.map((p) => `#${p.assetId} ${p.kind === 'card' ? 'text slide' : p.kind === 'video' ? 'video' : 'photo'}${p.name ? `: “${p.name.replace(/\s+/g, ' ').trim().slice(0, 90)}”` : ''}`);
