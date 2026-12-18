@@ -215,6 +215,7 @@ check('our checkout refuses a tied code for anyone else, before Stripe does', ()
     assert.ok(cs.includes("expand: ['promotion.coupon', 'customer']"), 'create-subscription must expand the customer');
     assert.ok(/promoCodeIsForSomeoneElse\(promoCode\.customer as any, user\.email\)/.test(cs));
     assert.ok(cs.indexOf('if (promoForSomeoneElse)') < cs.indexOf('stripe.subscriptions.create('), 'refuse before any subscription is made');
+    assert.ok(cs.includes('const reuse = promoCustomer ?? existingCustomers?.data[0] ?? null;'), 'a tied code must be used on its own customer, not the newest with this email');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}\n`);
