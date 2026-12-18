@@ -1,6 +1,7 @@
 import { config } from 'dotenv';
 import * as path from 'path';
 import Stripe from 'stripe';
+import { promoCodeIsForSomeoneElse } from '../../src/utils/coupon-rules';
 
 config({ path: path.resolve(process.cwd(), '.env') });
 
@@ -81,9 +82,13 @@ export default withLambda(async (event) => {
     // SC3: Apply promotion code discount if provided (validated by validate-promo.ts)
     let chargeGbp        = baseChargeGbp;
     let discountAmountGbp: number | null = null;
+    let promoForSomeoneElse = false;
     if (promotionCodeId) {
         try {
-            const promoCode = await stripe.promotionCodes.retrieve(promotionCodeId, { expand: ['promotion.coupon'] });
+            const promoCode = await stripe.promotionCodes.retrieve(promotionCodeId, { expand: ['promotion.coupon', 'customer'] });
+            // A code tied to one customer (a free workspace invite) is for that email only. Stripe
+            // would refuse it below too; this says so before a subscription is made.
+            if (promoCodeIsForSomeoneElse(promoCode.customer as any, user.email)) promoForSomeoneElse = true;
             const coupon    = promoCode.promotion.coupon;
             if (coupon && typeof coupon !== 'string' && coupon.valid) {
                 if (coupon.percent_off) {
@@ -97,6 +102,9 @@ export default withLambda(async (event) => {
             }
         } catch (promoErr: any) {
             console.warn('[create-subscription] Could not retrieve promo code — ignoring:', promoErr.message);
+        }
+        if (promoForSomeoneElse) {
+            return { statusCode: 400, body: JSON.stringify({ error: 'This code is not valid or has expired.' }) };
         }
     }
 

@@ -10,7 +10,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateCouponInput } from '../src/utils/coupon-rules';
+import { validateCouponInput, promoCodeIsForSomeoneElse } from '../src/utils/coupon-rules';
 import {
     validateFreeWorkspaceInput, freeWorkspaceCode, freeWorkspaceCoupon, freeForLine, freeSignUpUrl,
     freeWorkspaceEmailVars, freeCheckoutPath, stripeLivemode,
@@ -184,6 +184,37 @@ check('the migration matches the schema', () => {
         assert.ok(sqlText.includes(col) && schema.includes(`"${col}"`), `${col} missing from the SQL or schema.ts`);
     }
     assert.ok(/CREATE TABLE IF NOT EXISTS free_workspace_invites/.test(sqlText));
+});
+
+console.log('\nThe code works only for the invited email');
+
+check('a code tied to a customer is for that email only; an open code is for anyone', () => {
+    assert.strictEqual(promoCodeIsForSomeoneElse(null, 'sam@acme.co.uk'), false);
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: 'sam@acme.co.uk' }, 'sam@acme.co.uk'), false);
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: ' Sam@Acme.co.uk ' }, 'sam@acme.co.uk'), false, 'case and spaces do not matter');
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: 'sam@acme.co.uk' }, 'mallory@evil.test'), true);
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: 'sam@acme.co.uk' }, null), true);
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: null }, 'sam@acme.co.uk'), true, 'a customer with no email cannot vouch for anyone');
+    assert.strictEqual(promoCodeIsForSomeoneElse({ email: 'sam@acme.co.uk', deleted: true }, 'sam@acme.co.uk'), true);
+    assert.strictEqual(promoCodeIsForSomeoneElse('cus_123', 'sam@acme.co.uk'), true, 'an unexpanded id is never treated as open');
+});
+
+check('the admin function restricts the Stripe promotion code to a customer with the invited email', () => {
+    const fn = read('netlify/functions/admin-free-workspaces.ts');
+    assert.ok(fn.includes('stripe.customers.list({ email: input.email, limit: 1 })'), 'reuse a customer that already has this email');
+    assert.ok(/stripe\.customers\.create\(\{\s*email: input\.email/.test(fn), 'otherwise make one for the invited email');
+    assert.ok(fn.includes('promotionCodes.create({ ...stripePromotionCodeParams(c, coupon.id), customer: customerId })'), 'the code must carry customer:');
+    assert.ok(/if \(madeCustomer\) await stripe\.customers\.del\(customerId\)/.test(fn), 'a failed code must not leave a stray customer');
+});
+
+check('our checkout refuses a tied code for anyone else, before Stripe does', () => {
+    const vp = read('netlify/functions/validate-promo.ts');
+    assert.ok(vp.includes("expand: ['data.promotion.coupon', 'data.customer']"), 'validate-promo must expand the customer');
+    assert.ok(/if \(promoCode\.customer\) \{[\s\S]{0,300}promoCodeIsForSomeoneElse\(/.test(vp));
+    const cs = read('netlify/functions/create-subscription.ts');
+    assert.ok(cs.includes("expand: ['promotion.coupon', 'customer']"), 'create-subscription must expand the customer');
+    assert.ok(/promoCodeIsForSomeoneElse\(promoCode\.customer as any, user\.email\)/.test(cs));
+    assert.ok(cs.indexOf('if (promoForSomeoneElse)') < cs.indexOf('stripe.subscriptions.create('), 'refuse before any subscription is made');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}\n`);
