@@ -32,6 +32,7 @@ console.log('site-plan-prices');
 
 check('the homepage, as the audit reads it, quotes the prices a visitor sees', () => {
     const text = textOf(fillPlanPriceMarkers(read('index.html'), PLANS));
+    assert.match(text, /Plans from £29\/month/);
     assert.match(text, /Plans start at £29\/month/);
     assert.match(text, /The Workflow Saver \(£29\/month\)/);
     assert.match(text, /The Busywork Buster \(£69\/month\)/);
@@ -39,11 +40,13 @@ check('the homepage, as the audit reads it, quotes the prices a visitor sees', (
 });
 
 check('a price that is missing keeps the whole sentence out, as it stays hidden on screen', () => {
-    // Only the £29 price known: the hero's "Plans start at" line needs nothing else, so it shows;
+    // Only the £29 price known: the hero's "Plans from" tick needs nothing else, so it shows;
     // the What's Included line also names the £69 plan, so all of it stays out.
     const text = textOf(fillPlanPriceMarkers(read('index.html'), [PLANS[0]]));
     assert.match(text, /No hidden tiers\./);
-    assert.match(text, /Plans start at £29\/month, and you can try/);
+    // The hero's tick and the How it works strip need only the £29 price, so both show.
+    assert.match(text, /Plans from £29\/month/);
+    assert.match(text, /Plans start at £29\/month/);
     assert.doesNotMatch(text, /The Workflow Saver \(|\(\/month\)| at \/month/);
     assert.doesNotMatch(textOf(fillPlanPriceMarkers(read('index.html'), [])), /\/month/);
 });
