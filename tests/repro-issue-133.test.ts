@@ -69,10 +69,11 @@ function sandbox(slideIds: number[], slideIndex: number) {
         _gpAiMediaType: 'image',
         _pceOwnAssets: {},
         _pceActiveFormat: () => ({ m: 'image', max: 20 }),
+        _rqReviewGroupIds: [6108],
     };
     vm.createContext(ctx);
-    const src = ['_pceSlideSwapTarget', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
-    vm.runInContext(src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
+    const src = ['_pceSlideSwapTarget', '_pceSlidesTakeVideo', '_pceNoVideoSlideWhy', '_pceSwapSlide', 'gpAiSelectOwn'].map(fnSource).join('\n');
+    vm.runInContext('const _PCE_VIDEO_SLIDE_PLATFORMS = ["threads"];\n' + src + '\nthis.gpAiSelectOwn = gpAiSelectOwn; this._pceSlideSwapTarget = _pceSlideSwapTarget; this._pceSwapSlide = _pceSwapSlide;', ctx);
     return { ctx, post, calls, persisted, statuses };
 }
 
@@ -118,7 +119,7 @@ await check('adding a clip (add mode) never takes the slide-swap path', async ()
 
 await check('stock and AI pictures take the same swap on a carousel', () => {
     const stock = fnSource('gpAiSelectPexels');
-    assert.ok(stock.includes("const swap = _gpAiMediaType === 'video' ? null : _pceSlideSwapTarget();"));
+    assert.ok(stock.includes('const swap = _pceSlideSwapTarget();'), 'videos too since the follow-up: tests/repro-issue-133-video.test.ts');
     assert.ok(stock.includes('append: _pceClipAddMode || !!swap'), 'stock asset made without touching the post');
     assert.ok(stock.indexOf('if (swap) {') < stock.indexOf('gpAiShowThumb('), 'swap happens before the one-picture path');
     const ai = fnSource('gpAiRunGenerate');
@@ -143,7 +144,7 @@ await check('review: a failed swap clears the busy state and says the slides are
     ctx._pcePersistSlides = async () => false;
     assert.strictEqual(await ctx.gpAiSelectOwn(3033), false);
     assert.strictEqual(busy, false);
-    assert.ok(statuses.includes('That picture couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
+    assert.ok(statuses.includes('That couldn\u2019t replace the slide. Your slides are unchanged.'), statuses.join(' | '));
 });
 
 await check('review: a video is refused on a pictures-only carousel, slides untouched', async () => {
@@ -182,7 +183,7 @@ await check('review: a video tile ticked in picture mode is refused on a picture
 await check('review: a picture that moves from another slide says so', async () => {
     const { ctx, statuses } = sandbox(SLIDES, 0);
     await ctx.gpAiSelectOwn(3032);
-    assert.ok(statuses.includes('That picture was slide 7, so it moved to slide 1. The carousel now has 6 slides.'), statuses.join(' | '));
+    assert.ok(statuses.includes('That was slide 7, so it moved to slide 1. The carousel now has 6 slides.'), statuses.join(' | '));
 });
 
 await check('the library bar names the slide, and one ticked picture can be added as a slide', () => {

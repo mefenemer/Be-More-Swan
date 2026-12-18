@@ -14024,10 +14024,49 @@ function _pceSlideSwapTarget() {
     if (_pceClipAddMode || _pcePickerAddOnly) return null;
     const post = _pcePickerPost();
     if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) return null;
-    if (_pcePostIsVideo(post)) return null;
+    // Two or more items on the post IS a carousel, whatever its media type reads as or whether it has a
+    // saved format: a one-video post (a Reel) keeps ONE attached asset and its other clips in the edit
+    // list (video_edit), so it never gets here. Carousels whose first slide was a clip, including drafted
+    // ones with no format_key, used to fall through to the full replace (issue #133 follow-up).
     const ids = _pceSlideIds(post);
     if (ids.length < 2) return null;
+    // A one-item VIDEO format (a Reel) is never a carousel, even if old data left several asset ids on it.
+    // (A carousel with no saved format falls back to a picture or text format, never a video one.)
+    const fmt = _pceActiveFormat(post);
+    if (fmt && fmt.m === 'video' && fmt.max === 1) return null;
     return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
+}
+
+/**
+ * Platforms whose PUBLISHER puts a video slide in a carousel. Only Threads (social-publish.ts waits for
+ * each video child). Instagram's format is marked 'mixed', but publish-instagram.ts refuses any carousel
+ * with a video slide, unretried; Facebook multi-photo and LinkedIn take pictures only. Add a platform
+ * here only once its publisher sends video slides.
+ */
+const _PCE_VIDEO_SLIDE_PLATFORMS = ['threads'];
+
+/**
+ * Whether a video may go in as a slide: every post the save will write must be on a platform that
+ * publishes video slides, with a format that takes video. With "apply to all" on, set-post-slides writes
+ * the same list to the other platforms of the post too, so they are checked as well, not just this tab.
+ */
+function _pceSlidesTakeVideo(target) {
+    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
+    return ids.every((id) => {
+        const p = _rqPostCache[id];
+        if (!p) return false;
+        const plat = p.platform === 'twitter' ? 'x' : p.platform;
+        return _PCE_VIDEO_SLIDE_PLATFORMS.includes(plat) && _pceActiveFormat(p)?.m !== 'image';
+    });
+}
+
+/** Why a video can't be a slide here, for the message. */
+function _pceNoVideoSlideWhy(target) {
+    const ids = gpApplyToGroup() && _rqReviewGroupIds.length ? _rqReviewGroupIds : [target.postId];
+    if (ids.some((id) => _rqPostCache[id]?.platform === 'instagram')) return 'Instagram carousels can\u2019t publish video slides yet (post the video on its own as a Reel)';
+    if (ids.length === 1) return 'This carousel takes pictures, not video';
+    // A sibling the save also writes (with "apply to all") can't take it: say so, so untick is the way out.
+    return 'Not every platform this post goes to can publish a video slide (untick the "apply to all" box to change this platform only)';
 }
 
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
@@ -14037,7 +14076,7 @@ async function _pceSwapSlide(target, assetId) {
     // picture was being made, that is not the post this list belongs to: stop rather than overwrite it.
     if (_rqReviewPostId !== target.postId) {
         gpAiMediaBusy(false);
-        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. The picture is in My Content.', 'error');
+        gpAiMediaStatus('You moved to another post while that was being made, so no slide was replaced. It is in My Content.', 'error');
         return false;
     }
     // The slides as they are NOW: an AI picture takes ~20 s, and a slide moved, added or removed in
@@ -14055,15 +14094,23 @@ async function _pceSwapSlide(target, assetId) {
     const now = _pceSlideIds(post);
     if (!took || !now.includes(id)) {
         gpAiMediaBusy(false);
-        gpAiMediaStatus('That picture couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
+        gpAiMediaStatus('That couldn\u2019t replace the slide. Your slides are unchanged.', 'error');
         return false;
     }
     const at = now.indexOf(id);
     _pceSlideIndex = at;
     _rqReviewRenderActive();
-    const url = _pceSlides(post)[at]?.url;
+    const slide = _pceSlides(post)[at];
+    const url = slide?.url;
+    const asVideo = slide?.kind === 'video';
     const img = document.getElementById('gp-ai-media-thumb-img');
-    if (url && img) { img.src = url; img.classList.remove('hidden'); document.getElementById('gp-ai-media-thumb')?.classList.remove('hidden'); }
+    const vid = document.getElementById('gp-ai-media-thumb-video');
+    if (url) {
+        // The picture window's own thumbnail, as the slide is: a video slide in the video player.
+        if (asVideo) { if (vid) { vid.src = url; vid.classList.remove('hidden'); } img?.classList.add('hidden'); }
+        else { if (img) { img.src = url; img.classList.remove('hidden'); } vid?.classList.add('hidden'); }
+        document.getElementById('gp-ai-media-thumb')?.classList.remove('hidden');
+    }
     document.getElementById('gp-ai-own')?.classList.add('hidden');
     document.getElementById('gp-ai-own-bar')?.classList.add('hidden');
     document.getElementById('gp-ai-pexels')?.classList.add('hidden');
@@ -14071,7 +14118,7 @@ async function _pceSwapSlide(target, assetId) {
     const others = now.length - 1;
     const movedFrom = current.indexOf(id);
     gpAiMediaStatus(movedFrom >= 0 && movedFrom !== slot
-        ? `That picture was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
+        ? `That was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
         : `Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
     return true;
 }
@@ -23570,11 +23617,10 @@ async function gpAiSelectOwn(assetId) {
     const swap = _pceSlideSwapTarget();
     if (swap) {
         // A pictures-only carousel (Facebook multi-photo, Instagram carousel) can't publish a video slide.
-        const fmt = _pceActiveFormat(_rqPostCache[swap.postId]);
         const pickedVideo = _gpAiMediaType === 'video' || (_pceOwnAssets[assetId] || {}).type === 'video';
-        if (pickedVideo && fmt?.m === 'image') {
+        if (pickedVideo && !_pceSlidesTakeVideo(swap)) {
             gpAiMediaBusy(false);
-            gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+            gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Your slides are unchanged.`, 'error');
             return false;
         }
         gpAiMediaStatus('Replacing the slide…');
@@ -23830,8 +23876,13 @@ async function gpAiSelectPexels(candidate) {
     const noun = _gpAiMediaType === 'video' ? 'video' : 'photo';
     const Noun = noun[0].toUpperCase() + noun.slice(1);
     gpAiMediaStatus(`Attaching ${noun}…`);
-    // A carousel swaps one slide (issue #133): append makes the asset without touching the post.
-    const swap = _gpAiMediaType === 'video' ? null : _pceSlideSwapTarget();
+    // A carousel swaps one slide (issue #133): append makes the asset without touching the post. A video
+    // too, where every platform the save reaches publishes video slides (Threads); otherwise it is refused first.
+    const swap = _pceSlideSwapTarget();
+    if (swap && _gpAiMediaType === 'video' && !_pceSlidesTakeVideo(swap)) {
+        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Your slides are unchanged.`, 'error');
+        return;
+    }
     try {
         const res = await fetch('/.netlify/functions/pexels-search', {
             method: 'POST',
@@ -23956,6 +24007,13 @@ async function gpAiRunGenerate() {
 
 async function gpAiGenerateVideo() {
     if (!_gpCurrentPostId) return;
+    // On a carousel the clip becomes ONE slide (issue #133 follow-up). Refused before anything is spent
+    // where the carousel takes pictures only.
+    const swap = _pceSlideSwapTarget();
+    if (swap && !_pceSlidesTakeVideo(swap)) {
+        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Nothing was made and no tasks were used.`, 'error');
+        return;
+    }
     gpAiMediaBusy(true);
     gpAiMediaStatus('Starting your AI video… this can take a minute or two.');
     try {
@@ -23971,15 +24029,16 @@ async function gpAiGenerateVideo() {
         if (res.status === 402) { gpAiMediaStatus(_gpCap && _gpCap.unifiedTaskMetering ? `An AI video uses ${window.taskCost('ai_video', '20 tasks')} and you don't have enough left this month — they reset on the 1st, or upgrade for more.` : "You're out of video credits — upgrade to generate more.", 'error'); gpAiMediaBusy(false); return; }
         if (res.status === 422) { gpAiMediaStatus(d.error || 'That description was flagged. Try different wording.', 'error'); gpAiMediaBusy(false); return; }
         if (!res.ok || !d.jobId) { gpAiMediaStatus(d.error || d.message || 'Could not start video generation.', 'error'); gpAiMediaBusy(false); return; }
-        gpAiPollVideo(d.jobId);
+        gpAiPollVideo(d.jobId, swap);
     } catch {
         gpAiMediaStatus('Network error — please try again.', 'error');
         gpAiMediaBusy(false);
     }
 }
 
-// Poll the async video job; on completion attach the resulting asset to the draft.
-function gpAiPollVideo(jobId) {
+// Poll the async video job; on completion attach the resulting asset to the draft. `swap` (a carousel,
+// read when the job started): the clip replaces that one slide, through the slides as they are by then.
+function gpAiPollVideo(jobId, swap = null) {
     let tries = 0;
     const poll = async () => {
         tries++;
@@ -23994,6 +24053,18 @@ function gpAiPollVideo(jobId) {
                     _pceExitClipAddMode();
                     _pceCloseMediaPicker();
                     gpAiMediaBusy(false);
+                    return;
+                }
+                if (swap) {
+                    // Checked again now: "apply to all" or the format may have changed while the clip was
+                    // made, and set-post-slides has no video check of its own. A different post open now is
+                    // _pceSwapSlide's own "you moved" answer, so that goes first.
+                    if (_rqReviewPostId === swap.postId && !_pceSlidesTakeVideo(swap)) {
+                        gpAiMediaBusy(false);
+                        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}, so the clip wasn\u2019t put on the post. It is in My Content.`, 'error');
+                        return;
+                    }
+                    await _pceSwapSlide(swap, d.assetId);
                     return;
                 }
                 const aRes = await fetch('/.netlify/functions/attach-draft-media', {
