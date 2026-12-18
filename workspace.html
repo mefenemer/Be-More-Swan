@@ -14104,7 +14104,7 @@ async function _pceSwapSlide(target, assetId) {
     const others = now.length - 1;
     const movedFrom = current.indexOf(id);
     gpAiMediaStatus(movedFrom >= 0 && movedFrom !== slot
-        ? `That picture was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
+        ? `That was slide ${movedFrom + 1}, so it moved to slide ${at + 1}. The carousel now has ${now.length} slides.`
         : `Slide ${at + 1} replaced. Your other ${others} slide${others === 1 ? ' is' : 's are'} kept.`, 'ok');
     return true;
 }
@@ -23863,7 +23863,7 @@ async function gpAiSelectPexels(candidate) {
     const Noun = noun[0].toUpperCase() + noun.slice(1);
     gpAiMediaStatus(`Attaching ${noun}…`);
     // A carousel swaps one slide (issue #133): append makes the asset without touching the post. A video
-    // too, where the carousel takes video (Instagram, Threads); a pictures-only one refuses it first.
+    // too, where every platform the save reaches publishes video slides (Threads); otherwise it is refused first.
     const swap = _pceSlideSwapTarget();
     if (swap && _gpAiMediaType === 'video' && !_pceSlidesTakeVideo(swap)) {
         gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}. Your slides are unchanged.`, 'error');
@@ -24041,7 +24041,17 @@ function gpAiPollVideo(jobId, swap = null) {
                     gpAiMediaBusy(false);
                     return;
                 }
-                if (swap) { await _pceSwapSlide(swap, d.assetId); return; }
+                if (swap) {
+                    // Checked again now: "apply to all" or the format may have changed while the clip was
+                    // made, and set-post-slides has no video check of its own.
+                    if (!_pceSlidesTakeVideo(swap)) {
+                        gpAiMediaBusy(false);
+                        gpAiMediaStatus(`${_pceNoVideoSlideWhy(swap)}, so the clip wasn\u2019t put on the post. It is in My Content.`, 'error');
+                        return;
+                    }
+                    await _pceSwapSlide(swap, d.assetId);
+                    return;
+                }
                 const aRes = await fetch('/.netlify/functions/attach-draft-media', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

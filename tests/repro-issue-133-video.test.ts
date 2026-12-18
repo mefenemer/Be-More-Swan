@@ -141,6 +141,20 @@ await check('review: a Threads carousel that also goes to Facebook multi-photo r
     assert.deepStrictEqual(ids(post), [3019, 7001, 3020, 3021]);
 });
 
+await check('review: an AI clip is checked again when it arrives — "apply to all" ticked meanwhile stops it reaching Facebook', async () => {
+    const { ctx, post, statuses } = sandbox(TH, { siblings: [{ id: 6096, platform: 'facebook', fmt: FB }] });
+    ctx.gpApplyToGroup = () => false;   // started with "just this platform"
+    const realFetch = ctx.fetch;
+    ctx.fetch = async (url: string, o: any) => {
+        if (url.includes('generate-ai-video?jobId=')) ctx.gpApplyToGroup = () => true;   // ticked while it was made
+        return realFetch(url, o);
+    };
+    await ctx.gpAiGenerateVideo();
+    for (let i = 0; i < 5; i++) await settle();
+    assert.deepStrictEqual(ids(post), SLIDES);
+    assert.ok(statuses.some(m => m.endsWith('so the clip wasn\u2019t put on the post. It is in My Content.')), statuses.join(' | '));
+});
+
 await check('a one-video post (a Reel) still replaces, as before', async () => {
     const { ctx, post, calls, persisted } = sandbox({ m: 'video', max: 1 }, { firstIsVideo: true });
     post.slides = [{ assetId: 5000, url: 'u5000' }];
