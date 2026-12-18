@@ -169,9 +169,11 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
 
 /** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
  *  read on its own, so a table not yet created on one database never hides the beta answer.
- *  • Comp month / trial extension: billing_overrides.workspace_id is one of the comped user's workspaces picked
- *    arbitrarily (admin-billing-override.ts), so a comp for this workspace's OWNER counts too. For an
- *    owner of several workspaces that may over-disclose, never under-disclose.
+ *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
+ *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked
+ *    arbitrarily (admin-billing-override.ts) — even one where they are only a member — so it is used
+ *    only for an old row with no targetUserId. An owner of several workspaces may over-disclose;
+ *    a paying owner is never labelled for a comp given to one of their members.
  *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
  *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
  *    free access, and a workspace whose subscription predates the invite was not the free one. */
@@ -182,8 +184,8 @@ export async function freeAccessFor(db: Db, organisationId: number): Promise<Fre
     const [[comp], [invite]] = await Promise.all([
         quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
             .where(and(inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS]), or(
-                eq(billingOverrides.workspaceId, organisationId),
                 sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`,
+                and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId)),
             ))).limit(1)),
         quiet(db.select({ id: freeWorkspaceInvites.id }).from(freeWorkspaceInvites)
             .innerJoin(userOrganisations, eq(userOrganisations.userId, freeWorkspaceInvites.registeredUserId))

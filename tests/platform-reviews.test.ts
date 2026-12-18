@@ -202,6 +202,8 @@ check('comped = an admin comp month or trial extension, or an owner who joined t
     assert.ok(fn.includes('inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS])'));
     assert.deepStrictEqual([...COMPED_OVERRIDE_ACTIONS], ['comp_month', 'extend_trial'], 'a comp month and an admin trial extension both count');
     assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
+    assert.ok(fn.includes("and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId))"), 'the filed workspace counts only for an old row with no target user');
+    assert.ok(!/or\(\s*eq\(billingOverrides\.workspaceId/.test(fn), 'a comp for a mere member never labels the paying owner');
     assert.ok(fn.includes("isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES])"), 'an invite counts only once they checked out');
     assert.ok(fn.includes('gte(plans.createdAt, freeWorkspaceInvites.registeredAt)'), 'not a workspace whose subscription predates the invite');
     assert.ok(!/'trial'/.test(fn), 'a free trial is open to all, so it is not an incentive');
