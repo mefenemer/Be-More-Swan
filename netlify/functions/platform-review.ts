@@ -19,7 +19,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import { CONFIG_KEYS, getPlatformConfig } from '../../src/utils/platform-config';
 import {
     askInputFor, cleanDestinations, cleanPlatformReview, DESTINATION_KEYS, destinationList,
-    freeAccessFor, incentiveNoteFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
+    freeAccessDetail, freeAccessFor, incentiveNoteFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
 } from '../../src/utils/platform-reviews';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -81,7 +81,11 @@ export default withLambda(async (event) => {
         const c = cleanPlatformReview(body);
         if (!c.ok) return json(400, { error: c.error });
         const now = new Date();
-        const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));
+        // A review saved without its free-access note would under-disclose, so a Stripe that is slow
+        // or down stops the send (the form shows the error and they can press Send again).
+        const free = await freeAccessDetail(db, organisationId);
+        if (free.stripeUnchecked && !free.noStripeKey) return json(503, { error: 'We could not finish saving your review just now. Please try again in a minute — your words are still in the box.' });
+        const incentiveNote = incentiveNoteFor(free.access);
         const values = { ...c.value, organisationId, incentiveNote, status: 'pending', decidedBy: null, decidedAt: null, updatedAt: now };
         const [row] = await db.insert(platformReviews).values({ userId, source: body.source === 'email' ? 'email' : 'in_app', ...values })
             .onConflictDoUpdate({ target: platformReviews.userId, set: values }).returning();

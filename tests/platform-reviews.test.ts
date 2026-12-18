@@ -129,7 +129,8 @@ console.log('\nThe law and the wiring');
 check('beta testers\' reviews say they had free access', () => {
     assert.match(BETA_INCENTIVE_NOTE, /free access/i);
     const fn = read('netlify/functions/platform-review.ts');
-    assert.ok(fn.includes('const incentiveNote = incentiveNoteFor(await freeAccessFor(db, organisationId));'), 'submit stamps the note server-side');
+    assert.ok(fn.includes('const incentiveNote = incentiveNoteFor(free.access);'), 'submit stamps the note server-side');
+    assert.ok(fn.includes('if (free.stripeUnchecked && !free.noStripeKey) return json(503,'), 'submit refuses when Stripe is down: never save an unlabelled review');
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'platform_review_request');
     assert.ok(t, 'platform_review_request is in the catalog');
     assert.match(t!.bodyHtml, /free access/i);
@@ -241,6 +242,7 @@ check('the email is chosen by freeAccessDetail; both admin paths share one sende
     const src = read('src/utils/platform-review-request.ts');
     assert.ok(src.includes('const free = await freeAccessDetail(db, o.organisationId);'));
     assert.ok(src.includes("if (free.stripeUnchecked) return { ok: false, status: 503,"), 'Stripe unreadable stops the send: never under-disclose');
+    assert.ok(src.includes("if (free.noStripeKey) return { ok: false, status: 500,"), 'no Stripe key says so, not "try again"');
     assert.ok(src.includes('const triggerKey = triggerFor(free.access);'));
     assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
     const fn = read('netlify/functions/admin-platform-reviews.ts');
@@ -266,7 +268,7 @@ check('£0 because of a discount is free access; a part discount or a £0 price 
 });
 
 // freeAccessDetail runs for real against a stand-in database that answers by table, and a stand-in Stripe.
-type Answers = { beta?: boolean; comp?: boolean; invite?: boolean | 'missing'; sub?: string; stripe?: 'free' | 'part' | 'down' };
+type Answers = { beta?: boolean; comp?: boolean; invite?: boolean | 'missing'; sub?: string; stripe?: 'free' | 'part' | 'down' | 'nokey' };
 async function runFreeAccess(answers: Answers) {
     const seen: string[] = [];
     const stripeCalls: string[] = [];
@@ -293,7 +295,7 @@ async function runFreeAccess(answers: Answers) {
         if (answers.stripe === 'down') return null;
         return terms(answers.stripe === 'free' ? 0 : 41.3, answers.stripe === 'free' ? 'DDREOG55 100% off' : 'FOUNDER30 30% off') as any;
     };
-    return { detail: await freeAccessDetail(db as any, 42, stripeCheck), seen, stripeCalls };
+    return { detail: await freeAccessDetail(db as any, 42, answers.stripe === 'nokey' ? null : stripeCheck), seen, stripeCalls };
 }
 
 (async () => {
@@ -307,6 +309,7 @@ async function runFreeAccess(answers: Answers) {
         ['a 30%-off coupon → not free access', { sub: 'sub_1', stripe: 'part' }, null, false, 1],
         ['Stripe unreadable → unknown, flagged as unchecked', { sub: 'sub_1', stripe: 'down' }, null, true, 1],
         ['no subscription → null, Stripe not asked', {}, null, false, 0],
+        ['no Stripe key → unchecked, and says no key', { sub: 'sub_1', stripe: 'nokey' }, null, true, 0],
         ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped', false, 0],
     ];
     for (const [name, answers, want, unchecked, calls] of cases) {
@@ -316,6 +319,7 @@ async function runFreeAccess(answers: Answers) {
             assert.strictEqual(detail.access, want);
             assert.strictEqual(detail.stripeUnchecked, unchecked);
             assert.strictEqual(stripeCalls.length, calls, 'Stripe calls');
+            assert.strictEqual(!!detail.noStripeKey, answers.stripe === 'nokey', 'noStripeKey only when there is no key');
             if (want === 'beta') assert.strictEqual(seen.length, 1, 'beta answers on the first read');
             else assert.ok(seen.some((q) => q.includes(`"metadata"->>'targetUserId' IN`)) && seen.some((q) => q.includes('"plans"."created_at" >= "free_workspace_invites"."registered_at"')));
             passed++; console.log(`  ✓ ${name}`);

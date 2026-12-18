@@ -183,7 +183,13 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
  *    free access, and a workspace whose subscription predates the invite was not the free one. */
 /** Reads one subscription's billed terms from Stripe; null when it cannot. Injected in tests. */
 export type StripeCheck = (subscriptionId: string) => Promise<SubscriptionTerms | null>;
-export interface FreeAccessDetail { access: FreeAccess; stripeUnchecked: boolean }
+export interface FreeAccessDetail {
+    access: FreeAccess;
+    /** A paid subscription exists but Stripe could not say whether it is on a 100%-off coupon. */
+    stripeUnchecked: boolean;
+    /** …because no Stripe key is set here (retrying won't help), rather than Stripe being slow or down. */
+    noStripeKey?: boolean;
+}
 /** Plan statuses that mean "this is the subscription they are on now". */
 export const CURRENT_PLAN_STATUSES = ['active', 'past_due', 'cancelling', 'downgrading'] as const;
 
@@ -227,7 +233,8 @@ export async function freeAccessDetail(db: Db, organisationId: number, stripeChe
             inArray(plans.status, [...CURRENT_PLAN_STATUSES]), notInArray(plans.planType, [...FREE_PLAN_TYPES])))
         .orderBy(desc(plans.createdAt)).limit(1);
     if (!sub?.id) return { access: null, stripeUnchecked: false };
-    const terms = stripeCheck ? await stripeCheck(sub.id) : null;
+    if (!stripeCheck) return { access: null, stripeUnchecked: true, noStripeKey: true };
+    const terms = await stripeCheck(sub.id);
     if (!terms) return { access: null, stripeUnchecked: true };
     return { access: isFreeByDiscount(terms) ? 'comped' : null, stripeUnchecked: false };
 }

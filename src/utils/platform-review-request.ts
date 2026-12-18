@@ -83,6 +83,7 @@ export async function sendReviewRequest(db: Db, o: {
 
     // Under-disclosing is the risk, so a Stripe we could not read stops the send (freeAccessDetail).
     const free = await freeAccessDetail(db, o.organisationId);
+    if (free.noStripeKey) return { ok: false, status: 500, error: 'No Stripe key is set here, so a free coupon cannot be checked and nothing was sent.' };
     if (free.stripeUnchecked) return { ok: false, status: 503, error: 'Could not check Stripe for a free coupon just now, so nothing was sent. Try again in a minute.' };
     const triggerKey = triggerFor(free.access);
     const sent = await sendTemplatedEmail({
