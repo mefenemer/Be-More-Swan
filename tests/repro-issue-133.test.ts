@@ -118,7 +118,7 @@ await check('adding a clip (add mode) never takes the slide-swap path', async ()
 
 await check('stock and AI pictures take the same swap on a carousel', () => {
     const stock = fnSource('gpAiSelectPexels');
-    assert.ok(stock.includes("const swap = _gpAiMediaType === 'video' ? null : _pceSlideSwapTarget();"));
+    assert.ok(stock.includes('const swap = _pceSlideSwapTarget();'), 'videos too since the follow-up: tests/repro-issue-133-video.test.ts');
     assert.ok(stock.includes('append: _pceClipAddMode || !!swap'), 'stock asset made without touching the post');
     assert.ok(stock.indexOf('if (swap) {') < stock.indexOf('gpAiShowThumb('), 'swap happens before the one-picture path');
     const ai = fnSource('gpAiRunGenerate');

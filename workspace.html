@@ -14024,10 +14024,18 @@ function _pceSlideSwapTarget() {
     if (_pceClipAddMode || _pcePickerAddOnly) return null;
     const post = _pcePickerPost();
     if (!post || _rqReviewPostId == null || _rqPostCache[_rqReviewPostId] !== post) return null;
-    if (_pcePostIsVideo(post)) return null;
+    // A one-video post (a Reel and its cut) replaces. A carousel stays a carousel even when the slide
+    // its media type is read from is a video: an Instagram carousel whose first slide was a clip used to
+    // fall through to the full replace (issue #133 follow-up).
+    if (_pcePostIsVideo(post) && !((_pceActiveFormat(post)?.max || 1) > 1)) return null;
     const ids = _pceSlideIds(post);
     if (ids.length < 2) return null;
     return { postId: _rqReviewPostId, ids, index: Math.min(Math.max(0, _pceSlideIndex), ids.length - 1) };
+}
+
+/** Whether a carousel's format takes videos as slides (Instagram, Threads); pictures-only ones (Facebook multi-photo, LinkedIn) don't. */
+function _pceSlidesTakeVideo(target) {
+    return _pceActiveFormat(_rqPostCache[target.postId])?.m !== 'image';
 }
 
 /** Put assetId in target's slot through the one slide write path. Says what happened; returns whether it took. */
@@ -23830,8 +23838,13 @@ async function gpAiSelectPexels(candidate) {
     const noun = _gpAiMediaType === 'video' ? 'video' : 'photo';
     const Noun = noun[0].toUpperCase() + noun.slice(1);
     gpAiMediaStatus(`Attaching ${noun}…`);
-    // A carousel swaps one slide (issue #133): append makes the asset without touching the post.
-    const swap = _gpAiMediaType === 'video' ? null : _pceSlideSwapTarget();
+    // A carousel swaps one slide (issue #133): append makes the asset without touching the post. A video
+    // too, where the carousel takes video (Instagram, Threads); a pictures-only one refuses it first.
+    const swap = _pceSlideSwapTarget();
+    if (swap && _gpAiMediaType === 'video' && !_pceSlidesTakeVideo(swap)) {
+        gpAiMediaStatus('This carousel takes pictures, not video. Your slides are unchanged.', 'error');
+        return;
+    }
     try {
         const res = await fetch('/.netlify/functions/pexels-search', {
             method: 'POST',
@@ -23956,6 +23969,13 @@ async function gpAiRunGenerate() {
 
 async function gpAiGenerateVideo() {
     if (!_gpCurrentPostId) return;
+    // On a carousel the clip becomes ONE slide (issue #133 follow-up). Refused before anything is spent
+    // where the carousel takes pictures only.
+    const swap = _pceSlideSwapTarget();
+    if (swap && !_pceSlidesTakeVideo(swap)) {
+        gpAiMediaStatus('This carousel takes pictures, not video. Nothing was made and no tasks were used.', 'error');
+        return;
+    }
     gpAiMediaBusy(true);
     gpAiMediaStatus('Starting your AI video… this can take a minute or two.');
     try {
@@ -23971,15 +23991,16 @@ async function gpAiGenerateVideo() {
         if (res.status === 402) { gpAiMediaStatus(_gpCap && _gpCap.unifiedTaskMetering ? `An AI video uses ${window.taskCost('ai_video', '20 tasks')} and you don't have enough left this month — they reset on the 1st, or upgrade for more.` : "You're out of video credits — upgrade to generate more.", 'error'); gpAiMediaBusy(false); return; }
         if (res.status === 422) { gpAiMediaStatus(d.error || 'That description was flagged. Try different wording.', 'error'); gpAiMediaBusy(false); return; }
         if (!res.ok || !d.jobId) { gpAiMediaStatus(d.error || d.message || 'Could not start video generation.', 'error'); gpAiMediaBusy(false); return; }
-        gpAiPollVideo(d.jobId);
+        gpAiPollVideo(d.jobId, swap);
     } catch {
         gpAiMediaStatus('Network error — please try again.', 'error');
         gpAiMediaBusy(false);
     }
 }
 
-// Poll the async video job; on completion attach the resulting asset to the draft.
-function gpAiPollVideo(jobId) {
+// Poll the async video job; on completion attach the resulting asset to the draft. `swap` (a carousel,
+// read when the job started): the clip replaces that one slide, through the slides as they are by then.
+function gpAiPollVideo(jobId, swap = null) {
     let tries = 0;
     const poll = async () => {
         tries++;
@@ -23996,6 +24017,7 @@ function gpAiPollVideo(jobId) {
                     gpAiMediaBusy(false);
                     return;
                 }
+                if (swap) { await _pceSwapSlide(swap, d.assetId); return; }
                 const aRes = await fetch('/.netlify/functions/attach-draft-media', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
