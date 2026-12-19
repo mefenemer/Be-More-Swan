@@ -111,6 +111,14 @@ export default withLambda(async (event) => {
         phase = 'free-invite-check';
         const freeInvite = partnerInvite ? null : await findOpenFreeInvite(db, email);
         if (freeInvite) { isBeta = false; planTier = freeInvite.tierKey; }
+        // They came from the invite link (register.html?free=1) with an email nobody invited: say so,
+        // rather than quietly making an ordinary trial account they would take for the free plan.
+        if (body.freeInvite === true && !partnerInvite && !freeInvite) {
+            return { statusCode: 400, body: JSON.stringify({
+                error: 'We could not find an open free workspace invite for that email address. Please use the address your invite was sent to.',
+                notInvited: true,
+            }) };
+        }
 
         // US-ADM-3.2.1: New registration lock
         if (!isBeta && !partnerInvite && !freeInvite && await isRegistrationLocked()) {

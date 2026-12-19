@@ -3936,6 +3936,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   // title over an EMPTY list. Re-render the open one now the list is real. Not adminCatNav() — a
   // repeat call there is a toggle and would close the panel instead.
   if (_activeCategory && _activeCategory !== 'dashboard') _renderSecondaryItems(_activeCategory);
+  // Same race for a deep link to Workspaces: "Create a free workspace" was hidden while _can() denied.
+  if (_activeView === 'workspaces') _fwInit();
   initEnvToggle();
 });
 
