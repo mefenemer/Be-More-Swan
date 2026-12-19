@@ -13,7 +13,7 @@ import { findReferralOffer } from '../../src/utils/referral-offer';
 import { startTrialIfEligible } from '../../src/utils/trial';
 import { sendNewTrialAlert } from '../../src/utils/founder-alerts';
 import { BETA_PLAN_TYPE } from '../../src/utils/beta-testers';
-import { findOpenFreeInvite, freeCheckoutPath } from '../../src/utils/free-workspace-invites';
+import { findOpenFreeInvite, findUnfinishedFreeInvite, freeCheckoutPath } from '../../src/utils/free-workspace-invites';
 import { recordLogin } from '../../src/utils/login-events';
 import { isSameLoginBrowser, maskEmail, readLoginRef, sessionUserId } from '../../src/utils/login-link';
 import jwt from 'jsonwebtoken';
@@ -259,6 +259,18 @@ export default withLambda(async (event) => {
                     body: JSON.stringify({ success: true, redirect: `${baseUrl}/admin.html` })
                 };
             }
+            // A free workspace invite (Admin → Workspaces) who left checkout and came back: their £0
+            // checkout, code applied. Before every plan case below, because their automatic free
+            // trial reads as an active plan and would send them to the dashboard instead.
+            const freeInvite = postLoginRedirect ? null : await findUnfinishedFreeInvite(db, user);
+            if (freeInvite) {
+                return {
+                    statusCode: 200,
+                    headers: getHeaders(sessionCookie),
+                    body: JSON.stringify({ success: true, redirect: `${baseUrl}${freeCheckoutPath(freeInvite)}` })
+                };
+            }
+
             // The plan that decides where they land: active first, then past_due (grace period), then
             // the newest of anything else. Ordering by startedAt alone picked the OLDEST row, so a
             // customer who cancelled and later re-subscribed read as "subscription ended" at every
@@ -350,16 +362,6 @@ export default withLambda(async (event) => {
             // than the standalone pricing page. Honour an explicit post-login redirect if present.
             // A referred friend's code rides along so the gate shows the "first month free" banner
             // (the discount itself is applied server-side at checkout either way).
-            // A free workspace invite (Admin → Workspaces) who came back without the sign-up link's
-            // plan: their checkout, code applied — not the plan picker, which knows nothing of the code.
-            const freeInvite = postLoginRedirect ? null : await findOpenFreeInvite(db, user.email);
-            if (freeInvite) {
-                return {
-                    statusCode: 200,
-                    headers: getHeaders(sessionCookie),
-                    body: JSON.stringify({ success: true, redirect: `${baseUrl}${freeCheckoutPath(freeInvite)}` })
-                };
-            }
             const referralOffer = await findReferralOffer(db, user.id).catch(() => null);
             const refSuffix = referralOffer ? `&ref=${encodeURIComponent(referralOffer.referralCode)}` : '';
             return {

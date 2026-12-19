@@ -120,4 +120,52 @@ test.describe('Admin → Workspaces → Create a free workspace', () => {
         await expect(page.locator('#fw-open')).toBeHidden();
         expect(api.called(FW)).toHaveLength(0);
     });
+
+    test('opening Workspaces from a direct link shows the button once permissions arrive', async ({ page, signedIn, api }) => {
+        api.set(FW, { invites: [], tiers: TIERS, livemode: false });
+        api.set('admin-api', async (route: any) => {
+            if (route.request().url().includes('workspaces-summary')) return { workspaces: [], inactiveDays: 30, stripeChecked: true };
+            await new Promise((r) => setTimeout(r, 500));   // after the page has opened the view
+            return { permissions: ['view_workspaces', 'manage_coupons'] };
+        });
+        await page.goto('/admin.html?view=workspaces');
+        await expect(page.locator('#fw-open')).toBeVisible();
+    });
+});
+
+test.describe('The free workspace sign-up page', () => {
+    test('its button does not say trial, and an uninvited email is told so on the page', async ({ page, api }) => {
+        api.set('check-capacity', { status: 401 });   // signed out: the page shows its form
+        api.set('register', async (route: any) => {
+            await route.fulfill({ status: 400, json: { error: 'No invite', notInvited: true } });
+            return undefined;
+        });
+        await page.goto('/register.html?free=1');
+        const button = page.locator('#submitBtn');
+        await expect(button).toHaveText('Verify Email & Set Up My Workspace');
+        await page.locator('#firstName').fill('Sam');
+        await page.locator('#lastName').fill('Lee');
+        await page.locator('#email').fill('other@acme.test');
+        await button.click();
+        await expect(page.locator('#errorMessage')).toContainText('use the address your invite was sent to');
+        await expect(button).toHaveText('Verify Email & Set Up My Workspace');
+        await expect(button).toBeEnabled();
+        expect((api.called('register').pop()!.body as any).freeInvite).toBe(true);
+    });
+
+    test('the ordinary sign-up page keeps its trial button and sends no invite flag', async ({ page, api }) => {
+        api.set('check-capacity', { status: 401 });   // signed out: the page shows its form
+        api.set('register', async (route: any) => {
+            await route.fulfill({ status: 400, json: { error: 'Nope' } });
+            return undefined;
+        });
+        await page.goto('/register.html');
+        await expect(page.locator('#submitBtn')).toHaveText('Verify Email & Start My Free Trial');
+        await page.locator('#firstName').fill('Sam');
+        await page.locator('#lastName').fill('Lee');
+        await page.locator('#email').fill('sam@acme.test');
+        await page.locator('#submitBtn').click();
+        await expect(page.locator('#errorMessage')).toContainText('Nope');
+        expect((api.called('register').pop()!.body as any).freeInvite).toBeUndefined();
+    });
 });

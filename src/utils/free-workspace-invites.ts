@@ -13,8 +13,9 @@
 // tests/free-workspace-invites.test.ts. The DB helpers never throw on a missing table: sign-up and
 // login must keep working if the code deploys before db/z-free-workspace-invites.sql is applied.
 
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { billingCoupons, freeWorkspaceInvites } from '../../db/schema';
+import { and, eq, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { billingCoupons, freeWorkspaceInvites, plans } from '../../db/schema';
+import { FREE_PLAN_TYPES } from '../config/beta-plan';
 import type { CouponInput, Validated } from './coupon-rules';
 
 type Db = ReturnType<typeof import('../../db/client').getDb>;
@@ -150,6 +151,30 @@ export async function findOpenFreeInvite(db: Db, email: string): Promise<OpenInv
         return row ?? null;
     } catch (err) {
         if (!isMissingTable(err)) console.error('[free-workspace] invite lookup failed (treated as no invite):', err);
+        return null;
+    }
+}
+
+/**
+ * The invite this person still has to finish: open, and neither they nor their workspace has ever
+ * had a real plan. The free trial does NOT count — every new account gets one at its first login,
+ * invited or not, so an invitee who left checkout looked "on a plan" and lost their £0 checkout.
+ * Any real plan, even an ended one, means the single-use code has been spent or is not needed.
+ * Never throws: null sends them where they would have gone anyway.
+ */
+export async function findUnfinishedFreeInvite(
+    db: Db, user: { id: number; email: string; organisationId: number | null },
+): Promise<OpenInvite | null> {
+    const invite = await findOpenFreeInvite(db, user.email);
+    if (!invite) return null;
+    try {
+        const [realPlan] = await db.select({ id: plans.id }).from(plans).where(and(
+            user.organisationId ? or(eq(plans.userId, user.id), eq(plans.organisationId, user.organisationId)) : eq(plans.userId, user.id),
+            notInArray(plans.planType, [...FREE_PLAN_TYPES]),
+        )).limit(1);
+        return realPlan ? null : invite;
+    } catch (err) {
+        console.error('[free-workspace] plan lookup failed (treated as no invite):', err);
         return null;
     }
 }
