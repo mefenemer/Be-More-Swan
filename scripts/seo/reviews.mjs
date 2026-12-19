@@ -94,5 +94,5 @@ export function llmsReviewsLine(data) {
     const s = showable(data);
     if (!s) return '';
     return `## Reviews\n\nRated ${s.average.toFixed(1)} out of 5 from ${s.count} reviews by people using Be More Swan. ` +
-        `Early reviewers were beta testers who had free access, and their reviews say so. Read them at ${SITE_ORIGIN}/#reviews.`;
+        `Some early reviewers had free access. Read them at ${SITE_ORIGIN}/#reviews.`;
 }

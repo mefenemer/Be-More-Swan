@@ -6,8 +6,9 @@
 //
 // The rules this file holds, because UK law (DMCC Act 2024) and the review sites both enforce them:
 //   • the reviewer's words are kept word for word;
-//   • anyone we gave free access is asked to say so in their review (the emailed request and the
-//     thank-you screen). We add no label of our own beside their quote: the owner turned that off on
+//   • the emailed request asks anyone we gave free access to say so in their review; the thank-you
+//     screen asks them to say so on Trustpilot / G2. Someone who opens the form from the app's own
+//     bubble or account menu is not asked before they write. We add no label of our own beside their quote: the owner turned that off on
 //     2026-12-19. Labels already stored in platform_reviews.incentive_note are still shown;
 //   • a review is quoted only if its author said yes, and only once an admin publishes it;
 //   • Trustpilot and G2 are offered to EVERY reviewer alike, whatever their stars (no review gating);
