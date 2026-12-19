@@ -6,7 +6,10 @@
 //
 // The rules this file holds, because UK law (DMCC Act 2024) and the review sites both enforce them:
 //   • the reviewer's words are kept word for word;
-//   • anyone who got something from us says so beside any public quote — beta testers had free access;
+//   • the emailed request asks anyone we gave free access to say so in their review; the thank-you
+//     screen asks them to say so on Trustpilot / G2. Someone who opens the form from the app's own
+//     bubble or account menu is not asked before they write. We add no label of our own beside their quote: the owner turned that off on
+//     2026-12-19. Labels already stored in platform_reviews.incentive_note are still shown;
 //   • a review is quoted only if its author said yes, and only once an admin publishes it;
 //   • Trustpilot and G2 are offered to EVERY reviewer alike, whatever their stars (no review gating);
 //   • nobody is asked while a payment is failing, under impersonation, or after "don't ask me again".
@@ -26,11 +29,9 @@ type Db = ReturnType<typeof getDb>;
 
 export const REVIEW_TEXT_MAX = 2000;
 export const NAME_MAX = 80;
-export const BETA_INCENTIVE_NOTE = 'Received free access during beta';
-export const COMPED_INCENTIVE_NOTE = 'Received free access from Be More Swan';
 
 /**
- * Free access we gave this workspace, which a review must disclose (DMCC Act 2024). Owner, 2026-12-18:
+ * Free access we gave this workspace, which we ask them to mention in a review (DMCC Act 2024). Owner, 2026-12-18:
  * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
  * a free-workspace invite (a 100%-off coupon made for them), a complimentary month or a trial
  * extension (Admin → Override subscription), or a subscription Stripe bills at £0 because of a
@@ -44,8 +45,6 @@ export type FreeAccess = 'beta' | 'comped' | null;
 /** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
  *  counts (owner, 2026-12-18): unlike the ordinary trial, it was given to them in particular. */
 export const COMPED_OVERRIDE_ACTIONS = ['comp_month', 'extend_trial'] as const;
-export const incentiveNoteFor = (f: FreeAccess): string | null =>
-    f === 'beta' ? BETA_INCENTIVE_NOTE : f === 'comped' ? COMPED_INCENTIVE_NOTE : null;
 
 export const ASK_RULES = {
     minAccountDays: 14,
@@ -199,7 +198,7 @@ export function defaultStripeCheck(): StripeCheck | null {
     };
 }
 
-/** See FreeAccess. Beta wins when both apply (its note is the more specific). Each extra source is
+/** See FreeAccess. Beta wins when both apply (its wording is the more specific). Each extra source is
  *  read on its own, so a table not yet created on one database never hides the beta answer.
  *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
  *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked

@@ -35,6 +35,12 @@ check(`nothing at all below ${MIN_TO_SHOW} published reviews`, () => {
     assert.strictEqual(testimonialsHtml(null), '', 'a failed fetch shows nothing rather than throwing');
 });
 
+check('llms.txt never claims the reviews disclose free access (no label since 2026-12-19)', () => {
+    const line = llmsReviewsLine(data([review(), review(), review()]));
+    assert.ok(line.includes('Some early reviewers had free access.'));
+    assert.ok(!/say so/.test(line));
+});
+
 check('newest first, never sorted by stars', () => {
     const s = showable(data([
         review({ name: 'Old five', rating: 5, date: '2026-09-01' }),
