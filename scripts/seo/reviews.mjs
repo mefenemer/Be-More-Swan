@@ -9,7 +9,7 @@
  *     presentation under the DMCC Act 2024.
  *   • The average and count shown are the SAME numbers as the JSON-LD, and include hidden reviews.
  *     Google requires marked-up ratings to be visible on the page.
- *   • Every quote carries its incentive note ("Received free access during beta").
+ *   • A quote that has a stored incentive note shows it. New reviews get none (owner, 2026-12-19).
  *   • The JSON-LD hangs off the existing SoftwareApplication node (#software), not Organization —
  *     Google ignores self-serving reviews of an Organization.
  */

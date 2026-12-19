@@ -27,10 +27,8 @@
     let fromAsk = false;   // opened from the bubble / email: offer "maybe later" and "don't ask again"
     let source = 'in_app';
 
-    // form=1 only when the form opens: working out free access may ask Stripe, which the
-    // once-a-session "is it time to ask?" check must not do for every signed-in person.
-    async function load(form) {
-        const res = await fetch(form ? `${API}?form=1` : API, { credentials: 'same-origin' });
+    async function load() {
+        const res = await fetch(API, { credentials: 'same-origin' });
         if (!res.ok) throw new Error('Could not load your review.');
         state = await res.json();
         return state;
@@ -95,7 +93,6 @@
               <input id="pr-detail" maxlength="80" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="e.g. Florist, Leeds" value="${esc(r.displayDetail || '')}">
             </div>
           </div>
-          ${state.incentiveNote ? `<p class="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 mt-4">Because you had free access ${state.freeAccess === 'beta' ? 'during the beta' : 'from Be More Swan'}, anywhere we show your review it will say <strong>“${esc(state.incentiveNote)}”</strong>. That is the law, and it keeps reviews trustworthy.</p>` : ''}
           <p id="pr-error" class="hidden text-sm font-semibold text-red-600 mt-3"></p>
           <div class="flex flex-wrap items-center justify-between gap-2 mt-5">
             <div class="flex gap-3 text-xs">
@@ -137,8 +134,7 @@
                 });
                 state.review = d.review;
                 state.destinations = d.destinations || [];
-                // The save's own free-access answer wins: the thank-you screen asks them to mention it.
-                if ('incentiveNote' in d) { state.incentiveNote = d.incentiveNote; state.freeAccess = d.freeAccess; }
+                state.freeAccess = d.freeAccess || null;
                 renderThanks();
             } catch (ex) {
                 err.textContent = ex.message;
@@ -159,7 +155,7 @@
             <div class="flex flex-wrap gap-2 mt-3">
               ${dest.map((d) => `<button type="button" data-pr-share="${esc(d.key)}" data-url="${esc(d.url)}" class="btn-secondary px-4 py-2 text-sm font-bold rounded-lg border">Post on ${esc(d.label)}</button>`).join('')}
             </div>
-            ${state.incentiveNote ? `<p class="text-xs text-gray-500 mt-3">Please mention there that you had free access ${state.freeAccess === 'beta' ? 'during the beta' : 'from Be More Swan'} — both sites ask for it.</p>` : ''}` : ''}
+            ${state.freeAccess ? `<p class="text-xs text-gray-500 mt-3">Please mention there that you had free access ${state.freeAccess === 'beta' ? 'during the beta' : 'from Be More Swan'} — both sites ask for it.</p>` : ''}` : ''}
           <div class="flex justify-end mt-5">
             <button type="button" data-pr-done class="btn-primary px-4 py-2 text-sm font-bold rounded-lg">Done</button>
           </div>`);
@@ -177,7 +173,7 @@
         fromAsk = !!(opts && opts.fromAsk);
         source = (opts && opts.source) || 'in_app';
         try {
-            await load(true);
+            await load();
             if (state.setUp === false) { toast('Reviews are not switched on yet.'); return; }
             renderForm();
         } catch (e) { toast(e.message); }
