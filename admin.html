@@ -11863,7 +11863,7 @@ async function betaAskReview(orgId) {
   if (!w) return;
   const ok = await window.confirmModal(
     `Email <strong>${escAdm(w.ownerEmail || '')}</strong> (${escAdm(w.organisationName)}) asking for an honest review of Be More Swan?<br><br>` +
-    'The email has Trustpilot and G2 buttons and reminds them to mention their free beta access. The app then asks them once, next time they open it. No reward is offered.',
+    'The email has Trustpilot and G2 buttons. The app then asks them once, next time they open it. No reward is offered.',
     { title: 'Ask for a review', confirmLabel: 'Send email' });
   if (!ok) return;
   try {
@@ -11884,7 +11884,7 @@ async function wsAskReview(orgId) {
   const ok = await window.confirmModal(
     `Email <strong>${escAdm(owner.email)}</strong> (${escAdm(d.workspace.name || '')}) asking for an honest review of Be More Swan?<br><br>` +
     'The email has two buttons, <strong>Review on Trustpilot</strong> and <strong>Review on G2</strong>, the same for everyone, plus a link to write it in the app. ' +
-    'If we gave them free access (beta, a free workspace, a comped month, a trial extension or a 100%-off coupon in Stripe), the email asks them to say so. No reward is offered.',
+    'No reward is offered.',
     { title: 'Ask for a review', confirmLabel: 'Send email' });
   if (!ok) return;
   try {

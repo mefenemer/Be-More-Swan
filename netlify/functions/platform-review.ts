@@ -3,14 +3,13 @@
 //
 //   GET                                          → { setUp, ask, review, destinations }
 //   POST { action: 'shown' | 'later' | 'never' }  → { ok }       the in-app ask appeared / maybe later / don't ask again
-//   POST { action: 'submit', rating, body, displayName?, displayDetail?, consentToPublish?, source? } → { review, destinations, freeAccess }
+//   POST { action: 'submit', rating, body, displayName?, displayDetail?, consentToPublish?, source? } → { review, destinations }
 //        source 'email' when they came from an admin's emailed request (workspace.html?review=1)
 //   POST { action: 'shared', to: 'trustpilot' | 'g2' }  → { ok }  they clicked through to post it there too
 //
 // One review per person; sending it again replaces it and puts it back to pending, so an admin
 // re-reads anything that is quoted. destinations is the same list for everyone, whatever their stars.
-// No free-access label is put on reviews (owner, 2026-12-19); freeAccess only drives the thank-you
-// screen's reminder to mention it on Trustpilot / G2.
+// No free-access label is put on reviews, and nobody is asked to mention free access (owner, 2026-12-19).
 // Under impersonation: GET answers ask:false, and every POST is refused by requireTenant.
 
 import { eq } from 'drizzle-orm';
@@ -21,7 +20,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import { CONFIG_KEYS, getPlatformConfig } from '../../src/utils/platform-config';
 import {
     askInputFor, cleanDestinations, cleanPlatformReview, DESTINATION_KEYS, destinationList,
-    freeAccessFor, isMissingTable, recordAsk, shouldAsk, type DestinationKey,
+    isMissingTable, recordAsk, shouldAsk, type DestinationKey,
 } from '../../src/utils/platform-reviews';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -85,9 +84,7 @@ export default withLambda(async (event) => {
         const values = { ...c.value, organisationId, status: 'pending', decidedBy: null, decidedAt: null, updatedAt: now };
         const [row] = await db.insert(platformReviews).values({ userId, source: body.source === 'email' ? 'email' : 'in_app', ...values })
             .onConflictDoUpdate({ target: platformReviews.userId, set: values }).returning();
-        // The review is saved by now, so a failed check only drops the thank-you screen's reminder.
-        const freeAccess = await freeAccessFor(db, organisationId).catch((err) => { console.warn('[platform-review] free access not checked', err); return null; });
-        return json(200, { review: publicReview(row), destinations: await destinations(), freeAccess });
+        return json(200, { review: publicReview(row), destinations: await destinations() });
     } catch (err) {
         // Until db/z-platform-reviews.sql runs on this database, nobody is asked and nothing breaks.
         if (isMissingTable(err)) return method === 'GET' ? json(200, { setUp: false, ask: false, review: null, destinations: [] }) : json(503, { error: 'Reviews are not set up yet.' });

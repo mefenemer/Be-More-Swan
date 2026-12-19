@@ -1,6 +1,6 @@
 // tests/platform-reviews.test.ts
 // Reviews OF Be More Swan (src/utils/platform-reviews.ts, platform-review.ts, admin-platform-reviews.ts,
-// platform-review.js): the reviewer's words kept, free access disclosed, consent before quoting, the
+// platform-review.js): the reviewer's words kept, consent before quoting, the
 // same Trustpilot / G2 links for every star rating, and asking only when it is fair to.
 //
 // Run:  npx tsx tests/platform-reviews.test.ts
@@ -9,12 +9,10 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    ASK_RULES, COMPED_OVERRIDE_ACTIONS, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
+    ASK_RULES, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
-import { drizzle } from 'drizzle-orm/pg-proxy';
-import { freeAccessDetail, isFreeByDiscount, type StripeCheck } from '../src/utils/platform-reviews';
 import { missingDestinations, REVIEW_REQUEST_TRIGGERS, reviewRequestVars, triggerFor } from '../src/utils/platform-review-request';
 
 let passed = 0;
@@ -126,13 +124,13 @@ check('hiding a review never improves the average', () => {
 
 console.log('\nThe law and the wiring');
 
-check('no free-access label is put on a review (owner, 2026-12-19); the beta email still asks them to mention it', () => {
+check('no free-access label is put on a review and nobody is asked to mention free access (owner, 2026-12-19)', () => {
     assert.ok(!/incentiveNote/.test(read('netlify/functions/platform-review.ts')), 'submit stores no label, and leaves one already stored alone');
     assert.ok(!/incentiveNote|it will say/.test(read('src/components/platform-review.js')), 'the form does not promise a label');
-    const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'platform_review_request');
-    assert.ok(t, 'platform_review_request is in the catalog');
-    assert.match(t!.bodyHtml, /free access/i);
-    assert.ok(!/(voucher|gift card|discount|prize|reward)/i.test(t!.bodyHtml), 'no reward offered for a review');
+    assert.ok(!/free ?access/i.test(read('src/components/platform-review.js')), 'nor does the form or the thank-you screen mention it');
+    const asks = TEMPLATE_DEFAULTS.filter((x) => x.triggerKey.startsWith('platform_review_request'));
+    assert.deepStrictEqual(asks.map((x) => x.triggerKey).sort(), ['platform_review_request', 'platform_review_request_customer']);
+    for (const t of asks) assert.ok(!/free access/i.test(t.bodyHtml), `${t.triggerKey} does not mention it`);
 });
 
 check('publishing needs the author\'s consent, server-side', () => {
@@ -177,37 +175,11 @@ check('both emails send everyone straight to Trustpilot AND G2, plus the in-app 
     }
 });
 
-check('the customer email never mentions a beta or free access; the beta and free ones always do', () => {
-    assert.ok(!/(beta|free access|testing)/i.test(tpl(REVIEW_REQUEST_TRIGGERS.customer).bodyHtml));
-    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /free access during the beta/i);
-    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml, /gave you free access, please say so/i);
-    assert.ok(!/beta/i.test(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml), 'the free email does not call them beta testers');
-});
-
-check('free access picks the email (beta, comped, or none)', () => {
-    assert.strictEqual(triggerFor('beta'), REVIEW_REQUEST_TRIGGERS.beta);
-    assert.strictEqual(triggerFor('comped'), REVIEW_REQUEST_TRIGGERS.free);
-    assert.strictEqual(triggerFor(null), REVIEW_REQUEST_TRIGGERS.customer);
-});
-
-check('comped = an admin comp month or trial extension, or an owner who joined through a free-workspace invite; trials do not count', () => {
-    const src = read('src/utils/platform-reviews.ts');
-    const fn = src.slice(src.indexOf('export async function freeAccessDetail'), src.indexOf('/** Best effort: Stripe unreadable'));
-    assert.ok(fn.length > 200, 'freeAccessDetail found');
-    assert.ok(fn.includes('inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS])'));
-    assert.deepStrictEqual([...COMPED_OVERRIDE_ACTIONS], ['comp_month', 'extend_trial'], 'a comp month and an admin trial extension both count');
-    assert.ok(fn.includes("sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`"), 'a comp for the owner counts, whichever workspace it was filed under');
-    assert.ok(fn.includes("and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId))"), 'the filed workspace counts only for an old row with no target user');
-    assert.ok(!/or\(\s*eq\(billingOverrides\.workspaceId/.test(fn), 'a comp for a mere member never labels the paying owner');
-    assert.ok(fn.includes("isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES])"), 'an invite counts only once they checked out');
-    assert.ok(fn.includes('gte(plans.createdAt, freeWorkspaceInvites.registeredAt)'), 'not a workspace whose subscription predates the invite');
-    assert.ok(!/'trial'/.test(fn), 'a free trial is open to all, so it is not an incentive');
-    assert.ok(fn.includes('if (isMissingTable(err)) return []'), 'a missing table never breaks the form');
-});
-
-check('the thank-you screen names the right kind of free access', () => {
-    const ui = read('src/components/platform-review.js');
-    assert.strictEqual((ui.match(/state\.freeAccess === 'beta' \? 'during the beta' : 'from Be More Swan'/g) || []).length, 1);
+check('anyone ever on the beta is thanked for testing; the customer email never mentions a beta', () => {
+    assert.strictEqual(triggerFor(true), REVIEW_REQUEST_TRIGGERS.beta);
+    assert.strictEqual(triggerFor(false), REVIEW_REQUEST_TRIGGERS.customer);
+    assert.match(tpl(REVIEW_REQUEST_TRIGGERS.beta).bodyHtml, /Thank you for testing/);
+    assert.ok(!/(beta|testing)/i.test(tpl(REVIEW_REQUEST_TRIGGERS.customer).bodyHtml));
 });
 
 check('every merge tag in both emails is a declared variable', () => {
@@ -232,12 +204,9 @@ check('the merge values carry both links and nothing about the person\'s rating'
     assert.ok(!/rating/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'the sender never looks at a rating');
 });
 
-check('the email is chosen by freeAccessDetail; both admin paths share one sender', () => {
+check('both admin paths share one sender', () => {
     const src = read('src/utils/platform-review-request.ts');
-    assert.ok(src.includes('const free = await freeAccessDetail(db, o.organisationId);'));
-    assert.ok(src.includes("if (free.stripeUnchecked) return { ok: false, status: 503,"), 'Stripe unreadable stops the send: never under-disclose');
-    assert.ok(src.includes("if (free.noStripeKey) return { ok: false, status: 500,"), 'no Stripe key says so, not "try again"');
-    assert.ok(src.includes('const triggerKey = triggerFor(free.access);'));
+    assert.ok(src.includes('const triggerKey = triggerFor(await wasOnBeta(db, o.organisationId));'));
     assert.ok(read('netlify/functions/admin-beta.ts').includes('await sendReviewRequest(db,'));
     const fn = read('netlify/functions/admin-platform-reviews.ts');
     assert.ok(fn.includes("action === 'request_review'"));
@@ -251,89 +220,4 @@ check('admin: Workspaces detail has the Ask for a review button, for platform_co
     assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
-check('free access is checked only after the review is saved, and a failed check never loses it', () => {
-    const fn = read('netlify/functions/platform-review.ts');
-    assert.strictEqual(fn.split('freeAccessFor(db, organisationId)').length - 1, 1, 'GET never asks Stripe');
-    const saved = fn.indexOf('db.insert(platformReviews)');
-    assert.ok(saved > 0 && saved < fn.indexOf('await freeAccessFor(db, organisationId).catch('));
-    const ui = read('src/components/platform-review.js');
-    const at = ui.indexOf('state.freeAccess = d.freeAccess || null;');
-    assert.ok(at > 0 && at < ui.indexOf('renderThanks();', at), 'set before renderThanks');
-});
-
-check('the Stripe library loads only when a check runs', () => {
-    const src = read('src/utils/platform-reviews.ts');
-    assert.ok(!/^import Stripe from 'stripe'/m.test(src));
-    assert.ok(src.includes("const { default: Stripe } = await import('stripe');"));
-});
-
-console.log('\nA 100%-off Stripe coupon (isFreeByDiscount)');
-
-const terms = (monthly: number, discount: string | null) => ({ billed: { monthly, currency: 'GBP', discount, interval: 'month' as const } });
-check('£0 because of a discount is free access; a part discount or a £0 price with no discount is not', () => {
-    assert.strictEqual(isFreeByDiscount(terms(0, 'DDREOG55 100% off')), true);
-    assert.strictEqual(isFreeByDiscount(terms(55.3, 'FOUNDER30 30% off')), false);
-    assert.strictEqual(isFreeByDiscount(terms(0, null)), false);
-    assert.strictEqual(isFreeByDiscount(terms(79, null)), false);
-});
-
-// freeAccessDetail runs for real against a stand-in database that answers by table, and a stand-in Stripe.
-type Answers = { beta?: boolean; comp?: boolean; invite?: boolean | 'missing'; sub?: string; stripe?: 'free' | 'part' | 'down' | 'nokey' };
-async function runFreeAccess(answers: Answers) {
-    const seen: string[] = [];
-    const stripeCalls: string[] = [];
-    const db = drizzle(async (q: string) => {
-        seen.push(q);
-        const hit = (yes: boolean | undefined) => ({ rows: yes ? [[1]] : [] });
-        if (q.includes('from "free_workspace_invites"')) {
-            if (answers.invite === 'missing') throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
-            return hit(answers.invite === true);
-        }
-        if (q.includes('from "billing_overrides"')) {
-            assert.ok(q.includes('"billing_overrides"."action" in ('), 'filters on the comped actions');
-            return hit(answers.comp);
-        }
-        if (q.includes('select "stripe_subscription_id" from "plans"')) {
-            assert.ok(q.includes('"plans"."status" in (') && q.includes('"plans"."plan_type" not in ('), 'the current paid subscription only');
-            return { rows: answers.sub ? [[answers.sub]] : [] };
-        }
-        if (q.includes('from "plans"')) return hit(answers.beta);
-        throw new Error('unexpected query: ' + q);
-    });
-    const stripeCheck: StripeCheck = async (id) => {
-        stripeCalls.push(id);
-        if (answers.stripe === 'down') return null;
-        return terms(answers.stripe === 'free' ? 0 : 41.3, answers.stripe === 'free' ? 'DDREOG55 100% off' : 'FOUNDER30 30% off') as any;
-    };
-    return { detail: await freeAccessDetail(db as any, 42, answers.stripe === 'nokey' ? null : stripeCheck), seen, stripeCalls };
-}
-
-(async () => {
-    console.log('\nfreeAccessDetail, run');
-    const cases: Array<[string, Answers, string | null, boolean, number]> = [
-        // name, answers, access, stripeUnchecked, Stripe calls
-        ['ever on the beta → beta (and nothing else is read)', { beta: true, comp: true, sub: 'sub_1', stripe: 'free' }, 'beta', false, 0],
-        ['an admin comp month → comped, without asking Stripe', { comp: true, sub: 'sub_1', stripe: 'free' }, 'comped', false, 0],
-        ['an invite they checked out with → comped', { invite: true }, 'comped', false, 0],
-        ['a 100%-off coupon added in Stripe (Kudzu) → comped', { sub: 'sub_kudzu', stripe: 'free' }, 'comped', false, 1],
-        ['a 30%-off coupon → not free access', { sub: 'sub_1', stripe: 'part' }, null, false, 1],
-        ['Stripe unreadable → unknown, flagged as unchecked', { sub: 'sub_1', stripe: 'down' }, null, true, 1],
-        ['no subscription → null, Stripe not asked', {}, null, false, 0],
-        ['no Stripe key → unchecked, and says no key', { sub: 'sub_1', stripe: 'nokey' }, null, true, 0],
-        ['the invites table missing on this database → still answers', { comp: true, invite: 'missing' }, 'comped', false, 0],
-    ];
-    for (const [name, answers, want, unchecked, calls] of cases) {
-        total++;
-        try {
-            const { detail, seen, stripeCalls } = await runFreeAccess(answers);
-            assert.strictEqual(detail.access, want);
-            assert.strictEqual(detail.stripeUnchecked, unchecked);
-            assert.strictEqual(stripeCalls.length, calls, 'Stripe calls');
-            assert.strictEqual(!!detail.noStripeKey, answers.stripe === 'nokey', 'noStripeKey only when there is no key');
-            if (want === 'beta') assert.strictEqual(seen.length, 1, 'beta answers on the first read');
-            else assert.ok(seen.some((q) => q.includes(`"metadata"->>'targetUserId' IN`)) && seen.some((q) => q.includes('"plans"."created_at" >= "free_workspace_invites"."registered_at"')));
-            passed++; console.log(`  ✓ ${name}`);
-        } catch (err) { console.error(`  ✗ ${name}\n    ${(err as Error).message}`); process.exitCode = 1; }
-    }
-    console.log(`\n${passed}/${total} passed`);
-})();
+console.log(`\n${passed}/${total} passed`);
