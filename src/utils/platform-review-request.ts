@@ -8,28 +8,25 @@
 // how happy they seem is review gating, which both sites and UK law forbid. A smaller link still
 // opens the in-app form, which is the only place a review becomes quotable on our own pages.
 //
-// Which email (freeAccessFor): beta testers get the beta wording, workspaces an admin gave free access
-// get the "free access from Be More Swan" wording — both ask them to say so (DMCC Act 2024) — and
-// everyone else gets the customer wording, which offers nothing.
+// Which email: anyone ever on the beta is thanked for testing; everyone else gets the customer wording.
+// Neither asks them to mention free access (owner, 2026-12-19), and neither offers anything.
 
 import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { organisations, platformReviewAsks, platformReviews, userOrganisations, users } from '../../db/schema';
 import { sendTemplatedEmail } from './email';
 import { CONFIG_KEYS, getPlatformConfig } from './platform-config';
-import { cleanDestinations, freeAccessDetail, recordRequest, type Destinations, type FreeAccess } from './platform-reviews';
+import { cleanDestinations, recordRequest, wasOnBeta, type Destinations } from './platform-reviews';
 
 type Db = ReturnType<typeof getDb>;
 
 export const REVIEW_REQUEST_TRIGGERS = {
     beta: 'platform_review_request',
-    free: 'platform_review_request_free',
     customer: 'platform_review_request_customer',
 } as const;
 
-/** Pure: which email. Anyone we gave free access to must be asked to disclose it. */
-export const triggerFor = (f: FreeAccess) =>
-    f === 'beta' ? REVIEW_REQUEST_TRIGGERS.beta : f === 'comped' ? REVIEW_REQUEST_TRIGGERS.free : REVIEW_REQUEST_TRIGGERS.customer;
+/** Pure: which email. */
+export const triggerFor = (onBeta: boolean) => onBeta ? REVIEW_REQUEST_TRIGGERS.beta : REVIEW_REQUEST_TRIGGERS.customer;
 
 export type ReviewRequestResult =
     | { ok: true; to: string; triggerKey: string }
@@ -81,11 +78,7 @@ export async function sendReviewRequest(db: Db, o: {
     const missing = missingDestinations(destinations);
     if (missing) return { ok: false, status: 409, error: missing };
 
-    // Under-disclosing is the risk, so a Stripe we could not read stops the send (freeAccessDetail).
-    const free = await freeAccessDetail(db, o.organisationId);
-    if (free.noStripeKey) return { ok: false, status: 500, error: 'No Stripe key is set here, so a free coupon cannot be checked and nothing was sent.' };
-    if (free.stripeUnchecked) return { ok: false, status: 503, error: 'Could not check Stripe for a free coupon just now, so nothing was sent. Try again in a minute.' };
-    const triggerKey = triggerFor(free.access);
+    const triggerKey = triggerFor(await wasOnBeta(db, o.organisationId));
     const sent = await sendTemplatedEmail({
         triggerKey, to: o.ownerEmail,
         vars: reviewRequestVars({ firstName: o.ownerFirstName, workspaceName: o.workspaceName, baseUrl: o.baseUrl, destinations }),
