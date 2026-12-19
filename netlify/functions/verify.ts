@@ -262,7 +262,7 @@ export default withLambda(async (event) => {
             // A free workspace invite (Admin → Workspaces) who left checkout and came back: their £0
             // checkout, code applied. Before every plan case below, because their automatic free
             // trial reads as an active plan and would send them to the dashboard instead.
-            const freeInvite = postLoginRedirect ? null : await findUnfinishedFreeInvite(db, user);
+            const freeInvite = postLoginRedirect ? null : await findUnfinishedFreeInvite(db, user, activeOrg?.organisationId);
             if (freeInvite) {
                 return {
                     statusCode: 200,

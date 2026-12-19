@@ -117,7 +117,7 @@ check('register.ts: an invited email gets past the lock and is sent to its plan'
 check('verify.ts: the checkout link gets the code, and the plan picker is skipped for an invite', () => {
     const v = read('netlify/functions/verify.ts');
     assert.ok(/freeInvite && freeInvite\.tierKey === pendingTier\s*\? freeCheckoutPath\(freeInvite\)/.test(v));
-    const unfinished = v.indexOf('findUnfinishedFreeInvite(db, user)');
+    const unfinished = v.indexOf('findUnfinishedFreeInvite(db, user, activeOrg?.organisationId)');
     assert.ok(unfinished > 0 && v.indexOf('if (hasActivePlan) {') > 0);
     assert.ok(unfinished < v.indexOf('if (hasActivePlan) {'), 'the automatic trial is an active plan: checked after it, a returning invitee lands on the dashboard');
 });
@@ -248,7 +248,7 @@ function fakeDb(...answers: unknown[]) {
 }
 const openInvite = { id: 1, tierKey: 'saver', code: 'FREE-ACME-AB12', companyName: 'Acme', registeredUserId: 7 };
 const sam = { id: 7, email: 'sam@acme.co.uk', organisationId: 3 };
-const finish = async (...answers: unknown[]) => { const f = fakeDb(...answers); return { got: await findUnfinishedFreeInvite(f.db, sam), asked: f.asked() }; };
+const finish = async (...answers: unknown[]) => { const f = fakeDb(...answers); return { got: await findUnfinishedFreeInvite(f.db, sam, 3), asked: f.asked() }; };
 (async () => {
 const none = await finish([]);
 const trialOnly = await finish([openInvite], []);

@@ -160,16 +160,21 @@ export async function findOpenFreeInvite(db: Db, email: string): Promise<OpenInv
  * had a real plan. The free trial does NOT count — every new account gets one at its first login,
  * invited or not, so an invitee who left checkout looked "on a plan" and lost their £0 checkout.
  * Any real plan, even an ended one, means the single-use code has been spent or is not needed.
+ *
+ * Only while they are in the workspace they signed up with. Checkout acts on the session's ACTIVE
+ * workspace, and login picks the one joined most recently: an invitee since added to another
+ * company's workspace would put the free plan there, and spend the code on it.
  * Never throws: null sends them where they would have gone anyway.
  */
 export async function findUnfinishedFreeInvite(
-    db: Db, user: { id: number; email: string; organisationId: number | null },
+    db: Db, user: { id: number; email: string; organisationId: number | null }, activeOrganisationId: number | null | undefined,
 ): Promise<OpenInvite | null> {
+    if (!user.organisationId || user.organisationId !== activeOrganisationId) return null;
     const invite = await findOpenFreeInvite(db, user.email);
     if (!invite) return null;
     try {
         const [realPlan] = await db.select({ id: plans.id }).from(plans).where(and(
-            user.organisationId ? or(eq(plans.userId, user.id), eq(plans.organisationId, user.organisationId)) : eq(plans.userId, user.id),
+            or(eq(plans.userId, user.id), eq(plans.organisationId, user.organisationId)),
             notInArray(plans.planType, [...FREE_PLAN_TYPES]),
         )).limit(1);
         return realPlan ? null : invite;
