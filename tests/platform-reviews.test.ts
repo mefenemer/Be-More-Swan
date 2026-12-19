@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-    ASK_RULES, BETA_INCENTIVE_NOTE, COMPED_INCENTIVE_NOTE, COMPED_OVERRIDE_ACTIONS, incentiveNoteFor, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
+    ASK_RULES, COMPED_OVERRIDE_ACTIONS, cleanDestinations, cleanPlatformReview, destinationList, reviewStats, shouldAsk, type AskInput,
 } from '../src/utils/platform-reviews';
 import { TEMPLATE_DEFAULTS } from '../src/utils/email-templates-catalog';
 import { EMAIL_VARIABLES } from '../src/utils/email-template';
@@ -126,11 +126,9 @@ check('hiding a review never improves the average', () => {
 
 console.log('\nThe law and the wiring');
 
-check('beta testers\' reviews say they had free access', () => {
-    assert.match(BETA_INCENTIVE_NOTE, /free access/i);
-    const fn = read('netlify/functions/platform-review.ts');
-    assert.ok(fn.includes('const incentiveNote = incentiveNoteFor(free.access);'), 'submit stamps the note server-side');
-    assert.ok(fn.includes('if (free.stripeUnchecked && !free.noStripeKey) return json(503,'), 'submit refuses when Stripe is down: never save an unlabelled review');
+check('no free-access label is put on a review (owner, 2026-12-19); the beta email still asks them to mention it', () => {
+    assert.ok(!/incentiveNote/.test(read('netlify/functions/platform-review.ts')), 'submit stores no label, and leaves one already stored alone');
+    assert.ok(!/incentiveNote|it will say/.test(read('src/components/platform-review.js')), 'the form does not promise a label');
     const t = TEMPLATE_DEFAULTS.find((x) => x.triggerKey === 'platform_review_request');
     assert.ok(t, 'platform_review_request is in the catalog');
     assert.match(t!.bodyHtml, /free access/i);
@@ -186,14 +184,10 @@ check('the customer email never mentions a beta or free access; the beta and fre
     assert.ok(!/beta/i.test(tpl(REVIEW_REQUEST_TRIGGERS.free).bodyHtml), 'the free email does not call them beta testers');
 });
 
-check('free access picks the email and the note on the review (beta, comped, or none)', () => {
+check('free access picks the email (beta, comped, or none)', () => {
     assert.strictEqual(triggerFor('beta'), REVIEW_REQUEST_TRIGGERS.beta);
     assert.strictEqual(triggerFor('comped'), REVIEW_REQUEST_TRIGGERS.free);
     assert.strictEqual(triggerFor(null), REVIEW_REQUEST_TRIGGERS.customer);
-    assert.strictEqual(incentiveNoteFor('beta'), BETA_INCENTIVE_NOTE);
-    assert.strictEqual(incentiveNoteFor('comped'), COMPED_INCENTIVE_NOTE);
-    assert.strictEqual(incentiveNoteFor(null), null);
-    assert.match(COMPED_INCENTIVE_NOTE, /free access/i);
 });
 
 check('comped = an admin comp month or trial extension, or an owner who joined through a free-workspace invite; trials do not count', () => {
@@ -211,9 +205,9 @@ check('comped = an admin comp month or trial extension, or an owner who joined t
     assert.ok(fn.includes('if (isMissingTable(err)) return []'), 'a missing table never breaks the form');
 });
 
-check('the in-app form names the right kind of free access', () => {
+check('the thank-you screen names the right kind of free access', () => {
     const ui = read('src/components/platform-review.js');
-    assert.strictEqual((ui.match(/state\.freeAccess === 'beta' \? 'during the beta' : 'from Be More Swan'/g) || []).length, 2);
+    assert.strictEqual((ui.match(/state\.freeAccess === 'beta' \? 'during the beta' : 'from Be More Swan'/g) || []).length, 1);
 });
 
 check('every merge tag in both emails is a declared variable', () => {
@@ -257,20 +251,13 @@ check('admin: Workspaces detail has the Ask for a review button, for platform_co
     assert.ok(a.includes("action: 'request_review', organisationId: Number(orgId)"));
 });
 
-check('only the opening form works out free access (it may ask Stripe); the ask check does not', () => {
+check('free access is checked only after the review is saved, and a failed check never loses it', () => {
     const fn = read('netlify/functions/platform-review.ts');
-    assert.ok(fn.includes("const forForm = event.queryStringParameters?.form === '1';"));
-    assert.ok(fn.includes('forForm ? freeAccessFor(db, organisationId) : Promise.resolve(null),'));
+    assert.strictEqual(fn.split('freeAccessFor(db, organisationId)').length - 1, 1, 'GET never asks Stripe');
+    const saved = fn.indexOf('db.insert(platformReviews)');
+    assert.ok(saved > 0 && saved < fn.indexOf('await freeAccessFor(db, organisationId).catch('));
     const ui = read('src/components/platform-review.js');
-    assert.ok(ui.includes('await load(true);'), 'open() asks for the form');
-    const check = ui.slice(ui.indexOf('function check()'), ui.indexOf('/** The link in an admin'));
-    assert.ok(check.includes('await load();') && !check.includes('load(true)'), 'the session ask check does not');
-});
-
-check('the thank-you screen uses the save\'s own free-access answer', () => {
-    assert.ok(read('netlify/functions/platform-review.ts').includes('destinations: await destinations(), freeAccess: free.access, incentiveNote });'));
-    const ui = read('src/components/platform-review.js');
-    const at = ui.indexOf("if ('incentiveNote' in d) { state.incentiveNote = d.incentiveNote; state.freeAccess = d.freeAccess; }");
+    const at = ui.indexOf('state.freeAccess = d.freeAccess || null;');
     assert.ok(at > 0 && at < ui.indexOf('renderThanks();', at), 'set before renderThanks');
 });
 
