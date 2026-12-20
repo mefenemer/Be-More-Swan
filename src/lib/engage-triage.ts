@@ -1,5 +1,5 @@
 // src/lib/engage-triage.ts
-// The model half of the Engage tab: is this LinkedIn post worth the owner's comment, and what would a
+// The model half of the Engage tab: is this post (LinkedIn, Instagram, or one the owner pasted) worth the owner's comment, and what would a
 // good comment say? src/utils/engage.ts gathers the posts; this judges them and drafts in the brand's
 // voice. The comment never sells (commentRules in src/config/engage.ts): on someone else's post a
 // pitch gets ignored or reported, and the comment's job is to make readers curious about who wrote it.
@@ -30,6 +30,8 @@ export interface EngageCandidate {
     reason: EngageReason;
     /** The topic or account that found it. */
     matched: string;
+    /** True when the text is the post itself (pasted by the owner, or an Instagram caption), not Google's summary. */
+    fullText?: boolean;
 }
 
 export interface EngageVerdict {
@@ -57,7 +59,7 @@ export function engageBusinessBlock(sender: DiscussionSender): string {
 }
 
 function systemPrompt(sender: DiscussionSender, goalBlock: string): string {
-    return `You pick other people's public LinkedIn posts that a small business owner should comment on to be noticed by the right audience, and draft the comment they would post.
+    return `You pick other people's public LinkedIn and Instagram posts that a small business owner should comment on to be noticed by the right audience, and draft the comment they would post.
 
 ${engageBusinessBlock(sender)}
 
@@ -69,7 +71,7 @@ For each post, decide:
 ${goalBlock ? `${goalBlock}\n\n` : ''}${commentRules(sender.businessName)}
 ${SPECIAL_CATEGORY_RULE}
 
-Only the post text given is known — Google's title and two-line summary of it. Do not assume anything else about the post or the person.`;
+Only the post text given is known — for LinkedIn, Google's title and two-line summary; for Instagram, the caption. Do not assume anything else about the post or the person.`;
 }
 
 const ARRAY_SHAPE = `Return STRICT JSON only (no markdown): an array with ONE object per post, in the SAME ORDER as given, each carrying that post's "index":
@@ -108,9 +110,9 @@ function postPayload(c: EngageCandidate, index: number) {
         index,
         platform: ENGAGE_PLATFORM_LABELS[c.platform],
         author: c.author,
-        foundBy: c.reason === 'watched_account' ? 'an account the owner watches' : `the topic "${c.matched}"`,
+        foundBy: c.reason === 'watched_account' ? 'an account the owner watches' : c.reason === 'pasted' ? 'the owner pasted it in' : `the topic "${c.matched}"`,
         title: c.title.slice(0, 300),
-        summary: c.snippet.slice(0, 500),
+        [c.fullText ? 'postText' : 'summary']: c.snippet.slice(0, c.fullText ? 3000 : 500),
     };
 }
 
@@ -165,7 +167,7 @@ export async function redraftComment(
         const { resp, model: used } = await withRoleModel(modelChoice, ENGAGE_MODEL, async (model, thinking) => ({ model, resp: await anthropic.messages.create(adaptForModel({
             model,
             max_tokens: 600,
-            system: `You draft the comment a person from this business would post under someone else's public LinkedIn post.
+            system: `You draft the comment a person from this business would post under someone else's public post (LinkedIn, Instagram or Facebook, as given).
 
 ${engageBusinessBlock(sender)}
 

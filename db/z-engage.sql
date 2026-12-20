@@ -16,14 +16,15 @@
 --
 -- ── engage_watches (one per assistant) ─────────────────────────────────────
 -- topics: plain-English subjects the business's audience posts about. accounts: people or Pages whose
--- posts it wants to be seen under, as `linkedin:<handle>` (src/config/engage.ts normaliseAccounts).
+-- posts it wants to be seen under, as `linkedin:<handle>` or `instagram:<username>` (src/config/engage.ts
+-- normaliseAccounts). places: Facebook groups and Pages, as clean https URLs — listed to open, never read.
 -- daily_limit: most new suggestions kept per scan. scan_status / scan_started_at / last_scan as for
 -- discussion_watches.
 --
 -- ── engage_suggestions (one per post per assistant) ────────────────────────
--- platform: linkedin today (instagram and facebook join in later steps). url is normalised so the
--- same post found twice is one row. reason: why it is worth a comment (in_niche | watched_account |
--- conversation). goal_metric: the SMART goal key the scan was leaning toward, when there was one.
+-- platform: linkedin | instagram | facebook. url is normalised so the same post found twice is one row.
+-- reason: why it is worth a comment (in_niche | watched_account | conversation | pasted — the user pasted
+-- the post in and asked for a comment). goal_metric: the SMART goal key the scan was leaning toward, when there was one.
 -- status: new | commented | dismissed. decided_at doubles as "when commented" for the weekly report.
 --
 -- ── engage_snapshots (one per assistant per day) ───────────────────────────
@@ -75,6 +76,12 @@ CREATE TABLE IF NOT EXISTS engage_suggestions (
 CREATE UNIQUE INDEX IF NOT EXISTS engage_suggestions_assistant_url_uq ON engage_suggestions (ai_assistant_id, url);
 CREATE INDEX IF NOT EXISTS engage_suggestions_assistant_status_idx ON engage_suggestions (ai_assistant_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS engage_suggestions_org_idx ON engage_suggestions (organisation_id);
+
+-- Step 2 (Instagram and Facebook). Written to run on a database that already has step 1's tables.
+ALTER TABLE engage_watches ADD COLUMN IF NOT EXISTS places TEXT[] NOT NULL DEFAULT '{}';
+-- Widens the allowed reasons (adds 'pasted'); every existing value stays allowed.
+ALTER TABLE engage_suggestions DROP CONSTRAINT IF EXISTS engage_suggestions_reason_check;
+ALTER TABLE engage_suggestions ADD CONSTRAINT engage_suggestions_reason_check CHECK (reason IN ('in_niche', 'watched_account', 'conversation', 'pasted'));
 
 CREATE TABLE IF NOT EXISTS engage_snapshots (
     id               SERIAL PRIMARY KEY,

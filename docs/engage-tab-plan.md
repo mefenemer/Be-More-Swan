@@ -28,10 +28,17 @@ Posting is out of scope: it is handled by the existing publishing pipeline.
      (`goalSteeringBlock`) and the daily limit is split across platforms by how far behind each one is
      (`engageGoalFocus`). Never mentions goal numbers in a comment.
    - One scan = one task (`engage_scan`, same as a Discussions scan).
-2. **Instagram watch list** — recent posts from watched business/creator accounts via Business Discovery
-   (`instagram_basic`, `instagram_manage_insights`, `pages_read_engagement`, all approved 2026-11-18).
-   Check first: a Page role held through Business Manager also needs `ads_read`, which we don't request.
-3. **Facebook groups and Pages** — no API to search; links and suggested openers only.
+2. **Instagram watch list** — built. Up to 10 business/creator accounts (`@handle` or profile link).
+   Each scan reads their 5 newest posts through Business Discovery with the workspace's own Instagram
+   connection (`src/utils/engage-instagram.ts`, GET only; `instagram_basic`, `instagram_manage_insights`,
+   `pages_read_engagement`, all approved 2026-11-18). The caption is the full post text, so no
+   "Google's summary" warning. Problems are shown in words on the tab (personal account, expired
+   connection, permission refused). Check on a real account: a Page role held through Business Manager
+   also needs `ads_read`, which we don't request — that shows as the permission message.
+3. **Facebook groups and Pages, and "Found a post yourself?"** — built. Facebook gives apps no way to read
+   groups or other Pages' posts, so places are saved as quick links. The user opens one, finds a post and
+   pastes its address and words into the paste form; that drafts a card like the others (any of the three
+   platforms; reason `pasted`). One paste = one helper task (`meterInteraction` + `chargeHelper`).
 4. **Facebook and Instagram comments in the Comments tab** — needs `pages_read_user_content`,
    `pages_manage_engagement` and `instagram_manage_comments` through Meta App Review. Build behind a switch.
 

@@ -7460,6 +7460,8 @@ export const engageWatches = pgTable("engage_watches", {
   // Subjects the audience posts about; accounts are `linkedin:<handle>` (src/config/engage.ts).
   topics: text("topics").array().notNull().default([]),
   accounts: text("accounts").array().notNull().default([]),
+  // Facebook groups and Pages, as https URLs — listed to open, never read (no API finds their posts).
+  places: text("places").array().notNull().default([]),
   dailyLimit: integer("daily_limit").notNull().default(8),
   enabled: boolean("enabled").notNull().default(true),
   scanStatus: text("scan_status").notNull().default("idle"),
@@ -7488,7 +7490,7 @@ export const engageSuggestions = pgTable("engage_suggestions", {
   postedLabel: text("posted_label"),
   // The topic or account that found it.
   matched: text("matched"),
-  // 'in_niche' | 'watched_account' | 'conversation'
+  // 'in_niche' | 'watched_account' | 'conversation' | 'pasted'
   reason: text("reason").notNull().default("in_niche"),
   score: integer("score").notNull().default(0),
   why: text("why"),
@@ -7506,7 +7508,7 @@ export const engageSuggestions = pgTable("engage_suggestions", {
   index("engage_suggestions_assistant_status_idx").on(t.aiAssistantId, t.status, t.createdAt),
   index("engage_suggestions_org_idx").on(t.organisationId),
   check("engage_suggestions_platform_check", sql`${t.platform} IN ('linkedin','instagram','facebook')`),
-  check("engage_suggestions_reason_check", sql`${t.reason} IN ('in_niche','watched_account','conversation')`),
+  check("engage_suggestions_reason_check", sql`${t.reason} IN ('in_niche','watched_account','conversation','pasted')`),
   check("engage_suggestions_score_check", sql`${t.score} BETWEEN 0 AND 100`),
   check("engage_suggestions_status_check", sql`${t.status} IN ('new','commented','dismissed')`),
 ]);

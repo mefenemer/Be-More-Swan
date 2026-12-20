@@ -28,7 +28,7 @@
     counts: { new: 0, commented: 0, dismissed: 0 },
     watch: null,
     report: null,
-    limits: { maxTopics: 5, maxAccounts: 10, minDailyLimit: 1, maxDailyLimit: 20 },
+    limits: { maxTopics: 5, maxAccounts: 10, maxPlaces: 10, minDailyLimit: 1, maxDailyLimit: 20 },
     filter: 'new',
     loaded: false,
     off: false,
@@ -40,6 +40,8 @@
     busy: null,
     // The "What to look for" form while it is being edited, so a re-render keeps what was typed.
     watchDraft: null,
+    // The "Found a post yourself?" form.
+    paste: { url: '', text: '', author: '' },
     pollTimer: null,
   };
 
@@ -196,20 +198,62 @@
     if (ls.found != null) parts.push(`${ls.found} post${ls.found === 1 ? '' : 's'} found`);
     if (ls.kept != null) parts.push(`${ls.kept} worth a comment`);
     if (ls.goal) parts.push(`leaning toward ${ls.goal}`);
-    return `Last looked ${esc(when(w.lastScannedAt))}${parts.length ? ` — ${esc(parts.join(', '))}` : ''}.`;
+    const ig = Array.isArray(ls.instagram) && ls.instagram.length
+      ? ` <span class="text-amber-800">Instagram: ${esc(ls.instagram.join(' '))}</span>` : '';
+    return `Last looked ${esc(when(w.lastScannedAt))}${parts.length ? ` — ${esc(parts.join(', '))}` : ''}.${ig}`;
+  }
+
+  function placesHtml(w) {
+    if (!w.places || !w.places.length) return '';
+    return `
+          <ul class="mt-2 space-y-1">${w.places.map((p) => `
+            <li class="text-sm"><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline break-all">Open ${esc(p.label)}</a></li>`).join('')}
+          </ul>`;
+  }
+
+  function pasteHtml() {
+    const p = state.paste;
+    const busy = state.busy === 'paste';
+    return `
+      <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+        <h3 class="text-base font-bold text-gray-900">Found a post yourself?</h3>
+        <p class="text-sm text-gray-600 mt-1">Paste its address and words from LinkedIn, Instagram or Facebook (a group post, say), and you’ll get a drafted comment card like the others.</p>
+        <div class="grid gap-3 mt-3 md:grid-cols-2">
+          <div>
+            <label class="block text-xs font-bold text-gray-700" for="eng-paste-url">Post address</label>
+            <input id="eng-paste-url" data-eng-paste-url type="url" value="${esc(p.url)}" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="https://www.facebook.com/groups/…/posts/…">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-gray-700" for="eng-paste-author">Who posted it (optional)</label>
+            <input id="eng-paste-author" data-eng-paste-author type="text" value="${esc(p.author)}" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Jane Doe">
+          </div>
+        </div>
+        <label class="block text-xs font-bold text-gray-700 mt-3" for="eng-paste-text">The post’s words</label>
+        <textarea id="eng-paste-text" data-eng-paste-text rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Copy the post’s text and paste it here.">${esc(p.text)}</textarea>
+        <div class="flex flex-wrap items-center gap-3 mt-3">
+          <button type="button" data-eng-paste class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${busy || !p.url.trim() || p.text.trim().length < 20 ? 'disabled' : ''}>${busy ? 'Drafting…' : 'Draft a comment'}</button>
+          <p class="text-xs text-gray-600">Each draft costs one helper task.</p>
+        </div>
+      </section>`;
   }
 
   function watchHtml() {
-    const w = state.watch || { topics: [], accounts: [], dailyLimit: 8, enabled: true, scanning: false };
-    const d = state.watchDraft || { topics: w.topics.join('\n'), accounts: w.accounts.map((a) => a.replace(/^linkedin:/, '')).join('\n'), dailyLimit: w.dailyLimit, enabled: w.enabled };
+    const w = state.watch || { topics: [], accounts: [], places: [], dailyLimit: 8, enabled: true, scanning: false };
+    const d = state.watchDraft || {
+      topics: w.topics.join('\n'),
+      accounts: w.accounts.filter((a) => a.startsWith('linkedin:')).map((a) => a.replace(/^linkedin:/, '')).join('\n'),
+      instagramAccounts: w.accounts.filter((a) => a.startsWith('instagram:')).map((a) => '@' + a.replace(/^instagram:/, '')).join('\n'),
+      places: (w.places || []).map((p) => p.url).join('\n'),
+      dailyLimit: w.dailyLimit, enabled: w.enabled,
+    };
     const L = state.limits;
-    const nothing = !d.topics.trim() && !d.accounts.trim();
+    const nothing = emptyWatch(d);
     return `
       <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
             <h3 class="text-base font-bold text-gray-900">What to look for</h3>
-            <p class="text-sm text-gray-600 mt-1">LinkedIn posts from the last week. Topics are what your audience posts about; accounts are people or Pages your ideal followers already follow.</p>
+            <p class="text-sm text-gray-600 mt-1">LinkedIn and Instagram posts from the last week. Topics are what your audience posts about; accounts are people or brands your ideal followers already follow.</p>
           </div>
           <button type="button" data-eng-scan class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${w.scanning || state.busy === 'scan' || nothing ? 'disabled' : ''}>${w.scanning ? 'Looking…' : 'Find posts now'}</button>
         </div>
@@ -219,8 +263,19 @@
             <textarea id="eng-topics" data-eng-topics rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="small business marketing&#10;hiring your first employee">${esc(d.topics)}</textarea>
           </div>
           <div>
-            <label class="block text-xs font-bold text-gray-700" for="eng-accounts">Accounts to watch (up to ${esc(L.maxAccounts)}, one per line)</label>
+            <label class="block text-xs font-bold text-gray-700" for="eng-accounts">LinkedIn accounts to watch (up to ${esc(L.maxAccounts)}, one per line)</label>
             <textarea id="eng-accounts" data-eng-accounts rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="linkedin.com/in/jane-doe&#10;linkedin.com/company/acme">${esc(d.accounts)}</textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-gray-700" for="eng-ig">Instagram accounts to watch (up to ${esc(L.maxAccounts)}, one per line)</label>
+            <textarea id="eng-ig" data-eng-ig rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="@acme&#10;instagram.com/another.brand">${esc(d.instagramAccounts)}</textarea>
+            <p class="text-xs text-gray-500 mt-1">Business and creator accounts only, read through your connected Instagram account.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-gray-700" for="eng-places">Facebook groups and Pages (up to ${esc(L.maxPlaces || 10)}, one per line)</label>
+            <textarea id="eng-places" data-eng-places rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="facebook.com/groups/smallbusinessuk&#10;facebook.com/SomePage">${esc(d.places)}</textarea>
+            <p class="text-xs text-gray-500 mt-1">Facebook doesn’t let apps read groups, so these are quick links. Open one, find a post, and paste it below for a drafted comment.</p>
+            ${placesHtml(w)}
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-4 mt-3">
@@ -244,7 +299,7 @@
   function rulesHtml() {
     return `
       <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <span class="font-bold">You post, not us.</span> Copy a comment, open the post and comment from your own profile or Page. LinkedIn bans automated comments, so ${esc(state.assistantName || 'your assistant')} only finds the posts and drafts the words. Tweak them so they sound like you.
+        <span class="font-bold">You post, not us.</span> Copy a comment, open the post and comment from your own profile or Page. LinkedIn, Instagram and Facebook all ban automated comments, so ${esc(state.assistantName || 'your assistant')} only finds the posts and drafts the words. Tweak them so they sound like you.
       </div>`;
   }
 
@@ -271,7 +326,7 @@
       <article class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm" data-eng-card="${t.id}">
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">${esc(t.platformLabel)}</span>
-          <span class="px-2 py-0.5 rounded-full ${t.reason === 'watched_account' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'} font-bold">${esc(t.reasonLabel)}${t.matched ? `: ${esc(t.matched)}` : ''}</span>
+          <span class="px-2 py-0.5 rounded-full ${t.reason === 'watched_account' ? 'bg-purple-100 text-purple-800' : t.reason === 'pasted' ? 'bg-gray-100 text-gray-800' : 'bg-blue-100 text-blue-800'} font-bold">${esc(t.reasonLabel)}${t.matched ? `: ${esc(t.matched)}` : ''}</span>
           ${t.goalLabel ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">For: ${esc(t.goalLabel)}</span>` : ''}
           <span class="text-gray-600">Score ${esc(t.score)}</span>
           ${t.postedLabel ? `<span class="text-gray-500">· ${esc(t.postedLabel)}</span>` : ''}
@@ -281,7 +336,7 @@
         ${t.author ? `<p class="text-xs text-gray-600 mt-0.5">by ${esc(t.author)}</p>` : ''}
         ${t.snippet ? `<p class="text-sm text-gray-600 mt-1 break-words">${esc(t.snippet)}</p>` : ''}
         ${t.why ? `<p class="text-sm text-gray-800 mt-2"><span class="font-bold">Why this one:</span> ${esc(t.why)}</p>` : ''}
-        <p class="text-xs text-amber-800 mt-2">Drafted from Google’s summary of the post. Read the post before you comment.</p>
+        ${t.platform === 'linkedin' && t.reason !== 'pasted' ? '<p class="text-xs text-amber-800 mt-2">Drafted from Google’s summary of the post. Read the post before you comment.</p>' : ''}
         <label class="block text-xs font-bold text-gray-700 mt-3" for="eng-comment-${t.id}">Your comment</label>
         <textarea id="eng-comment-${t.id}" data-eng-comment="${t.id}" rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" ${t.status !== 'new' ? 'readonly' : ''}>${esc(text)}</textarea>
         ${dirty ? `<button type="button" data-eng-save-draft="${t.id}" class="btn-secondary border px-3 py-1.5 mt-2 text-xs font-bold rounded-lg transition disabled:opacity-50" ${dis}>Save my changes</button>` : ''}
@@ -313,6 +368,7 @@
         ${state.error ? `<p class="text-sm text-red-600" role="alert">${esc(state.error)}</p>` : ''}
         ${reportHtml()}
         ${watchHtml()}
+        ${pasteHtml()}
         ${rulesHtml()}
         ${chipsHtml()}
         ${list.length ? list.map(cardHtml).join('') : `<p class="text-sm text-gray-600 bg-white border border-gray-200 rounded-xl p-6">${esc(empty)}</p>`}
@@ -331,7 +387,10 @@
     const i = state.suggestions.findIndex((t) => t.id === s.id);
     const before = i >= 0 ? state.suggestions[i] : null;
     if (i >= 0) state.suggestions[i] = s; else state.suggestions.unshift(s);
-    if (before && before.status !== s.status) {
+    if (!before) {
+      state.counts[s.status] = (state.counts[s.status] || 0) + 1;
+      setBadge();
+    } else if (before.status !== s.status) {
       state.counts[before.status] = Math.max(0, (state.counts[before.status] || 0) - 1);
       state.counts[s.status] = (state.counts[s.status] || 0) + 1;
       setBadge();
@@ -344,11 +403,16 @@
     try { await fn(); } catch (err) { toastErr(err.message); } finally { state.busy = null; render(); }
   }
 
+  /** Places alone can't be searched, so they don't switch on "Find posts now". */
+  function emptyWatch(d) { return !d.topics.trim() && !d.accounts.trim() && !d.instagramAccounts.trim(); }
+
   function readWatchForm() {
     const el = host();
     return {
       topics: el.querySelector('[data-eng-topics]')?.value || '',
       accounts: el.querySelector('[data-eng-accounts]')?.value || '',
+      instagramAccounts: el.querySelector('[data-eng-ig]')?.value || '',
+      places: el.querySelector('[data-eng-places]')?.value || '',
       dailyLimit: Number(el.querySelector('[data-eng-limit]')?.value) || (state.watch ? state.watch.dailyLimit : 8),
       enabled: !!el.querySelector('[data-eng-enabled]')?.checked,
     };
@@ -357,10 +421,26 @@
   async function saveWatch() {
     const d = state.watchDraft || readWatchForm();
     await withBusy('watch', async () => {
-      const r = await call('save_watch', { topics: d.topics.split('\n'), accounts: d.accounts.split('\n'), dailyLimit: d.dailyLimit, enabled: d.enabled });
+      const r = await call('save_watch', {
+        topics: d.topics.split('\n'), accounts: d.accounts.split('\n'), instagramAccounts: d.instagramAccounts.split('\n'),
+        places: d.places.split('\n'), dailyLimit: d.dailyLimit, enabled: d.enabled,
+      });
       state.watch = r.watch;
       state.watchDraft = null;
       toastOk('Saved.');
+    });
+  }
+
+  function pasteReady() { return !!state.paste.url.trim() && state.paste.text.trim().length >= 20; }
+
+  async function draftFromPaste() {
+    const p = state.paste;
+    await withBusy('paste', async () => {
+      const r = await call('draft_from_paste', { url: p.url, text: p.text, author: p.author });
+      replace(r.suggestion);
+      state.paste = { url: '', text: '', author: '' };
+      state.filter = 'new';
+      toastOk('Drafted. It’s at the top of New.');
     });
   }
 
@@ -432,6 +512,7 @@
     if (b.dataset.engFilter) { state.filter = b.dataset.engFilter; render(); return; }
     if (b.hasAttribute('data-eng-scan')) { scanNow(); return; }
     if (b.hasAttribute('data-eng-save-watch')) { saveWatch(); return; }
+    if (b.hasAttribute('data-eng-paste')) { draftFromPaste(); return; }
     if (b.dataset.engCopy) { copyAndOpen(Number(b.dataset.engCopy)); return; }
     if (b.dataset.engStatus) { setStatus(Number(b.dataset.engStatus), b.dataset.status); return; }
     if (b.dataset.engRedraft) { redraft(Number(b.dataset.engRedraft)); return; }
@@ -451,12 +532,21 @@
       if (before !== after) render();
       return;
     }
-    if (e.target.matches('[data-eng-topics], [data-eng-accounts], [data-eng-limit]')) {
+    if (e.target.matches('[data-eng-topics], [data-eng-accounts], [data-eng-ig], [data-eng-places], [data-eng-limit]')) {
       const prev = state.watchDraft;
       state.watchDraft = readWatchForm();
-      const empty = (d) => !d.topics.trim() && !d.accounts.trim();
       // Re-render only when Save or "Find posts now" has to switch on or off.
-      if (!prev || empty(prev) !== empty(state.watchDraft)) render();
+      if (!prev || emptyWatch(prev) !== emptyWatch(state.watchDraft)) render();
+      return;
+    }
+    if (e.target.matches('[data-eng-paste-url], [data-eng-paste-text], [data-eng-paste-author]')) {
+      const before = pasteReady();
+      state.paste = {
+        url: el.querySelector('[data-eng-paste-url]')?.value || '',
+        text: el.querySelector('[data-eng-paste-text]')?.value || '',
+        author: el.querySelector('[data-eng-paste-author]')?.value || '',
+      };
+      if (before !== pasteReady()) render();
     }
   });
 
@@ -474,6 +564,7 @@
         Object.assign(state, {
           assistantId, suggestions: [], counts: { new: 0, commented: 0, dismissed: 0 }, watch: null, report: null,
           filter: 'new', loaded: false, off: false, notSetUp: false, error: null, edits: {}, busy: null, watchDraft: null,
+          paste: { url: '', text: '', author: '' },
         });
         clearTimeout(state.pollTimer);
       }
