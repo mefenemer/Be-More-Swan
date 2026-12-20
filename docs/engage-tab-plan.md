@@ -1,0 +1,46 @@
+# Engage tab — PLAN (2026-12-20)
+
+> Status: **Step 1 built** (branch `feat/engage-tab-step1` → staging). Steps 2–4 not started.
+> Behind the `engage_tab` feature flag, off for everyone. Owner decision 2026-12-20: build it for every
+> Social Media Manager, switched on for the owner's workspace first.
+
+## What it is
+
+The owner asked for help growing followers by "commenting on people's posts and interacting as a human
+would". Doing that from the customer's account on autopilot breaks LinkedIn's User Agreement and Meta's
+Platform Terms, and accounts caught at it lose reach or are restricted. So the Social Media assistant
+**finds** the posts and **drafts** the comments, and the customer posts them from their own account. The
+same pattern as the Lead Generator's Discussions tab (`src/config/discussion-sites.ts`).
+
+Posting is out of scope: it is handled by the existing publishing pipeline.
+
+## Steps
+
+1. **Engage tab: LinkedIn suggestions, settings, weekly report, SMART goals** — built.
+   - Daily scan (06:55 UTC) plus "Find posts now": one Google `site:linkedin.com/posts` search per
+     topic and per watched account, last week only. An account search keeps only that account's posts.
+   - The model scores each post and drafts a comment (`src/lib/engage-triage.ts`). Comments never sell,
+     link, flatter or invent experience (`commentRules`).
+   - Cards: Copy comment & open post, Mark commented, Redraft, Dismiss.
+   - Weekly report on the tab: followers per platform (daily snapshot of the counts the app already
+     holds, compared with a week ago), the week's posts (reach, interactions), comments made, and goals.
+   - SMART goals: the most urgent follower / reach / engagement goal steers the drafts
+     (`goalSteeringBlock`) and the daily limit is split across platforms by how far behind each one is
+     (`engageGoalFocus`). Never mentions goal numbers in a comment.
+   - One scan = one task (`engage_scan`, same as a Discussions scan).
+2. **Instagram watch list** — recent posts from watched business/creator accounts via Business Discovery
+   (`instagram_basic`, `instagram_manage_insights`, `pages_read_engagement`, all approved 2026-11-18).
+   Check first: a Page role held through Business Manager also needs `ads_read`, which we don't request.
+3. **Facebook groups and Pages** — no API to search; links and suggested openers only.
+4. **Facebook and Instagram comments in the Comments tab** — needs `pages_read_user_content`,
+   `pages_manage_engagement` and `instagram_manage_comments` through Meta App Review. Build behind a switch.
+
+Follow-up for step 1: a "Comments made" internal goal metric (goal-metrics.ts + poll-goal-telemetry.ts),
+offered only where the flag is on.
+
+## Switching it on
+
+1. Apply `db/z-engage.sql` and the updated `db/z-task-costs.sql` (staging, then prod): `npm run db:migrate:apply`.
+2. Add the workspace id to `feature_flags.allowed_workspace_ids` for `engage_tab` (Admin → Feature flags).
+3. The Engage tab appears on that workspace's Social Media Manager. Add topics or accounts, press
+   "Find posts now".

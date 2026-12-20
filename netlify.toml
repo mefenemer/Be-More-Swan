@@ -1133,6 +1133,13 @@ node_bundler = "esbuild"
 [functions.dispatch-discussion-scans]
   schedule = "50 6 * * *"
 
+# The Social Media assistant's Engage scan (src/utils/engage.ts dispatchDueScans): starts every enabled
+# watch not scanned in the last 18 hours, in workspaces with the engage_tab flag on, and takes each one's
+# daily follower snapshot for the weekly report. 06:55 UTC — fresh LinkedIn posts are waiting before the
+# UK working day, five minutes after Discussions. Staging is poked via run-engage-scan-dispatch (staging-crons.yml).
+[functions.dispatch-engage-scans]
+  schedule = "55 6 * * *"
+
 # Buying triggers Phase 1 (docs/buying-triggers-plan.md §5, src/utils/trigger-engine.ts): reads every
 # council's FSA "Awaiting Inspection" list and records the new food and drink premises, then matches
 # them to Companies House. ADMIN ONLY (Admin ▸ Assistants ▸ Buying triggers). The work runs in
