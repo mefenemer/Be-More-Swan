@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { validateCouponInput, promoCodeIsForSomeoneElse } from '../src/utils/coupon-rules';
 import {
     validateFreeWorkspaceInput, freeWorkspaceCode, freeWorkspaceCoupon, freeForLine, freeSignUpUrl,
-    freeWorkspaceEmailVars, freeCheckoutPath, stripeLivemode,
+    freeWorkspaceEmailVars, freeCheckoutPath, stripeLivemode, findUnfinishedFreeInvite,
 } from '../src/utils/free-workspace-invites';
 
 let passed = 0;
@@ -117,8 +117,24 @@ check('register.ts: an invited email gets past the lock and is sent to its plan'
 check('verify.ts: the checkout link gets the code, and the plan picker is skipped for an invite', () => {
     const v = read('netlify/functions/verify.ts');
     assert.ok(/freeInvite && freeInvite\.tierKey === pendingTier\s*\? freeCheckoutPath\(freeInvite\)/.test(v));
-    const case6 = v.slice(v.indexOf('// Case 6'), v.lastIndexOf('action=select-plan'));
-    assert.ok(case6.includes('findOpenFreeInvite(db, user.email)'), 'a returning invitee would meet the plan picker with no code');
+    const unfinished = v.indexOf('findUnfinishedFreeInvite(db, user, activeOrg?.organisationId)');
+    assert.ok(unfinished > 0 && v.indexOf('if (hasActivePlan) {') > 0);
+    assert.ok(unfinished < v.indexOf('if (hasActivePlan) {'), 'the automatic trial is an active plan: checked after it, a returning invitee lands on the dashboard');
+});
+
+check('the invite page says "workspace", not "trial", on its button, before and after an error', () => {
+    const page = read('register.html');
+    assert.ok(page.includes("const SUBMIT_LABEL = IS_FREE_INVITE ? 'Verify Email & Set Up My Workspace' : 'Verify Email & Start My Free Trial';"));
+    assert.ok(page.includes('submitBtn.innerText = SUBMIT_LABEL;'));
+});
+
+check('an uninvited email on the invite link is told so, before any account is made', () => {
+    const reg = read('netlify/functions/register.ts');
+    const at = reg.indexOf('if (body.freeInvite === true && !partnerInvite && !freeInvite)');
+    assert.ok(at > 0 && at < reg.indexOf('await isRegistrationLocked()') && at < reg.indexOf("phase = 'duplicate-check'"));
+    const page = read('register.html');
+    assert.strictEqual(page.split('freeInvite: IS_FREE_INVITE || undefined').length - 1, 2, 'both the form and "create a separate workspace" must say where they came from');
+    assert.ok(page.includes('} else if (data.notInvited) {'));
 });
 
 check('the edge lock lets ?free=1 through to the page (register.ts holds the real check)', () => {
@@ -218,4 +234,40 @@ check('our checkout refuses a tied code for anyone else, before Stripe does', ()
     assert.ok(cs.includes('const reuse = promoCustomer ?? existingCustomers?.data[0] ?? null;'), 'a tied code must be used on its own customer, not the newest with this email');
 });
 
+console.log('\nComing back to an unfinished invite');
+
+// Answers each select() in turn: the invite lookup, then the real-plan lookup.
+function fakeDb(...answers: unknown[]) {
+    let i = 0;
+    const chain: any = { from: () => chain, innerJoin: () => chain, where: () => chain, limit: async () => {
+        const a = answers[i++];
+        if (a instanceof Error) throw a;
+        return a;
+    } };
+    return { db: { select: () => chain } as any, asked: () => i };
+}
+const openInvite = { id: 1, tierKey: 'saver', code: 'FREE-ACME-AB12', companyName: 'Acme', registeredUserId: 7 };
+const sam = { id: 7, email: 'sam@acme.co.uk', organisationId: 3 };
+const finish = async (...answers: unknown[]) => { const f = fakeDb(...answers); return { got: await findUnfinishedFreeInvite(f.db, sam, 3), asked: f.asked() }; };
+(async () => {
+const none = await finish([]);
+const trialOnly = await finish([openInvite], []);
+const hasPlan = await finish([openInvite], [{ id: 9 }]);
+const broken = await finish([openInvite], new Error('boom'));
+
+check('only a trial (or nothing) so far: back to their £0 checkout; a real plan, no invite or a failed read: not', () => {
+    assert.strictEqual(trialOnly.got?.code, 'FREE-ACME-AB12');
+    assert.strictEqual(hasPlan.got, null, 'the single-use code is spent');
+    assert.strictEqual(none.got, null);
+    assert.strictEqual(none.asked, 1, 'an ordinary login must not pay for the second lookup');
+    assert.strictEqual(broken.got, null, 'a failed lookup must not break login');
+});
+
+check('"real plan" leaves out the free plan types', () => {
+    const u = read('src/utils/free-workspace-invites.ts');
+    const f = u.slice(u.indexOf('export async function findUnfinishedFreeInvite'), u.indexOf('/** Record that the invited person'));
+    assert.ok(f.includes('notInArray(plans.planType, [...FREE_PLAN_TYPES])'));
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}\n`);
+})();

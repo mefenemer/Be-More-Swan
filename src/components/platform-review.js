@@ -134,7 +134,6 @@
                 });
                 state.review = d.review;
                 state.destinations = d.destinations || [];
-                state.freeAccess = d.freeAccess || null;
                 renderThanks();
             } catch (ex) {
                 err.textContent = ex.message;
@@ -154,8 +153,7 @@
             <p class="text-sm text-gray-700 mt-4">Would you post it on ${dest.map((d) => esc(d.label)).join(' or ')} too? That is where other business owners look. We’ll copy your words so you can paste them.</p>
             <div class="flex flex-wrap gap-2 mt-3">
               ${dest.map((d) => `<button type="button" data-pr-share="${esc(d.key)}" data-url="${esc(d.url)}" class="btn-secondary px-4 py-2 text-sm font-bold rounded-lg border">Post on ${esc(d.label)}</button>`).join('')}
-            </div>
-            ${state.freeAccess ? `<p class="text-xs text-gray-500 mt-3">Please mention there that you had free access ${state.freeAccess === 'beta' ? 'during the beta' : 'from Be More Swan'} — both sites ask for it.</p>` : ''}` : ''}
+            </div>` : ''}
           <div class="flex justify-end mt-5">
             <button type="button" data-pr-done class="btn-primary px-4 py-2 text-sm font-bold rounded-lg">Done</button>
           </div>`);

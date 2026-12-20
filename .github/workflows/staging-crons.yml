@@ -123,6 +123,8 @@ jobs:
           # workspace per local day (mentor_mornings latch); only 07:00–11:59 local is a sending window.
           # `run-discussion-scan-dispatch` (6h) starts the Lead Generator's daily Discussions scans. Idempotent
           # within 18h (a watch scanned since is skipped), so the 6h interval only catches a new watch early.
+          # `run-engage-scan-dispatch` (6h) starts the Social Media Engage tab's daily scans (engage_tab flag
+          # only) and its daily follower snapshots. Idempotent within 18h, like Discussions; one snapshot a day.
           # `run-trigger-poll-dispatch` (24h) starts the buying triggers' daily FSA read (trigger-engine.ts),
           # Admin only. A second run in a day only finds the few premises added since; daily matches production.
           # `run-lead-watch-dispatch` (24h) starts the Lead Generator Watch list's daily Companies House check
@@ -191,6 +193,7 @@ jobs:
           run-mentor-review-dispatch 21600  120
           run-mentor-morning-dispatch 3600  120
           run-discussion-scan-dispatch 21600 120
+          run-engage-scan-dispatch  21600 120
           run-trigger-poll-dispatch 86400  120
           run-lead-watch-dispatch   86400  120
           run-paid-optimiser        43200   300

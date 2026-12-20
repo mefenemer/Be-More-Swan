@@ -18,6 +18,9 @@ export const DEFAULT_TASK_WEIGHTS = {
     social_post: 1,
     blog_article: 1,
     lead_search: 1,
+    // One Engage scan: the Social Media assistant finding posts worth commenting on and drafting the
+    // comments (docs/engage-tab-plan.md). The same price as a Discussions scan (lead_search).
+    engage_scan: 1,
     email_issue: 1,
     email_campaign: 1,
     outreach_email: 1,
@@ -141,6 +144,7 @@ export const WORK_KIND_LABELS: Record<WorkKind, string> = {
     social_post: 'Social posts',
     blog_article: 'Blog articles',
     lead_search: 'Lead searches',
+    engage_scan: 'Engage scans',
     email_issue: 'Email issues',
     email_campaign: 'Email flows',
     outreach_email: 'Outreach emails',

@@ -6,10 +6,9 @@
 //
 // The rules this file holds, because UK law (DMCC Act 2024) and the review sites both enforce them:
 //   • the reviewer's words are kept word for word;
-//   • the emailed request asks anyone we gave free access to say so in their review; the thank-you
-//     screen asks them to say so on Trustpilot / G2. Someone who opens the form from the app's own
-//     bubble or account menu is not asked before they write. We add no label of our own beside their quote: the owner turned that off on
-//     2026-12-19. Labels already stored in platform_reviews.incentive_note are still shown;
+//   • nobody is asked to mention free access, and we add no label about it beside their quote: the
+//     owner turned both off on 2026-12-19, told of the DMCC Act risk. Labels already stored in
+//     platform_reviews.incentive_note are still shown;
 //   • a review is quoted only if its author said yes, and only once an admin publishes it;
 //   • Trustpilot and G2 are offered to EVERY reviewer alike, whatever their stars (no review gating);
 //   • nobody is asked while a payment is failing, under impersonation, or after "don't ask me again".
@@ -18,33 +17,15 @@
 // least 14 days old that has had 5 posts published, or any account 30 days old; at most 3 times, a
 // week apart. An admin's emailed request (Customers → Beta testers) skips the waiting.
 
-import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { billingOverrides, freeWorkspaceInvites, plans, platformReviewAsks, platformReviews, scheduledPosts, userOrganisations, users } from '../../db/schema';
+import { plans, platformReviewAsks, platformReviews, scheduledPosts, users } from '../../db/schema';
 import { BETA_PLAN_TYPE } from './beta-testers';
-import { FREE_PLAN_TYPES } from '../config/beta-plan';
-import { readSubscriptionTerms, type SubscriptionTerms } from './admin-workspace-stripe';
 
 type Db = ReturnType<typeof getDb>;
 
 export const REVIEW_TEXT_MAX = 2000;
 export const NAME_MAX = 80;
-
-/**
- * Free access we gave this workspace, which we ask them to mention in a review (DMCC Act 2024). Owner, 2026-12-18:
- * not only beta testers. 'beta' = ever on the beta plan. 'comped' = given free access by an admin:
- * a free-workspace invite (a 100%-off coupon made for them), a complimentary month or a trial
- * extension (Admin → Override subscription), or a subscription Stripe bills at £0 because of a
- * discount (a 100%-off coupon added by hand — owner, 2026-12-18, after Kudzu Collaborations). NOT
- * counted: the ordinary free trial (open to everyone, nothing given to them in particular) and
- * referral reward months (earned by referring, not given by us). Only a discount on the subscription
- * itself is read (as the Workspaces page does): a coupon on the Stripe customer or on one item, or
- * one that has already run out, is not seen.
- */
-export type FreeAccess = 'beta' | 'comped' | null;
-/** Admin → Override subscription actions that give one customer something free. A trial EXTENSION
- *  counts (owner, 2026-12-18): unlike the ordinary trial, it was given to them in particular. */
-export const COMPED_OVERRIDE_ACTIONS = ['comp_month', 'extend_trial'] as const;
 
 export const ASK_RULES = {
     minAccountDays: 14,
@@ -168,86 +149,6 @@ export async function wasOnBeta(db: Db, organisationId: number): Promise<boolean
     const [row] = await db.select({ id: plans.id }).from(plans)
         .where(and(eq(plans.organisationId, organisationId), eq(plans.planType, BETA_PLAN_TYPE))).limit(1);
     return !!row;
-}
-
-/** Reads one subscription's billed terms from Stripe; null when it cannot. Injected in tests. */
-export type StripeCheck = (subscriptionId: string) => Promise<SubscriptionTerms | null>;
-export interface FreeAccessDetail {
-    access: FreeAccess;
-    /** A paid subscription exists but Stripe could not say whether it is on a 100%-off coupon. */
-    stripeUnchecked: boolean;
-    /** …because no Stripe key is set here (retrying won't help), rather than Stripe being slow or down. */
-    noStripeKey?: boolean;
-}
-/** Plan statuses that mean "this is the subscription they are on now". */
-export const CURRENT_PLAN_STATUSES = ['active', 'past_due', 'cancelling', 'downgrading'] as const;
-
-/** Pure: Stripe bills nothing BECAUSE of a discount — a 100%-off coupon. A £0 price with no
- *  discount is not something we gave them. */
-export const isFreeByDiscount = (t: Pick<SubscriptionTerms, 'billed'>): boolean => !!t.billed.discount && t.billed.monthly === 0;
-
-/** Same key and client the Workspaces page uses (admin-api.ts). No key → no check. The Stripe
- *  library loads only when a check actually runs, so functions that import this file for other
- *  reasons (get-reviews, admin-beta …) don't carry it into their cold start. */
-export function defaultStripeCheck(): StripeCheck | null {
-    const key = process.env.STRIPE_SECRET_KEY;
-    if (!key) return null;
-    return async (id) => {
-        const { default: Stripe } = await import('stripe');
-        return readSubscriptionTerms(new Stripe(key, { apiVersion: '2026-05-27.dahlia' }), id, 4000);
-    };
-}
-
-/** See FreeAccess. Beta wins when both apply (its wording is the more specific). Each extra source is
- *  read on its own, so a table not yet created on one database never hides the beta answer.
- *  • Comp month / trial extension: counted when the person it was given to (metadata.targetUserId)
- *    OWNS this workspace. billing_overrides.workspace_id is any one of their workspaces, picked
- *    arbitrarily (admin-billing-override.ts) — even one where they are only a member — so it is used
- *    only for an old row with no targetUserId. An owner of several workspaces may over-disclose;
- *    a paying owner is never labelled for a comp given to one of their members.
- *  • Free-workspace invite: the owner registered through it AND this workspace then took out a paid
- *    subscription (the checkout carries the 100%-off code). Signing up without checking out is not
- *    free access, and a workspace whose subscription predates the invite was not the free one. */
-export async function freeAccessDetail(db: Db, organisationId: number, stripeCheck: StripeCheck | null = defaultStripeCheck()): Promise<FreeAccessDetail> {
-    if (await wasOnBeta(db, organisationId)) return { access: 'beta', stripeUnchecked: false };
-    const quiet = <T>(p: Promise<T[]>) => p.catch((err) => { if (isMissingTable(err)) return [] as T[]; throw err; });
-    const ownerIds = sql`(SELECT uo.user_id::text FROM user_organisations uo WHERE uo.organisation_id = ${organisationId} AND uo.role = 'owner')`;
-    const [[comp], [invite]] = await Promise.all([
-        quiet(db.select({ id: billingOverrides.id }).from(billingOverrides)
-            .where(and(inArray(billingOverrides.action, [...COMPED_OVERRIDE_ACTIONS]), or(
-                sql`${billingOverrides.metadata}->>'targetUserId' IN ${ownerIds}`,
-                and(sql`${billingOverrides.metadata}->>'targetUserId' IS NULL`, eq(billingOverrides.workspaceId, organisationId)),
-            ))).limit(1)),
-        quiet(db.select({ id: freeWorkspaceInvites.id }).from(freeWorkspaceInvites)
-            .innerJoin(userOrganisations, eq(userOrganisations.userId, freeWorkspaceInvites.registeredUserId))
-            .innerJoin(plans, eq(plans.organisationId, userOrganisations.organisationId))
-            .where(and(
-                eq(userOrganisations.organisationId, organisationId), eq(userOrganisations.role, 'owner'),
-                isNull(freeWorkspaceInvites.cancelledAt), isNotNull(freeWorkspaceInvites.registeredAt),
-                isNotNull(plans.stripeSubscriptionId), notInArray(plans.planType, [...FREE_PLAN_TYPES]),
-                gte(plans.createdAt, freeWorkspaceInvites.registeredAt),
-            )).limit(1)),
-    ]);
-    if (comp || invite) return { access: 'comped', stripeUnchecked: false };
-
-    // A 100%-off coupon added in Stripe by hand is only in Stripe. Read the current subscription.
-    const [sub] = await db.select({ id: plans.stripeSubscriptionId }).from(plans)
-        .where(and(eq(plans.organisationId, organisationId), isNotNull(plans.stripeSubscriptionId),
-            inArray(plans.status, [...CURRENT_PLAN_STATUSES]), notInArray(plans.planType, [...FREE_PLAN_TYPES])))
-        .orderBy(desc(plans.createdAt)).limit(1);
-    if (!sub?.id) return { access: null, stripeUnchecked: false };
-    if (!stripeCheck) return { access: null, stripeUnchecked: true, noStripeKey: true };
-    const terms = await stripeCheck(sub.id);
-    if (!terms) return { access: null, stripeUnchecked: true };
-    return { access: isFreeByDiscount(terms) ? 'comped' : null, stripeUnchecked: false };
-}
-
-/** Best effort: Stripe unreadable counts as no Stripe discount. The emailed request uses
- *  freeAccessDetail instead, and refuses to send when Stripe could not be checked. */
-export async function freeAccessFor(db: Db, organisationId: number, stripeCheck?: StripeCheck | null): Promise<FreeAccess> {
-    const d = await freeAccessDetail(db, organisationId, stripeCheck === undefined ? defaultStripeCheck() : stripeCheck);
-    if (d.stripeUnchecked) console.warn('[platform-reviews] Stripe unreadable; free access by coupon not checked for org', organisationId);
-    return d.access;
 }
 
 /** Everything shouldAsk needs, read in one go. */

@@ -530,7 +530,7 @@ A test existing does **not** mean the feature is offered to customers. Some cove
 | --- | --- | --- |
 | `platform-allowlist.test.ts` | Every platform the composer offers must be one the drafting endpoints accept. | test:all |
 | `platform-caption.test.ts` | Per-platform caption/hashtag fit (src/utils/platform-caption.ts). | test:all |
-| `platform-reviews.test.ts` | Reviews OF Be More Swan (src/utils/platform-reviews.ts, platform-review.ts, admin-platform-reviews.ts, platform-review.js): the reviewer's words kept, free access disclosed, consent before quoting, the same Trustpilot / G2 links for every star rating, and… | test:all |
+| `platform-reviews.test.ts` | Reviews OF Be More Swan (src/utils/platform-reviews.ts, platform-review.ts, admin-platform-reviews.ts, platform-review.js): the reviewer's words kept, consent before quoting, the same Trustpilot / G2 links for every star rating, and… | test:all |
 | `platform-strategy-brief.test.ts` | The per-platform strategy (context.platform_strategy) is captured at onboarding and edited in the profile, but for a long time it only reached the model as a raw JSON blob in the blueprint dump — never as a directive — because formatPlatformStrategyBrief… | test:all |
 | `platform-tab-removal.test.ts` | A post must be narrowable to one platform. | test:all |
 

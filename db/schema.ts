@@ -7418,7 +7418,7 @@ export const pageComments = pgTable("page_comments", {
   aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "cascade" }),
   connectionId: integer("connection_id").notNull().references(() => systemConnections.id, { onDelete: "cascade" }),
   scheduledPostId: integer("scheduled_post_id").references(() => scheduledPosts.id, { onDelete: "cascade" }),
-  // 'linkedin' only today.
+  // 'linkedin' | 'facebook' | 'instagram' (Facebook / Instagram only while META_COMMENTS_ENABLED — db/z-page-comments-meta.sql).
   platform: text("platform").notNull().default("linkedin"),
   // urn:li:comment:(<thread>,<id>)
   commentUrn: text("comment_urn").notNull(),
@@ -7432,7 +7432,7 @@ export const pageComments = pgTable("page_comments", {
   draftReply: text("draft_reply"),
   // 'new' | 'replied' | 'dismissed'
   status: text("status").notNull().default("new"),
-  // 'app' | 'linkedin'
+  // 'app' | the platform it was answered on directly ('linkedin' | 'facebook' | 'instagram')
   repliedVia: text("replied_via"),
   replyText: text("reply_text"),
   replyCommentUrn: text("reply_comment_urn"),
@@ -7444,9 +7444,85 @@ export const pageComments = pgTable("page_comments", {
   uniqueIndex("page_comments_connection_urn_uq").on(t.connectionId, t.commentUrn),
   index("page_comments_assistant_status_idx").on(t.aiAssistantId, t.status, t.commentedAt),
   index("page_comments_org_idx").on(t.organisationId),
-  check("page_comments_platform_check", sql`${t.platform} IN ('linkedin')`),
+  check("page_comments_platform_check", sql`${t.platform} IN ('linkedin','facebook','instagram')`),
   check("page_comments_status_check", sql`${t.status} IN ('new','replied','dismissed')`),
-  check("page_comments_replied_via_check", sql`${t.repliedVia} IN ('app','linkedin')`),
+  check("page_comments_replied_via_check", sql`${t.repliedVia} IN ('app','linkedin','facebook','instagram')`),
+]);
+
+// ── Engage (Social Media assistant's Engage tab) — db/z-engage.sql ──────────────────────────────
+// Other people's posts worth commenting on, each with a drafted comment that a PERSON posts from their
+// own account (nothing in the product comments anywhere), and a daily follower snapshot for the tab's
+// weekly report. src/utils/engage.ts. Behind the `engage_tab` feature flag.
+export const engageWatches = pgTable("engage_watches", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").notNull().references(() => aiAssistants.id, { onDelete: "cascade" }),
+  // Subjects the audience posts about; accounts are `linkedin:<handle>` (src/config/engage.ts).
+  topics: text("topics").array().notNull().default([]),
+  accounts: text("accounts").array().notNull().default([]),
+  // Facebook groups and Pages, as https URLs — listed to open, never read (no API finds their posts).
+  places: text("places").array().notNull().default([]),
+  dailyLimit: integer("daily_limit").notNull().default(8),
+  enabled: boolean("enabled").notNull().default(true),
+  scanStatus: text("scan_status").notNull().default("idle"),
+  scanStartedAt: timestamp("scan_started_at"),
+  lastScannedAt: timestamp("last_scanned_at"),
+  lastScan: jsonb("last_scan"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("engage_watches_assistant_uq").on(t.aiAssistantId),
+  index("engage_watches_org_idx").on(t.organisationId),
+  check("engage_watches_scan_status_check", sql`${t.scanStatus} IN ('idle','running')`),
+  check("engage_watches_daily_limit_check", sql`${t.dailyLimit} BETWEEN 1 AND 20`),
+]);
+
+export const engageSuggestions = pgTable("engage_suggestions", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").notNull().references(() => aiAssistants.id, { onDelete: "cascade" }),
+  platform: text("platform").notNull(),
+  // Normalised (normaliseThreadUrl) so one post found by two searches is one row.
+  url: text("url").notNull(),
+  title: text("title").notNull(),
+  snippet: text("snippet"),
+  author: text("author"),
+  postedLabel: text("posted_label"),
+  // The topic or account that found it.
+  matched: text("matched"),
+  // 'in_niche' | 'watched_account' | 'conversation' | 'pasted'
+  reason: text("reason").notNull().default("in_niche"),
+  score: integer("score").notNull().default(0),
+  why: text("why"),
+  draftComment: text("draft_comment"),
+  // The SMART goal the scan leant toward (goal-metrics.ts key), when there was one.
+  goalMetric: text("goal_metric"),
+  // 'new' | 'commented' | 'dismissed'
+  status: text("status").notNull().default("new"),
+  decidedBy: integer("decided_by").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: timestamp("decided_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("engage_suggestions_assistant_url_uq").on(t.aiAssistantId, t.url),
+  index("engage_suggestions_assistant_status_idx").on(t.aiAssistantId, t.status, t.createdAt),
+  index("engage_suggestions_org_idx").on(t.organisationId),
+  check("engage_suggestions_platform_check", sql`${t.platform} IN ('linkedin','instagram','facebook')`),
+  check("engage_suggestions_reason_check", sql`${t.reason} IN ('in_niche','watched_account','conversation','pasted')`),
+  check("engage_suggestions_score_check", sql`${t.score} BETWEEN 0 AND 100`),
+  check("engage_suggestions_status_check", sql`${t.status} IN ('new','commented','dismissed')`),
+]);
+
+export const engageSnapshots = pgTable("engage_snapshots", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").notNull().references(() => aiAssistants.id, { onDelete: "cascade" }),
+  takenOn: date("taken_on").notNull(),
+  // { "<platform>": <count> }
+  followers: jsonb("followers").notNull().default({}),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("engage_snapshots_assistant_day_uq").on(t.aiAssistantId, t.takenOn),
 ]);
 
 // Facebook Page + Instagram messages (db/z-social-messages.sql, docs/meta-messages-plan.md). One

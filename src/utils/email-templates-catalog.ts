@@ -319,8 +319,7 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
     // ── Asking for a review of Be More Swan (src/utils/platform-review-request.ts; sent ONLY by an
     //    admin, from Customers → Beta testers or a workspace's page). The two main buttons go straight
     //    to Trustpilot and G2, the same two for everyone (no review gating). The small link opens the
-    //    in-app form. Anyone we gave free access (beta, or comped — freeAccessFor in platform-reviews.ts)
-    //    is asked to say so in their review (DMCC Act 2024).
+    //    in-app form. Neither asks the reader to mention free access (owner, 2026-12-19).
     //    No reward is offered for reviewing, in either email. ─────────────────────────────────────
     {
         triggerKey: 'platform_review_request',
@@ -332,20 +331,6 @@ export const TEMPLATE_DEFAULTS: EmailTemplateDefault[] = [
             p('Thank you for testing Be More Swan with <strong>{{workspace.name | "your business"}}</strong>.') +
             p('Small businesses find tools like ours by reading what other owners say. Would you write a short, honest review? Good or bad, in your own words — it helps the next owner decide, and it tells us what to fix.') +
             reviewButtons +
-            p('Because you had free access during the beta, please say so in your review. That is the law, and it keeps reviews trustworthy.') +
-            reviewInApp + signoff,
-    },
-    {
-        triggerKey: 'platform_review_request_free',
-        name: 'Review Request — Be More Swan (given free access)',
-        category: 'Engagement',
-        subject: 'Would you tell others how Be More Swan has worked for you?',
-        preheader: 'Two minutes, in your own words — good or bad.',
-        bodyHtml: greet +
-            p('Thank you for using Be More Swan with <strong>{{workspace.name | "your business"}}</strong>.') +
-            p('Small businesses find tools like ours by reading what other owners say. Would you write a short, honest review? Good or bad, in your own words — it helps the next owner decide, and it tells us what to fix.') +
-            reviewButtons +
-            p('Because Be More Swan gave you free access, please say so in your review. That is the law, and it keeps reviews trustworthy.') +
             reviewInApp + signoff,
     },
     {

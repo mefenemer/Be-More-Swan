@@ -307,6 +307,10 @@
     });
   }
 
+  // The trial wording is wrong on the free invite page: that plan is free, not a trial.
+  const SUBMIT_LABEL = IS_FREE_INVITE ? 'Verify Email & Set Up My Workspace' : 'Verify Email & Start My Free Trial';
+  document.addEventListener('DOMContentLoaded', () => { document.getElementById('submitBtn').textContent = SUBMIT_LABEL; });
+
   async function handleRegistration(event) {
 
     event.preventDefault(); // Stop default form submission
@@ -332,7 +336,7 @@
       const response = await fetch('/.netlify/functions/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ firstName, lastName, email, businessName, planTier, attributionRef: sessionStorage.getItem('attribution_ref') || undefined, referralRef: currentReferralRef(), partnerToken: PARTNER_TOKEN || undefined, signupSource: await currentSignupSource() })
+        body: JSON.stringify({ firstName, lastName, email, businessName, planTier, attributionRef: sessionStorage.getItem('attribution_ref') || undefined, referralRef: currentReferralRef(), partnerToken: PARTNER_TOKEN || undefined, freeInvite: IS_FREE_INVITE || undefined, signupSource: await currentSignupSource() })
       });
 
       const data = await response.json();
@@ -344,13 +348,17 @@
       if (response.ok && data.consolidation) {
         // US4: the email's domain already belongs to a paid workspace — pause and offer to join it
         // instead of creating a duplicate account. Stash the entered details for the join request.
-        pendingSignup = { firstName, lastName, email, businessName, partnerToken: PARTNER_TOKEN || undefined };
+        pendingSignup = { firstName, lastName, email, businessName, partnerToken: PARTNER_TOKEN || undefined, freeInvite: IS_FREE_INVITE || undefined };
         showConsolidationPrompt(data.consolidation.domain);
       } else if (response.ok) {
         // MUST go to check-email so the backend can issue the secure cookie via the magic link.
         // If the verification email couldn't be sent (emailSent === false), flag it so check-email
         // prompts the user to resend rather than waiting for an email that never arrived.
         window.location.href = data.emailSent === false ? '/check-email.html?send=failed' : '/check-email.html';
+      } else if (data.notInvited) {
+        errorMessage.innerHTML = 'We could not find an open free workspace invite for that email address. Please use the address your invite was sent to, or <a href="/register" class="underline font-bold">sign up without an invite</a>.';
+        errorMessage.classList.remove('hidden');
+        resetButton();
       } else if (response.status === 403 && data.waitlist && IS_BETA) {
         // A beta sign-up with an email that did not apply: say so here — sending them to the
         // waitlist would read as "your beta place is gone".
@@ -374,7 +382,7 @@
     }
     function resetButton() {
       submitBtn.disabled = false;
-      submitBtn.innerText = "Verify Email & Start My Free Trial";
+      submitBtn.innerText = SUBMIT_LABEL;
       submitBtn.classList.remove('opacity-75', 'cursor-not-allowed');
     }
   }
