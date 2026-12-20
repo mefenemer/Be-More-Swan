@@ -164,7 +164,7 @@ async function triggerScanWorker(watchId: number): Promise<boolean> {
 
 export type StartScanResult =
     | { ok: true; watch: EngageWatchView }
-    | { ok: false; code: 'nothing_to_watch' | 'already_running' | 'no_capacity' | 'not_configured' | 'not_started'; error: string };
+    | { ok: false; code: 'nothing_to_watch' | 'already_running' | 'no_capacity' | 'not_configured' | 'not_started' | 'not_working'; error: string };
 
 /** "Scan now". Claims the watch and wakes the worker. The caller has already checked the flag. */
 export async function startScan(db: Db, organisationId: number, assistantId: number): Promise<StartScanResult> {
@@ -173,6 +173,12 @@ export async function startScan(db: Db, organisationId: number, assistantId: num
         return { ok: false, code: 'nothing_to_watch', error: 'Add a topic or an account to watch first.' };
     }
     if (!isSearchConfigured()) return { ok: false, code: 'not_configured', error: 'Searching isn’t set up on this server yet.' };
+    // The same rule as the daily scan: a paused or archived assistant doesn't look (or charge).
+    const [a] = await db.select({ isActive: aiAssistants.isActive, lifecycleStatus: aiAssistants.lifecycleStatus }).from(aiAssistants)
+        .where(and(eq(aiAssistants.id, assistantId), eq(aiAssistants.organisationId, organisationId))).limit(1);
+    if (!a?.isActive || !WORKING_STATES.includes(String(a.lifecycleStatus))) {
+        return { ok: false, code: 'not_working', error: 'This assistant is paused or archived, so it isn’t looking for posts. Turn it back on first.' };
+    }
     if (!(await hasTaskCapacity(db, organisationId))) return { ok: false, code: 'no_capacity', error: TASK_LIMIT_MESSAGE };
     if (!(await claimScan(db, watch.id))) return { ok: false, code: 'already_running', error: 'A scan is already running — it usually takes a minute or two.' };
     if (!(await triggerScanWorker(watch.id))) {
@@ -269,10 +275,16 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
                 return { q, results: r.results };
             } catch (err) {
                 console.error('[engage] search failed', { watchId, message: err instanceof Error ? err.message : String(err) });
-                return { q, results: [] };
+                return { q, results: [], failed: true };
             }
         }));
         summary.searches = queries.length;
+        // Every search failed (an expired key, a used-up quota, an outage): that is not "nothing found".
+        // Say so, and charge nothing.
+        if (queries.length && searches.every((s) => 'failed' in s)) {
+            summary.error = 'The search didn’t work this time. Nothing was charged — the next scan will try again.';
+            return;
+        }
 
         // 2. Filter and dedupe — within this scan, then against every post already filed.
         const byUrl = new Map<string, Candidate>();

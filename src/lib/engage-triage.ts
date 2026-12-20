@@ -72,8 +72,24 @@ ${SPECIAL_CATEGORY_RULE}
 Only the post text given is known — Google's title and two-line summary of it. Do not assume anything else about the post or the person.`;
 }
 
-const ARRAY_SHAPE = `Return STRICT JSON only (no markdown): an array with ONE object per post, in the SAME ORDER as given:
-[{ "score": <0-100>, "why": "<one sentence>", "comment": "<the comment>" | null }]`;
+const ARRAY_SHAPE = `Return STRICT JSON only (no markdown): an array with ONE object per post, in the SAME ORDER as given, each carrying that post's "index":
+[{ "index": <the post's index>, "score": <0-100>, "why": "<one sentence>", "comment": "<the comment>" | null }]`;
+
+/**
+ * The model's answers → one verdict per post, matched on "index" so a skipped or merged post can
+ * never move a comment onto someone else's post. Answers without a usable index are trusted by
+ * position only when the list is exactly as long as the group. Pure; exported for tests.
+ */
+export function alignVerdicts(list: unknown[], groupSize: number, offset: number): Array<EngageVerdict | null> {
+    const byIndex = new Map<number, unknown>();
+    for (const item of list) {
+        const i = Number((item as { index?: unknown } | null)?.index);
+        if (Number.isInteger(i) && i >= offset && i < offset + groupSize && !byIndex.has(i)) byIndex.set(i, item);
+    }
+    if (byIndex.size) return Array.from({ length: groupSize }, (_, k) => clampVerdict(byIndex.get(offset + k)));
+    if (list.length === groupSize) return list.map((v) => clampVerdict(v));
+    return Array.from({ length: groupSize }, () => null);
+}
 
 /** Clamp one model verdict. Pure; exported for tests. */
 export function clampVerdict(raw: unknown): EngageVerdict | null {
@@ -114,7 +130,7 @@ async function triageGroup(group: EngageCandidate[], offset: number, sender: Dis
         await logMessageUsage(resp, used, { ...usage, sessionId: 'engage-triage' });
         const parsed = parseModelJsonArray(replyText(resp.content));
         const list = Array.isArray(parsed) ? parsed : [];
-        return { verdicts: group.map((_, i) => clampVerdict(list[i])) };
+        return { verdicts: alignVerdicts(list, group.length, offset) };
     } catch (err) {
         console.error('[engage-triage] triage failed', err instanceof Error ? err.message : err);
         return { verdicts: group.map(() => null) };

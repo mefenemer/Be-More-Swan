@@ -19,7 +19,7 @@ import {
     displayNameFromSlug, engageGoalFocus, engageQueries, goalSteeringBlock, goalUrgency, normaliseAccount, normaliseAccounts,
     normalisePostUrl, normaliseTopics, plainComment, postAuthorSlug, postedAgeDays, unreadableAccounts, type EngageGoal,
 } from '../src/config/engage';
-import { clampVerdict, engageBusinessBlock } from '../src/lib/engage-triage';
+import { alignVerdicts, clampVerdict, engageBusinessBlock } from '../src/lib/engage-triage';
 import { getGoalMetric } from '../src/config/goal-metrics';
 import { DEFAULT_TASK_WEIGHTS, WORK_KIND_LABELS } from '../src/config/task-weights';
 
@@ -277,6 +277,32 @@ check('every suggestion read and write is scoped to the organisation and the ass
         assert.match(w, /engageSuggestions\.organisationId, organisationId/);
         assert.match(w, /engageSuggestions\.aiAssistantId, assistantId/);
     }
+});
+
+console.log('\n──── review fixes ────');
+
+check('verdicts are matched to posts by index, so a skipped post never shifts the comments', () => {
+    const v = (index: number | undefined, score: number) => ({ ...(index === undefined ? {} : { index }), score, why: 'w', comment: `c${score}` });
+    // The model skipped post 7 of 6..8: post 8's comment stays on post 8.
+    const got = alignVerdicts([v(6, 70), v(8, 90)], 3, 6);
+    assert.strictEqual(got[0]?.comment, 'c70');
+    assert.strictEqual(got[1], null);
+    assert.strictEqual(got[2]?.comment, 'c90');
+    // No indexes: trusted by position only when the count matches.
+    assert.strictEqual(alignVerdicts([v(undefined, 60), v(undefined, 61)], 2, 0)[1]?.comment, 'c61');
+    assert.deepStrictEqual(alignVerdicts([v(undefined, 60)], 2, 0), [null, null]);
+});
+
+check('a scan whose every search failed says so and charges nothing', () => {
+    const util = read('src/utils/engage.ts');
+    assert.match(util, /searches\.every\(\(s\) => 'failed' in s\)\) \{\s*summary\.error = [^;]+;\s*return;/);
+    // The early return sits before the task is recorded.
+    assert.ok(util.indexOf("'failed' in s") < util.indexOf("recordCompletedWork(db, orgId, 'engage_scan'"));
+});
+
+check('"Find posts now" refuses a paused or archived assistant', () => {
+    assert.match(read('src/utils/engage.ts'), /export async function startScan[\s\S]*?lifecycleStatus[\s\S]*?code: 'not_working'/);
+    assert.match(read('netlify/functions/engage.ts'), /not_working: 409/);
 });
 
 console.log(`\n${passed}/${total} passed`);

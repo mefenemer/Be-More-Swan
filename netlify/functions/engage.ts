@@ -34,7 +34,7 @@ function isMissingTable(err: unknown): boolean {
     return e?.code === '42P01' || e?.cause?.code === '42P01';
 }
 
-const SCAN_STATUS: Record<string, number> = {
+const SCAN_STATUS: Record<string, number> = { not_working: 409,
     nothing_to_watch: 422, already_running: 409, no_capacity: 402, not_configured: 503, not_started: 502,
 };
 
