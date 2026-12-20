@@ -16,6 +16,11 @@
  */
 (function () {
   const API = '/.netlify/functions/page-comments';
+  // Facebook / Instagram comments arrive only while the server has META_COMMENTS_ENABLED on.
+  const PLATFORM = { linkedin: 'LinkedIn', facebook: 'Facebook', instagram: 'Instagram' };
+  const ACCOUNT = { linkedin: 'Company Page', facebook: 'Facebook Page', instagram: 'Instagram account' };
+  const nameOf = (c) => PLATFORM[c.platform] || 'LinkedIn';
+  const accountOf = (c) => ACCOUNT[c.platform] || 'Company Page';
 
   const state = {
     assistantId: null,
@@ -57,6 +62,7 @@
     state.comments = Array.isArray(data.comments) ? data.comments : [];
     state.counts = data.counts || state.counts;
     state.hasPageConnection = !!data.hasPageConnection;
+    state.metaComments = !!data.metaComments;
     state.maxReplyChars = data.maxReplyChars || 1250;
   }
 
@@ -98,7 +104,7 @@
       <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <h3 class="text-base font-bold text-gray-900">Comments on your LinkedIn Page posts</h3>
+            <h3 class="text-base font-bold text-gray-900">${state.metaComments ? 'Comments on your LinkedIn, Facebook and Instagram posts' : 'Comments on your LinkedIn Page posts'}</h3>
             <p class="text-sm text-gray-600 mt-1">New comments are fetched every few hours. ${esc(state.assistantName || 'Your assistant')} drafts a reply in your brand’s voice — you edit it and press “Post reply” to post it as your Page. Nothing is posted until you do.</p>
           </div>
           <button type="button" data-cmt-sync class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${syncing || !state.hasPageConnection ? 'disabled' : ''}>${syncing ? 'Checking…' : 'Check for new comments'}</button>
@@ -109,8 +115,9 @@
   function notConnectedHtml() {
     return `
       <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <span class="font-bold">Connect your LinkedIn Company Page to see comments here.</span>
-        In Connections, reconnect LinkedIn and choose “A Company Page”. Comments on a personal profile, Facebook, Instagram or X aren’t fetched yet.
+        ${state.metaComments
+          ? '<span class="font-bold">Connect your LinkedIn Company Page, Facebook Page or Instagram account to see comments here.</span> Comments on a personal profile or X aren’t fetched.'
+          : '<span class="font-bold">Connect your LinkedIn Company Page to see comments here.</span> In Connections, reconnect LinkedIn and choose “A Company Page”. Comments on a personal profile, Facebook, Instagram or X aren’t fetched yet.'}
       </div>`;
   }
 
@@ -124,16 +131,17 @@
     const text = state.edits[c.id] !== undefined ? state.edits[c.id] : (c.draftReply || '');
     const dirty = state.edits[c.id] !== undefined && state.edits[c.id] !== (c.draftReply || '');
     const busy = state.busy === c.id;
-    const open = c.linkedInUrl ? `<a href="${esc(c.linkedInUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition">Open on LinkedIn</a>` : '';
+    const url = c.openUrl || c.linkedInUrl;
+    const open = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition">Open on ${esc(nameOf(c))}</a>` : '';
     const over = text.length > state.maxReplyChars;
     let body;
     if (c.status === 'replied') {
       body = `
         <div class="mt-3 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
-          <p class="text-xs font-bold text-gray-700">${c.repliedVia === 'linkedin' ? 'Your Page replied on LinkedIn' : c.replyUnconfirmed ? 'Sent — LinkedIn didn’t confirm it' : 'Posted as your Page'}${c.decidedAt ? ` · ${esc(when(c.decidedAt))}` : ''}</p>
+          <p class="text-xs font-bold text-gray-700">${c.repliedVia && c.repliedVia !== 'app' ? `You replied on ${esc(nameOf(c))}` : c.replyUnconfirmed ? `Sent — ${esc(nameOf(c))} didn’t confirm it` : `Posted as your ${esc(accountOf(c))}`}${c.decidedAt ? ` · ${esc(when(c.decidedAt))}` : ''}</p>
           <p class="text-sm text-gray-800 mt-1 whitespace-pre-wrap break-words">${esc(c.replyText || '')}</p>
         </div>
-        ${c.replyUnconfirmed ? '<p class="text-xs text-amber-800 mt-2">Check the post on LinkedIn. If your reply isn’t there, put this back in New and post it again.</p>' : ''}
+        ${c.replyUnconfirmed ? `<p class="text-xs text-amber-800 mt-2">Check the post on ${esc(nameOf(c))}. If your reply isn’t there, put this back in New and post it again.</p>` : ''}
         <div class="flex flex-wrap items-center gap-2 mt-3">${open}${c.replyUnconfirmed ? `
           <button type="button" data-cmt-status="${c.id}" data-status="new" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${busy ? 'disabled' : ''}>Put back in New</button>` : ''}</div>`;
     } else if (c.status === 'dismissed') {
@@ -147,7 +155,7 @@
       body = `
         <label class="block text-xs font-bold text-gray-700 mt-3" for="cmt-reply-${c.id}">Your reply</label>
         <textarea id="cmt-reply-${c.id}" data-cmt-reply="${c.id}" rows="4" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Press “Draft a reply”, or write your own.">${esc(text)}</textarea>
-        <p class="text-xs mt-1 ${over ? 'text-red-600' : 'text-gray-500'}">${esc(text.length)} / ${esc(state.maxReplyChars)} characters${over ? ' — LinkedIn won’t take a reply this long.' : ''}</p>
+        <p class="text-xs mt-1 ${over ? 'text-red-600' : 'text-gray-500'}">${esc(text.length)} / ${esc(state.maxReplyChars)} characters${over ? ' — that’s too long for a reply here.' : ''}</p>
         ${dirty ? `<button type="button" data-cmt-save-draft="${c.id}" class="btn-secondary border px-3 py-1.5 mt-1 text-xs font-bold rounded-lg transition disabled:opacity-50" ${busy ? 'disabled' : ''}>Save my changes</button>` : ''}
         <div class="flex flex-wrap items-center gap-2 mt-3">
           <button type="button" data-cmt-post="${c.id}" class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${busy || !hasDraft || over ? 'disabled' : ''}>Post reply</button>
@@ -159,7 +167,7 @@
     return `
       <article class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm" data-cmt-card="${c.id}">
         <div class="flex flex-wrap items-center gap-2 text-xs">
-          <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">LinkedIn</span>
+          <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">${esc(nameOf(c))}</span>
           <span class="font-bold text-gray-900">${esc(c.authorLabel || 'Someone')} commented</span>
           ${c.commentedAt ? `<span class="text-gray-500">· ${esc(when(c.commentedAt))}</span>` : ''}
         </div>
@@ -180,7 +188,9 @@
     const list = state.comments.filter((c) => c.status === state.filter);
     const empty = state.filter === 'new'
       ? (state.hasPageConnection
-          ? 'No new comments. Comments on the posts this assistant published to your Company Page in the last 30 days appear here.'
+          ? (state.metaComments
+              ? 'No new comments. Comments on the posts this assistant published to your Company Page, Facebook Page or Instagram in the last 30 days appear here.'
+              : 'No new comments. Comments on the posts this assistant published to your Company Page in the last 30 days appear here.')
           : 'No comments yet.')
       : state.filter === 'replied' ? 'Comments you reply to are kept here.' : 'Comments you dismiss are kept here, in case you change your mind.';
     const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
@@ -269,15 +279,15 @@
     if (!c) return;
     const text = (state.edits[id] !== undefined ? state.edits[id] : (c.draftReply || '')).trim();
     if (!text) return;
-    const ok = await window.confirmModal?.(`This posts your reply under the post, as your Company Page, where everyone can see it.\n\n“${text}”`, {
-      title: 'Post this reply on LinkedIn?', confirmLabel: 'Post reply',
+    const ok = await window.confirmModal?.(`This posts your reply under the post, as your ${accountOf(c)}, where everyone can see it.\n\n“${text}”`, {
+      title: `Post this reply on ${nameOf(c)}?`, confirmLabel: 'Post reply',
     });
     if (ok === false) return;
     await withBusy(id, async () => {
       const r = await call('post_reply', { id, text });
       delete state.edits[id];
       replace(r.comment);
-      if (r.warning) toastErr(r.warning); else toastOk('Posted on LinkedIn as your Page.');
+      if (r.warning) toastErr(r.warning); else toastOk(`Posted on ${nameOf(c)} as your ${accountOf(c)}.`);
     });
   }
 

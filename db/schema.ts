@@ -7418,7 +7418,7 @@ export const pageComments = pgTable("page_comments", {
   aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "cascade" }),
   connectionId: integer("connection_id").notNull().references(() => systemConnections.id, { onDelete: "cascade" }),
   scheduledPostId: integer("scheduled_post_id").references(() => scheduledPosts.id, { onDelete: "cascade" }),
-  // 'linkedin' only today.
+  // 'linkedin' | 'facebook' | 'instagram' (Facebook / Instagram only while META_COMMENTS_ENABLED — db/z-page-comments-meta.sql).
   platform: text("platform").notNull().default("linkedin"),
   // urn:li:comment:(<thread>,<id>)
   commentUrn: text("comment_urn").notNull(),
@@ -7432,7 +7432,7 @@ export const pageComments = pgTable("page_comments", {
   draftReply: text("draft_reply"),
   // 'new' | 'replied' | 'dismissed'
   status: text("status").notNull().default("new"),
-  // 'app' | 'linkedin'
+  // 'app' | the platform it was answered on directly ('linkedin' | 'facebook' | 'instagram')
   repliedVia: text("replied_via"),
   replyText: text("reply_text"),
   replyCommentUrn: text("reply_comment_urn"),
@@ -7444,9 +7444,9 @@ export const pageComments = pgTable("page_comments", {
   uniqueIndex("page_comments_connection_urn_uq").on(t.connectionId, t.commentUrn),
   index("page_comments_assistant_status_idx").on(t.aiAssistantId, t.status, t.commentedAt),
   index("page_comments_org_idx").on(t.organisationId),
-  check("page_comments_platform_check", sql`${t.platform} IN ('linkedin')`),
+  check("page_comments_platform_check", sql`${t.platform} IN ('linkedin','facebook','instagram')`),
   check("page_comments_status_check", sql`${t.status} IN ('new','replied','dismissed')`),
-  check("page_comments_replied_via_check", sql`${t.repliedVia} IN ('app','linkedin')`),
+  check("page_comments_replied_via_check", sql`${t.repliedVia} IN ('app','linkedin','facebook','instagram')`),
 ]);
 
 // ── Engage (Social Media assistant's Engage tab) — db/z-engage.sql ──────────────────────────────
