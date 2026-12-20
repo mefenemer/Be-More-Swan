@@ -20,15 +20,24 @@
 import { getDb } from '../../db/client';
 import { postInsights } from '../../db/schema';
 import { fetchPostStatistics } from '../../src/utils/linkedin-page-api';
-import { INGEST_COMMENTS_BUDGET_MS, MAX_REPORTED_FAILURES, isMissingTable, loadPagePosts, pageToken, syncCommentsForConnection, type SyncResult } from '../../src/utils/page-comments';
+import {
+    INGEST_COMMENTS_BUDGET_MS, MAX_REPORTED_FAILURES, isMissingTable, loadMetaPosts, loadPagePosts, metaPageToken, pageToken, syncCommentsForConnection,
+    syncMetaCommentsForConnection, type SyncResult,
+} from '../../src/utils/page-comments';
+import { metaCommentsEnabled } from '../../src/utils/meta-comments';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 export type LinkedInIngestResult = {
     connections: number; processed: number; updated: number; failed: number;
     comments: { added: number; repliedOnLinkedIn: number; failedPosts: number; skippedForTime: number; failures: NonNullable<SyncResult['failures']> } | { skipped: string };
+    /** Facebook / Instagram comments — only while META_COMMENTS_ENABLED=true. */
+    metaComments?: { added: number; repliedThere: number; failedPosts: number; skippedForTime: number } | { skipped: string };
     skipped?: string;
     durationMs: number;
 };
+
+/** After LinkedIn's comments budget, at most this much more for Facebook and Instagram's. */
+const META_COMMENTS_BUDGET_MS = 5_000;
 
 export async function ingestLinkedInInsights(): Promise<LinkedInIngestResult> {
     const db = getDb();
@@ -108,9 +117,28 @@ export async function ingestLinkedInInsights(): Promise<LinkedInIngestResult> {
         }
     }
 
+    // 3. Facebook and Instagram comments on the business's own posts (step 4, behind the switch).
+    let metaComments: LinkedInIngestResult['metaComments'];
+    if (metaCommentsEnabled()) {
+        const m = { added: 0, repliedThere: 0, failedPosts: 0, skippedForTime: 0 };
+        const metaDeadline = Math.max(commentsDeadline, Date.now()) + META_COMMENTS_BUDGET_MS;
+        try {
+            for (const [connectionId, g] of await loadMetaPosts(db)) {
+                const token = await metaPageToken(db, connectionId);
+                if (!token) { m.failedPosts += g.posts.length; continue; }
+                const r = await syncMetaCommentsForConnection(db, { connectionId, platform: g.platform, selfId: g.selfId, token, posts: g.posts, deadline: metaDeadline });
+                m.added += r.added; m.repliedThere += r.repliedOnLinkedIn; m.failedPosts += r.failedPosts; m.skippedForTime += r.skippedForTime;
+            }
+            metaComments = m;
+        } catch (err) {
+            if (!isMissingTable(err)) console.error('[ingest-linkedin-insights] meta comments:', err instanceof Error ? err.message : err);
+            metaComments = { skipped: isMissingTable(err) ? 'apply db/z-page-comments-meta.sql' : 'failed — see log' };
+        }
+    }
+
     const durationMs = Date.now() - tickStart;
-    console.log(`[ingest-linkedin-insights] connections=${groups.size} processed=${processed} updated=${updated} failed=${failed} comments=${JSON.stringify(comments)} ${durationMs}ms`);
-    return { connections: groups.size, processed, updated, failed, comments, durationMs };
+    console.log(`[ingest-linkedin-insights] connections=${groups.size} processed=${processed} updated=${updated} failed=${failed} comments=${JSON.stringify(comments)}${metaComments ? ` metaComments=${JSON.stringify(metaComments)}` : ''} ${durationMs}ms`);
+    return { connections: groups.size, processed, updated, failed, comments, ...(metaComments ? { metaComments } : {}), durationMs };
 }
 
 // The scheduled entry point (netlify.toml → every 6 hours). PRODUCTION ONLY.

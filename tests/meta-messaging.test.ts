@@ -133,7 +133,7 @@ async function main() {
     });
     await check('meta-oauth builds its login scopes through the flag, and subscribes only when it is on', () => {
         const src = read('netlify/functions/meta-oauth.ts');
-        assert.ok(src.includes('const SCOPES      = withMessagingScopes(BASE_SCOPES, messagingEnabled());'));
+        assert.ok(src.includes('withMessagingScopes(BASE_SCOPES, messagingEnabled())'));
         assert.ok(!/BASE_SCOPES = '[^']*(pages_messaging|instagram_manage_messages|pages_manage_metadata)/.test(src),
             'messaging permissions must not be in the always-asked list');
         assert.ok(src.includes('if (messagingEnabled() && fbPageId) {'));

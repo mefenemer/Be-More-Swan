@@ -39,8 +39,13 @@ Posting is out of scope: it is handled by the existing publishing pipeline.
    groups or other Pages' posts, so places are saved as quick links. The user opens one, finds a post and
    pastes its address and words into the paste form; that drafts a card like the others (any of the three
    platforms; reason `pasted`). One paste = one helper task (`meterInteraction` + `chargeHelper`).
-4. **Facebook and Instagram comments in the Comments tab** — needs `pages_read_user_content`,
-   `pages_manage_engagement` and `instagram_manage_comments` through Meta App Review. Build behind a switch.
+4. **Facebook and Instagram comments in the Comments tab** — built, behind `META_COMMENTS_ENABLED`
+   (env, off). Comments on the business's OWN Page / Instagram posts are fetched on "Check for new
+   comments" and with the 6-hourly LinkedIn ingest (`src/utils/meta-comments.ts`, `page-comments.ts`);
+   "Post reply" posts one reply under one comment, only from a click. Needs `db/z-page-comments-meta.sql`
+   and the permissions `pages_read_user_content`, `pages_manage_engagement`, `instagram_manage_comments`
+   — asked for on Facebook Login only while the switch is on, and waiting on Meta App Review
+   (docs/meta-app-review-comments.md). Switch it on on staging to test, and on prod to record.
 
 Follow-up for step 1: a "Comments made" internal goal metric (goal-metrics.ts + poll-goal-telemetry.ts),
 offered only where the flag is on.

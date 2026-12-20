@@ -15,6 +15,7 @@ import { systemConnections, users, auditLogs, userOrganisations } from '../../db
 import { createNotification } from '../../src/utils/notify';
 import { storeSecret, getSecret, deleteSecret, deleteSecretsByPrefix, buildSocialRefKey } from '../../src/utils/vault';
 import { messagingEnabled, subscribePageToMessages, withMessagingScopes } from '../../src/utils/meta-messaging';
+import { metaCommentsEnabled, withCommentScopes } from '../../src/utils/meta-comments';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { isServiceAllowedForAssistant } from '../../src/utils/connection-map';
 import { resolveAssistantRole } from '../../src/utils/assistant-role';
@@ -48,7 +49,9 @@ const metaSecret  = process.env.META_APP_SECRET!;
 // subscribe the Page to the messages webhook; Sync Profile's Meta branch stays disabled
 // (META_PROFILE_SYNC_ENABLED in social-profile-sync.ts).
 const BASE_SCOPES = 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement,pages_manage_posts,business_management';
-const SCOPES      = withMessagingScopes(BASE_SCOPES, messagingEnabled());
+// Comment replies (docs/meta-app-review-comments.md): pages_read_user_content, pages_manage_engagement and
+// instagram_manage_comments are added ONLY while META_COMMENTS_ENABLED=true, for the same reason.
+const SCOPES      = withCommentScopes(withMessagingScopes(BASE_SCOPES, messagingEnabled()), metaCommentsEnabled());
 const TOKEN_TTL_DAYS = 60;
 
 function csrfToken(): string {
