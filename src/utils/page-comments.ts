@@ -288,9 +288,11 @@ export async function syncAssistantComments(db: Db, organisationId: number, assi
         for (const f of r.failures ?? []) if ((total.failures ??= []).length < MAX_REPORTED_FAILURES) total.failures.push(f);
     }
     for (const [connectionId, g] of metaGroups) {
+        // Past the budget, don't start a token lookup (a Graph call): leave these posts for the 6-hourly fetch.
+        if (Date.now() > deadline) { total.posts += g.posts.length; total.skippedForTime += g.posts.length; continue; }
         const token = await metaPageToken(db, connectionId);
         if (!token) { total.posts += g.posts.length; total.failedPosts += g.posts.length; continue; }
-        const r = await syncMetaCommentsForConnection(db, { connectionId, platform: g.platform, selfId: g.selfId, token, posts: g.posts, deadline });
+        const r = await syncMetaCommentsForConnection(db, { connectionId, platform: g.platform, selfId: g.selfId, selfUsername: g.selfUsername, token, posts: g.posts, deadline });
         for (const k of ['posts', 'fetched', 'added', 'repliedOnLinkedIn', 'failedPosts', 'skippedForTime'] as const) total[k] += r[k];
         for (const f of r.failures ?? []) if ((total.failures ??= []).length < MAX_REPORTED_FAILURES) total.failures.push(f);
     }
@@ -318,6 +320,7 @@ export async function loadMetaPosts(db: Db, scope: { organisationId?: number; as
         platformPostId: scheduledPosts.platformPostId,
         connectionId: systemConnections.id,
         externalUserId: systemConnections.externalUserId,
+        metadata: systemConnections.metadata,
     })
         .from(scheduledPosts)
         // The connection that WROTE the post, matched on the recorded author (the Page id or IG user id),
@@ -339,13 +342,16 @@ export async function loadMetaPosts(db: Db, scope: { organisationId?: number; as
         ))
         .orderBy(desc(scheduledPosts.publishedAt))
         .limit(MAX_PAGE_POSTS);
-    const byConnection = new Map<number, { platform: MetaCommentPlatform; selfId: string; organisationId: number; posts: PagePost[] }>();
+    const byConnection = new Map<number, { platform: MetaCommentPlatform; selfId: string; selfUsername: string | null; organisationId: number; posts: PagePost[] }>();
     const seen = new Set<number>();
     for (const row of rows) {
         if (!row.connectionId || !row.platformPostId || !row.externalUserId || row.organisationId == null || !isMetaPlatform(row.platform)) continue;
         if (seen.has(row.id)) continue;
         seen.add(row.id);
-        const g = byConnection.get(row.connectionId) ?? { platform: row.platform, selfId: row.externalUserId, organisationId: row.organisationId, posts: [] };
+        const igUsername = (row.metadata as { igUsername?: unknown } | null)?.igUsername;
+        const g = byConnection.get(row.connectionId) ?? {
+            platform: row.platform, selfId: row.externalUserId, selfUsername: typeof igUsername === 'string' ? igUsername : null, organisationId: row.organisationId, posts: [],
+        };
         g.posts.push({ id: row.id, organisationId: row.organisationId, assistantId: row.assistantId, platformPostId: row.platformPostId });
         byConnection.set(row.connectionId, g);
     }
@@ -373,7 +379,7 @@ export async function metaPageToken(db: Db, connectionId: number): Promise<strin
 
 /** Fetch and store the comments on one Facebook / Instagram connection's posts. Throws only on a database error. */
 export async function syncMetaCommentsForConnection(
-    db: Db, opts: { connectionId: number; platform: MetaCommentPlatform; selfId: string; token: string; posts: PagePost[]; deadline?: number },
+    db: Db, opts: { connectionId: number; platform: MetaCommentPlatform; selfId: string; selfUsername?: string | null; token: string; posts: PagePost[]; deadline?: number },
 ): Promise<SyncResult> {
     const r: SyncResult = { posts: opts.posts.length, fetched: 0, added: 0, repliedOnLinkedIn: 0, failedPosts: 0, skippedForTime: 0 };
     for (const post of opts.posts) {
@@ -387,7 +393,7 @@ export async function syncMetaCommentsForConnection(
             if ((r.failures ??= []).length < MAX_REPORTED_FAILURES) r.failures.push({ postId: post.id, postUrn: post.platformPostId, status: got.failure.status, message: got.failure.message });
             continue;
         }
-        const { toKeep, answered } = opts.platform === 'instagram' ? parseInstagramComments(got.body, opts.selfId) : parseFacebookComments(got.body, opts.selfId);
+        const { toKeep, answered } = opts.platform === 'instagram' ? parseInstagramComments(got.body, opts.selfId, opts.selfUsername ?? null) : parseFacebookComments(got.body, opts.selfId);
         r.fetched += toKeep.length;
         if (toKeep.length) {
             const inserted = await db.insert(pageComments).values(toKeep.map((c) => ({

@@ -122,17 +122,30 @@ export async function ingestLinkedInInsights(): Promise<LinkedInIngestResult> {
     if (metaCommentsEnabled()) {
         const m = { added: 0, repliedThere: 0, failedPosts: 0, skippedForTime: 0 };
         const metaDeadline = Math.max(commentsDeadline, Date.now()) + META_COMMENTS_BUDGET_MS;
+        // The CHECK on page_comments refusing 'facebook' / 'instagram' (23514) means the SQL isn't applied.
+        const needsSql = (err: unknown) => {
+            const e = err as { code?: string; cause?: { code?: string } } | null;
+            return isMissingTable(err) || (e?.code ?? e?.cause?.code) === '23514';
+        };
         try {
             for (const [connectionId, g] of await loadMetaPosts(db)) {
-                const token = await metaPageToken(db, connectionId);
-                if (!token) { m.failedPosts += g.posts.length; continue; }
-                const r = await syncMetaCommentsForConnection(db, { connectionId, platform: g.platform, selfId: g.selfId, token, posts: g.posts, deadline: metaDeadline });
-                m.added += r.added; m.repliedThere += r.repliedOnLinkedIn; m.failedPosts += r.failedPosts; m.skippedForTime += r.skippedForTime;
+                if (Date.now() > metaDeadline) { m.skippedForTime += g.posts.length; continue; }
+                // One connection's failure never stops the others.
+                try {
+                    const token = await metaPageToken(db, connectionId);
+                    if (!token) { m.failedPosts += g.posts.length; continue; }
+                    const r = await syncMetaCommentsForConnection(db, { connectionId, platform: g.platform, selfId: g.selfId, selfUsername: g.selfUsername, token, posts: g.posts, deadline: metaDeadline });
+                    m.added += r.added; m.repliedThere += r.repliedOnLinkedIn; m.failedPosts += r.failedPosts; m.skippedForTime += r.skippedForTime;
+                } catch (err) {
+                    if (needsSql(err)) throw err;
+                    m.failedPosts += g.posts.length;
+                    console.error(`[ingest-linkedin-insights] meta conn ${connectionId} comments:`, err instanceof Error ? err.message : err);
+                }
             }
             metaComments = m;
         } catch (err) {
-            if (!isMissingTable(err)) console.error('[ingest-linkedin-insights] meta comments:', err instanceof Error ? err.message : err);
-            metaComments = { skipped: isMissingTable(err) ? 'apply db/z-page-comments-meta.sql' : 'failed — see log' };
+            if (!needsSql(err)) console.error('[ingest-linkedin-insights] meta comments:', err instanceof Error ? err.message : err);
+            metaComments = { skipped: needsSql(err) ? 'comments not set up for Facebook / Instagram — apply db/z-page-comments-meta.sql' : 'failed — see log' };
         }
     }
 

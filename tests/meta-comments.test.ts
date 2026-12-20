@@ -181,6 +181,23 @@ check('the database accepts Facebook and Instagram rows', () => {
     assert.match(read('db/schema.ts'), /page_comments_platform_check", sql`\$\{t\.platform\} IN \('linkedin','facebook','instagram'\)`/);
 });
 
+check('Instagram: the account’s own reply is also recognised by its @username', () => {
+    const r = parseInstagramComments({ data: [
+        { id: 'i1', text: 'Hi', from: { id: '55', username: 'Fan' }, replies: { data: [{ id: 'ir1', text: 'Thanks!', from: { id: 'other-scoped-id', username: 'BeMoreSwan' } }] } },
+        { id: 'i2', text: 'Our own caption note', from: { id: 'x', username: 'bemoreswan' } },
+    ] }, IG, '@bemoreswan');
+    assert.deepStrictEqual(r.toKeep.map((c) => c.id), ['i1']);
+    assert.strictEqual(r.answered.get('i1')?.id, 'ir1');
+});
+
+check('the Meta SQL waits for the table, and sync stops at its deadline', () => {
+    assert.match(read('db/z-page-comments-meta.sql'), /to_regclass\('public\.page_comments'\) IS NULL/);
+    assert.match(read('src/utils/page-comments.ts'), /if \(Date\.now\(\) > deadline\) \{ total\.posts \+= g\.posts\.length; total\.skippedForTime/);
+    const ingest = read('netlify/functions/ingest-linkedin-insights.ts');
+    assert.match(ingest, /if \(Date\.now\(\) > metaDeadline\)/);
+    assert.match(ingest, /'23514'/);
+});
+
 queue.then(() => {
     console.log(`\n${passed}/${total} passed`);
     if (passed !== total) process.exit(1);

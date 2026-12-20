@@ -47,6 +47,8 @@ export interface MetaComment {
     createdAt: Date | null;
     /** Page-scoped / Instagram-scoped id of who wrote it. Never a name. */
     fromId: string | null;
+    /** Instagram only, and only to recognise the account's OWN comments; never stored. */
+    fromUsername?: string | null;
 }
 
 export interface ParsedComments {
@@ -56,7 +58,7 @@ export interface ParsedComments {
     answered: Map<string, MetaComment>;
 }
 
-type RawComment = { id?: unknown; message?: unknown; text?: unknown; created_time?: unknown; timestamp?: unknown; from?: { id?: unknown } | null };
+type RawComment = { id?: unknown; message?: unknown; text?: unknown; created_time?: unknown; timestamp?: unknown; username?: unknown; from?: { id?: unknown; username?: unknown } | null };
 
 function toComment(r: RawComment): MetaComment | null {
     const id = typeof r.id === 'string' ? r.id : null;
@@ -64,7 +66,11 @@ function toComment(r: RawComment): MetaComment | null {
     if (!id || !text.trim()) return null;
     const when = typeof r.created_time === 'string' ? r.created_time : typeof r.timestamp === 'string' ? r.timestamp : null;
     const d = when ? new Date(when.replace(/\+0000$/, 'Z')) : null;
-    return { id, text: text.slice(0, 4000), createdAt: d && !Number.isNaN(d.getTime()) ? d : null, fromId: r.from && typeof r.from.id === 'string' ? r.from.id : null };
+    const uname = typeof r.from?.username === 'string' ? r.from.username : typeof r.username === 'string' ? r.username : null;
+    return {
+        id, text: text.slice(0, 4000), createdAt: d && !Number.isNaN(d.getTime()) ? d : null,
+        fromId: r.from && typeof r.from.id === 'string' ? r.from.id : null, fromUsername: uname ? uname.toLowerCase() : null,
+    };
 }
 
 /**
@@ -73,26 +79,29 @@ function toComment(r: RawComment): MetaComment | null {
  * under a comment marks that comment answered. `repliesKey` is where Meta puts the replies:
  * `comments` on Facebook, `replies` on Instagram. Pure.
  */
-function parseComments(body: unknown, selfId: string, repliesKey: 'comments' | 'replies'): ParsedComments {
+function parseComments(body: unknown, selfId: string, repliesKey: 'comments' | 'replies', selfUsername: string | null = null): ParsedComments {
     const out: ParsedComments = { toKeep: [], answered: new Map() };
+    const me = selfUsername ? selfUsername.toLowerCase().replace(/^@/, '') : null;
+    // By id first; on Instagram also by @username, in case Graph scopes the id differently there.
+    const isSelf = (c: MetaComment) => c.fromId === selfId || (!!me && c.fromUsername === me);
     const data = (body as { data?: unknown[] } | null)?.data;
     if (!Array.isArray(data)) return out;
     for (const raw of data) {
         const r = raw as RawComment & Record<string, { data?: unknown[] } | undefined>;
         const c = toComment(r);
-        if (!c || c.fromId === selfId) continue;
+        if (!c || isSelf(c)) continue;
         out.toKeep.push(c);
         const replies = Array.isArray(r[repliesKey]?.data) ? r[repliesKey]!.data! : [];
         for (const rr of replies) {
             const reply = toComment(rr as RawComment);
-            if (reply && reply.fromId === selfId) { out.answered.set(c.id, reply); break; }
+            if (reply && isSelf(reply)) { out.answered.set(c.id, reply); break; }
         }
     }
     return out;
 }
 
 export function parseFacebookComments(body: unknown, pageId: string): ParsedComments { return parseComments(body, pageId, 'comments'); }
-export function parseInstagramComments(body: unknown, igUserId: string): ParsedComments { return parseComments(body, igUserId, 'replies'); }
+export function parseInstagramComments(body: unknown, igUserId: string, igUsername: string | null = null): ParsedComments { return parseComments(body, igUserId, 'replies', igUsername); }
 
 export interface MetaReadFailure { status: number; code: number | null; message: string }
 
@@ -116,7 +125,7 @@ export async function fetchFacebookComments(pageToken: string, postId: string, d
 
 /** An Instagram post's comments with the replies under each. GET only. */
 export async function fetchInstagramComments(pageToken: string, mediaId: string, deadline?: number) {
-    const fields = 'id,text,timestamp,from{id},replies{id,text,timestamp,from{id}}';
+    const fields = 'id,text,timestamp,username,from{id,username},replies{id,text,timestamp,username,from{id,username}}';
     return getJson(`${GRAPH}/${encodeURIComponent(mediaId)}/comments?limit=${META_COMMENTS_PER_POST}&fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageToken)}`, deadline);
 }
 
