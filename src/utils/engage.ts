@@ -338,7 +338,7 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
         // Instagram: each watched account's newest posts, recent ones only.
         const ig = await igRead;
         // An Instagram-only watch with no usable connection found nothing to judge: say why, charge nothing.
-        if (!queries.length && ig?.problems['*']) { summary.error = INSTAGRAM_PROBLEM_TEXT[ig.problems['*']]; return; }
+        if (!queries.length && ig?.problems['*'] && !ig.posts.length) { summary.error = INSTAGRAM_PROBLEM_TEXT[ig.problems['*']]; return; }
         if (ig) {
             const problems = Object.entries(ig.problems).map(([a, p]) => a === '*' ? INSTAGRAM_PROBLEM_TEXT[p] : `@${a.replace(/^instagram:/, '')} ${p === 'not_business_account' ? INSTAGRAM_PROBLEM_TEXT[p] : 'couldn’t be read this time.'}`);
             if (problems.length) summary.instagram = problems;
@@ -368,7 +368,8 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
         const engageGoals = await loadEngageGoals(db, orgId, assistantId);
         const searchable: EngagePlatform[] = [
             ...(queries.length ? ['linkedin' as const] : []),
-            ...(ig && !ig.problems['*'] ? ['instagram' as const] : []),
+            // Posts read before a connection problem still count.
+            ...(ig && ig.posts.length ? ['instagram' as const] : []),
         ];
         const focus = engageGoalFocus(engageGoals, watch.dailyLimit, searchable.length ? searchable : ['linkedin']);
         summary.goal = focus.goal ? focus.goal.label : null;
@@ -386,14 +387,7 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
                 .map((c, i) => ({ c, v: triage.verdicts[i] }))
                 .filter((x): x is { c: Candidate; v: NonNullable<typeof x.v> } => !!x.v && x.v.score >= MIN_SCORE && !!x.v.comment)
                 .sort((a, b) => b.v.score - a.v.score);
-            const taken: Record<string, number> = {};
-            const keep = judged
-                .filter(({ c }) => {
-                    const share = focus.allocation[c.platform] ?? 0;
-                    if ((taken[c.platform] ?? 0) >= share) return false;
-                    taken[c.platform] = (taken[c.platform] ?? 0) + 1;
-                    return true;
-                })
+            const keep = keepByShare(judged, focus.allocation, watch.dailyLimit)
                 .map(({ c, v }) => ({
                     organisationId: orgId, aiAssistantId: assistantId, platform: c.platform, url: c.url,
                     title: c.title.slice(0, 300), snippet: c.snippet.slice(0, 600) || null, author: c.author,
@@ -416,6 +410,29 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
     } finally {
         try { await releaseScan(db, watchId, summary, scanned); } catch (err) { console.error('[engage] release failed', { watchId, err }); }
     }
+}
+
+/**
+ * The best posts, each platform first up to its share of the daily limit; then any share a platform
+ * couldn't use (too few good posts) goes to the next best posts elsewhere, up to the limit. `judged`
+ * is sorted best first. Pure; exported for tests.
+ */
+export function keepByShare<T extends { c: { platform: string } }>(judged: T[], allocation: Partial<Record<string, number>>, dailyLimit: number): T[] {
+    const taken: Record<string, number> = {};
+    const first = new Set<T>();
+    for (const j of judged) {
+        const share = allocation[j.c.platform] ?? 0;
+        if ((taken[j.c.platform] ?? 0) >= share) continue;
+        taken[j.c.platform] = (taken[j.c.platform] ?? 0) + 1;
+        first.add(j);
+    }
+    let room = dailyLimit - first.size;
+    return judged.filter((j) => {
+        if (first.has(j)) return true;
+        if (room <= 0) return false;
+        room--;
+        return true;
+    });
 }
 
 // ── Reading and deciding ─────────────────────────────────────────────────────────────────────────
@@ -578,7 +595,13 @@ export async function draftFromPaste(
     const [row] = await db.insert(engageSuggestions).values(values)
         .onConflictDoUpdate({
             target: [engageSuggestions.aiAssistantId, engageSuggestions.url],
-            set: { draftComment: comment, snippet: values.snippet, title, status: 'new', decidedAt: null, decidedBy: null, updatedAt: sql`now()` },
+            // A card already marked Commented stays Commented (the weekly report counts it); a dismissed one comes back.
+            set: {
+                draftComment: comment, snippet: values.snippet, title, updatedAt: sql`now()`,
+                status: sql`CASE WHEN ${engageSuggestions.status} = 'commented' THEN 'commented' ELSE 'new' END`,
+                decidedAt: sql`CASE WHEN ${engageSuggestions.status} = 'commented' THEN ${engageSuggestions.decidedAt} ELSE NULL END`,
+                decidedBy: sql`CASE WHEN ${engageSuggestions.status} = 'commented' THEN ${engageSuggestions.decidedBy} ELSE NULL END`,
+            },
         })
         .returning();
     return { ok: true, suggestion: suggestionView(row) };

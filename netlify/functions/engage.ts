@@ -32,7 +32,9 @@ function json(statusCode: number, body: unknown) {
 /** A missing table (db/z-engage.sql not applied yet) — the tab says "not set up yet". */
 function isMissingTable(err: unknown): boolean {
     const e = err as { code?: string; cause?: { code?: string } } | null;
-    return e?.code === '42P01' || e?.cause?.code === '42P01';
+    // A missing table (42P01) or column (42703): db/z-engage.sql hasn't been (re-)applied here yet.
+    const code = e?.code ?? e?.cause?.code;
+    return code === '42P01' || code === '42703';
 }
 
 const SCAN_STATUS: Record<string, number> = { not_working: 409,

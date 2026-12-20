@@ -254,6 +254,22 @@ export function normaliseInstagramPostUrl(raw: string): string | null {
     return m ? `https://instagram.com/${m[1]}/${m[2]}` : null;
 }
 
+/**
+ * A Facebook address that names ONE post, cleaned to the parts that say which post; null for a
+ * Page, group, feed or login page. A post id lives in the path (/groups/x/posts/1, /page/videos/1,
+ * /reel/1, /share/p/1) or in the query (story_fbid + id, fbid, v, multi_permalinks).
+ */
+export function facebookPostUrl(u: URL): string | null {
+    const path = u.pathname.replace(/\/+$/, '');
+    const q = (k: string) => { const v = u.searchParams.get(k); return v && /^[A-Za-z0-9_.:-]{1,80}$/.test(v) ? v : null; };
+    if (/^\/(groups\/[^/]+\/(posts|permalink)|[^/]+\/(posts|videos|photos)(\/[^/]+)?|reel|share\/(p|r|v))\/[A-Za-z0-9_.-]+$/i.test(path)) return `https://facebook.com${path}`;
+    if (/^\/(permalink|story)\.php$/i.test(path) && q('story_fbid')) return `https://facebook.com${path}?story_fbid=${q('story_fbid')}${q('id') ? `&id=${q('id')}` : ''}`;
+    if (/^\/photo(\.php)?$/i.test(path) && q('fbid')) return `https://facebook.com${path}?fbid=${q('fbid')}`;
+    if (/^\/watch$/i.test(path) && q('v')) return `https://facebook.com/watch?v=${q('v')}`;
+    if (/^\/groups\/[^/]+$/i.test(path) && q('multi_permalinks')) return `https://facebook.com${path}?multi_permalinks=${q('multi_permalinks')}`;
+    return null;
+}
+
 /** A pasted post's address, on any of the three platforms, cleaned. Null when it isn't one of theirs. */
 export function normalisePastedUrl(raw: unknown): { url: string; platform: EngagePlatform } | null {
     if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -265,7 +281,10 @@ export function normalisePastedUrl(raw: unknown): { url: string; platform: Engag
     try {
         const u = new URL(t);
         const host = u.hostname.toLowerCase().replace(/^(www|m|web)\./, '');
-        if ((host === 'facebook.com' || host === 'fb.com') && u.pathname.replace(/\/+$/, '').length > 1) return { url: `https://facebook.com${u.pathname.replace(/\/+$/, '')}${u.searchParams.get('story_fbid') ? `?story_fbid=${encodeURIComponent(u.searchParams.get('story_fbid')!)}&id=${encodeURIComponent(u.searchParams.get('id') || '')}` : ''}`, platform: 'facebook' };
+        if (host === 'facebook.com' || host === 'fb.com') {
+            const fb = facebookPostUrl(u);
+            return fb ? { url: fb, platform: 'facebook' } : null;
+        }
         if ((host === 'linkedin.com' || host.endsWith('.linkedin.com')) && /^\/(feed\/update|posts)\//.test(u.pathname)) return { url: `https://linkedin.com${u.pathname.replace(/\/+$/, '')}`, platform: 'linkedin' };
     } catch { /* not a URL */ }
     return null;

@@ -21,6 +21,7 @@ import {
     accountsFor, captionTitle, facebookPlaceLabel, normaliseFacebookPlaces, normaliseInstagramAccount, normaliseInstagramPostUrl,
     normalisePastedUrl, unreadableFacebookPlaces,
 } from '../src/config/engage';
+import { keepByShare } from '../src/utils/engage';
 import { classifyGraphError, postsFromDiscovery } from '../src/utils/engage-instagram';
 import { alignVerdicts, clampVerdict, engageBusinessBlock } from '../src/lib/engage-triage';
 import { getGoalMetric } from '../src/config/goal-metrics';
@@ -374,6 +375,33 @@ check('pasting a post is metered, charged and sends nothing to the platform', ()
     assert.match(util, /export async function draftFromPaste[\s\S]*chargeHelper\(/);
     assert.match(read('netlify/functions/engage.ts'), /action === 'draft_from_paste'/);
     assert.match(read('db/z-engage.sql'), /'in_niche', 'watched_account', 'conversation', 'pasted'/);
+});
+
+check('a pasted Facebook address must name one post, and keeps the id that says which', () => {
+    assert.strictEqual(normalisePastedUrl('https://www.facebook.com/photo/?fbid=123&set=a.9')?.url, 'https://facebook.com/photo?fbid=123');
+    assert.notStrictEqual(normalisePastedUrl('facebook.com/photo/?fbid=123')?.url, normalisePastedUrl('facebook.com/photo/?fbid=999')?.url);
+    assert.strictEqual(normalisePastedUrl('https://www.facebook.com/watch/?v=555')?.url, 'https://facebook.com/watch?v=555');
+    assert.strictEqual(normalisePastedUrl('https://m.facebook.com/permalink.php?story_fbid=1&id=2&ref=x')?.url, 'https://facebook.com/permalink.php?story_fbid=1&id=2');
+    assert.strictEqual(normalisePastedUrl('https://www.facebook.com/groups/smallbiz/?multi_permalinks=77')?.url, 'https://facebook.com/groups/smallbiz?multi_permalinks=77');
+    assert.strictEqual(normalisePastedUrl('https://www.facebook.com/AcmeBakery/posts/pfbid02abc')?.url, 'https://facebook.com/AcmeBakery/posts/pfbid02abc');
+    for (const bad of ['https://facebook.com/photo', 'https://facebook.com/watch', 'https://facebook.com/login', 'https://facebook.com/AcmeBakery', 'https://facebook.com/groups/smallbiz']) {
+        assert.strictEqual(normalisePastedUrl(bad), null, bad);
+    }
+});
+
+check('a platform’s unused share goes to the next best posts elsewhere, up to the daily limit', () => {
+    const j = (platform: string, score: number) => ({ c: { platform }, score });
+    // Instagram was given 4 of 8 but had one good post: LinkedIn fills the rest.
+    const judged = [j('linkedin', 95), j('linkedin', 90), j('linkedin', 85), j('linkedin', 80), j('linkedin', 75), j('linkedin', 70), j('instagram', 65), j('linkedin', 60), j('linkedin', 58)];
+    const kept = keepByShare(judged, { linkedin: 4, instagram: 4 }, 8);
+    assert.strictEqual(kept.length, 8);
+    assert.strictEqual(kept.filter((x) => x.c.platform === 'instagram').length, 1);
+    assert.ok(!kept.some((x) => x.score === 58), 'the worst one is left out');
+    assert.strictEqual(keepByShare(judged.slice(0, 2), { linkedin: 4 }, 8).length, 2);
+});
+
+check('re-pasting a post already marked Commented keeps it Commented', () => {
+    assert.match(read('src/utils/engage.ts'), /status: sql`CASE WHEN \$\{engageSuggestions\.status\} = 'commented' THEN 'commented' ELSE 'new' END`/);
 });
 
 console.log(`\n${passed}/${total} passed`);
