@@ -14,9 +14,12 @@
 // provider the Lead Generator already pays for (src/lib/discovery-search.ts) finds public posts and
 // reads only what Google already shows. Same route as the Discussions tab (src/config/discussion-sites.ts).
 //
-// ── Later steps (docs/engage-tab-plan.md) ────────────────────────────────────────────────────────
-// Instagram (Business Discovery on watched accounts) and Facebook (groups and Pages, links only) join
-// ENGAGE_SEARCHABLE_PLATFORMS when they are built. The table already accepts all three.
+// ── Instagram and Facebook (step 2, docs/engage-tab-plan.md) ─────────────────────────────────────
+// Instagram: the recent posts of business and creator accounts the user watches, read through Business
+// Discovery with the workspace's own Instagram connection (instagram_basic + instagram_manage_insights +
+// pages_read_engagement, approved 2026-11-18). Read-only GETs: src/utils/engage-instagram.ts.
+// Facebook has no API to find posts in groups or on other Pages, so the tab lists the groups and Pages
+// the user names, to open, and drafts a comment for any post the user pastes in ("Paste a post").
 
 import type { GoalStatus } from './goal-metrics';
 
@@ -27,23 +30,31 @@ export const ENGAGE_PLATFORMS = ['linkedin', 'instagram', 'facebook'] as const;
 export type EngagePlatform = typeof ENGAGE_PLATFORMS[number];
 export const ENGAGE_PLATFORM_LABELS: Record<EngagePlatform, string> = { linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook' };
 
-/** Platforms a scan can find posts on today. */
-export const ENGAGE_SEARCHABLE_PLATFORMS: readonly EngagePlatform[] = ['linkedin'];
+/** Platforms a scan can find posts on. Which of them a given scan uses depends on what the watch names. */
+export const ENGAGE_SEARCHABLE_PLATFORMS: readonly EngagePlatform[] = ['linkedin', 'instagram'];
 
 export const ENGAGE_STATUSES = ['new', 'commented', 'dismissed'] as const;
 export type EngageStatus = typeof ENGAGE_STATUSES[number];
 
-export const ENGAGE_REASONS = ['in_niche', 'watched_account', 'conversation'] as const;
+export const ENGAGE_REASONS = ['in_niche', 'watched_account', 'conversation', 'pasted'] as const;
 export type EngageReason = typeof ENGAGE_REASONS[number];
 export const ENGAGE_REASON_LABELS: Record<EngageReason, string> = {
     in_niche: 'In your niche',
     watched_account: 'An account you watch',
     conversation: 'Active conversation',
+    pasted: 'You pasted it',
 };
 
 export const MAX_TOPICS = 5;
 export const TOPIC_MAX_CHARS = 120;
+/** Per platform. */
 export const MAX_ACCOUNTS = 10;
+/** Facebook groups and Pages to keep a link to. */
+export const MAX_PLACES = 10;
+/** A pasted post: enough of it for the model to answer, no more. */
+export const MAX_PASTED_CHARS = 3000;
+/** Instagram: the newest posts read per watched account. */
+export const INSTAGRAM_MEDIA_PER_ACCOUNT = 5;
 export const DEFAULT_DAILY_LIMIT = 8;
 export const MIN_DAILY_LIMIT = 1;
 export const MAX_DAILY_LIMIT = 20;
@@ -79,17 +90,40 @@ export function normaliseTopics(raw: unknown): string[] {
     return out;
 }
 
-/** A stored account: `linkedin:<vanity name>` — the part of a LinkedIn URL that names a person or Page. */
-export type EngageAccount = `linkedin:${string}`;
+/**
+ * A stored account: `linkedin:<vanity name>` (the part of a LinkedIn URL that names a person or Page) or
+ * `instagram:<username>`.
+ */
+export type EngageAccount = `linkedin:${string}` | `instagram:${string}`;
+export type AccountPlatform = 'linkedin' | 'instagram';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,99}$/;
+const IG_USERNAME_RE = /^[a-z0-9._]{1,30}$/;
+
+/** "@acme.studio", "instagram.com/acme.studio/", "instagram:acme.studio" → `instagram:acme.studio`. Null otherwise. */
+export function normaliseInstagramAccount(raw: unknown): EngageAccount | null {
+    if (typeof raw !== 'string') return null;
+    let t = raw.trim().toLowerCase().replace(/^instagram:/, '').replace(/^@/, '');
+    if (!t) return null;
+    if (/instagram\.com/.test(t)) {
+        t = t.replace(/^https?:\/\//, '').replace(/^(www|m)\./, '').replace(/[?#].*$/, '');
+        const m = t.match(/^instagram\.com\/([^/]+)/);
+        if (!m || ['p', 'reel', 'reels', 'explore', 'stories', 'accounts', 'tv'].includes(m[1])) return null;
+        t = m[1];
+    }
+    t = t.replace(/\/+$/, '');
+    return IG_USERNAME_RE.test(t) && !/^\.|\.$|\.\./.test(t) ? `instagram:${t}` : null;
+}
 
 /**
  * What the user typed ("https://www.linkedin.com/in/jane-doe/", "linkedin.com/company/acme",
  * "@jane-doe", "jane-doe") → `linkedin:jane-doe`. Null when it isn't a LinkedIn name we can search for.
  */
-export function normaliseAccount(raw: unknown): EngageAccount | null {
+export function normaliseAccount(raw: unknown, platform: AccountPlatform = 'linkedin'): EngageAccount | null {
     if (typeof raw !== 'string') return null;
+    // A stored value names its own platform.
+    if (/^\s*instagram:/i.test(raw)) return normaliseInstagramAccount(raw);
+    if (platform === 'instagram') return normaliseInstagramAccount(raw);
     let t = raw.trim().toLowerCase().replace(/^linkedin:/, '').replace(/^@/, '');
     if (!t) return null;
     if (/linkedin\.com/.test(t)) {
@@ -103,25 +137,79 @@ export function normaliseAccount(raw: unknown): EngageAccount | null {
     return SLUG_RE.test(t) ? `linkedin:${t}` : null;
 }
 
-/** Cleaned, de-duplicated, at most MAX_ACCOUNTS. Anything unreadable is dropped (saveWatch reports it). */
-export function normaliseAccounts(raw: unknown): EngageAccount[] {
+/**
+ * Cleaned, de-duplicated, at most MAX_ACCOUNTS per platform. Anything unreadable is dropped (saveWatch
+ * reports it). Bare entries are read as `platform`; stored ones (`instagram:…`) keep theirs.
+ */
+export function normaliseAccounts(raw: unknown, platform: AccountPlatform = 'linkedin'): EngageAccount[] {
     const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\n,]/) : [];
     const out: EngageAccount[] = [];
+    const per: Record<string, number> = {};
     for (const v of list) {
-        const a = normaliseAccount(v);
-        if (a && !out.includes(a)) out.push(a);
-        if (out.length >= MAX_ACCOUNTS) break;
+        const a = normaliseAccount(v, platform);
+        if (!a || out.includes(a)) continue;
+        const p = accountPlatform(a);
+        if ((per[p] ?? 0) >= MAX_ACCOUNTS) continue;
+        per[p] = (per[p] ?? 0) + 1;
+        out.push(a);
     }
     return out;
 }
 
 /** The entries of `raw` normaliseAccount can't read — said out loud rather than silently dropped. */
-export function unreadableAccounts(raw: unknown): string[] {
+export function unreadableAccounts(raw: unknown, platform: AccountPlatform = 'linkedin'): string[] {
     const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\n,]/) : [];
-    return list.filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !normaliseAccount(v)).map((v) => v.trim());
+    return list.filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !normaliseAccount(v, platform)).map((v) => v.trim());
 }
 
-export function accountSlug(a: string): string { return a.replace(/^linkedin:/, ''); }
+export function accountPlatform(a: string): AccountPlatform { return a.startsWith('instagram:') ? 'instagram' : 'linkedin'; }
+export function accountSlug(a: string): string { return a.replace(/^(linkedin|instagram):/, ''); }
+export function accountsFor(accounts: readonly string[], platform: AccountPlatform): string[] {
+    return accounts.filter((a) => accountPlatform(a) === platform);
+}
+
+/**
+ * A Facebook group or Page the user wants to keep an eye on, as a clean https URL:
+ * facebook.com/groups/<id or name> or facebook.com/<page>. Null for anything else.
+ */
+export function normaliseFacebookPlace(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    let t = raw.trim();
+    if (!t) return null;
+    if (!/^https?:\/\//i.test(t)) t = `https://${t}`;
+    let u: URL;
+    try { u = new URL(t); } catch { return null; }
+    const host = u.hostname.toLowerCase().replace(/^(www|m|web|business)\./, '');
+    if (host !== 'facebook.com' && host !== 'fb.com') return null;
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (!parts.length) return null;
+    if (parts[0].toLowerCase() === 'groups') return parts[1] ? `https://facebook.com/groups/${parts[1]}` : null;
+    if (['profile.php', 'pages', 'events', 'watch', 'marketplace', 'login', 'share', 'search', 'hashtag', 'help', 'stories', 'reel'].includes(parts[0].toLowerCase())) return null;
+    return /^[A-Za-z0-9.-]{3,80}$/.test(parts[0]) ? `https://facebook.com/${parts[0]}` : null;
+}
+
+export function normaliseFacebookPlaces(raw: unknown): string[] {
+    const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\n,]/) : [];
+    const out: string[] = [];
+    for (const v of list) {
+        const p = normaliseFacebookPlace(v);
+        if (p && !out.includes(p)) out.push(p);
+        if (out.length >= MAX_PLACES) break;
+    }
+    return out;
+}
+
+export function unreadableFacebookPlaces(raw: unknown): string[] {
+    const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\n,]/) : [];
+    return list.filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !normaliseFacebookPlace(v)).map((v) => v.trim());
+}
+
+/** "facebook.com/groups/smallbizuk" → "smallbizuk (group)". */
+export function facebookPlaceLabel(url: string): string {
+    const m = url.match(/facebook\.com\/groups\/([^/]+)/);
+    if (m) return `${m[1]} (group)`;
+    return url.replace(/^https:\/\/facebook\.com\//, '');
+}
 
 export function clampDailyLimit(raw: unknown, fallback = DEFAULT_DAILY_LIMIT): number {
     const n = Math.round(Number(raw));
@@ -140,7 +228,7 @@ export interface EngageQuery { query: string; matched: string; reason: EngageRea
 export function engageQueries(topics: readonly string[], accounts: readonly string[]): EngageQuery[] {
     return [
         ...topics.map((t) => ({ query: `site:linkedin.com/posts ${t}`, matched: t, reason: 'in_niche' as const })),
-        ...accounts.map((a) => ({ query: `site:linkedin.com/posts inurl:${accountSlug(a)}`, matched: a, reason: 'watched_account' as const })),
+        ...accountsFor(accounts, 'linkedin').map((a) => ({ query: `site:linkedin.com/posts inurl:${accountSlug(a)}`, matched: a, reason: 'watched_account' as const })),
     ];
 }
 
@@ -154,6 +242,40 @@ export function normalisePostUrl(raw: string): string | null {
     const path = u.pathname.replace(/\/+$/, '');
     if (!/^\/posts\/[^/]+_[^/]+$/i.test(path)) return null;
     return `https://linkedin.com${path}`;
+}
+
+/** An Instagram post or reel URL, normalised: https://instagram.com/p/<code>. Null for anything else. */
+export function normaliseInstagramPostUrl(raw: string): string | null {
+    let u: URL;
+    try { u = new URL(raw); } catch { return null; }
+    const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+    if (host !== 'instagram.com') return null;
+    const m = u.pathname.match(/^\/(?:[^/]+\/)?(p|reel|tv)\/([A-Za-z0-9_-]+)/);
+    return m ? `https://instagram.com/${m[1]}/${m[2]}` : null;
+}
+
+/** A pasted post's address, on any of the three platforms, cleaned. Null when it isn't one of theirs. */
+export function normalisePastedUrl(raw: unknown): { url: string; platform: EngagePlatform } | null {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const t = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    const li = normalisePostUrl(t);
+    if (li) return { url: li, platform: 'linkedin' };
+    const ig = normaliseInstagramPostUrl(t);
+    if (ig) return { url: ig, platform: 'instagram' };
+    try {
+        const u = new URL(t);
+        const host = u.hostname.toLowerCase().replace(/^(www|m|web)\./, '');
+        if ((host === 'facebook.com' || host === 'fb.com') && u.pathname.replace(/\/+$/, '').length > 1) return { url: `https://facebook.com${u.pathname.replace(/\/+$/, '')}${u.searchParams.get('story_fbid') ? `?story_fbid=${encodeURIComponent(u.searchParams.get('story_fbid')!)}&id=${encodeURIComponent(u.searchParams.get('id') || '')}` : ''}`, platform: 'facebook' };
+        if ((host === 'linkedin.com' || host.endsWith('.linkedin.com')) && /^\/(feed\/update|posts)\//.test(u.pathname)) return { url: `https://linkedin.com${u.pathname.replace(/\/+$/, '')}`, platform: 'linkedin' };
+    } catch { /* not a URL */ }
+    return null;
+}
+
+/** An Instagram caption → a card title: its first line, at most 120 characters. */
+export function captionTitle(caption: string | null | undefined): string {
+    const first = String(caption ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+    if (!first) return 'Instagram post';
+    return first.length > 120 ? `${first.slice(0, 117).trimEnd()}…` : first;
 }
 
 /** The vanity name before the first underscore of /posts/<vanity>_… — who posted it. */
@@ -286,7 +408,7 @@ export function goalSteeringBlock(focus: EngageGoalFocus): string {
 
 export function commentRules(businessName: string | null | undefined): string {
     const name = (businessName || '').trim() || 'the business';
-    return `HOW THE COMMENT IS WRITTEN — it is posted under someone else's LinkedIn post by a real person from ${name}, from their own profile or Page, so readers already see who wrote it:
+    return `HOW THE COMMENT IS WRITTEN — it is posted under someone else's public post (LinkedIn, Instagram or Facebook, as given) by a real person from ${name}, from their own account, so readers already see who wrote it:
 - React to what THIS post actually says: pick up one specific point and add to it — an insight, a short example, a practical tip, or a respectful counterpoint. Useful to every reader of the post.
 - Never sell. Do not name ${name}, its products, prices or offers, and never add a link, a hashtag, an @mention or a call to action. The comment earns attention by being worth reading.
 - No empty praise ("Great post!", "So true!", "Thanks for sharing"), no flattery, no summarising the post back to the author.

@@ -18,7 +18,10 @@ import {
     ENGAGE_FLAG, ENGAGE_GOAL_METRICS, MAX_ACCOUNTS, MAX_TOPICS, buildWeeklyReport, clampDailyLimit, commentRules,
     displayNameFromSlug, engageGoalFocus, engageQueries, goalSteeringBlock, goalUrgency, normaliseAccount, normaliseAccounts,
     normalisePostUrl, normaliseTopics, plainComment, postAuthorSlug, postedAgeDays, unreadableAccounts, type EngageGoal,
+    accountsFor, captionTitle, facebookPlaceLabel, normaliseFacebookPlaces, normaliseInstagramAccount, normaliseInstagramPostUrl,
+    normalisePastedUrl, unreadableFacebookPlaces,
 } from '../src/config/engage';
+import { classifyGraphError, postsFromDiscovery } from '../src/utils/engage-instagram';
 import { alignVerdicts, clampVerdict, engageBusinessBlock } from '../src/lib/engage-triage';
 import { getGoalMetric } from '../src/config/goal-metrics';
 import { DEFAULT_TASK_WEIGHTS, WORK_KIND_LABELS } from '../src/config/task-weights';
@@ -47,6 +50,15 @@ check('no Engage file calls a platform write API or signs in as anyone', () => {
         assert.ok(!/socialActions|\/comments['"`]|\/likes['"`]|replyToComment|publish(Facebook|Instagram|LinkedIn)/i.test(src), `${f} must not comment, like or publish`);
         assert.ok(!/getSecret|vault/i.test(src), `${f} must not read anyone's tokens`);
     }
+});
+
+check('the Instagram reader only ever GETs Business Discovery', () => {
+    const src = read('src/utils/engage-instagram.ts');
+    const fetches = src.match(/fetch\(/g) ?? [];
+    assert.strictEqual(fetches.length, 1, 'exactly one network call');
+    assert.match(src, /method: 'GET'/);
+    assert.match(src, /business_discovery\.username\(/);
+    assert.ok(!/method: '(POST|DELETE|PUT)'|\/comments|\/likes|\/media_publish|\/replies|getSecret|vault/i.test(src), 'no writes');
 });
 
 check('the card copies and opens; the user marks it commented', () => {
@@ -167,7 +179,8 @@ check('the daily limit is split by how far behind each platform is, at least one
     assert.ok((f.allocation.instagram ?? 0) >= 1);
     const one = engageGoalFocus([], 1, ['linkedin', 'instagram', 'facebook']);
     assert.strictEqual(Object.values(one.allocation).reduce((n, v) => n + (v ?? 0), 0), 1);
-    assert.deepStrictEqual(engageGoalFocus([], 8).allocation, { linkedin: 8 });
+    assert.deepStrictEqual(engageGoalFocus([], 8, ['linkedin']).allocation, { linkedin: 8 });
+    assert.deepStrictEqual(engageGoalFocus([], 8).allocation, { linkedin: 4, instagram: 4 });
 });
 
 check('the steering block names the goal and its angle, never its numbers', () => {
@@ -303,6 +316,64 @@ check('a scan whose every search failed says so and charges nothing', () => {
 check('"Find posts now" refuses a paused or archived assistant', () => {
     assert.match(read('src/utils/engage.ts'), /export async function startScan[\s\S]*?lifecycleStatus[\s\S]*?code: 'not_working'/);
     assert.match(read('netlify/functions/engage.ts'), /not_working: 409/);
+});
+
+console.log('\n──── Instagram, Facebook and pasted posts ────');
+
+check('Instagram accounts read from @handles and profile links, not post links', () => {
+    assert.strictEqual(normaliseInstagramAccount('@Acme.Studio'), 'instagram:acme.studio');
+    assert.strictEqual(normaliseInstagramAccount('https://www.instagram.com/acme_studio/?hl=en'), 'instagram:acme_studio');
+    assert.strictEqual(normaliseInstagramAccount('instagram.com/p/ABC123'), null);
+    assert.strictEqual(normaliseInstagramAccount('bad..name'), null);
+    assert.deepStrictEqual(unreadableAccounts(['@ok', 'not a handle!'], 'instagram'), ['not a handle!']);
+});
+
+check('LinkedIn and Instagram accounts share one list, capped per platform', () => {
+    const mixed = normaliseAccounts([...Array.from({ length: 12 }, (_, i) => `li-name-${i}`), 'instagram:acme']);
+    assert.strictEqual(accountsFor(mixed, 'linkedin').length, MAX_ACCOUNTS);
+    assert.deepStrictEqual(accountsFor(mixed, 'instagram'), ['instagram:acme']);
+    // Only LinkedIn accounts become Google searches.
+    assert.ok(engageQueries([], mixed).every((q) => q.query.includes('linkedin.com')));
+});
+
+check('Facebook groups and Pages are kept as clean links', () => {
+    assert.deepStrictEqual(normaliseFacebookPlaces(['https://www.facebook.com/groups/smallbizuk/?ref=share', 'facebook.com/AcmeBakery', 'facebook.com/groups/smallbizuk']),
+        ['https://facebook.com/groups/smallbizuk', 'https://facebook.com/AcmeBakery']);
+    assert.deepStrictEqual(unreadableFacebookPlaces(['https://example.com/x', 'facebook.com/marketplace']), ['https://example.com/x', 'facebook.com/marketplace']);
+    assert.strictEqual(facebookPlaceLabel('https://facebook.com/groups/smallbizuk'), 'smallbizuk (group)');
+});
+
+check('a pasted post address is recognised on all three platforms', () => {
+    assert.deepStrictEqual(normalisePastedUrl('https://www.linkedin.com/posts/jane-doe_hiring-activity-123/'), { url: 'https://linkedin.com/posts/jane-doe_hiring-activity-123', platform: 'linkedin' });
+    assert.strictEqual(normalisePastedUrl('https://www.instagram.com/acme/p/Cx_1/')?.url, 'https://instagram.com/p/Cx_1');
+    assert.strictEqual(normalisePastedUrl('facebook.com/groups/smallbizuk/posts/987')?.platform, 'facebook');
+    assert.strictEqual(normalisePastedUrl('https://facebook.com/'), null);
+    assert.strictEqual(normalisePastedUrl('https://example.com/post'), null);
+    assert.strictEqual(normaliseInstagramPostUrl('https://instagram.com/reel/AbC/'), 'https://instagram.com/reel/AbC');
+});
+
+check('Business Discovery answers become cards; errors become plain words', () => {
+    const posts = postsFromDiscovery('acme', { business_discovery: { username: 'Acme', media: { data: [
+        { permalink: 'https://www.instagram.com/p/AAA/', caption: 'First line\nmore', timestamp: '2026-12-18T10:00:00+0000', like_count: 4, comments_count: 1 },
+        { caption: 'no permalink' },
+    ] } } });
+    assert.strictEqual(posts.length, 1);
+    assert.strictEqual(posts[0].title, 'First line');
+    assert.strictEqual(posts[0].username, 'acme');
+    assert.strictEqual(captionTitle(''), 'Instagram post');
+    assert.strictEqual(classifyGraphError({ code: 190 }), 'token');
+    assert.strictEqual(classifyGraphError({ code: 10 }), 'permission');
+    assert.strictEqual(classifyGraphError({ code: 4 }), 'rate_limited');
+    assert.strictEqual(classifyGraphError({ code: 110 }), 'not_business_account');
+    assert.strictEqual(classifyGraphError(null), 'failed');
+});
+
+check('pasting a post is metered, charged and sends nothing to the platform', () => {
+    const util = read('src/utils/engage.ts');
+    assert.match(util, /export async function draftFromPaste[\s\S]*meterInteraction\(/);
+    assert.match(util, /export async function draftFromPaste[\s\S]*chargeHelper\(/);
+    assert.match(read('netlify/functions/engage.ts'), /action === 'draft_from_paste'/);
+    assert.match(read('db/z-engage.sql'), /'in_niche', 'watched_account', 'conversation', 'pasted'/);
 });
 
 console.log(`\n${passed}/${total} passed`);

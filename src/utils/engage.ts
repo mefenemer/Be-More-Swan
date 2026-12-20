@@ -4,8 +4,10 @@
 // worker) and dispatch-engage-scans.ts (the daily tick) only call in here. Plan: docs/engage-tab-plan.md.
 //
 // ── What a scan does ─────────────────────────────────────────────────────────────────────────────
-//  1. One Google search (Serper) per topic and per watched account, LinkedIn posts only, last week.
-//  2. Keep results that are LinkedIn posts, recent, and not already a row.
+//  1. LinkedIn: one Google search (Serper) per topic and per watched account, posts only, last week.
+//     Instagram: the newest posts of each watched business/creator account, through Business Discovery
+//     on the workspace's own connection (src/utils/engage-instagram.ts, read-only).
+//  2. Keep results that are posts, recent, and not already a row.
 //  3. Read the SMART goals: the most urgent one Engage can move steers the drafts, and the daily limit
 //     is split across platforms by how far behind each one's goal is (src/config/engage.ts).
 //  4. The model scores each post and drafts a comment (src/lib/engage-triage.ts).
@@ -23,7 +25,8 @@ import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, engageSnapshots, engageSuggestions, engageWatches, goals, manualFollowerCounts, postInsights, systemConnections } from '../../db/schema';
 import {
-    DAILY_SCAN_MIN_GAP_MS, DEFAULT_DAILY_LIMIT, ENGAGE_FLAG, ENGAGE_GOAL_METRICS, ENGAGE_PLATFORM_LABELS, ENGAGE_REASON_LABELS,
+    DAILY_SCAN_MIN_GAP_MS, DEFAULT_DAILY_LIMIT, ENGAGE_FLAG, MAX_PASTED_CHARS, accountsFor, captionTitle, facebookPlaceLabel,
+    normaliseFacebookPlaces, normalisePastedUrl, ENGAGE_GOAL_METRICS, ENGAGE_PLATFORM_LABELS, ENGAGE_REASON_LABELS,
     ENGAGE_STATUSES, MAX_POST_AGE_DAYS, MAX_TRIAGE_PER_SCAN, MIN_SCORE, RESULTS_PER_SEARCH, SCAN_STALE_MS,
     buildWeeklyReport, clampDailyLimit, displayNameFromSlug, engageGoalFocus, engageQueries, goalSteeringBlock,
     normaliseAccounts, normalisePostUrl, normaliseTopics, plainComment, postAuthorSlug, postedAgeDays,
@@ -32,11 +35,15 @@ import {
 import { getGoalMetric, type GoalStatus } from '../config/goal-metrics';
 import { isSearchConfigured, search } from '../lib/discovery-search';
 import { redraftComment, triagePosts, type EngageCandidate } from '../lib/engage-triage';
+import { INSTAGRAM_PROBLEM_TEXT, readWatchedInstagram } from './engage-instagram';
 import { loadDiscussionSender } from './discussions';
 import { loadRoleModel, roleKeyOfAssistant } from './assistant-model';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from './work-metering';
 import { isFeatureEnabled } from './feature-flags';
 import { resolveBaseUrl } from './base-url';
+import { meterInteraction } from './task-credit';
+import { chargeHelper } from './basic-work';
+import { isGlobalAiDisabled } from './platform-config';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -60,11 +67,13 @@ function toIso(v: Date | string | null | undefined): string | null {
 export interface EngageWatchView {
     topics: string[];
     accounts: string[];
+    /** Facebook groups and Pages: { url, label }. */
+    places: Array<{ url: string; label: string }>;
     dailyLimit: number;
     enabled: boolean;
     scanning: boolean;
     lastScannedAt: string | null;
-    lastScan: { searches?: number; found?: number; kept?: number; goal?: string | null; error?: string } | null;
+    lastScan: { searches?: number; found?: number; kept?: number; goal?: string | null; error?: string; instagram?: string[] } | null;
 }
 
 type WatchRow = typeof engageWatches.$inferSelect;
@@ -75,10 +84,11 @@ function isStale(row: WatchRow): boolean {
 }
 
 export function watchView(row: WatchRow | null): EngageWatchView {
-    if (!row) return { topics: [], accounts: [], dailyLimit: DEFAULT_DAILY_LIMIT, enabled: true, scanning: false, lastScannedAt: null, lastScan: null };
+    if (!row) return { topics: [], accounts: [], places: [], dailyLimit: DEFAULT_DAILY_LIMIT, enabled: true, scanning: false, lastScannedAt: null, lastScan: null };
     return {
         topics: row.topics ?? [],
         accounts: normaliseAccounts(row.accounts),
+        places: normaliseFacebookPlaces(row.places ?? []).map((url) => ({ url, label: facebookPlaceLabel(url) })),
         dailyLimit: clampDailyLimit(row.dailyLimit),
         enabled: row.enabled,
         scanning: row.scanStatus === 'running' && !isStale(row),
@@ -97,18 +107,23 @@ export async function loadWatch(db: Db, organisationId: number, assistantId: num
 /** Save what the tab looks for. Cleaned here — the one place a watch is written. */
 export async function saveWatch(
     db: Db, organisationId: number, assistantId: number,
-    input: { topics?: unknown; accounts?: unknown; dailyLimit?: unknown; enabled?: unknown },
+    input: { topics?: unknown; accounts?: unknown; instagramAccounts?: unknown; places?: unknown; dailyLimit?: unknown; enabled?: unknown },
 ): Promise<EngageWatchView> {
     const existing = await loadWatch(db, organisationId, assistantId);
     const topics = input.topics !== undefined ? normaliseTopics(input.topics) : existing?.topics ?? [];
-    const accounts = input.accounts !== undefined ? normaliseAccounts(input.accounts) : normaliseAccounts(existing?.accounts ?? []);
+    // LinkedIn and Instagram accounts are edited in separate boxes and stored in one list.
+    const before = normaliseAccounts(existing?.accounts ?? []);
+    const linkedin = input.accounts !== undefined ? normaliseAccounts(input.accounts, 'linkedin').filter((a) => a.startsWith('linkedin:')) : accountsFor(before, 'linkedin');
+    const instagram = input.instagramAccounts !== undefined ? normaliseAccounts(input.instagramAccounts, 'instagram').filter((a) => a.startsWith('instagram:')) : accountsFor(before, 'instagram');
+    const accounts = [...linkedin, ...instagram];
+    const places = input.places !== undefined ? normaliseFacebookPlaces(input.places) : normaliseFacebookPlaces(existing?.places ?? []);
     const dailyLimit = input.dailyLimit !== undefined ? clampDailyLimit(input.dailyLimit, existing?.dailyLimit ?? DEFAULT_DAILY_LIMIT) : existing?.dailyLimit ?? DEFAULT_DAILY_LIMIT;
     const enabled = typeof input.enabled === 'boolean' ? input.enabled : existing?.enabled ?? true;
     const [row] = await db.insert(engageWatches)
-        .values({ organisationId, aiAssistantId: assistantId, topics, accounts, dailyLimit, enabled })
+        .values({ organisationId, aiAssistantId: assistantId, topics, accounts, places, dailyLimit, enabled })
         .onConflictDoUpdate({
             target: engageWatches.aiAssistantId,
-            set: { topics, accounts, dailyLimit, enabled, updatedAt: sql`now()` },
+            set: { topics, accounts, places, dailyLimit, enabled, updatedAt: sql`now()` },
         })
         .returning();
     return watchView(row);
@@ -246,7 +261,18 @@ export async function loadEngageGoals(db: Db, organisationId: number, assistantI
 
 // ── Running a scan (the worker) ──────────────────────────────────────────────────────────────────
 
-interface Candidate { url: string; title: string; snippet: string; author: string | null; postedLabel: string | null; matched: string; reason: EngageReason }
+interface Candidate { platform: EngagePlatform; url: string; title: string; snippet: string; author: string | null; postedLabel: string | null; matched: string; reason: EngageReason; fullText?: boolean }
+
+/** "2026-12-18T10:00:00+0000" → "2 days ago" (the same shape as Google's labels, so one reader serves both). */
+function ageLabel(iso: string | null, now = Date.now()): string | null {
+    if (!iso) return null;
+    const t = Date.parse(iso.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+    if (Number.isNaN(t)) return null;
+    const hours = Math.max(0, (now - t) / 3_600_000);
+    if (hours < 24) { const h = Math.max(1, Math.round(hours)); return `${h} hour${h === 1 ? '' : 's'} ago`; }
+    const d = Math.round(hours / 24);
+    return `${d} day${d === 1 ? '' : 's'} ago`;
+}
 
 /**
  * Run one claimed scan to the end. Never throws; always releases the watch. Called only by
@@ -269,6 +295,8 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
 
         // 1. Search. All at once; one failed search loses only its own results.
         const queries = engageQueries(topics, accounts);
+        const igAccounts = accountsFor(accounts, 'instagram');
+        const igRead = igAccounts.length ? readWatchedInstagram(db, orgId, igAccounts) : Promise.resolve(null);
         const searches = await Promise.all(queries.map(async (q) => {
             try {
                 const r = await search(q.query, { limit: RESULTS_PER_SEARCH, recency: 'week', usage: { workspaceId: orgId, assistantId } });
@@ -302,8 +330,26 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
                 // Found by both: the watched account is the stronger reason.
                 if (prior && !(s.q.reason === 'watched_account' && prior.reason !== 'watched_account')) continue;
                 byUrl.set(url, {
-                    url, title: r.title || url, snippet: r.snippet || '', author: displayNameFromSlug(authorSlug),
+                    platform: 'linkedin', url, title: r.title || url, snippet: r.snippet || '', author: displayNameFromSlug(authorSlug),
                     postedLabel: r.date ?? null, matched: s.q.matched, reason: s.q.reason,
+                });
+            }
+        }
+        // Instagram: each watched account's newest posts, recent ones only.
+        const ig = await igRead;
+        // An Instagram-only watch with no usable connection found nothing to judge: say why, charge nothing.
+        if (!queries.length && ig?.problems['*']) { summary.error = INSTAGRAM_PROBLEM_TEXT[ig.problems['*']]; return; }
+        if (ig) {
+            const problems = Object.entries(ig.problems).map(([a, p]) => a === '*' ? INSTAGRAM_PROBLEM_TEXT[p] : `@${a.replace(/^instagram:/, '')} ${p === 'not_business_account' ? INSTAGRAM_PROBLEM_TEXT[p] : 'couldn’t be read this time.'}`);
+            if (problems.length) summary.instagram = problems;
+            for (const p of ig.posts) {
+                const label = ageLabel(p.timestamp);
+                const age = postedAgeDays(label);
+                if (age !== null && age > MAX_POST_AGE_DAYS) continue;
+                if (!p.caption.trim()) continue;   // nothing to answer
+                if (!byUrl.has(p.url)) byUrl.set(p.url, {
+                    platform: 'instagram', url: p.url, title: p.title, snippet: p.caption.slice(0, 1500), author: `@${p.username}`,
+                    postedLabel: label, matched: `instagram:${p.username}`, reason: 'watched_account', fullText: true,
                 });
             }
         }
@@ -317,32 +363,43 @@ export async function runScan(db: Db, watchId: number): Promise<void> {
         const fresh = [...byUrl.values()].sort((a, b) => Number(b.reason === 'watched_account') - Number(a.reason === 'watched_account')).slice(0, MAX_TRIAGE_PER_SCAN);
         summary.new = fresh.length;
 
-        // 3. Goals: which one steers, and each platform's share of the daily limit.
+        // 3. Goals: which one steers, and each platform's share of the daily limit — split only across
+        // the platforms this watch can actually find posts on.
         const engageGoals = await loadEngageGoals(db, orgId, assistantId);
-        const focus = engageGoalFocus(engageGoals, watch.dailyLimit);
+        const searchable: EngagePlatform[] = [
+            ...(queries.length ? ['linkedin' as const] : []),
+            ...(ig && !ig.problems['*'] ? ['instagram' as const] : []),
+        ];
+        const focus = engageGoalFocus(engageGoals, watch.dailyLimit, searchable.length ? searchable : ['linkedin']);
         summary.goal = focus.goal ? focus.goal.label : null;
 
         if (fresh.length) {
             // 4. Judge.
             const [sender, roleKey] = await Promise.all([loadDiscussionSender(db, orgId, assistantId), roleKeyOfAssistant(db, assistantId)]);
             const modelChoice = await loadRoleModel(db, roleKey ?? 'social_media_manager');
-            const candidates: EngageCandidate[] = fresh.map((c) => ({ platform: 'linkedin', title: c.title, snippet: c.snippet, author: c.author, reason: c.reason, matched: c.matched }));
+            const candidates: EngageCandidate[] = fresh.map((c) => ({ platform: c.platform, title: c.title, snippet: c.snippet, author: c.author, reason: c.reason, matched: c.matched, fullText: c.fullText }));
             const triage = await triagePosts(candidates, sender, goalSteeringBlock(focus), modelChoice, { workspaceId: orgId, assistantId });
             if (!triage.verdicts.some(Boolean)) { summary.error = 'The posts couldn’t be read this time. Nothing was charged — the next scan will try again.'; return; }
 
-            // 5. Keep the best, up to LinkedIn's share of the daily limit.
-            const share = focus.allocation.linkedin ?? watch.dailyLimit;
-            const keep = fresh
+            // 5. Keep the best on each platform, up to its share of the daily limit.
+            const judged = fresh
                 .map((c, i) => ({ c, v: triage.verdicts[i] }))
                 .filter((x): x is { c: Candidate; v: NonNullable<typeof x.v> } => !!x.v && x.v.score >= MIN_SCORE && !!x.v.comment)
-                .sort((a, b) => b.v.score - a.v.score)
-                .slice(0, share)
+                .sort((a, b) => b.v.score - a.v.score);
+            const taken: Record<string, number> = {};
+            const keep = judged
+                .filter(({ c }) => {
+                    const share = focus.allocation[c.platform] ?? 0;
+                    if ((taken[c.platform] ?? 0) >= share) return false;
+                    taken[c.platform] = (taken[c.platform] ?? 0) + 1;
+                    return true;
+                })
                 .map(({ c, v }) => ({
-                    organisationId: orgId, aiAssistantId: assistantId, platform: 'linkedin', url: c.url,
+                    organisationId: orgId, aiAssistantId: assistantId, platform: c.platform, url: c.url,
                     title: c.title.slice(0, 300), snippet: c.snippet.slice(0, 600) || null, author: c.author,
                     postedLabel: c.postedLabel, matched: c.matched, reason: c.reason, score: v.score,
                     why: v.why || null, draftComment: v.comment,
-                    goalMetric: focus.goal?.platform === 'linkedin' ? focus.goal.metricKey : null,
+                    goalMetric: focus.goal?.platform === c.platform ? focus.goal.metricKey : null,
                 }));
             if (keep.length) {
                 const inserted = await db.insert(engageSuggestions).values(keep).onConflictDoNothing().returning({ id: engageSuggestions.id });
@@ -388,10 +445,10 @@ type SuggestionRow = typeof engageSuggestions.$inferSelect;
 
 export function suggestionView(r: SuggestionRow): EngageSuggestionView {
     const platform = (['linkedin', 'instagram', 'facebook'].includes(r.platform) ? r.platform : 'linkedin') as EngagePlatform;
-    const reason = (r.reason === 'watched_account' || r.reason === 'conversation' ? r.reason : 'in_niche') as EngageReason;
+    const reason = (r.reason === 'watched_account' || r.reason === 'conversation' || r.reason === 'pasted' ? r.reason : 'in_niche') as EngageReason;
     return {
         id: r.id, platform, platformLabel: ENGAGE_PLATFORM_LABELS[platform], url: r.url, title: r.title, snippet: r.snippet,
-        author: r.author, postedLabel: r.postedLabel, matched: r.matched ? r.matched.replace(/^linkedin:/, '') : null,
+        author: r.author, postedLabel: r.postedLabel, matched: r.matched ? r.matched.replace(/^linkedin:/, '').replace(/^instagram:/, '@') : null,
         reason, reasonLabel: ENGAGE_REASON_LABELS[reason], score: r.score, why: r.why, draftComment: r.draftComment,
         goalLabel: r.goalMetric ? (getGoalMetric(r.goalMetric)?.label ?? null) : null,
         status: ((ENGAGE_STATUSES as readonly string[]).includes(r.status) ? r.status : 'new') as EngageStatus,
@@ -461,7 +518,7 @@ export async function redraftSuggestion(
     const modelChoice = await loadRoleModel(db, roleKey ?? 'social_media_manager');
     const view = suggestionView(row);
     const comment = await redraftComment(
-        { platform: view.platform, title: row.title, snippet: row.snippet ?? '', author: row.author, reason: view.reason, matched: row.matched ?? '', currentComment: row.draftComment },
+        { platform: view.platform, title: row.title, snippet: row.snippet ?? '', author: row.author, reason: view.reason, matched: row.matched ?? '', fullText: view.platform !== 'linkedin' || view.reason === 'pasted', currentComment: row.draftComment },
         instruction ? instruction.trim().slice(0, 600) : null,
         sender, goalSteeringBlock(engageGoalFocus(engageGoals, watch?.dailyLimit ?? DEFAULT_DAILY_LIMIT)),
         modelChoice, { workspaceId: organisationId, assistantId },
@@ -472,6 +529,59 @@ export async function redraftSuggestion(
         .where(eq(engageSuggestions.id, row.id))
         .returning();
     return { ok: true, suggestion: suggestionView(updated) };
+}
+
+// ── Paste a post ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * "Paste a post": the owner pastes a post they found themselves — a Facebook group post, an Instagram or
+ * LinkedIn post the scan missed — with its address, and gets a drafted comment as a new card. Help with
+ * one comment, not a piece of work: metered like the other editing helpers (fair use, no task), the same
+ * rule as "Ask … to improve" in src/utils/discussions.ts. Nothing is fetched from the address.
+ */
+export async function draftFromPaste(
+    db: Db, organisationId: number, assistantId: number, input: { url?: unknown; text?: unknown; author?: unknown },
+): Promise<{ ok: true; suggestion: EngageSuggestionView } | { ok: false; status: number; error: string }> {
+    const where = normalisePastedUrl(input.url);
+    if (!where) return { ok: false, status: 422, error: 'Paste the post’s address from LinkedIn, Instagram or Facebook, so the card can open it.' };
+    const text = typeof input.text === 'string' ? input.text.replace(/\r\n/g, '\n').trim().slice(0, MAX_PASTED_CHARS) : '';
+    if (text.length < 20) return { ok: false, status: 422, error: 'Paste the post’s words too — a sentence or two at least — so the comment can answer it.' };
+    const author = typeof input.author === 'string' && input.author.trim() ? input.author.trim().slice(0, 120) : null;
+    if (await isGlobalAiDisabled()) return { ok: false, status: 503, error: 'AI services are temporarily unavailable. Please try again later.' };
+    const credit = await meterInteraction(db, organisationId, 'helpers');
+    if (!credit.allowed) {
+        if (credit.failed) return { ok: false, status: 503, error: credit.limitMessage ?? 'Please try again.' };
+        if (credit.fairUse) return { ok: false, status: 429, error: credit.limitMessage ?? 'Please try again later.' };
+        return { ok: false, status: 403, error: credit.limitMessage ?? 'You need a plan for this.' };
+    }
+    const [sender, roleKey, engageGoals, watch] = await Promise.all([
+        loadDiscussionSender(db, organisationId, assistantId),
+        roleKeyOfAssistant(db, assistantId),
+        loadEngageGoals(db, organisationId, assistantId),
+        loadWatch(db, organisationId, assistantId),
+    ]);
+    const modelChoice = await loadRoleModel(db, roleKey ?? 'social_media_manager');
+    const focus = engageGoalFocus(engageGoals, watch?.dailyLimit ?? DEFAULT_DAILY_LIMIT, [where.platform]);
+    const title = captionTitle(text);
+    const comment = await redraftComment(
+        { platform: where.platform, title, snippet: text, author, reason: 'pasted', matched: '', fullText: true, currentComment: null },
+        null, sender, goalSteeringBlock(focus), modelChoice, { workspaceId: organisationId, assistantId },
+    );
+    if (!comment) return { ok: false, status: 502, error: 'I couldn’t draft a comment just now — please try again.' };
+    await chargeHelper(db, organisationId, assistantId, `engage-paste-${assistantId}`);
+    const values = {
+        organisationId, aiAssistantId: assistantId, platform: where.platform, url: where.url, title,
+        snippet: text.slice(0, 600), author, postedLabel: null, matched: null, reason: 'pasted', score: 0,
+        why: null, draftComment: comment, goalMetric: focus.goal?.platform === where.platform ? focus.goal.metricKey : null,
+    };
+    // The same post pasted twice is one card: the new draft replaces the old, and it goes back to New.
+    const [row] = await db.insert(engageSuggestions).values(values)
+        .onConflictDoUpdate({
+            target: [engageSuggestions.aiAssistantId, engageSuggestions.url],
+            set: { draftComment: comment, snippet: values.snippet, title, status: 'new', decidedAt: null, decidedBy: null, updatedAt: sql`now()` },
+        })
+        .returning();
+    return { ok: true, suggestion: suggestionView(row) };
 }
 
 // ── Follower snapshots and the weekly report ─────────────────────────────────────────────────────

@@ -3,12 +3,13 @@
 // `engage_tab` feature flag: off for the workspace → 404, so the tab stays hidden.
 //
 //   POST { action: 'list',       assistantId }                                  → { suggestions[], counts, watch, report, limits }
-//   POST { action: 'save_watch', assistantId, topics?, accounts?, dailyLimit?, enabled? } → { watch } | 422 { error, unreadable[] }
+//   POST { action: 'save_watch', assistantId, topics?, accounts?, instagramAccounts?, places?, dailyLimit?, enabled? } → { watch } | 422 { error, unreadable[] }
 //   POST { action: 'scan_now',   assistantId }                                  → { watch } | 4xx { error, code }
 //   POST { action: 'set_status', assistantId, id, status }                      → { suggestion }   (new | commented | dismissed)
 //   POST { action: 'save_draft', assistantId, id, draft }                       → { suggestion }
 //   POST { action: 'redraft',    assistantId, id, instruction? }                → { suggestion }
 //   POST { action: 'report',     assistantId }                                  → { report }
+//   POST { action: 'draft_from_paste', assistantId, url, text, author? }         → { suggestion }   (a post the user found themselves)
 //
 // Nothing here comments, likes or posts anywhere. See src/config/engage.ts.
 
@@ -18,10 +19,10 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import {
-    isEngageEnabled, listEngage, redraftSuggestion, saveDraft, saveWatch, setSuggestionStatus, startScan, takeSnapshot, weeklyReport,
+    draftFromPaste, isEngageEnabled, listEngage, redraftSuggestion, saveDraft, saveWatch, setSuggestionStatus, startScan, takeSnapshot, weeklyReport,
 } from '../../src/utils/engage';
 import {
-    ENGAGE_STATUSES, MAX_ACCOUNTS, MAX_DAILY_LIMIT, MAX_TOPICS, MIN_DAILY_LIMIT, unreadableAccounts, type EngageStatus,
+    ENGAGE_STATUSES, MAX_ACCOUNTS, MAX_DAILY_LIMIT, MAX_PLACES, MAX_TOPICS, MIN_DAILY_LIMIT, unreadableAccounts, unreadableFacebookPlaces, type EngageStatus,
 } from '../../src/config/engage';
 
 function json(statusCode: number, body: unknown) {
@@ -38,7 +39,7 @@ const SCAN_STATUS: Record<string, number> = { not_working: 409,
     nothing_to_watch: 422, already_running: 409, no_capacity: 402, not_configured: 503, not_started: 502,
 };
 
-const LIMITS = { maxTopics: MAX_TOPICS, maxAccounts: MAX_ACCOUNTS, minDailyLimit: MIN_DAILY_LIMIT, maxDailyLimit: MAX_DAILY_LIMIT };
+const LIMITS = { maxTopics: MAX_TOPICS, maxAccounts: MAX_ACCOUNTS, maxPlaces: MAX_PLACES, minDailyLimit: MIN_DAILY_LIMIT, maxDailyLimit: MAX_DAILY_LIMIT };
 
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -51,7 +52,7 @@ export default withLambda(async (event) => {
     // The flag decides whether the tab exists at all for this workspace.
     if (!(await isEngageEnabled(orgId))) return json(404, { error: 'Engage isn’t switched on for this workspace.', code: 'off' });
 
-    let body: { action?: string; assistantId?: number; id?: number; status?: string; draft?: string; instruction?: string; topics?: unknown; accounts?: unknown; dailyLimit?: unknown; enabled?: unknown };
+    let body: { action?: string; assistantId?: number; id?: number; status?: string; draft?: string; instruction?: string; topics?: unknown; accounts?: unknown; instagramAccounts?: unknown; places?: unknown; url?: unknown; text?: unknown; author?: unknown; dailyLimit?: unknown; enabled?: unknown };
     try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
 
     const action = String(body.action || 'list');
@@ -78,7 +79,11 @@ export default withLambda(async (event) => {
             // An account we can't read is said out loud, not silently dropped.
             const unreadable = body.accounts !== undefined ? unreadableAccounts(body.accounts) : [];
             if (unreadable.length) return json(422, { error: `“${unreadable[0]}” isn’t a LinkedIn profile or Page we can watch. Paste its LinkedIn address, like linkedin.com/in/jane-doe or linkedin.com/company/acme.`, unreadable });
-            return json(200, { watch: await saveWatch(db, orgId, assistantId, { topics: body.topics, accounts: body.accounts, dailyLimit: body.dailyLimit, enabled: body.enabled }) });
+            const unreadableIg = body.instagramAccounts !== undefined ? unreadableAccounts(body.instagramAccounts, 'instagram') : [];
+            if (unreadableIg.length) return json(422, { error: `“${unreadableIg[0]}” isn’t an Instagram account we can read. Use its @handle or instagram.com address, like @acme or instagram.com/acme.`, unreadable: unreadableIg });
+            const unreadablePlaces = body.places !== undefined ? unreadableFacebookPlaces(body.places) : [];
+            if (unreadablePlaces.length) return json(422, { error: `“${unreadablePlaces[0]}” isn’t a Facebook group or Page address. Paste it like facebook.com/groups/… or facebook.com/YourPage.`, unreadable: unreadablePlaces });
+            return json(200, { watch: await saveWatch(db, orgId, assistantId, { topics: body.topics, accounts: body.accounts, instagramAccounts: body.instagramAccounts, places: body.places, dailyLimit: body.dailyLimit, enabled: body.enabled }) });
         }
         if (action === 'scan_now') {
             const r = await startScan(db, orgId, assistantId);
@@ -98,6 +103,10 @@ export default withLambda(async (event) => {
         if (action === 'redraft') {
             const r = await redraftSuggestion(db, orgId, assistantId, id, typeof body.instruction === 'string' ? body.instruction : null);
             return r.ok ? json(200, { suggestion: r.suggestion }) : json(502, { error: r.error });
+        }
+        if (action === 'draft_from_paste') {
+            const r = await draftFromPaste(db, orgId, assistantId, { url: body.url, text: body.text, author: body.author });
+            return r.ok ? json(200, { suggestion: r.suggestion }) : json(r.status, { error: r.error });
         }
         return json(400, { error: `Unknown action "${action}".` });
     } catch (err) {
