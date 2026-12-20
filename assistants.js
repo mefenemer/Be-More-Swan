@@ -37,7 +37,7 @@ function _assistantRenamed(assistantId, name) {
     window.bmsCachedFetch?.invalidate?.();
     window.ChatPane?.renameAll?.(assistantId, name);
     [window.AssistantDataHub, window.AssistantCampaigns, window.AssistantMentorOverview, window.AssistantMentorPlan, window.MentorCommitments,
-        window.AssistantBriefs, window.AssistantVideos, window.AssistantSiteEditor, window.AssistantSiteAudit, window.AssistantDiscussions, window.AssistantComments, window.AssistantMessages, window.AssistantWatchList, window.AssistantInspo]
+        window.AssistantBriefs, window.AssistantVideos, window.AssistantSiteEditor, window.AssistantSiteAudit, window.AssistantDiscussions, window.AssistantComments, window.AssistantEngage, window.AssistantMessages, window.AssistantWatchList, window.AssistantInspo]
         .forEach((m) => { try { m?.rename?.(name); } catch (e) { console.warn('[assistant-detail] a tab could not take the new name', e); } });
     document.dispatchEvent(new CustomEvent('assistant:renamed', { detail: { assistantId, name } }));
 }
@@ -1188,6 +1188,8 @@ window._activateMainTab = function(name) {
     if (name === 'discussions') window.AssistantDiscussions?.activate();
     // Comments likewise — init() already fetched for the new-comments badge.
     if (name === 'comments') window.AssistantComments?.activate();
+    // Engage likewise — init() already fetched for the new-posts badge (and to hide the tab when the flag is off).
+    if (name === 'engage') window.AssistantEngage?.activate();
     // Messages likewise — init() already fetched for the waiting-conversations badge.
     if (name === 'messages') window.AssistantMessages?.activate();
     if (name === 'watchlist') window.AssistantWatchList?.activate();
@@ -8117,6 +8119,17 @@ function _applyDashboardRegistry(data) {
     if (commentsTab) {
         setText('comments-tab-label', commentsTab.label || 'Comments');
         window.AssistantComments?.init({ assistantId: data.id, assistantName: data.name });
+    }
+
+    // Engage tab — Social Media only (engageTab: social_media_manager): other people's posts worth
+    // commenting on, with drafted comments the user posts themselves, and the weekly engagement report.
+    // Behind the engage_tab feature flag: the button starts hidden and init() shows it only when the
+    // server answers (a 404 'off' keeps it hidden). docs/engage-tab-plan.md.
+    const engageTab = cfg.engageTab;
+    if (!engageTab) toggle('maintab-btn-engage', false);
+    if (engageTab) {
+        setText('engage-tab-label', engageTab.label || 'Engage');
+        window.AssistantEngage?.init({ assistantId: data.id, assistantName: data.name });
     }
 
     // Messages tab — Social Media only (messagesTab: social_media_manager): Facebook Page + Instagram

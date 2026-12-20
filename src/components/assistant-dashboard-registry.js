@@ -79,6 +79,9 @@
  *                   Facebook Page + Instagram messages (social-messages.ts).
  *   cfg.commentsTab // → optional Comments tab config (assistant-comments.js); social_media_manager only —
  *                //   { label }. LinkedIn Company Page comments with replies a person posts as the Page.
+ *   cfg.engageTab // → optional Engage tab config (assistant-engage.js); social_media_manager only —
+ *                //   { label }. Posts worth commenting on + the weekly engagement report, behind the
+ *                //   engage_tab feature flag (the endpoint answers 404 and the tab stays hidden when off).
  *   cfg.myContentTab // → optional My Content tab config (assistant-my-content.js); the content
  *                //   roles (social_media_manager, blog_writer) only — { label }. Reuses the
  *                //   org-wide content library (my-content.html/.js), not assistant-scoped.
@@ -173,6 +176,10 @@
       // published to a LinkedIn Company Page, each with a drafted reply a person posts AS the Page.
       // Sits straight after Posts. ⚠️ The chat-orchestrator prompt names this tab; rename both together.
       commentsTab: { label: 'Comments' },
+      // Engage tab (assistant-engage.js → engage.ts) — other people's posts worth commenting on, each
+      // with a comment the assistant drafts and the user posts from their own account, plus the weekly
+      // engagement report. Shown only where the engage_tab feature flag is on (the server decides).
+      engageTab: { label: 'Engage' },
       // Messages tab (assistant-messages.js → social-messages.ts) — Facebook Page + Instagram private
       // messages, each with a drafted reply a person sends inside Meta's 24-hour window. Hidden on a
       // server where messages are switched off. ⚠️ The chat prompt names this tab; rename both together.

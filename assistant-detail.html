@@ -825,6 +825,15 @@
         <span id="comments-tab-label">Comments</span>
         <span id="comments-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
       </button>
+      <!-- Engage — Social Media only (engageTab: social_media_manager), and only with the engage_tab
+           feature flag on. Other people's posts worth commenting on, each with a drafted comment the
+           user posts themselves, plus the weekly engagement report. Hidden by default in two ways:
+           this class and the inline display (hidden loses to inline-flex); assistant-engage.js shows
+           it once the server confirms the flag. Badge = new posts. assistant-engage.js → engage.ts. -->
+      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-engage" id="maintab-btn-engage" data-maintab="engage" style="display:none" class="main-tab-btn hidden">
+        <span id="engage-tab-label">Engage</span>
+        <span id="engage-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
+      </button>
       <!-- Messages — Social Media only (messagesTab). Facebook Page + Instagram private messages, each
            with a reply the assistant drafts and a person sends inside Meta's 24-hour window. Badge =
            conversations waiting. assistant-messages.js → social-messages.ts. -->
@@ -1217,6 +1226,10 @@
   <div id="maintab-comments" role="tabpanel" aria-labelledby="maintab-btn-comments" class="main-tab-content hidden">
     <div id="comments-host"></div>
   </div><!-- /maintab-comments -->
+
+  <div id="maintab-engage" role="tabpanel" aria-labelledby="maintab-btn-engage" class="main-tab-content hidden">
+    <div id="engage-host"></div>
+  </div><!-- /maintab-engage -->
 
   <div id="maintab-messages" role="tabpanel" aria-labelledby="maintab-btn-messages" class="main-tab-content hidden">
     <div id="messages-host"></div>
