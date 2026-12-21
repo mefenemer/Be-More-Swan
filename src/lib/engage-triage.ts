@@ -189,3 +189,84 @@ Return STRICT JSON only (no markdown): { "comment": "<the comment>" }`,
         return null;
     }
 }
+
+// ── "Suggest for me" ─────────────────────────────────────────────────────────────────────────────
+
+export interface WatchIdeas {
+    /** Up to MAX_TOPICS plain-English subjects the business's audience posts about. */
+    topics: string[];
+    /** Instagram business or creator usernames the model believes exist. Checked before anyone sees them. */
+    instagram: string[];
+}
+
+/**
+ * First half of "Suggest for me": topics, and Instagram names to check. Accounts on LinkedIn and
+ * Facebook groups are not asked for — they come from real searches (pickWatchSources). Null on failure.
+ */
+export async function proposeWatchIdeas(
+    sender: DiscussionSender, goalBlock: string, current: { topics: string[]; instagram: string[] },
+    modelChoice: RoleModelChoice | null = null, usage: EngageUsage | null = null,
+): Promise<WatchIdeas | null> {
+    try {
+        const { resp, model: used } = await withRoleModel(modelChoice, ENGAGE_MODEL, async (model, thinking) => ({ model, resp: await anthropic.messages.create(adaptForModel({
+            model,
+            max_tokens: 800,
+            system: `You help a small business owner choose where to comment on other people's social media posts, so the people they want to reach notice them.
+
+${engageBusinessBlock(sender)}
+
+${goalBlock ? `${goalBlock}\n\n` : ''}Return:
+- "topics": 5 short topics (2 to 6 words each) that the business's ideal customers and peers post about on LinkedIn and Instagram, worded the way they would write a post, not as marketing categories. Each one should find posts where this business has something real to add. No hashtags, no brand names.
+- "instagram": up to 8 Instagram usernames of real, active business or creator accounts that the business's ideal customers already follow (publications, communities, well-known creators or organisations in this field). Only accounts you are confident exist under exactly that username. Never the business itself or a direct competitor.
+
+Leave out anything already in the owner's lists.
+
+Return STRICT JSON only (no markdown): { "topics": ["..."], "instagram": ["username", ...] }`,
+            messages: [{ role: 'user', content: `Already in the owner's lists:\n${JSON.stringify(current)}` }],
+        }, model, thinking) as Anthropic.MessageCreateParamsNonStreaming, { timeout: 30_000, maxRetries: 1 }) }), { requestPath: true, label: 'engage-suggest-ideas' });
+        await logMessageUsage(resp, used, { ...usage, sessionId: 'engage-suggest' });
+        const parsed = parseModelJson(replyText(resp.content)) as { topics?: unknown; instagram?: unknown } | null;
+        if (!parsed) return null;
+        const strings = (v: unknown) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean);
+        return { topics: strings(parsed.topics).slice(0, 8), instagram: strings(parsed.instagram).slice(0, 10) };
+    } catch (err) {
+        console.error('[engage-triage] suggest ideas failed', err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
+export interface SourceCandidate { key: string; label: string; evidence: string }
+
+/**
+ * Second half: from people found posting on the topics (LinkedIn) and groups found discussing them
+ * (Facebook), keep the ones worth watching. Returns the kept keys per list, best first; null on failure.
+ */
+export async function pickWatchSources(
+    sender: DiscussionSender, lists: { linkedin: SourceCandidate[]; facebook: SourceCandidate[] },
+    modelChoice: RoleModelChoice | null = null, usage: EngageUsage | null = null,
+): Promise<{ linkedin: string[]; facebook: string[] } | null> {
+    if (!lists.linkedin.length && !lists.facebook.length) return { linkedin: [], facebook: [] };
+    try {
+        const { resp, model: used } = await withRoleModel(modelChoice, ENGAGE_MODEL, async (model, thinking) => ({ model, resp: await anthropic.messages.create(adaptForModel({
+            model,
+            max_tokens: 800,
+            system: `You choose which LinkedIn posters and Facebook groups a small business owner should keep an eye on, to comment where the people they want to reach will see it.
+
+${engageBusinessBlock(sender)}
+
+Each candidate was found by a web search and comes with what it posted or what the group is about. Keep one only when it posts regularly about things this business's customers care about, or gathers those customers. Drop recruiters, job adverts, news reposts, competitors selling the same thing, and anything only loosely related. Be strict: an empty list is fine.
+
+Return STRICT JSON only (no markdown): { "linkedin": ["<key>", ...], "facebook": ["<key>", ...] } using the keys exactly as given, best first.`,
+            messages: [{ role: 'user', content: JSON.stringify(lists) }],
+        }, model, thinking) as Anthropic.MessageCreateParamsNonStreaming, { timeout: 30_000, maxRetries: 1 }) }), { requestPath: true, label: 'engage-suggest-pick' });
+        await logMessageUsage(resp, used, { ...usage, sessionId: 'engage-suggest' });
+        const parsed = parseModelJson(replyText(resp.content)) as { linkedin?: unknown; facebook?: unknown } | null;
+        if (!parsed) return null;
+        // Only keys that were offered: the model cannot add an account of its own here.
+        const keep = (v: unknown, from: SourceCandidate[]) => (Array.isArray(v) ? v : []).filter((k): k is string => typeof k === 'string' && from.some((c) => c.key === k));
+        return { linkedin: [...new Set(keep(parsed.linkedin, lists.linkedin))], facebook: [...new Set(keep(parsed.facebook, lists.facebook))] };
+    } catch (err) {
+        console.error('[engage-triage] suggest pick failed', err instanceof Error ? err.message : err);
+        return null;
+    }
+}

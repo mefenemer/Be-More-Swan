@@ -24,6 +24,8 @@
   const state = {
     assistantId: null,
     assistantName: '',
+    /** Notes from the last "Suggest for me" (what couldn't be filled). */
+    suggestNotes: [],
     suggestions: [],
     counts: { new: 0, commented: 0, dismissed: 0 },
     watch: null,
@@ -66,6 +68,8 @@
     if (!res.ok) throw Object.assign(new Error(data.error || `That didn’t work (HTTP ${res.status}).`), { code: data.code, status: res.status });
     return data;
   }
+
+  const PLATFORM_NAMES = { linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook' };
 
   function showTab(on) {
     const b = tabButton();
@@ -160,7 +164,7 @@
             </span>
           </li>`;
     }).join('') : '<li class="text-sm text-gray-600 py-1">No follower, reach or engagement goals yet. Set one on the Results tab and Engage will work toward it.</li>';
-    const byPlatform = Object.entries(r.comments.byPlatform || {}).map(([p, n]) => `${esc(n)} on ${esc(p[0].toUpperCase() + p.slice(1))}`).join(', ');
+    const byPlatform = Object.entries(r.comments.byPlatform || {}).map(([p, n]) => `${esc(n)} on ${esc(PLATFORM_NAMES[p] || p)}`).join(', ');
     return `
       <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm" aria-labelledby="engage-report-heading">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -255,8 +259,13 @@
             <h3 class="text-base font-bold text-gray-900">What to look for</h3>
             <p class="text-sm text-gray-600 mt-1">LinkedIn and Instagram posts from the last week. Topics are what your audience posts about; accounts are people or brands your ideal followers already follow.</p>
           </div>
-          <button type="button" data-eng-scan class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${w.scanning || state.busy === 'scan' || nothing ? 'disabled' : ''}>${w.scanning ? 'Looking…' : 'Find posts now'}</button>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-eng-suggest class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${state.busy === 'suggest' ? 'disabled' : ''} title="Fill these boxes from what ${esc(state.assistantName || 'your assistant')} knows about your business. Nothing is saved until you press Save.">${state.busy === 'suggest' ? 'Suggesting…' : 'Suggest for me'}</button>
+            <button type="button" data-eng-scan class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${w.scanning || state.busy === 'scan' || nothing ? 'disabled' : ''}>${w.scanning ? 'Looking…' : 'Find posts now'}</button>
+          </div>
         </div>
+        ${state.openWatchOnce ? '<span hidden data-fold-open></span>' : ''}
+        ${state.suggestNotes.length ? `<div class="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">${state.suggestNotes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>` : ''}
         <div class="grid gap-4 mt-4 md:grid-cols-2">
           <div>
             <label class="block text-xs font-bold text-gray-700" for="eng-topics">Topics (up to ${esc(L.maxTopics)}, one per line)</label>
@@ -328,7 +337,7 @@
           <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">${esc(t.platformLabel)}</span>
           <span class="px-2 py-0.5 rounded-full ${t.reason === 'watched_account' ? 'bg-purple-100 text-purple-800' : t.reason === 'pasted' ? 'bg-gray-100 text-gray-800' : 'bg-blue-100 text-blue-800'} font-bold">${esc(t.reasonLabel)}${t.matched ? `: ${esc(t.matched)}` : ''}</span>
           ${t.goalLabel ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">For: ${esc(t.goalLabel)}</span>` : ''}
-          <span class="text-gray-600">Score ${esc(t.score)}</span>
+          ${t.reason === 'pasted' ? '' : `<span class="text-gray-600">Score ${esc(t.score)}</span>`}
           ${t.postedLabel ? `<span class="text-gray-500">· ${esc(t.postedLabel)}</span>` : ''}
           ${t.status !== 'new' && t.decidedAt ? `<span class="text-gray-500">· ${t.status === 'commented' ? 'Commented' : 'Dismissed'} ${esc(when(t.decidedAt))}</span>` : ''}
         </div>
@@ -373,6 +382,8 @@
         ${chipsHtml()}
         ${list.length ? list.map(cardHtml).join('') : `<p class="text-sm text-gray-600 bg-white border border-gray-200 rounded-xl p-6">${esc(empty)}</p>`}
       </div>`;
+    // One repaint only: after that fold.js remembers the card is open, and the user can close it again.
+    state.openWatchOnce = false;
     if (focused) {
       const f = document.getElementById(focused);
       if (f) { f.focus(); if (typeof caret === 'number' && f.setSelectionRange) try { f.setSelectionRange(caret, caret); } catch { /* not a text field */ } }
@@ -427,6 +438,7 @@
       });
       state.watch = r.watch;
       state.watchDraft = null;
+      state.suggestNotes = [];
       toastOk('Saved.');
     });
   }
@@ -441,6 +453,45 @@
       state.paste = { url: '', text: '', author: '' };
       state.filter = 'new';
       toastOk('Drafted. It’s at the top of New.');
+    });
+  }
+
+  /** Adds `extra` to the box's lines, skipping repeats (case-insensitive), up to `max` lines. */
+  function appendLines(current, extra, max) {
+    const lines = String(current || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const seen = new Set(lines.map((l) => l.toLowerCase().replace(/^@/, '')));
+    for (const e of extra) {
+      if (lines.length >= max) break;
+      const k = String(e).toLowerCase().replace(/^@/, '');
+      if (!seen.has(k)) { lines.push(e); seen.add(k); }
+    }
+    return lines.join('\n');
+  }
+
+  /** "Suggest for me": fills the boxes as unsaved edits — the owner reviews them and presses Save. */
+  async function suggestWatch() {
+    await withBusy('suggest', async () => {
+      const r = await call('suggest_watch');
+      const s = r.suggestions || {};
+      const d = state.watchDraft || readWatchForm();
+      const L = state.limits;
+      const next = {
+        ...d,
+        topics: appendLines(d.topics, s.topics || [], L.maxTopics),
+        accounts: appendLines(d.accounts, (s.linkedin || []).map((a) => a.handle), L.maxAccounts),
+        instagramAccounts: appendLines(d.instagramAccounts, (s.instagram || []).map((u) => '@' + u), L.maxAccounts),
+        places: appendLines(d.places, (s.facebook || []).map((p) => p.url), L.maxPlaces || 10),
+      };
+      const added = ['topics', 'accounts', 'instagramAccounts', 'places'].some((k) => next[k] !== d[k]);
+      state.suggestNotes = Array.isArray(s.notes) ? s.notes : [];
+      // What to look for starts folded (fold.js): open it once so the filled boxes and notes are seen.
+      state.openWatchOnce = true;
+      if (added) {
+        state.watchDraft = next;
+        toastOk('Suggestions added to the boxes. Check them, remove any you don’t want, then press Save.');
+      } else {
+        toastOk('No new suggestions this time. Your boxes already cover what I’d look for, or they’re full.');
+      }
     });
   }
 
@@ -510,6 +561,7 @@
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.engFilter) { state.filter = b.dataset.engFilter; render(); return; }
+    if (b.hasAttribute('data-eng-suggest')) { suggestWatch(); return; }
     if (b.hasAttribute('data-eng-scan')) { scanNow(); return; }
     if (b.hasAttribute('data-eng-save-watch')) { saveWatch(); return; }
     if (b.hasAttribute('data-eng-paste')) { draftFromPaste(); return; }
@@ -564,7 +616,7 @@
         Object.assign(state, {
           assistantId, suggestions: [], counts: { new: 0, commented: 0, dismissed: 0 }, watch: null, report: null,
           filter: 'new', loaded: false, off: false, notSetUp: false, error: null, edits: {}, busy: null, watchDraft: null,
-          paste: { url: '', text: '', author: '' },
+          paste: { url: '', text: '', author: '' }, suggestNotes: [],
         });
         clearTimeout(state.pollTimer);
       }

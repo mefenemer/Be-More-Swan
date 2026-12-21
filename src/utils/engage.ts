@@ -30,12 +30,13 @@ import {
     ENGAGE_STATUSES, MAX_POST_AGE_DAYS, MAX_TRIAGE_PER_SCAN, MIN_SCORE, RESULTS_PER_SEARCH, SCAN_STALE_MS,
     buildWeeklyReport, clampDailyLimit, displayNameFromSlug, engageGoalFocus, engageQueries, goalSteeringBlock,
     normaliseAccounts, normalisePostUrl, normaliseTopics, plainComment, postAuthorSlug, postedAgeDays,
+    SUGGEST_MAX_PER_BOX, SUGGEST_TOPICS_SEARCHED, facebookGroupsFromResults, linkedinAuthorsFromResults, normaliseInstagramAccount, accountSlug,
     type EngageGoal, type EngagePlatform, type EngageReason, type EngageStatus, type FollowerSnapshot, type InsightTotals, type WeeklyReport,
 } from '../config/engage';
 import { getGoalMetric, type GoalStatus } from '../config/goal-metrics';
 import { isSearchConfigured, search } from '../lib/discovery-search';
-import { redraftComment, triagePosts, type EngageCandidate } from '../lib/engage-triage';
-import { INSTAGRAM_PROBLEM_TEXT, readWatchedInstagram } from './engage-instagram';
+import { pickWatchSources, proposeWatchIdeas, redraftComment, triagePosts, type EngageCandidate } from '../lib/engage-triage';
+import { INSTAGRAM_PROBLEM_TEXT, confirmInstagramAccounts, readWatchedInstagram } from './engage-instagram';
 import { loadDiscussionSender } from './discussions';
 import { loadRoleModel, roleKeyOfAssistant } from './assistant-model';
 import { hasTaskCapacity, recordCompletedWork, TASK_LIMIT_MESSAGE } from './work-metering';
@@ -687,4 +688,136 @@ export async function weeklyReport(db: Db, organisationId: number, assistantId: 
         commentsLastWeek: Number(commentsLast[0]?.n ?? 0),
         goals: engageGoals.filter((g) => ENGAGE_GOAL_METRICS[g.metricKey]),
     });
+}
+
+// ── "Suggest for me" ─────────────────────────────────────────────────────────────────────────────
+
+export interface WatchSuggestions {
+    topics: string[];
+    /** LinkedIn vanity names, as the LinkedIn box takes them. */
+    linkedin: Array<{ handle: string; name: string }>;
+    /** Instagram usernames Instagram itself confirmed. */
+    instagram: string[];
+    /** Facebook group addresses found by search. */
+    facebook: Array<{ url: string; name: string }>;
+    /** Plain sentences about what couldn't be filled, for the tab to show. */
+    notes: string[];
+}
+
+/**
+ * "Suggest for me" beside What to look for: fills the four boxes from what the assistant knows about
+ * the business (Brand Knowledge, Business Information, who it sells to, its goals). Saves NOTHING —
+ * the tab puts the suggestions into the boxes and the owner edits and presses Save.
+ *
+ * Only the topics are the model's own. LinkedIn people and Facebook groups come from real search
+ * results for those topics, filtered by the model; Instagram names are kept only when Instagram's
+ * Business Discovery confirms them. So nothing offered is invented.
+ *
+ * Help with a form, not a piece of work: metered like the other helpers (fair use, no task), the same
+ * rule as "Ask … to improve" (src/utils/discussions.ts suggestTopicWording).
+ */
+export async function suggestWatch(
+    db: Db, organisationId: number, assistantId: number,
+): Promise<{ ok: true; suggestions: WatchSuggestions } | { ok: false; status: number; error: string; code?: string }> {
+    if (await isGlobalAiDisabled()) return { ok: false, status: 503, error: 'AI services are temporarily unavailable. Please try again later.' };
+    const credit = await meterInteraction(db, organisationId, 'helpers');
+    if (!credit.allowed) {
+        if (credit.failed) return { ok: false, status: 503, error: credit.limitMessage ?? 'Please try again.' };
+        if (credit.fairUse) return { ok: false, status: 429, error: credit.limitMessage ?? 'Please try again later.', code: 'FAIR_USE_LIMIT' };
+        return { ok: false, status: 403, error: credit.limitMessage ?? 'You need a plan for this.', code: 'UPGRADE_REQUIRED' };
+    }
+    const [sender, roleKey, engageGoals, row] = await Promise.all([
+        loadDiscussionSender(db, organisationId, assistantId),
+        roleKeyOfAssistant(db, assistantId),
+        loadEngageGoals(db, organisationId, assistantId),
+        loadWatch(db, organisationId, assistantId),
+    ]);
+    const watch = watchView(row);
+    const modelChoice = await loadRoleModel(db, roleKey ?? 'social_media_manager');
+    const usage = { workspaceId: organisationId, assistantId };
+    const haveIg = accountsFor(watch.accounts, 'instagram').map(accountSlug);
+    const haveLi = accountsFor(watch.accounts, 'linkedin').map(accountSlug);
+    const havePlaces = watch.places.map((p) => p.url);
+
+    // 1. Topics, and Instagram names to check.
+    const ideas = await proposeWatchIdeas(sender, goalSteeringBlock(engageGoalFocus(engageGoals, watch.dailyLimit)), { topics: watch.topics, instagram: haveIg }, modelChoice, usage);
+    if (!ideas) return { ok: false, status: 502, error: 'I couldn’t come up with suggestions just now — please try again.' };
+    const topics = normaliseTopics(ideas.topics.filter((t) => !watch.topics.some((w) => w.toLowerCase() === t.toLowerCase())));
+    const notes: string[] = [];
+
+    // 2. Real places for those topics: who posts about them on LinkedIn, which Facebook groups discuss them.
+    const searchTopics = (topics.length ? topics : watch.topics).slice(0, SUGGEST_TOPICS_SEARCHED);
+    const igNames = ideas.instagram.map((n) => normaliseInstagramAccount(n)).filter((a): a is NonNullable<typeof a> => !!a).map(accountSlug).filter((n) => !haveIg.includes(n));
+    let liFound: ReturnType<typeof linkedinAuthorsFromResults> = [];
+    let fbFound: ReturnType<typeof facebookGroupsFromResults> = [];
+    const [searched, igChecked] = await Promise.all([
+        isSearchConfigured() && searchTopics.length
+            ? Promise.all(searchTopics.flatMap((t) => [
+                search(`site:linkedin.com/posts ${t}`, { limit: RESULTS_PER_SEARCH, recency: 'month', usage }).then((r) => ({ kind: 'li' as const, results: r.results })).catch(() => null),
+                search(`site:facebook.com/groups ${t}`, { limit: RESULTS_PER_SEARCH, usage }).then((r) => ({ kind: 'fb' as const, results: r.results })).catch(() => null),
+            ]))
+            : Promise.resolve([] as Array<null>),
+        confirmInstagramAccounts(db, organisationId, [...new Set(igNames)].slice(0, 10)),
+    ]);
+    const ok = (searched as Array<{ kind: 'li' | 'fb'; results: Array<{ url: string; title: string; snippet: string }> } | null>).filter((x): x is { kind: 'li' | 'fb'; results: Array<{ url: string; title: string; snippet: string }> } => !!x);
+    if (searchTopics.length && !ok.length) notes.push('LinkedIn people and Facebook groups couldn’t be searched just now, so those boxes weren’t filled. Try again later.');
+    liFound = linkedinAuthorsFromResults(ok.filter((x) => x.kind === 'li').flatMap((x) => x.results)).filter((c) => !haveLi.includes(c.key)).slice(0, 20);
+    fbFound = facebookGroupsFromResults(ok.filter((x) => x.kind === 'fb').flatMap((x) => x.results)).filter((c) => !havePlaces.includes(c.key)).slice(0, 15);
+
+    // 3. Keep the ones worth watching.
+    const picked = await pickWatchSources(sender, { linkedin: liFound, facebook: fbFound }, modelChoice, usage);
+    const liKeep = (picked?.linkedin ?? []).slice(0, SUGGEST_MAX_PER_BOX);
+    const fbKeep = (picked?.facebook ?? []).slice(0, SUGGEST_MAX_PER_BOX);
+    if (!picked && (liFound.length || fbFound.length)) notes.push('The LinkedIn people and Facebook groups found couldn’t be checked just now, so they were left out. Try again later.');
+
+    if (igChecked.connection) notes.push(igChecked.connection === 'rate_limited' || igChecked.connection === 'failed'
+        ? 'Instagram accounts couldn’t be checked just now, so I left that box alone. Press Suggest for me again later.'
+        : `Instagram accounts couldn’t be checked: ${INSTAGRAM_PROBLEM_TEXT[igChecked.connection].replace(/\s*The next scan will try again\.?/, '')}`);
+    else if (igNames.length && !igChecked.confirmed.length) notes.push('None of the Instagram accounts I thought of could be confirmed, so I left that box alone.');
+    if (picked && !liKeep.length && ok.some((x) => x.kind === 'li')) notes.push('No LinkedIn people stood out as posting about these topics this month, so I left that box alone. Add people you already follow there.');
+    if (fbKeep.length) notes.push('Facebook groups are suggestions to join and open yourself. Check each group’s rules before posting: many ban promotion.');
+
+    if (topics.length || liKeep.length || igChecked.confirmed.length || fbKeep.length) await chargeHelper(db, organisationId, assistantId, `engage-suggest-${assistantId}`);
+    return {
+        ok: true,
+        suggestions: {
+            topics,
+            linkedin: liKeep.map((k) => { const c = liFound.find((x) => x.key === k)!; return { handle: c.key, name: c.label }; }),
+            instagram: igChecked.confirmed.slice(0, SUGGEST_MAX_PER_BOX),
+            facebook: fbKeep.map((k) => { const c = fbFound.find((x) => x.key === k)!; return { url: c.key, name: c.label }; }),
+            notes,
+        },
+    };
+}
+
+// ── Chat ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** How many new suggestions the chat sees by name. */
+export const CHAT_SNAPSHOT_SUGGESTIONS = 8;
+
+/**
+ * What the Social Media assistant's chat knows about its Engage tab, per turn. Null when the flag is
+ * off for this workspace, before db/z-engage.sql, or on a failed read — the prompt then says nothing
+ * rather than something false. The chat has no card for Engage: it points the user at the tab's own
+ * buttons ("Suggest for me", "Find posts now", Save).
+ */
+export async function buildEngageChatBlock(db: Db, organisationId: number, assistantId: number): Promise<string | null> {
+    try {
+        if (!(await isEngageEnabled(organisationId))) return null;
+        const { suggestions, counts, watch } = await listEngage(db, organisationId, assistantId);
+        const fresh = suggestions.filter((s) => s.status === 'new').slice(0, CHAT_SNAPSHOT_SUGGESTIONS);
+        const li = accountsFor(watch.accounts, 'linkedin').map(accountSlug);
+        const ig = accountsFor(watch.accounts, 'instagram').map((a) => `@${accountSlug(a)}`);
+        const list = (xs: string[]) => (xs.length ? xs.map((x) => `"${x}"`).join(', ') : 'none');
+        const lines = fresh.map((s) => `#${s.id} · ${s.platformLabel} · ${s.author ?? 'unknown author'} · "${s.title.replace(/\s+/g, ' ').slice(0, 110)}"`);
+        return `YOUR ENGAGE TAB — other people's LinkedIn, Instagram and Facebook posts worth commenting on, each with a comment you drafted in the brand's voice, plus a weekly report of followers and comments made. Commenting thoughtfully on the right posts is how the business gets noticed by new people; it does not replace posting. You only FIND posts and DRAFT words: nothing is ever posted, liked or followed for the user — LinkedIn, Instagram and Facebook ban automated comments. On each card the user presses "Copy comment & open post", comments from their own profile or Page, then presses "Mark commented".
+What to look for (the tab's settings): topics ${list(watch.topics)}; LinkedIn accounts ${list(li)}; Instagram accounts ${list(ig)}; Facebook groups and Pages ${list(watch.places.map((p) => p.url))}; up to ${watch.dailyLimit} posts a day; morning scan ${watch.enabled ? 'on' : 'off'}${watch.scanning ? '; a scan is running now' : ''}${watch.lastScannedAt ? `; last looked ${watch.lastScannedAt.slice(0, 10)}` : '; never looked yet'}.
+Posts: ${counts.new} new, ${counts.commented} commented, ${counts.dismissed} dismissed.${fresh.length ? `\nNew posts${counts.new > fresh.length ? ` (the ${fresh.length} most recent of ${counts.new})` : ''}:\n${lines.join('\n')}` : ''}
+
+When the user asks what to put in What to look for, or to fill it in: tell them to press "Suggest for me" at the top of What to look for on the Engage tab. It fills the four boxes from what you know about the business — topics from Brand Knowledge and their goals, LinkedIn people and Facebook groups found by a real search for those topics, and Instagram accounts that Instagram confirms exist — then they check the boxes and press Save. You may also suggest topics in your own words. Never name specific LinkedIn people, Instagram accounts or Facebook groups yourself as if you knew they exist and are active: you can't check them from here, and "Suggest for me" can. Never say you have filled in, saved or changed the boxes: only the user's Save does that.
+"Find posts now" on the tab looks straight away and costs one task; the morning scan does the same each day. Facebook groups can't be read by apps, so for a Facebook post the user opens the group, then pastes the post into "Found a post yourself?" on the tab for a drafted comment. Never write a comment for a listed post in your own message: the card already has one, and its "Redraft" button rewrites it.`;
+    } catch (err) {
+        console.error('[engage] chat block failed', err instanceof Error ? err.message : err);
+        return null;
+    }
 }

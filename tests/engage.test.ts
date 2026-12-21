@@ -19,8 +19,9 @@ import {
     displayNameFromSlug, engageGoalFocus, engageQueries, goalSteeringBlock, goalUrgency, normaliseAccount, normaliseAccounts,
     normalisePostUrl, normaliseTopics, plainComment, postAuthorSlug, postedAgeDays, unreadableAccounts, type EngageGoal,
     accountsFor, captionTitle, facebookPlaceLabel, normaliseFacebookPlaces, normaliseInstagramAccount, normaliseInstagramPostUrl,
-    normalisePastedUrl, unreadableFacebookPlaces,
+    normalisePastedUrl, unreadableFacebookPlaces, facebookGroupsFromResults, linkedinAuthorsFromResults,
 } from '../src/config/engage';
+import { renderTeamFeatures, type MentorSnapshotData } from '../src/utils/mentor-snapshot';
 import { keepByShare } from '../src/utils/engage';
 import { classifyGraphError, postsFromDiscovery } from '../src/utils/engage-instagram';
 import { alignVerdicts, clampVerdict, engageBusinessBlock } from '../src/lib/engage-triage';
@@ -402,6 +403,78 @@ check('a platform’s unused share goes to the next best posts elsewhere, up to 
 
 check('re-pasting a post already marked Commented keeps it Commented', () => {
     assert.match(read('src/utils/engage.ts'), /status: sql`CASE WHEN \$\{engageSuggestions\.status\} = 'commented' THEN 'commented' ELSE 'new' END`/);
+});
+
+// ── "Suggest for me" (2026-12-21: the owner asked for the boxes to be filled from what the assistant knows) ──
+
+check('suggested LinkedIn people come only from real search results, once each', () => {
+    const found = linkedinAuthorsFromResults([
+        { url: 'https://www.linkedin.com/posts/jane-doe-4b2a1_true-story-activity-1', title: 'Jane on true stories', snippet: 'x' },
+        { url: 'https://www.linkedin.com/posts/jane-doe-4b2a1_another-activity-2', title: 'again', snippet: 'y' },
+        { url: 'https://www.linkedin.com/in/someone', title: 'a profile, not a post', snippet: '' },
+        { url: 'https://example.com/posts/x_y', title: 'not LinkedIn', snippet: '' },
+    ]);
+    assert.deepStrictEqual(found.map((f) => f.key), ['jane-doe-4b2a1']);
+    assert.strictEqual(found[0].label, 'Jane Doe');
+});
+
+check('suggested Facebook places are groups found by search, not Pages', () => {
+    const found = facebookGroupsFromResults([
+        { url: 'https://www.facebook.com/groups/smallbizuk/posts/123', title: 'Small Business UK | Facebook', snippet: '' },
+        { url: 'https://www.facebook.com/groups/smallbizuk/', title: 'dup', snippet: '' },
+        { url: 'https://www.facebook.com/SomeBrand', title: 'a Page', snippet: '' },
+    ]);
+    assert.deepStrictEqual(found.map((f) => f.key), ['https://facebook.com/groups/smallbizuk']);
+    assert.strictEqual(found[0].label, 'Small Business UK');
+});
+
+check('"Suggest for me" saves nothing and offers no account it did not find or confirm', () => {
+    const src = read('src/utils/engage.ts');
+    const fn = src.slice(src.indexOf('export async function suggestWatch'), src.indexOf('// ── Chat'));
+    assert.ok(fn.length > 200);
+    assert.ok(!/db\.(insert|update|delete)\(/.test(fn), 'suggestWatch must not write the watch');
+    assert.match(fn, /confirmInstagramAccounts\(/);
+    assert.match(fn, /linkedinAuthorsFromResults\(/);
+    assert.match(fn, /facebookGroupsFromResults\(/);
+    const triage = read('src/lib/engage-triage.ts');
+    assert.match(triage, /from\.some\(\(c\) => c\.key === k\)/, 'the pick keeps only keys that were offered');
+    const ig = read('src/utils/engage-instagram.ts');
+    assert.match(ig, /if \(out\.connection\) out\.confirmed = \[\]/, 'a connection problem offers no unchecked names');
+});
+
+check('the tab puts suggestions in the boxes as unsaved edits', () => {
+    const ui = read('src/components/assistant-engage.js');
+    assert.match(ui, /data-eng-suggest/);
+    assert.match(ui, /call\('suggest_watch'\)/);
+    const fn = ui.slice(ui.indexOf('async function suggestWatch'), ui.indexOf('async function scanNow'));
+    assert.ok(!/save_watch/.test(fn), 'Suggest for me must not save');
+    assert.match(fn, /state\.watchDraft = next/);
+    // What to look for starts folded: the card opens once so the filled boxes and notes are seen.
+    assert.match(fn, /state\.openWatchOnce = true/);
+    assert.match(ui, /state\.openWatchOnce \? '<span hidden data-fold-open><\/span>'/);
+    assert.match(ui, /<\/div>`;\n\s+\/\/ One repaint only[^\n]*\n\s+state\.openWatchOnce = false;/);
+});
+
+check('the Social Media chat knows the Engage tab only while the flag is on', () => {
+    const src = read('src/utils/engage.ts');
+    const fn = src.slice(src.indexOf('export async function buildEngageChatBlock'));
+    assert.match(fn, /if \(!\(await isEngageEnabled\(organisationId\)\)\) return null;/);
+    assert.match(fn, /Suggest for me/);
+    assert.match(fn, /nothing is ever posted/);
+    assert.match(read('netlify/functions/chat-orchestrator.ts'), /buildEngageChatBlock\(db, orgId, session\.aiAssistantId\)/);
+});
+
+check('the Business Mentor hears about Engage only while the flag is on', () => {
+    const team = [{ id: 9, name: 'Felix', roleKey: 'social_media_manager', state: 'active' }] as unknown as MentorSnapshotData['team'];
+    const base = { team } as unknown as MentorSnapshotData;
+    assert.deepStrictEqual(renderTeamFeatures({ ...base, engage: undefined }), []);
+    const notSet = renderTeamFeatures({ ...base, engage: [] }).join('\n');
+    assert.match(notSet, /ENGAGE TAB/);
+    assert.match(notSet, /Felix's Engage: not set up yet/);
+    const on = renderTeamFeatures({ ...base, engage: [{ assistantId: 9, topics: ['true story films'], accounts: 2, places: 1, enabled: true, newCount: 6, commentedThisWeek: 3, lastScannedAt: new Date('2026-12-20T16:29:00Z') }] }).join('\n');
+    assert.match(on, /"true story films"/);
+    assert.match(on, /6 new posts to comment on; 3 comments made/);
+    assert.match(renderTeamFeatures({ ...base, engage: null }).join('\n'), /never assume it isn't set up/);
 });
 
 console.log(`\n${passed}/${total} passed`);
