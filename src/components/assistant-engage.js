@@ -264,6 +264,7 @@
             <button type="button" data-eng-scan class="btn-primary px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${w.scanning || state.busy === 'scan' || nothing ? 'disabled' : ''}>${w.scanning ? 'Looking…' : 'Find posts now'}</button>
           </div>
         </div>
+        ${state.openWatchOnce ? '<span hidden data-fold-open></span>' : ''}
         ${state.suggestNotes.length ? `<div class="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">${state.suggestNotes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>` : ''}
         <div class="grid gap-4 mt-4 md:grid-cols-2">
           <div>
@@ -381,6 +382,8 @@
         ${chipsHtml()}
         ${list.length ? list.map(cardHtml).join('') : `<p class="text-sm text-gray-600 bg-white border border-gray-200 rounded-xl p-6">${esc(empty)}</p>`}
       </div>`;
+    // One repaint only: after that fold.js remembers the card is open, and the user can close it again.
+    state.openWatchOnce = false;
     if (focused) {
       const f = document.getElementById(focused);
       if (f) { f.focus(); if (typeof caret === 'number' && f.setSelectionRange) try { f.setSelectionRange(caret, caret); } catch { /* not a text field */ } }
@@ -481,6 +484,8 @@
       };
       const added = ['topics', 'accounts', 'instagramAccounts', 'places'].some((k) => next[k] !== d[k]);
       state.suggestNotes = Array.isArray(s.notes) ? s.notes : [];
+      // What to look for starts folded (fold.js): open it once so the filled boxes and notes are seen.
+      state.openWatchOnce = true;
       if (added) {
         state.watchDraft = next;
         toastOk('Suggestions added to the boxes. Check them, remove any you don’t want, then press Save.');

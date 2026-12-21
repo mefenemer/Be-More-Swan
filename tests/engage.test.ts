@@ -449,6 +449,10 @@ check('the tab puts suggestions in the boxes as unsaved edits', () => {
     const fn = ui.slice(ui.indexOf('async function suggestWatch'), ui.indexOf('async function scanNow'));
     assert.ok(!/save_watch/.test(fn), 'Suggest for me must not save');
     assert.match(fn, /state\.watchDraft = next/);
+    // What to look for starts folded: the card opens once so the filled boxes and notes are seen.
+    assert.match(fn, /state\.openWatchOnce = true/);
+    assert.match(ui, /state\.openWatchOnce \? '<span hidden data-fold-open><\/span>'/);
+    assert.match(ui, /<\/div>`;\n\s+\/\/ One repaint only[^\n]*\n\s+state\.openWatchOnce = false;/);
 });
 
 check('the Social Media chat knows the Engage tab only while the flag is on', () => {

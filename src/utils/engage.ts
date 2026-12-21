@@ -774,6 +774,7 @@ export async function suggestWatch(
         ? 'Instagram accounts couldn’t be checked just now, so I left that box alone. Press Suggest for me again later.'
         : `Instagram accounts couldn’t be checked: ${INSTAGRAM_PROBLEM_TEXT[igChecked.connection].replace(/\s*The next scan will try again\.?/, '')}`);
     else if (igNames.length && !igChecked.confirmed.length) notes.push('None of the Instagram accounts I thought of could be confirmed, so I left that box alone.');
+    if (picked && !liKeep.length && ok.some((x) => x.kind === 'li')) notes.push('No LinkedIn people stood out as posting about these topics this month, so I left that box alone. Add people you already follow there.');
     if (fbKeep.length) notes.push('Facebook groups are suggestions to join and open yourself. Check each group’s rules before posting: many ban promotion.');
 
     if (topics.length || liKeep.length || igChecked.confirmed.length || fbKeep.length) await chargeHelper(db, organisationId, assistantId, `engage-suggest-${assistantId}`);
