@@ -10,7 +10,12 @@
  * src/config/engage.ts for why that is the design. Above the list, the weekly report: followers, the
  * week's posts, comments made and the goals Engage serves.
  *
- * Behind the `engage_tab` feature flag: the endpoint answers 404 { code: 'off' } and this hides the tab.
+ * Since 2026-12-21 this is the "Join conversations" section of the Engagement tab (assistant-engagement.js),
+ * beside Replies (comments + messages). The weekly report renders above both sections, into
+ * #engage-report-host.
+ *
+ * Behind the `engage_tab` feature flag: the endpoint answers 404 { code: 'off' } and the section (and the
+ * report) are hidden; the Engagement tab is then Replies alone.
  *
  * Backed by netlify/functions/engage.ts. Vanilla IIFE assigning window.AssistantEngage. Handlers are bound
  * ONCE to `document` and scoped to the host, never from render(). Every server value is escaped: post
@@ -51,7 +56,7 @@
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
   const host = () => document.getElementById('engage-host');
-  const tabButton = () => document.getElementById('maintab-btn-engage');
+  const reportHost = () => document.getElementById('engage-report-host');
   const toastOk = (m) => window.showToast?.(m, { icon: '✅' });
   const toastErr = (m) => window.showToast?.(m, { icon: '⚠️' });
   const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-GB'));
@@ -70,14 +75,6 @@
   }
 
   const PLATFORM_NAMES = { linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook' };
-
-  function showTab(on) {
-    const b = tabButton();
-    if (!b) return;
-    b.classList.toggle('hidden', !on);
-    // `hidden` loses to inline-flex in style.css, so the display is pinned as well.
-    b.style.display = on ? '' : 'none';
-  }
 
   async function load() {
     if (!state.assistantId) return;
@@ -98,20 +95,13 @@
     } finally {
       state.loaded = true;
     }
-    showTab(!state.off);
     setBadge();
     schedulePoll();
     render();
   }
 
-  function setBadge() {
-    const b = document.getElementById('engage-badge');
-    if (!b) return;
-    const n = state.off ? 0 : (state.counts.new || 0);
-    b.textContent = n > 99 ? '99+' : String(n);
-    b.classList.toggle('hidden', !n);
-    b.style.display = n ? '' : 'none';
-  }
+  // The tab badge is the Engagement tab's: it adds these to the comments and messages waiting.
+  function setBadge() { window.AssistantEngagement?.update?.(); }
 
   function schedulePoll() {
     clearTimeout(state.pollTimer);
@@ -352,7 +342,15 @@
       </article>`;
   }
 
+  /** The weekly report, above both sections of the Engagement tab. Nothing while Engage is off. */
+  function renderReport() {
+    const el = reportHost();
+    if (!el) return;
+    el.innerHTML = state.loaded && !state.off && !state.notSetUp ? reportHtml() : '';
+  }
+
   function render() {
+    renderReport();
     const el = host();
     if (!el) return;
     if (!state.loaded) { el.innerHTML = '<p class="text-sm text-gray-600 p-4">Loading…</p>'; return; }
@@ -374,7 +372,6 @@
     el.innerHTML = `
       <div class="space-y-4">
         ${state.error ? `<p class="text-sm text-red-600" role="alert">${esc(state.error)}</p>` : ''}
-        ${reportHtml()}
         ${watchHtml()}
         ${pasteHtml()}
         ${rulesHtml()}
@@ -624,5 +621,8 @@
       if (state.loaded) load();
     },
     reload: load,
+    renderReport,
+    /** For the Engagement tab's shell: whether "Join conversations" shows, and its count of new posts. */
+    summary() { return { available: state.loaded && !state.off, loaded: state.loaded, counts: state.counts }; },
   };
 })();

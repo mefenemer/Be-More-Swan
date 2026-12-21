@@ -37,9 +37,9 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('always', 'The Lead Generator\'s Discussions tab: what it watches and how many threads wait, as counts — never the threads or the drafted replies', [
         'discussion_watches', 'discussions',
     ], 'What your Lead Generator watches on forums, and how many threads are waiting'),
-    ...group('always', 'The Social Media assistant\'s Engage tab, while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
+    ...group('always', 'The Social Media assistant\'s Engage section (Join conversations on its Engagement tab), while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
         'engage_watches', 'engage_suggestions',
-    ], 'What your Social Media assistant looks for on its Engage tab, and how many posts are waiting'),
+    ], 'What your Social Media assistant looks for under Join conversations, and how many posts are waiting'),
     ...group('always', 'Plan and task balance, as every chat reads it (chat-plan-snapshot.ts)', [
         'plans', 'usage_counters',
     ], 'Your plan and the tasks used this month'),
@@ -59,7 +59,7 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
         // Why now Phase 2: the same Watch list's website and SEC checks (lead-site-watch.ts).
         'lead_site_watch', 'lead_site_watch_signals',
     ]),
-    ...group('on_request', 'The daily follower snapshots behind the Engage tab\'s weekly report (engage.ts)', [
+    ...group('on_request', 'The daily follower snapshots behind the Engagement tab\'s weekly report (engage.ts)', [
         'engage_snapshots',
     ]),
     ...group('on_request', 'Task detail: what spent tasks this month and bonus tasks', ['task_ledger', 'task_bonus', 'chat_task_tally', 'task_cost_acceptances']),
@@ -110,10 +110,10 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('never', 'Guest review links: private addresses, and names and comments typed by people outside the workspace. Guest text reaches a model only on the user\'s click', [
         'review_links', 'review_link_responses',
     ]),
-    ...group('never', 'Facebook and Instagram messages: words typed by people outside the workspace, sent privately to the business. Read only by the Social Media assistant\'s Messages tab and its own chat (meta-messaging.ts)', ['social_conversations', 'social_messages']),
+    ...group('never', 'Facebook and Instagram messages: words typed by people outside the workspace, sent privately to the business. Read only by the Social Media assistant\'s Engagement tab (Replies) and its own chat (meta-messaging.ts)', ['social_conversations', 'social_messages']),
     ...group('never', 'Meeting pick-up bookkeeping (meeting-pickup.ts): which Google Meet, Teams and Zoom meetings were seen and written up. The minutes themselves are meeting records the Note Taker owns', ['meeting_imports', 'meeting_pickup_state']),
     ...group('never', 'Note Taker bot bookkeeping (meeting-bot-db.ts): which calls a bot was sent to, its state and charge. The minutes themselves are meeting records the Note Taker owns', ['meeting_bots']),
-    ...group('never', 'LinkedIn Company Page comments: words typed by people outside the workspace (no names are kept). Read only by the Social Media assistant\'s own chat and Comments tab (page-comments.ts)', ['page_comments']),
+    ...group('never', 'LinkedIn Company Page comments: words typed by people outside the workspace (no names are kept). Read only by the Social Media assistant\'s own chat and Engagement tab (Replies) (page-comments.ts)', ['page_comments']),
     ...group('never', 'Secrets and connection credentials', [
         'vault_secrets', 'api_keys', 'system_connections', 'workspace_integrations', 'stripe_connect_accounts',
         'newsletter_sending_domains', 'webhook_endpoints',

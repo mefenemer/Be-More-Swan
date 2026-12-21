@@ -594,7 +594,7 @@ export async function draftReply(
     db: Db, organisationId: number, assistantId: number, id: number, instruction: string | null,
 ): Promise<{ ok: true; comment: CommentView } | { ok: false; status: number; error: string; code?: string }> {
     const row = await loadComment(db, organisationId, assistantId, id);
-    if (!row) return { ok: false, status: 404, error: 'That comment isn’t on this assistant’s Comments tab.' };
+    if (!row) return { ok: false, status: 404, error: 'That comment isn’t in this assistant’s Replies (on its Engagement tab).' };
     if (row.c.status === 'replied') return { ok: false, status: 409, error: 'This comment already has a reply.' };
     if (await isGlobalAiDisabled()) return { ok: false, status: 503, error: 'AI services are temporarily unavailable. Please try again later.' };
     const credit = await meterInteraction(db, organisationId, 'helpers');
@@ -658,7 +658,7 @@ export async function postReply(
     db: Db, organisationId: number, assistantId: number, id: number, text: string | null, userId: number | null,
 ): Promise<{ ok: true; comment: CommentView; warning?: string } | { ok: false; status: number; error: string; code?: string }> {
     const row = await loadComment(db, organisationId, assistantId, id);
-    if (!row) return { ok: false, status: 404, error: 'That comment isn’t on this assistant’s Comments tab.' };
+    if (!row) return { ok: false, status: 404, error: 'That comment isn’t in this assistant’s Replies (on its Engagement tab).' };
     if (row.c.status === 'replied') return { ok: false, status: 409, error: 'This comment already has a reply.' };
     const reply = tidyReply(text ?? row.c.draftReply ?? '');
     if (!reply) return { ok: false, status: 400, error: 'Write a reply first.' };
@@ -790,7 +790,7 @@ export async function buildCommentsChatBlock(db: Db, organisationId: number, ass
         const lines = fresh.map((c) => `#${c.id} · ${c.platform} · ${c.authorLabel} · "${c.body.replace(/\s+/g, ' ').slice(0, 140)}"${c.postExcerpt ? ` · on: "${c.postExcerpt.slice(0, 60)}"` : ''}${c.draftReply ? ' · reply drafted' : ''}`);
         const meta = metaCommentsEnabled();
         const where = meta ? "the business's LinkedIn Company Page, Facebook Page and Instagram account" : "the business's LinkedIn Company Page";
-        return `YOUR COMMENTS TAB — comments people left on the posts you published to ${where}, fetched every few hours (the tab's "Check for new comments" button fetches now). ${connected ? 'An account is connected.' : meta ? 'No Company Page, Facebook Page or Instagram account is connected, so no comments are fetched: the user connects one in Connections.' : 'No LinkedIn Company Page is connected, so no comments are fetched: to get them, the user reconnects LinkedIn in Connections and chooses "A Company Page". Comments on a personal LinkedIn profile, Facebook, Instagram or X are not fetched.'}
+        return `YOUR COMMENTS TAB — comments people left on the posts you published to ${where}, fetched every few hours (the "Check for new comments" button fetches now). The user sees them on your Engagement tab, under Replies, in one queue with any Facebook / Instagram messages; when you point them there, say "the Replies section of the Engagement tab" (there is no Comments tab any more). ${connected ? 'An account is connected.' : meta ? 'No Company Page, Facebook Page or Instagram account is connected, so no comments are fetched: the user connects one in Connections.' : 'No LinkedIn Company Page is connected, so no comments are fetched: to get them, the user reconnects LinkedIn in Connections and chooses "A Company Page". Comments on a personal LinkedIn profile, Facebook, Instagram or X are not fetched.'}
 Comments: ${counts.new} new, ${counts.replied} replied, ${counts.dismissed} dismissed.${fresh.length ? `\nNew comments${counts.new > fresh.length ? ` (the ${fresh.length} most recent of ${counts.new})` : ''}:\n${lines.join('\n')}` : ''}
 
 To act on a comment, emit a comment_action_proposal uiElement — the user confirms on the card, and only their click changes anything:

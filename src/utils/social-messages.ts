@@ -344,7 +344,7 @@ export async function draftReply(
     db: Db, organisationId: number, assistantId: number, id: number, instruction: string | null,
 ): Promise<{ ok: true; conversation: ConversationView } | { ok: false; status: number; error: string; code?: string }> {
     const row = await loadConversation(db, organisationId, assistantId, id);
-    if (!row) return { ok: false, status: 404, error: 'That conversation isn’t on this assistant’s Messages tab.' };
+    if (!row) return { ok: false, status: 404, error: 'That conversation isn’t in this assistant’s Replies (on its Engagement tab).' };
     if (await isGlobalAiDisabled()) return { ok: false, status: 503, error: 'AI services are temporarily unavailable. Please try again later.' };
     const platform: MessagingPlatform = row.platform === 'instagram' ? 'instagram' : 'facebook';
     const [sender, knowledgeBlock, rulesBlock, voice, roleKey, history] = await Promise.all([
@@ -449,7 +449,7 @@ export async function sendReply(
     // Made once per send, so the after-commit retry of recordSent hits the same key, never a second row.
     const placeholderMid = `pending:${id}:${randomUUID()}`;
     const first = await loadConversation(db, organisationId, assistantId, id);
-    if (!first) return { ok: false, status: 404, error: 'That conversation isn’t on this assistant’s Messages tab.' };
+    if (!first) return { ok: false, status: 404, error: 'That conversation isn’t in this assistant’s Replies (on its Engagement tab).' };
     const platform: MessagingPlatform = first.platform === 'instagram' ? 'instagram' : 'facebook';
     const reply = tidyReply(text ?? first.draftReply ?? '', platform);
     if (!reply) return { ok: false, status: 400, error: 'Write a reply first.' };
@@ -467,7 +467,7 @@ export async function sendReply(
         }).from(socialConversations)
             .where(and(eq(socialConversations.id, id), eq(socialConversations.organisationId, organisationId), eq(socialConversations.aiAssistantId, assistantId)))
             .limit(1);
-        if (!row) return { ok: false as const, status: 404, error: 'That conversation isn’t on this assistant’s Messages tab.' };
+        if (!row) return { ok: false as const, status: 404, error: 'That conversation isn’t in this assistant’s Replies (on its Engagement tab).' };
         if (!row.open) return { ok: false as const, status: 409, error: REFUSAL_COPY.window_closed, code: 'window_closed' };
 
         // The same text as the latest reply, with nothing new from them since, is a repeat — a double
@@ -656,7 +656,7 @@ export async function buildMessagesChatBlock(db: Db, organisationId: number, ass
             : connection.needsReconnect
                 ? 'Facebook / Instagram is connected but messages aren’t switched on for it yet: the user reconnects Facebook (and Instagram) in Connections and leaves the messaging permissions ticked.'
                 : 'Messages from the connected Facebook Page and Instagram account arrive here as they are sent.';
-        return `YOUR MESSAGES TAB — private messages people sent to the business's Facebook Page and Instagram account. ${state}
+        return `YOUR MESSAGES TAB — private messages people sent to the business's Facebook Page and Instagram account. The user sees them on your Engagement tab, under Replies, first in one queue with the comments on your posts; when you point them there, say "the Replies section of the Engagement tab" (there is no Messages tab any more). ${state}
 Conversations: ${counts.new} waiting, ${counts.replied} replied, ${counts.dismissed} dismissed.${lines.length ? `\nWaiting${counts.new > lines.length ? ` (the ${lines.length} most recent of ${counts.new})` : ''}:\n${lines.join('\n')}` : ''}
 Meta only lets the business reply within 24 hours of the person's last message ("reply window"). After that the reply can only be written in the Facebook or Instagram app.
 
