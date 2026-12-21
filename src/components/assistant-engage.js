@@ -433,6 +433,7 @@
       });
       state.watch = r.watch;
       state.watchDraft = null;
+      state.suggestNotes = [];
       toastOk('Saved.');
     });
   }

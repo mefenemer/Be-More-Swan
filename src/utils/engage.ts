@@ -770,7 +770,9 @@ export async function suggestWatch(
     const fbKeep = (picked?.facebook ?? []).slice(0, SUGGEST_MAX_PER_BOX);
     if (!picked && (liFound.length || fbFound.length)) notes.push('The LinkedIn people and Facebook groups found couldn’t be checked just now, so they were left out. Try again later.');
 
-    if (igChecked.connection) notes.push(`Instagram accounts couldn’t be checked: ${INSTAGRAM_PROBLEM_TEXT[igChecked.connection]}`);
+    if (igChecked.connection) notes.push(igChecked.connection === 'rate_limited' || igChecked.connection === 'failed'
+        ? 'Instagram accounts couldn’t be checked just now, so I left that box alone. Press Suggest for me again later.'
+        : `Instagram accounts couldn’t be checked: ${INSTAGRAM_PROBLEM_TEXT[igChecked.connection].replace(/\s*The next scan will try again\.?/, '')}`);
     else if (igNames.length && !igChecked.confirmed.length) notes.push('None of the Instagram accounts I thought of could be confirmed, so I left that box alone.');
     if (fbKeep.length) notes.push('Facebook groups are suggestions to join and open yourself. Check each group’s rules before posting: many ban promotion.');
 
