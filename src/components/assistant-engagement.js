@@ -50,12 +50,16 @@
       msg: msg && msg.available ? msg : null,
       eng: eng && eng.available ? eng : null,
       loaded: (!cmt || cmt.loaded) && (!msg || msg.loaded),
+      /** Every source has answered, so "what is waiting" is final. */
+      settled: (!cmt || cmt.loaded) && (!msg || msg.loaded) && (!eng || eng.loaded),
     };
   }
 
   const sum = (key, ...xs) => xs.reduce((n, x) => n + (x ? (x.counts[key] || 0) : 0), 0);
 
-  /** The section to show: the one chosen, else Replies when anyone waits (or Engage is off), else Join. */
+  /** The section to show: the one chosen, else Replies when anyone waits (or Engage is off), else Join.
+   *  The pick is made ONCE per visit (lock() below): re-picking on every count change would jump the
+   *  user to the other section the moment they cleared the last card in this one. */
   function current(s) {
     if (!s.eng) return 'replies';
     if (state.section) return state.section;
@@ -119,8 +123,14 @@
   }
 
   /** Repaint the shell and the badges. Called by each component after it renders or its counts move. */
+  /** Settle the landing section while the tab is open, as soon as every source has answered. */
+  function lock(s) {
+    if (!state.section && s.settled && isOpen()) state.section = current(s);
+  }
+
   function update() {
     const s = sources();
+    lock(s);
     setBadge('engagement-badge', sum('new', s.cmt, s.msg, s.eng));
     const section = current(s);
     const sw = $('engagement-switch');
@@ -141,6 +151,7 @@
   }
 
   function paintSection() {
+    lock(sources());
     const section = current(sources());
     if (section === 'join') window.AssistantEngage?.activate();
     else { window.AssistantMessages?.activate(); window.AssistantComments?.activate(); }

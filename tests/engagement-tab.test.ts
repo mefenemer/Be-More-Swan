@@ -77,7 +77,8 @@ function shell(sources: { cmt?: object | null; msg?: object | null; eng?: object
     };
     const document = {
         getElementById: (id: string) => els[id] || null,
-        querySelector: () => null,
+        // The Engagement tab is the open one (assistants.js marks it before activate()).
+        querySelector: (sel: string) => (sel === '.main-tab-btn.active-tab' ? { dataset: { maintab: 'engagement' } } : null),
         addEventListener: () => {},
     };
     vm.runInNewContext(read('src/components/assistant-engagement.js'), { window: win, document });
@@ -138,6 +139,30 @@ check("an old 'engage' link opens Join conversations; 'messages' opens Replies",
     s.api.activate('messages');
     assert.ok(!s.els['engagement-replies'].classList.contains('hidden'));
     assert.ok(s.calls.includes('msg') && s.calls.includes('cmt'));
+});
+
+check('clearing the last card does not jump to the other section', () => {
+    const cmt = { available: true, loaded: true, counts: counts(1), shown: 1, canSync: true };
+    const eng = { available: true, loaded: true, counts: { new: 5, commented: 0, dismissed: 0 } };
+    const s = shell({ cmt, eng });
+    s.api.activate();
+    assert.ok(!s.els['engagement-replies'].classList.contains('hidden'));
+    cmt.counts = counts(0, 1); cmt.shown = 0;   // the user replied to the last comment
+    s.api.update();
+    assert.ok(!s.els['engagement-replies'].classList.contains('hidden'), 'stayed on Replies');
+    assert.ok(s.els['engagement-join'].classList.contains('hidden'));
+});
+
+check('the landing pick waits for Engage to answer', () => {
+    const eng = { available: false, loaded: false, counts: { new: 0, commented: 0, dismissed: 0 } };
+    const s = shell({ cmt: { available: true, loaded: true, counts: counts(0), shown: 0, canSync: true }, eng });
+    s.api.activate();
+    Object.assign(eng, { available: true, loaded: true, counts: { new: 3, commented: 0, dismissed: 0 } });
+    s.api.update();
+    assert.ok(!s.els['engagement-join'].classList.contains('hidden'), 'lands on Join once Engage has posts');
+    eng.counts = { new: 0, commented: 3, dismissed: 0 };
+    s.api.update();
+    assert.ok(!s.els['engagement-join'].classList.contains('hidden'), 'and stays there');
 });
 
 check('with messages on, Replies says they come first', () => {
