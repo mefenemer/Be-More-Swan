@@ -11,7 +11,7 @@
 
 import { loadShopWatch, shopSnapshotForMentor, type ShopWatch } from './shop-mentor';
 import { and, asc, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
-import { aiAssistants, discussionWatches, discussions, goals, masterAssistants, masterPlans, mentorJobs, orgIntroOffer, orgOfferProfile, orgProducts, organisations, plans } from '../../db/schema';
+import { aiAssistants, discussionWatches, discussions, engageSuggestions, engageWatches, goals, masterAssistants, masterPlans, mentorJobs, orgIntroOffer, orgOfferProfile, orgProducts, organisations, plans } from '../../db/schema';
 import { tierCanGenerateVideo } from './ai-credits';
 import { MENTOR_ROLE_KEY } from './mentor-provision';
 import { SEAT_OCCUPYING_STATUSES, takesASeat } from './assistant-capacity';
@@ -34,6 +34,8 @@ import { getTaskCosts } from './task-costs';
 import { DISCUSSIONS_ENABLED, isDiscussionSource, sourceInfo } from '../config/discussion-sites';
 import { loadSiteDirectoryGaps } from './site-directory-store';
 import { listedSitesFilter } from './discussions';
+import { isFeatureEnabled } from './feature-flags';
+import { ENGAGE_FLAG } from '../config/engage';
 import { normalizeBrandKit } from './brand-kit';
 import { guidelinesPromptLines, hasGuidelines, normaliseGuidelines } from './brand-guidelines';
 
@@ -71,6 +73,12 @@ export interface MentorSnapshotData {
      * tables aren't there (unknown, not "not set up"); undefined = not read (older fixtures).
      */
     discussions?: Array<{ assistantId: number; topics: string[]; sites: string[]; enabled: boolean; newCount: number; repliedCount: number; lastScannedAt: Date | null }> | null;
+    /**
+     * Each Social Media assistant's Engage tab, as counts — never the posts or the drafted comments.
+     * undefined = the engage_tab flag is off for this workspace (the Mentor is told nothing about it);
+     * null = it couldn't be read (unknown, not "not set up").
+     */
+    engage?: Array<{ assistantId: number; topics: string[]; accounts: number; places: number; enabled: boolean; newCount: number; commentedThisWeek: number; lastScannedAt: Date | null }> | null;
     /** Today's task costs (Admin → Money → Task costs), for {{tasks.*}} in TEAM_FEATURES text. */
     costs?: TaskCosts;
     /**
@@ -317,7 +325,8 @@ export function brandLines(kitRaw: unknown, guidelinesRaw: unknown): string[] {
 export function renderTeamFeatures(d: MentorSnapshotData): string[] {
     const others = d.team.filter((t) => t.state !== 'archived');
     const roles = [...new Set(others.map((t) => t.roleKey).filter((k): k is string => !!k && !!TEAM_FEATURES[k]?.length))];
-    if (!roles.length) return [];
+    const engage = renderEngageLines(d, others);
+    if (!roles.length) return engage.length ? ['', ENGAGE_HEADER, ...engage] : [];
     const out = ['', 'WHAT YOUR TEAM CAN DO (newer features — suggest one only when it fits a goal or gap; only for an ACTIVE assistant, otherwise say what resuming it would add; the user sets it up there, you have no card for it):'];
     for (const k of roles) {
         const names = others.filter((t) => t.roleKey === k).map((t) => t.name).join(', ');
@@ -334,6 +343,24 @@ export function renderTeamFeatures(d: MentorSnapshotData): string[] {
         if (!w || !w.topics.length) { out.push(`- ${t.name}'s Discussions: not set up yet (no topics).`); continue; }
         const last = w.lastScannedAt ? `last scan ${w.lastScannedAt.toISOString().slice(0, 10)}` : 'never scanned yet';
         out.push(`- ${t.name}'s Discussions: watching ${w.topics.map((x) => `"${x}"`).join(', ')} on ${w.sites.join(', ') || 'no sites'}; daily scan ${w.enabled ? 'on' : 'off'}; ${last}; ${w.newCount} new thread${w.newCount === 1 ? '' : 's'} waiting for a reply, ${w.repliedCount} replied.`);
+    }
+    if (engage.length) out.push(ENGAGE_HEADER, ...engage);
+    return out;
+}
+
+const ENGAGE_HEADER = 'ENGAGE TAB (Social Media assistant; switched on for this workspace) — finds other people\'s LinkedIn, Instagram and Facebook posts worth commenting on and drafts each comment; the user posts every comment themselves from their own profile or Page (the platforms ban automated comments), then marks it commented. Only an ACTIVE Social Media assistant scans; for one that is paused, say what resuming it would add. A weekly report on the tab compares followers and comments made. Thoughtful comments in the right places are how a small business gets seen by new people between its own posts — suggest it when a follower, reach or engagement goal is behind. To fill its "What to look for" settings (topics, LinkedIn and Instagram accounts, Facebook groups), the user presses "Suggest for me" on the Engage tab: it uses what the business has told us and checks every account and group is real. Never name specific accounts or groups yourself as if you knew they exist. "Find posts now" costs one task; you have no card for Engage.';
+
+/** Where each Social Media assistant's Engage tab stands, one line each. Empty when the flag is off. Pure. */
+function renderEngageLines(d: MentorSnapshotData, team: MentorSnapshotData['team']): string[] {
+    if (d.engage === undefined) return [];
+    const out: string[] = [];
+    for (const t of team.filter((x) => x.roleKey === 'social_media_manager')) {
+        if (d.engage === null) { out.push(`- ${t.name}'s Engage: can't be read just now — ask, never assume it isn't set up.`); continue; }
+        const w = d.engage.find((x) => x.assistantId === t.id);
+        if (!w || (!w.topics.length && !w.accounts && !w.places)) { out.push(`- ${t.name}'s Engage${t.state === 'active' ? '' : ' (assistant not active)'}: not set up yet (nothing to look for). "Suggest for me" on the Engage tab fills it in.`); continue; }
+        if (!w.topics.length && !w.accounts) { out.push(`- ${t.name}'s Engage${t.state === 'active' ? '' : ' (assistant not active)'}: only Facebook groups or Pages saved, which can't be scanned on their own — it needs a topic or an account to find posts.`); continue; }
+        const last = w.lastScannedAt ? `last looked ${w.lastScannedAt.toISOString().slice(0, 10)}` : 'never looked yet';
+        out.push(`- ${t.name}'s Engage${t.state === 'active' ? '' : ' (assistant not active, so no scans run until it is resumed)'}: topics ${w.topics.map((x) => `"${x}"`).join(', ') || 'none'}; ${w.accounts} account${w.accounts === 1 ? '' : 's'} and ${w.places} Facebook group${w.places === 1 ? '' : 's'} or Page${w.places === 1 ? '' : 's'} watched; morning scan ${w.enabled ? 'on' : 'off'}; ${last}; ${w.newCount} new post${w.newCount === 1 ? '' : 's'} to comment on; ${w.commentedThisWeek} comment${w.commentedThisWeek === 1 ? '' : 's'} made in the last 7 days.`);
     }
     return out;
 }
@@ -477,6 +504,30 @@ export async function loadMentorSnapshotData(db: Db, orgId: number, userId: numb
         }));
     }, null as MentorSnapshotData['discussions']);
 
+    // The Social Media assistants' Engage tabs, as counts (db/z-engage.sql) — only while the engage_tab
+    // flag is on for this workspace; otherwise the Mentor is told nothing about Engage.
+    const socialIds = team.filter((t: any) => t.roleKey === 'social_media_manager').map((t: any) => t.id as number);
+    const engageOn = socialIds.length ? await isFeatureEnabled(orgId, ENGAGE_FLAG).catch(() => false) : false;
+    const engageState = !engageOn ? undefined : await optional(async () => {
+        const [watches, counts, recent] = await Promise.all([
+            db.select({ assistantId: engageWatches.aiAssistantId, topics: engageWatches.topics, accounts: engageWatches.accounts, places: engageWatches.places, enabled: engageWatches.enabled, lastScannedAt: engageWatches.lastScannedAt })
+                .from(engageWatches).where(and(eq(engageWatches.organisationId, orgId), inArray(engageWatches.aiAssistantId, socialIds))),
+            db.select({ assistantId: engageSuggestions.aiAssistantId, n: count() }).from(engageSuggestions)
+                .where(and(eq(engageSuggestions.organisationId, orgId), inArray(engageSuggestions.aiAssistantId, socialIds), eq(engageSuggestions.status, 'new')))
+                .groupBy(engageSuggestions.aiAssistantId),
+            db.select({ assistantId: engageSuggestions.aiAssistantId, n: count() }).from(engageSuggestions)
+                .where(and(eq(engageSuggestions.organisationId, orgId), inArray(engageSuggestions.aiAssistantId, socialIds), eq(engageSuggestions.status, 'commented'), sql`${engageSuggestions.decidedAt} > now() - interval '7 days'`))
+                .groupBy(engageSuggestions.aiAssistantId),
+        ]);
+        const n = (rows: any[], id: number) => Number(rows.find((c) => c.assistantId === id)?.n ?? 0);
+        return (watches as any[]).map((w) => ({
+            assistantId: w.assistantId, topics: (w.topics ?? []) as string[], accounts: ((w.accounts ?? []) as string[]).length,
+            places: ((w.places ?? []) as string[]).length, enabled: !!w.enabled,
+            newCount: n(counts as any[], w.assistantId), commentedThisWeek: n(recent as any[], w.assistantId),
+            lastScannedAt: w.lastScannedAt ? new Date(w.lastScannedAt) : null,
+        }));
+    }, null as MentorSnapshotData['engage']);
+
     // The site page directory's gaps (site-directory-store.ts). Never throws.
     const websiteGaps = await loadSiteDirectoryGaps(db, orgId);
     // The shop's facts (shop-mentor.ts). Never throws; null = no shop.
@@ -486,6 +537,7 @@ export async function loadMentorSnapshotData(db: Db, orgId: number, userId: numb
         strategyDocs,
         research,
         discussions: discussionState,
+        engage: engageState,
         costs: await getTaskCosts(),
         websiteGaps,
         shop,
