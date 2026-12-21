@@ -67,6 +67,8 @@
     return data;
   }
 
+  const PLATFORM_NAMES = { linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook' };
+
   function showTab(on) {
     const b = tabButton();
     if (!b) return;
@@ -160,7 +162,7 @@
             </span>
           </li>`;
     }).join('') : '<li class="text-sm text-gray-600 py-1">No follower, reach or engagement goals yet. Set one on the Results tab and Engage will work toward it.</li>';
-    const byPlatform = Object.entries(r.comments.byPlatform || {}).map(([p, n]) => `${esc(n)} on ${esc(p[0].toUpperCase() + p.slice(1))}`).join(', ');
+    const byPlatform = Object.entries(r.comments.byPlatform || {}).map(([p, n]) => `${esc(n)} on ${esc(PLATFORM_NAMES[p] || p)}`).join(', ');
     return `
       <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm" aria-labelledby="engage-report-heading">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -328,7 +330,7 @@
           <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">${esc(t.platformLabel)}</span>
           <span class="px-2 py-0.5 rounded-full ${t.reason === 'watched_account' ? 'bg-purple-100 text-purple-800' : t.reason === 'pasted' ? 'bg-gray-100 text-gray-800' : 'bg-blue-100 text-blue-800'} font-bold">${esc(t.reasonLabel)}${t.matched ? `: ${esc(t.matched)}` : ''}</span>
           ${t.goalLabel ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">For: ${esc(t.goalLabel)}</span>` : ''}
-          <span class="text-gray-600">Score ${esc(t.score)}</span>
+          ${t.reason === 'pasted' ? '' : `<span class="text-gray-600">Score ${esc(t.score)}</span>`}
           ${t.postedLabel ? `<span class="text-gray-500">· ${esc(t.postedLabel)}</span>` : ''}
           ${t.status !== 'new' && t.decidedAt ? `<span class="text-gray-500">· ${t.status === 'commented' ? 'Commented' : 'Dismissed'} ${esc(when(t.decidedAt))}</span>` : ''}
         </div>
