@@ -37,6 +37,9 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('always', 'The Lead Generator\'s Discussions tab: what it watches and how many threads wait, as counts — never the threads or the drafted replies', [
         'discussion_watches', 'discussions',
     ], 'What your Lead Generator watches on forums, and how many threads are waiting'),
+    ...group('always', 'The Social Media assistant\'s Engage tab, while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
+        'engage_watches', 'engage_suggestions',
+    ], 'What your Social Media assistant looks for on its Engage tab, and how many posts are waiting'),
     ...group('always', 'Plan and task balance, as every chat reads it (chat-plan-snapshot.ts)', [
         'plans', 'usage_counters',
     ], 'Your plan and the tasks used this month'),
@@ -56,8 +59,8 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
         // Why now Phase 2: the same Watch list's website and SEC checks (lead-site-watch.ts).
         'lead_site_watch', 'lead_site_watch_signals',
     ]),
-    ...group('on_request', 'The Social Media assistant\'s Engage tab: the topics and accounts it watches, the posts it suggested commenting on and which ones the user commented on, and the daily follower snapshots behind its weekly report (engage.ts). Strangers\' public posts, as Google summarised them', [
-        'engage_watches', 'engage_suggestions', 'engage_snapshots',
+    ...group('on_request', 'The daily follower snapshots behind the Engage tab\'s weekly report (engage.ts)', [
+        'engage_snapshots',
     ]),
     ...group('on_request', 'Task detail: what spent tasks this month and bonus tasks', ['task_ledger', 'task_bonus', 'chat_task_tally', 'task_cost_acceptances']),
     ...group('on_request', 'Drafting jobs in progress, and the compiled assistant brief', ['content_generation_jobs', 'ai_blueprints']),

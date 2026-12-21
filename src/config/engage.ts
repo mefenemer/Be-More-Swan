@@ -547,3 +547,41 @@ function weeklySuggestion(
     if (grew) return `${total} comments this week, and followers grew. Keep the same accounts and topics, and drop any that never give you a post worth commenting on.`;
     return `${total} comments this week. If followers aren't moving after two or three weeks, try different accounts to watch — people your ideal followers already follow.`;
 }
+
+// ── "Suggest for me" (What to look for) ─────────────────────────────────────────────────────────
+// The owner asks for the watch list to be filled from what the assistant knows about the business.
+// Topics come from the model. Accounts and groups do NOT: a model asked for "good accounts to follow"
+// names accounts that don't exist or went quiet years ago. So LinkedIn people and Facebook groups are
+// taken from real search results for the suggested topics, and Instagram names the model offers are
+// kept only when Instagram itself says the account exists (src/utils/engage-instagram.ts).
+
+/** Topics searched for accounts and groups, and searches per topic per platform. */
+export const SUGGEST_TOPICS_SEARCHED = 3;
+/** Most new entries one "Suggest for me" adds per box. */
+export const SUGGEST_MAX_PER_BOX = 5;
+
+export interface FoundSource { key: string; label: string; evidence: string }
+
+/** LinkedIn search results → the people and Pages who wrote them, once each, with what they wrote. Pure. */
+export function linkedinAuthorsFromResults(results: ReadonlyArray<{ url: string; title?: string; snippet?: string }>): FoundSource[] {
+    const out = new Map<string, FoundSource>();
+    for (const r of results) {
+        const slug = postAuthorSlug(r.url);
+        if (!slug || out.has(slug) || !normaliseAccount(slug)) continue;
+        out.set(slug, { key: slug, label: displayNameFromSlug(slug) || slug, evidence: `${r.title ?? ''} — ${r.snippet ?? ''}`.slice(0, 300) });
+    }
+    return [...out.values()];
+}
+
+/** Facebook search results → the groups they came from, once each. Pages are left out: a search hit on a Page is usually one post, not a place people talk. Pure. */
+export function facebookGroupsFromResults(results: ReadonlyArray<{ url: string; title?: string; snippet?: string }>): FoundSource[] {
+    const out = new Map<string, FoundSource>();
+    for (const r of results) {
+        const place = normaliseFacebookPlace(r.url);
+        if (!place || !place.includes('/groups/') || out.has(place)) continue;
+        const name = (r.title ?? '').replace(/\s*\|\s*Facebook\s*$/i, '').trim();
+        out.set(place, { key: place, label: name || facebookPlaceLabel(place), evidence: `${r.title ?? ''} — ${r.snippet ?? ''}`.slice(0, 300) });
+    }
+    return [...out.values()];
+}
+

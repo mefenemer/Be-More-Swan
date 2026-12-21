@@ -107,6 +107,7 @@ import { TRY_AGAIN_BULK_MAX, TRY_AGAIN_GAP_DAYS, tryAgainBlock } from '../../src
 import { discussionActionFromUiElement, resolveDiscussionActionProposal } from '../../src/utils/chat-discussion-action';
 import { buildDiscussionsChatBlock } from '../../src/utils/discussions';
 import { buildCommentsChatBlock } from '../../src/utils/page-comments';
+import { buildEngageChatBlock } from '../../src/utils/engage';
 import { commentActionFromUiElement, resolveCommentActionProposal } from '../../src/utils/chat-comment-action';
 import { buildMessagesChatBlock } from '../../src/utils/social-messages';
 import { messageActionFromUiElement, resolveMessageActionProposal } from '../../src/utils/chat-message-action';
@@ -296,6 +297,10 @@ interface RouteContext {
     /** The Social Media assistant's Messages tab — its Facebook / Instagram conversations and the card
      *  that acts on them. src/utils/social-messages.ts buildMessagesChatBlock. Null on failure / before the SQL. */
     messagesBlock?: string | null;
+    /** The Social Media assistant's Engage tab — what it looks for, its new posts to comment on, and where
+     *  "Suggest for me" is. Same route as commentsBlock. src/utils/engage.ts buildEngageChatBlock. Null when
+     *  the engage_tab flag is off for the workspace, on failure, or before db/z-engage.sql. */
+    engageBlock?: string | null;
     /** This Lead Generator's Watch list (buying triggers Phase 2): what it watches, the news, and the card
      *  that changes it. Same routes as leadsSnapshot. src/utils/chat-watch-action.ts. */
     watchListBlock?: string | null;
@@ -3354,6 +3359,7 @@ NEVER say a post has been drafted, written, saved, scheduled or queued for revie
                 rc.contentSnapshot ?? 'YOUR POSTS — your list of posts could not be read this turn. Do not guess at what is drafted, scheduled or published: if the user asks about an existing post, say you cannot see it right now and point them to the "Posts" tab.',
                 rc.commentsBlock ?? '',
                 rc.messagesBlock ?? '',
+                rc.engageBlock ?? '',
                 // Before the JSON contract, deliberately. The block ends with up to four excerpts
                 // that are themselves finished social posts, so it is the last thing that should be
                 // allowed to suggest a reply SHAPE — the envelope instruction has to come after it.
@@ -3809,6 +3815,11 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
     const messagesBlock = route.usesSocialMessages
         ? await buildMessagesChatBlock(db, orgId, session.aiAssistantId)
         : null;
+    // Its Engage tab (src/utils/engage.ts) — per turn, so a post marked commented a moment ago isn't
+    // offered again. Null while the engage_tab flag is off for this workspace.
+    const engageBlock = route.usesPageComments
+        ? await buildEngageChatBlock(db, orgId, session.aiAssistantId)
+        : null;
     // Its Watch list (src/utils/chat-watch-action.ts) — per turn, null before db/z-lead-watch.sql is applied.
     const watchListBlock = route.usesLeadSnapshot
         ? await buildWatchActionsChatBlock(db, orgId, session.aiAssistantId)
@@ -3936,6 +3947,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         discussionsBlock,
         commentsBlock,
         messagesBlock,
+        engageBlock,
         watchListBlock,
         campaignsSnapshot,
         taskCosts: await getTaskCosts(),

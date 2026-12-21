@@ -10,6 +10,7 @@
 //   POST { action: 'redraft',    assistantId, id, instruction? }                → { suggestion }
 //   POST { action: 'report',     assistantId }                                  → { report }
 //   POST { action: 'draft_from_paste', assistantId, url, text, author? }         → { suggestion }   (a post the user found themselves)
+//   POST { action: 'suggest_watch', assistantId }                                → { suggestions{ topics, linkedin, instagram, facebook, notes } }  (saves nothing)
 //
 // Nothing here comments, likes or posts anywhere. See src/config/engage.ts.
 
@@ -19,7 +20,7 @@ import { getDb } from '../../db/client';
 import { aiAssistants } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import {
-    draftFromPaste, isEngageEnabled, listEngage, redraftSuggestion, saveDraft, saveWatch, setSuggestionStatus, startScan, takeSnapshot, weeklyReport,
+    draftFromPaste, isEngageEnabled, suggestWatch, listEngage, redraftSuggestion, saveDraft, saveWatch, setSuggestionStatus, startScan, takeSnapshot, weeklyReport,
 } from '../../src/utils/engage';
 import {
     ENGAGE_STATUSES, MAX_ACCOUNTS, MAX_DAILY_LIMIT, MAX_PLACES, MAX_TOPICS, MIN_DAILY_LIMIT, unreadableAccounts, unreadableFacebookPlaces, type EngageStatus,
@@ -105,6 +106,10 @@ export default withLambda(async (event) => {
         if (action === 'redraft') {
             const r = await redraftSuggestion(db, orgId, assistantId, id, typeof body.instruction === 'string' ? body.instruction : null);
             return r.ok ? json(200, { suggestion: r.suggestion }) : json(502, { error: r.error });
+        }
+        if (action === 'suggest_watch') {
+            const r = await suggestWatch(db, orgId, assistantId);
+            return r.ok ? json(200, { suggestions: r.suggestions }) : json(r.status, { error: r.error, code: r.code });
         }
         if (action === 'draft_from_paste') {
             const r = await draftFromPaste(db, orgId, assistantId, { url: body.url, text: body.text, author: body.author });
