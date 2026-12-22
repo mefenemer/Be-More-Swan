@@ -74,7 +74,7 @@ export default withLambda(async (event) => {
             const status = body.status === 'new' || body.status === 'dismissed' ? body.status : null;
             if (!status) return json(400, { error: 'status must be new or dismissed.' });
             const c = await setCommentStatus(db, orgId, assistantId, id, status, userId ?? null);
-            return c ? json(200, { comment: c }) : json(404, { error: 'That comment isn’t on this assistant’s Comments tab, or it already has a reply.' });
+            return c ? json(200, { comment: c }) : json(404, { error: 'That comment isn’t in this assistant’s Replies (on its Engagement tab), or it already has a reply.' });
         }
         return json(400, { error: `Unknown action "${action}".` });
     } catch (err) {
