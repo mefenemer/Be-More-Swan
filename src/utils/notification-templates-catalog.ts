@@ -471,7 +471,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         category: 'Assistants',
         type: 'social_message_received',
         title: 'Someone messaged you on {{platform.name}}',
-        message: 'It is on {{assistant.name}}’s Messages tab, with a reply ready to draft. Meta only lets you answer within 24 hours of their last message.',
+        message: 'It is in Replies on {{assistant.name}}’s Engagement tab, with a reply ready to draft. Meta only lets you answer within 24 hours of their last message.',
         variables: [
             ASSISTANT_NAME,
             v('platform.name', 'Facebook or Instagram', 'Instagram'),
@@ -484,7 +484,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         category: 'Assistants',
         type: 'social_message_window_closing',
         title: '4 hours left to answer {{person.name}} on {{platform.name}}',
-        message: 'After that Meta closes the conversation and the reply can only be written in the {{platform.name}} app. It is on {{assistant.name}}’s Messages tab.',
+        message: 'After that Meta closes the conversation and the reply can only be written in the {{platform.name}} app. It is in Replies on {{assistant.name}}’s Engagement tab.',
         variables: [
             ASSISTANT_NAME,
             v('platform.name', 'Facebook or Instagram', 'Instagram'),

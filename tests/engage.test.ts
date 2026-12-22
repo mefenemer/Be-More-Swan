@@ -261,10 +261,12 @@ check('the endpoint, the worker and the daily tick all check the engage_tab flag
     assert.match(read('db/z-engage.sql'), /'engage_tab', false, 0/);
 });
 
-check('the tab is hidden until the server says yes', () => {
+check('Join conversations is hidden until the server says yes', () => {
     const html = read('assistant-detail.html');
-    assert.match(html, /id="maintab-btn-engage"[^>]*style="display:none"[^>]*class="main-tab-btn hidden"/);
-    assert.match(html, /<div id="engage-host"><\/div>/);
+    assert.match(html, /<div id="engagement-join" class="hidden">\s*<div id="engage-host"><\/div>/);
+    assert.match(html, /<div id="engagement-switch" class="hidden"><\/div>/);
+    assert.match(read('src/components/assistant-engage.js'), /available: state\.loaded && !state\.off/);
+    assert.match(read('src/components/assistant-engagement.js'), /if \(!s\.eng\) return 'replies';/);
     assert.match(read('src/components/assistant-engage.js'), /state\.off = err\.code === 'off'/);
     assert.match(read('src/components/assistant-dashboard-registry.js'), /engageTab: \{ label: 'Engage' \}/);
     assert.match(read('workspace.html'), /<script src="\/src\/components\/assistant-engage\.js"><\/script>/);

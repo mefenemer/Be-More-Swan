@@ -227,13 +227,14 @@ async function main() {
     });
 
     // ── The tab ──────────────────────────────────────────────────────────────────────────────
-    await check('the tab is wired into the page and hides itself where messages are off or not set up', () => {
+    await check('messages are wired into the Engagement tab and hide where they are off or not set up', () => {
         const comp = read('src/components/assistant-messages.js');
-        assert.ok(comp.includes("btn.classList.toggle('hidden', state.notSetUp || (!state.connection.enabled && !any));"));
-        assert.ok(read('assistant-detail.html').includes('id="maintab-btn-messages"'));
+        assert.ok(comp.includes('return state.notSetUp || (!state.connection.enabled && !any);'));
+        assert.ok(comp.includes("available: state.loaded && !hiddenHere()"), 'Replies leaves messages out where they are off');
+        assert.ok(read('assistant-detail.html').includes('id="maintab-btn-engagement"'));
         assert.ok(read('assistant-detail.html').includes('<div id="messages-host"></div>'));
         assert.ok(read('workspace.html').includes('<script src="/src/components/assistant-messages.js"></script>'));
-        assert.ok(read('assistants.js').includes("if (name === 'messages') window.AssistantMessages?.activate();"));
+        assert.ok(read('assistants.js').includes("if (cfg.messagesTab) window.AssistantMessages?.init("));
         assert.ok(read('src/components/assistant-dashboard-registry.js').includes("messagesTab: { label: 'Messages' },"));
     });
     await check('every server value on the tab and the card is escaped', () => {

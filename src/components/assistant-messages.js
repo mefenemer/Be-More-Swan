@@ -1,7 +1,9 @@
 /**
  * src/components/assistant-messages.js
- * Messages tab — the Social Media assistant's Facebook Page + Instagram messages (registry `messagesTab`).
- * docs/meta-messages-plan.md, Phase 2.
+ * Messages — the Social Media assistant's Facebook Page + Instagram messages (registry `messagesTab`).
+ * docs/meta-messages-plan.md, Phase 2. Since 2026-12-21 they are part of the Replies section of the
+ * Engagement tab (assistant-engagement.js), FIRST in one queue with the comments: that file draws the
+ * heading, the Waiting / Replied / Dismissed filter and the empty state; this one draws the cards.
  *
  * Private messages people sent to the business's Facebook Page or Instagram account, delivered by
  * Meta's webhook (meta-webhook.ts). On each conversation the assistant drafts a reply in the brand's
@@ -85,24 +87,28 @@
     } finally {
       state.loaded = true;
     }
-    // Not set up on this database, or switched off here with nothing ever arrived: no tab at all
-    // (prod until Meta approves messaging). A plain load error keeps the tab, so the error shows.
-    const btn = document.getElementById('maintab-btn-messages');
-    if (btn && !state.error) {
-      const any = (state.counts.new || 0) + (state.counts.replied || 0) + (state.counts.dismissed || 0) > 0;
-      btn.classList.toggle('hidden', state.notSetUp || (!state.connection.enabled && !any));
-    }
     setBadge();
     render();
   }
 
-  function setBadge() {
-    const b = document.getElementById('messages-badge');
-    if (!b) return;
-    const n = state.counts.new || 0;
-    b.textContent = n > 99 ? '99+' : String(n);
-    b.classList.toggle('hidden', !n);
-    b.style.display = n ? '' : 'none';
+  // The tab badge is the Engagement tab's: it adds these to the comments and Engage posts waiting.
+  function setBadge() { window.AssistantEngagement?.update?.(); }
+
+  /** Not set up on this database, or switched off here with nothing ever arrived: no messages at all
+   *  (prod until Meta approves messaging) — Replies is then comments alone. A plain load error keeps
+   *  them, so the error shows. */
+  function hiddenHere() {
+    if (state.error) return false;
+    const any = (state.counts.new || 0) + (state.counts.replied || 0) + (state.counts.dismissed || 0) > 0;
+    return state.notSetUp || (!state.connection.enabled && !any);
+  }
+
+  /** The cards under the filter. Waiting ones by the 24-hour clock: the soonest to close first, closed last. */
+  function shownList() {
+    const list = state.conversations.filter((c) => c.status === state.filter);
+    if (state.filter !== 'new') return list;
+    const closes = (c) => (c.windowOpen && c.windowClosesAt ? new Date(c.windowClosesAt).getTime() : Infinity);
+    return list.slice().sort((a, b) => closes(a) - closes(b));
   }
 
   // ── Rendering ──────────────────────────────────────────────────────────────
@@ -122,14 +128,6 @@
     return { label: h ? `${h}h ${m}m left to reply` : `${m}m left to reply`, urgent: ms < 4 * 3600000 };
   }
 
-  function headerHtml() {
-    return `
-      <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
-        <h3 class="text-base font-bold text-gray-900">Messages from Facebook and Instagram</h3>
-        <p class="text-sm text-gray-600 mt-1">Private messages people send your Facebook Page and Instagram account arrive here. ${esc(state.assistantName || 'Your assistant')} drafts a reply in your brand’s voice — you edit it and press “Send”. Nothing is sent until you do. Meta only lets you reply within 24 hours of their last message.</p>
-      </section>`;
-  }
-
   function connectionHtml() {
     const c = state.connection;
     if (!c.enabled) return '';
@@ -142,12 +140,6 @@
         <span class="font-bold">Reconnect Facebook to see your messages here.</span> In Connections, reconnect Facebook (and Instagram) and leave the messaging permissions ticked.</div>`;
     }
     return '';
-  }
-
-  function chipsHtml() {
-    const chip = (key, label) => `
-      <button type="button" data-msg-filter="${key}" aria-pressed="${state.filter === key}" class="px-3 py-1.5 text-xs font-bold rounded-full border transition ${state.filter === key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-300'}">${label} (${esc(state.counts[key] || 0)})</button>`;
-    return `<div class="flex flex-wrap gap-2" role="group" aria-label="Show conversations">${chip('new', 'Waiting')}${chip('replied', 'Replied')}${chip('dismissed', 'Dismissed')}</div>`;
   }
 
   function bubbleHtml(m) {
@@ -200,7 +192,7 @@
       <article class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm" data-msg-card="${c.id}">
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-bold">${esc(PLATFORM[c.platform] || 'Facebook')}</span>
-          <span class="font-bold text-gray-900">${esc(c.personLabel)}</span>
+          <span class="font-bold text-gray-900">${esc(c.personLabel)} messaged you</span>
           ${pill}
         </div>
         <div class="mt-3 space-y-2">${(c.messages || []).map(bubbleHtml).join('') || '<p class="text-sm text-gray-500">No messages to show.</p>'}</div>
@@ -214,29 +206,24 @@
   function render() {
     const el = host();
     if (!el) return;
-    if (!state.loaded) { el.innerHTML = '<p class="text-sm text-gray-600 p-4">Loading messages…</p>'; return; }
-    if (state.notSetUp) {
-      el.innerHTML = '<div class="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-700">Messages aren’t set up on this server yet.</div>';
-      return;
-    }
-    const list = state.conversations.filter((c) => c.status === state.filter);
-    const empty = state.filter === 'new'
-      ? (state.connection.receiving ? 'Nobody is waiting for a reply. New messages to your Facebook Page and Instagram account appear here.' : 'No messages yet.')
-      : state.filter === 'replied' ? 'Conversations you’ve answered are kept here.' : 'Conversations you dismiss are kept here, in case you change your mind.';
+    // Loading quietly: the comments below say "Loading…", and messages are often switched off here.
+    if (!state.loaded || hiddenHere()) { el.innerHTML = ''; window.AssistantEngagement?.update?.(); return; }
+    const list = shownList();
     const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
     const caret = focused && document.activeElement.selectionStart;
     el.innerHTML = `
       <div class="space-y-4">
         ${state.error ? `<p class="text-sm text-red-600" role="alert">${esc(state.error)}</p>` : ''}
-        ${headerHtml()}
         ${connectionHtml()}
-        ${chipsHtml()}
-        ${list.length ? list.map(cardHtml).join('') : `<p class="text-sm text-gray-600 bg-white border border-gray-200 rounded-xl p-6">${esc(empty)}</p>`}
+        ${list.map(cardHtml).join('')}
       </div>`;
+    // No cards and nothing to say: no gap in the Replies queue (the Engagement tab says when it is empty).
+    if (!list.length && !state.error && !connectionHtml()) el.innerHTML = '';
     if (focused) {
       const f = document.getElementById(focused);
       if (f) { f.focus(); if (typeof caret === 'number' && f.setSelectionRange) try { f.setSelectionRange(caret, caret); } catch { /* not a text field */ } }
     }
+    window.AssistantEngagement?.update?.();
   }
 
   // ── Actions ────────────────────────────────────────────────────────────────
@@ -344,7 +331,6 @@
     if (!el || !el.contains(e.target)) return;
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
-    if (b.dataset.msgFilter) { state.filter = b.dataset.msgFilter; render(); return; }
     if (b.dataset.msgDraft) { draft(Number(b.dataset.msgDraft)); return; }
     if (b.dataset.msgSaveDraft) { saveDraft(Number(b.dataset.msgSaveDraft)); return; }
     if (b.dataset.msgSend) { send(Number(b.dataset.msgSend)); return; }
@@ -381,7 +367,7 @@
         Object.assign(state, {
           assistantId, conversations: [], counts: { new: 0, replied: 0, dismissed: 0 },
           connection: { enabled: false, connected: false, receiving: false, needsReconnect: false },
-          filter: 'new', loaded: false, notSetUp: false, error: null, edits: {}, busy: null,
+          filter: window.AssistantEngagement?.filter?.() || 'new', loaded: false, notSetUp: false, error: null, edits: {}, busy: null,
         });
       }
       load();
@@ -392,5 +378,10 @@
       if (state.loaded) load();
     },
     reload: load,
+    /** For the Engagement tab's shell: what this source adds to the Replies queue. */
+    summary() {
+      return { available: state.loaded && !hiddenHere(), loaded: state.loaded, counts: state.counts, shown: state.loaded ? shownList().length : 0 };
+    },
+    setFilter(f) { state.filter = f; render(); },
   };
 })();
