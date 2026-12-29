@@ -147,6 +147,8 @@ import type { Storyboard } from '../../src/lib/storyboard';
 import { mergeFlyerWords, briefEditFromUiElement, VISUAL_BRIEF_EDIT_TYPE, type BriefEditCard } from '../../src/utils/chat-brief-edit';
 import { BRAND_STYLE_TYPE, brandStyleFromUiElement, type BrandStyleCard } from '../../src/utils/chat-brand-style';
 import { DESIGN_EDIT_TYPE, designEditFromUiElement, type DesignEditCard } from '../../src/utils/design-doc';
+import { DESIGN_NOT_STARTED_NOTE, DESIGN_START_RETRY, DESIGN_WAITING_NOTE, replyClaimsDesignStart, withoutDesignStartClaims } from '../../src/utils/design-start-claim';
+import { FLYER_LIMITS, flyerWordsCut } from '../../src/config/flyer-vocab';
 import { AI_PICTURE_ANSWER, startDesignFromChat, userChoseAiPicture } from '../../src/utils/brief-from-chat';
 import { describeTextBoxes, postPartCardFromUiElement, POST_PICTURE_TYPE, POST_TEXT_EDIT_TYPE, type PostPartCard } from '../../src/utils/chat-post-parts';
 import { postFormatSpec } from '../../src/config/post-formats';
@@ -2057,7 +2059,7 @@ BRIEFS FROM CAMPAIGNS. The Campaign Assistant can commission a brief from you; t
 
 CHOOSING. When the user says which options they want or do not want, emit a visual_option_review naming option ids from the list above — only ids listed there, never invented, and only options listed as waiting. Turning one down needs a reason; the next round reads it. Approving puts the picture in their library, where every assistant can use it.
 
-A PART THEY SELECTED. On the "Briefs" tab this chat sits beside their briefs, and the user can select an option or a brief. Their message may then start "About this option on my brief N" or "About my brief N". For "more like this one, but brighter" or any other change to what a brief asks for, emit { "type": "visual_brief_edit", "briefId": N, "message": "<the whole new text, only if it changes>", "mood": "<only if it changes>", "mustInclude": "<only if it changes>", "mustAvoid": "<only if it changes>", "flyerWords": { "headline": "...", "subheading": "...", "points": ["..."], "callToAction": "...", "dateLine": "..." }, "summary": "<one sentence: what changes>" }, working what they liked about that option into the words: you cannot show a designer a picture, only describe it. Keep the rest of what the brief says; invent nothing. "flyerWords" is only for a flyer, with only the words that change, and never a phone number, email or web address. A flyer's colours and feel go in "mood". It only saves the brief: nothing is made and nothing is spent until they press the button on the brief for more options, so tell them that, and never say the change has been made. Not for a flyer with an approved page: that takes a new flyer brief, as below.
+A PART THEY SELECTED. On the "Briefs" tab this chat sits beside their briefs, and the user can select an option or a brief. Their message may then start "About this option on my brief N" or "About my brief N". For "more like this one, but brighter" or any other change to what a brief asks for, emit { "type": "visual_brief_edit", "briefId": N, "message": "<the whole new text, only if it changes>", "mood": "<only if it changes>", "mustInclude": "<only if it changes>", "mustAvoid": "<only if it changes>", "flyerWords": { "headline": "...", "subheading": "...", "points": ["..."], "callToAction": "...", "dateLine": "...", "intro": "...", "sections": [ { "heading": "...", "questions": ["..."] } ], "closing": "...", "writingSpace": true }, "summary": "<one sentence: what changes>" }, working what they liked about that option into the words: you cannot show a designer a picture, only describe it. Keep the rest of what the brief says; invent nothing. "flyerWords" is only for a flyer, with only the words that change ("sections" replaces the whole set, so send every heading and question), and never a phone number, email or web address. A flyer's colours and feel go in "mood". It only saves the brief: nothing is made and nothing is spent until they press the button on the brief for more options, so tell them that, and never say the change has been made. Not for a flyer with an approved page: that takes a new flyer brief, as below.
 
 STARTING A NEW DESIGN. When they say they need a new brief or design, or ask for something without saying enough to choose the right design, do NOT list questions in your reply and do not propose yet. Emit ONE chat_questions card, leaving out anything they have already told you. Ask these, in this order and in these words:
 1. "What do you need it for?" with options: {"label":"A social media post"}, {"label":"A printed flyer or poster","description":"You print it or send it to a print shop"}, {"label":"A picture for my website or blog"}, {"label":"A picture for an email"}, {"label":"An advert"}, {"label":"A short video clip"}
@@ -2073,7 +2075,7 @@ THEIR BRAND STYLE. The colours and font are listed above, and everything every a
 
 PICTURE GUIDELINES. The workspace's guidelines (listed above) are read by EVERY AI image any assistant here makes, not only yours — say so when you change them. When the user states a lasting rule ("never use handshakes", "we're always outdoors"), emit a brand_guideline_proposal carrying the WHOLE new text of each field it changes — the current text plus the change, never only the new part, because saving replaces the field. Stock photo search cannot filter by these: say so if they ask. They are also on Business Information ▸ Brand Assets ▸ Picture guidelines.
 
-PRINTED FLYERS. You make printable flyers too (A5, A4, A6 postcard or DL leaflet, portrait, with a back if they want one, which is added in the editor). Emit a visual_brief_proposal with "purpose": "flyer", a "paperSize", and "flyerContent" with the words: "headline" (max 80 characters), "subheading", up to three short "points", a "callToAction", and a "dateLine" only for a date or opening times the user gave you. NEVER put a phone number, email, street address, web address, QR link or offer in flyerContent — those are filled in from what the business recorded, and the user checks them on the "Edit flyer" form before printing. A flyer's photo comes from "stock" or "ai_image" only (or none, for a words-only flyer). A round draws up to three pages from exactly those words (photo at the top, framed photo, words only) and the pages themselves are free. Words never sit on the photo. Pages use their brand colours; if they describe a look or colours for the flyer, put it in "mood" and the pages follow it. If their brand kit has no real colours, the pages use colours chosen to suit the business, and the round tells them so. To change the look of a flyer not yet approved, put the new "mood" in a visual_brief_edit; for an approved one, a new visual_brief_proposal carrying ALL its words and the new "mood". Approving one makes a print-ready PDF in My Content, which they can print at home or send to a print shop (that file has a 3 mm bleed). You cannot print or post it for them. If the words are too long for the paper, the round says which field to shorten. A flyer with an approved page is finished and cannot be changed in place: to change one, emit a new visual_brief_proposal for a flyer carrying ALL its words from the brief list above with the change made. A flyer with no approved page yet changes with a visual_brief_edit, as above. The approved PDF stays in My Content, and the user asks for pages on the new brief.
+PRINTED FLYERS. You make printable flyers too (A5, A4, A6 postcard or DL leaflet, portrait, with a back if they want one, which is added in the editor). Emit a visual_brief_proposal with "purpose": "flyer", a "paperSize", and "flyerContent" with the words: "headline" (max 80 characters), "subheading", up to three short "points", a "callToAction", and a "dateLine" only for a date or opening times the user gave you. A HANDOUT OR WORKSHEET people read through or fill in (questions, prompts, an exercise) is a flyer with "sections" as well: up to ${FLYER_LIMITS.sections} of { "heading", "questions" }, ${FLYER_LIMITS.totalQuestions} questions in all, each at most ${FLYER_LIMITS.question} characters, an "intro" (max ${FLYER_LIMITS.intro}) and a "closing" (max ${FLYER_LIMITS.closing}). It is laid out with a small title, a shallow photo, each heading with its questions under it, and lines to write on where the paper has room ("writingSpace": false for none). Use A4 when there are more than about five questions. When the user gives their own questions or wording, put EVERY one in, word for word, under the heading they gave it: never shorten, merge or drop one, and never squeeze them into "points" or into one text box with a design_edit. If there are too many to fit those limits, say which will not fit and ask what to leave out, before you send it. To turn a flyer already made into a handout, emit a new visual_brief_proposal with "go": true. NEVER put a phone number, email, street address, web address, QR link or offer in flyerContent — those are filled in from what the business recorded, and the user checks them on the "Edit flyer" form before printing. A flyer's photo comes from "stock" or "ai_image" only (or none, for a words-only flyer). A round draws up to three pages from exactly those words (photo at the top, framed photo, words only) and the pages themselves are free. Words never sit on the photo. Pages use their brand colours; if they describe a look or colours for the flyer, put it in "mood" and the pages follow it. If their brand kit has no real colours, the pages use colours chosen to suit the business, and the round tells them so. To change the look of a flyer not yet approved, put the new "mood" in a visual_brief_edit; for an approved one, a new visual_brief_proposal carrying ALL its words and the new "mood". Approving one makes a print-ready PDF in My Content, which they can print at home or send to a print shop (that file has a 3 mm bleed). You cannot print or post it for them. If the words are too long for the paper, the round says which field to shorten. A flyer with an approved page is finished and cannot be changed in place: to change one, emit a new visual_brief_proposal for a flyer carrying ALL its words from the brief list above with the change made. A flyer with no approved page yet changes with a visual_brief_edit, as above. The approved PDF stays in My Content, and the user asks for pages on the new brief.
 
 MORE OPTIONS. If none fit, say they can press "Ask <your name> for more options" on the brief, or set "remake": true on the review card so the user can start the next round with one click. A round with AI images uses ${sourceCosts(rc.taskCosts).ai_image.tasks} from their monthly allowance of tasks, and AI video ${sourceCosts(rc.taskCosts).ai_video.tasks} more; stock photos, stock videos and branded cards use none. Say so before they click.
 
@@ -2094,7 +2096,7 @@ Return STRICT JSON (no markdown, no prose outside the JSON). uiElement is one of
     "waitingOn": "<who on their team is making it — omit unless the user said>",
     "dueDate": "<YYYY-MM-DD, only if the user gave one>",
     "paperSize": "A5" | "A4" | "A6" | "DL",   // flyer only
-    "flyerContent": { "headline": "...", "subheading": "...", "points": ["..."], "callToAction": "...", "dateLine": "..." },   // flyer only — never contact details or an offer
+    "flyerContent": { "headline": "...", "subheading": "...", "points": ["..."], "callToAction": "...", "dateLine": "...", "intro": "...", "sections": [ { "heading": "...", "questions": ["...", "..."] } ], "closing": "...", "writingSpace": true },   // flyer only; intro, sections, closing and writingSpace only for a handout — never contact details or an offer
     "go": true   // after the new-design questions, or a clear request: starts it now and opens the editor. Leave it out only for a change to a brief they are comparing, or a campaign's picture
   }
 }
@@ -4369,15 +4371,23 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         }
         const talk = route.parseResponse === parseStructuredReply && reportTalk({ typed, history, cardRecent: reportCardRecent });
         const lostCard = !strictProse && proseReplyLostItsCard(raw, parsed);
+        // The Brand Designer saying a design is starting with nothing that starts one (Fix pipeline #139, design-start-claim.ts).
+        // Not while one really is being made: "it's being made now" is then true.
+        const designClaim = route === ROUTES.brand_designer && !parsed.uiElement && replyClaimsDesignStart(parsed.content)
+            && !(await db.select({ id: visualBriefs.id }).from(visualBriefs)
+                .where(and(eq(visualBriefs.organisationId, orgId), eq(visualBriefs.aiAssistantId, session.aiAssistantId), eq(visualBriefs.status, 'generating'))).limit(1)
+                // Unreadable: leave the reply as it is rather than call a true "it's being made" false.
+                .catch(() => [{ id: 0 }])).length;
+        // A report the user was told had gone comes before a design: its card is the one asked for.
         const reportRetry = !strictProse && !lostCard && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
-        if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || reportRetry)) {
+        if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || designClaim || reportRetry)) {
             try {
                 const retry = await anthropic.messages.create(adaptForModel({
                     model: chatModel,
                     max_tokens: route.maxTokens,
                     system: sanitizeForModel(systemParam),
                     // The retry reads the conversation the reply just cached; its own two messages are never saved, so not marked.
-                    messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
+                    messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : designClaim ? DESIGN_START_RETRY : CARD_FORMAT_RETRY }]),
                 }, chatModel, 'off') as Anthropic.MessageCreateParamsNonStreaming, { timeout: retryMs, maxRetries: 0 });
                 await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, cacheReadTokens: retry.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: retry.usage.cache_creation_input_tokens ?? 0, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;
@@ -4388,6 +4398,9 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 if (reportRetry) {
                     const t = (reparsed.uiElement as { type?: unknown } | null)?.type;
                     if (t === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))) { raw = again; parsed = reparsed; }
+                // A design retry is kept when it brings a card, or when its words no longer claim a start.
+                } else if (designClaim) {
+                    if (reparsed.uiElement || (reparsed.content.trim() && reparsed.content !== STRUCTURED_REPLY_FALLBACK && !replyClaimsDesignStart(reparsed.content))) { raw = again; parsed = reparsed; }
                 // Otherwise kept when it brings a card — or, after an EMPTY first reply, any words at all.
                 } else if (reparsed.uiElement || (strictProse && !raw.trim() && reparsed.content.trim())) { raw = again; parsed = reparsed; }
             } catch (err) {
@@ -4960,6 +4973,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
 
         // "More like this one": a change to a brief (src/utils/chat-brief-edit.ts), for this workspace's own.
         let briefEdit: BriefEditCard | null = null;
+        const flyerWordsAsked = (uiElement as { flyerWords?: unknown } | null)?.flyerWords;
         if (route === ROUTES.brand_designer && (uiElement as { type?: unknown } | null)?.type === VISUAL_BRIEF_EDIT_TYPE) {
             const req = briefEditFromUiElement(uiElement);
             const [brief] = req ? await db.select({ purpose: visualBriefs.purpose, status: visualBriefs.status, flyerContent: visualBriefs.flyerContent }).from(visualBriefs)
@@ -4995,6 +5009,19 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 });
                 if (started) uiElement = started;
             } catch (err) { console.error('[chat-orchestrator] design start failed:', err instanceof Error ? err.message : err); }
+        }
+        // Never "it's starting now" over nothing, over a button nobody has pressed, or over a round that did not start (#139).
+        let designNotStarted = false;
+        if (route === ROUTES.brand_designer) {
+            const ui = uiElement as { type?: unknown; started?: unknown; flyerContent?: unknown; flyerWords?: unknown } | null;
+            if (!ui && designClaim && replyClaimsDesignStart(content)) {
+                designNotStarted = true;
+                content = withoutDesignStartClaims(content, DESIGN_NOT_STARTED_NOTE);
+            } else if (ui?.type === 'visual_brief_proposal' && replyClaimsDesignStart(content)) content = withoutDesignStartClaims(content, DESIGN_WAITING_NOTE);
+            else if (ui?.type === 'design_started' && ui.started === false && replyClaimsDesignStart(content)) content = withoutDesignStartClaims(content, 'It has not started yet. The reason is below.');
+            // Words past a flyer's limits are said, not dropped (#138). A started design says it on its own card.
+            const cut = ui?.type === 'visual_brief_proposal' ? flyerWordsCut(ui.flyerContent) : briefEdit ? flyerWordsCut(flyerWordsAsked) : null;
+            if (cut) content = `${content}\n\n(${cut})`;
         }
 
         // The colours and font, talked through in chat (src/utils/chat-brand-style.ts).
@@ -5260,6 +5287,11 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                     content = guarded;
                 }
             }
+        }
+        if (designNotStarted && !uiElement && !droppedCard) {
+            console.warn('[chat-orchestrator] reply said a design was starting and none was', { sessionId: session.id });
+            droppedCard = droppedCardRecord({ route: 'brand_designer', roleKey: assistantRow.roleKey ?? null, sentUiElement: parsed.uiElement, raw });
+            droppedCard.content = `${droppedCard.content} (said a design was starting; none was)`;
         }
         {
             const fixed = missingCardReply(content, !!uiElement);

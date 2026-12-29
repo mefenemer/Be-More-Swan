@@ -261,6 +261,7 @@ export async function flyerRoundOptions(db: Db, args: {
             const style = flyerPageStyle(layout, colourForPage(colours, layout), ctx.kit);
             const r = await renderFlyer({ content, kit: ctx.kit, paperSize, layout, photo: p?.photo ?? null, orgName: ctx.orgName, dpi: PREVIEW_DPI, style });
             const { storageKey } = await persistBufferToR2({ orgId: brief.organisationId, bytes: r.png, contentType: 'image/png', folder: 'briefs' });
+            if (content.sections?.length && content.writingSpace !== false && !r.writingLines) fitNotes.add(`${FLYER_LAYOUT_LABELS[layout]}: there was no room on ${paperSize} for lines to write on.${paperSize === 'A4' ? ' Fewer or shorter questions would make room.' : ' A4 has more room.'}`);
             // Pixels per inch of PAPER, so the same at any render dpi.
             const lowResPhoto = r.photoDpi !== null && r.photoDpi < MIN_PHOTO_DPI;
             options.push({

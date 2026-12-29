@@ -36,6 +36,14 @@ export function mergeFlyerWords(saved: unknown, words: unknown): FlyerContent | 
         if (f === 'points') {
             const pts = Array.isArray(v) ? v.filter(ok) : null;
             if (pts && pts.length) { next.points = pts; changed = true; }
+        } else if (f === 'sections') {
+            // A handout's questions, replaced as a whole set (Fix pipeline #138). One with contact details in it is left out.
+            const secs = Array.isArray(v) ? v.filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
+                .map((s) => ({ heading: ok(s.heading) ? s.heading : null, questions: Array.isArray(s.questions) ? s.questions.filter(ok) : [] }))
+                .filter((s) => s.questions.length) : [];
+            if (secs.length) { next.sections = secs; changed = true; }
+        } else if (f === 'writingSpace') {
+            if (typeof v === 'boolean') { next.writingSpace = v; changed = true; }
         } else if (ok(v)) { next[f] = v; changed = true; }
     }
     if (!changed) return null;
