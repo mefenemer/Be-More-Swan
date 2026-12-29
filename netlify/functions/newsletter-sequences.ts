@@ -45,7 +45,7 @@ import { resolveBaseUrl } from '../../src/utils/base-url';
 import { resolveSendRoute } from '../../src/utils/newsletter-send';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { FIRST_ORDER_TRIGGER } from '../../src/utils/shop-first-order-flow';
-import { countWaitingMembers, resetBaseline, segmentMemberCondition, SEGMENT_TRIGGER } from '../../src/utils/newsletter-segment-flow';
+import { countWaitingMembers, defaultStopOnLeave, resetBaseline, segmentMemberCondition, SEGMENT_TRIGGER } from '../../src/utils/newsletter-segment-flow';
 
 /** The trigger check refused a value (db/z-shop-first-order-flow.sql not applied yet) — say so, not a bare 500. */
 function isTriggerCheck(err: unknown): boolean {
@@ -264,6 +264,7 @@ export default withLambda(async (event: HandlerEvent) => {
         const savedTrigger = formTrigger ? 'form' : firstOrderTrigger ? FIRST_ORDER_TRIGGER : segmentTrigger ? SEGMENT_TRIGGER : 'subscribed';
         const segmentId = segmentTrigger ? Number(body.segmentId || '') || null : null;
         if (segmentTrigger && !await segmentMemberCondition(db, orgId, segmentId)) return json(400, BAD_SEGMENT);
+        const stopOnLeave = await defaultStopOnLeave(db, orgId, segmentId);
         const campaignName = String(body.name || '').trim().slice(0, 80) || (formTrigger ? 'Form email flow' : firstOrderTrigger ? 'First order thank-you' : segmentTrigger ? 'Segment email flow' : 'Welcome sequence');
         const [existing] = await db.select().from(newsletterSequences)
             .where(and(
@@ -312,6 +313,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 assistantId,
                 triggerEvent: savedTrigger,
                 segmentId,
+                stopOnLeave,
                 name: campaignName,
                 createdBy: ctx.userId,
             }).returning();
@@ -614,10 +616,11 @@ export default withLambda(async (event: HandlerEvent) => {
                 ? { code: 'ANOTHER_EVERYONE_ON', error: `"${other.name}" is already on for everyone who subscribes. Switch it off first, or switch this campaign off before changing who receives it.` }
                 : { code: 'ANOTHER_FIRST_ORDER_ON', error: `"${other.name}" is already on for shop buyers' first orders. Switch it off first, or switch this flow off before changing who receives it.` });
         }
+        const stopOnLeave = await defaultStopOnLeave(db, orgId, segmentId);
         let updated;
         try {
             [updated] = await db.update(newsletterSequences)
-                .set({ triggerEvent: to, segmentId, updatedAt: new Date() })
+                .set({ triggerEvent: to, segmentId, stopOnLeave, updatedAt: new Date() })
                 .where(and(eq(newsletterSequences.id, sequence.id), eq(newsletterSequences.organisationId, orgId)))
                 .returning();
         } catch (err) {
@@ -628,8 +631,11 @@ export default withLambda(async (event: HandlerEvent) => {
     }
 
     // Who stops receiving it part way: people who leave its segment, and people who join another one ("Paying").
-    // Allowed while it is on — it can only ever mean fewer emails, or carrying on with ones already agreed to.
+    // Allowed while it is on, but then only by whoever may switch it on: loosening it keeps live emails going.
     if (action === 'setStop') {
+        if (sequence.isEnabled && !ENABLE_ROLES.includes(ctx.role)) {
+            return json(403, { error: 'Only an owner or admin can change when a flow that is on stops.' });
+        }
         const stopSegmentId = Number(body.stopSegmentId || '') || null;
         if (stopSegmentId) {
             if (!await segmentMemberCondition(db, orgId, stopSegmentId)) return json(400, BAD_SEGMENT);

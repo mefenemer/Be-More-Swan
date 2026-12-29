@@ -23,7 +23,7 @@ import {
     audienceContacts, audienceContactSegments, audienceSegments, newsletterSequenceBaseline,
     newsletterSequenceEnrolments, newsletterSequenceSteps, newsletterSequences,
 } from '../../db/schema';
-import { buildSegmentCondition, checkRuleReferences } from './audience-segment-rules';
+import { buildSegmentCondition, checkRuleReferences, parseRules } from './audience-segment-rules';
 import { mintUnsubscribeToken } from './newsletter-send';
 
 type Db = ReturnType<typeof getDb>;
@@ -59,6 +59,20 @@ export async function segmentMemberCondition(db: Db, organisationId: number, seg
         .from(audienceSegments)
         .where(and(eq(audienceSegments.id, segmentId), eq(audienceSegments.organisationId, organisationId))).limit(1);
     return seg ? conditionFor(db, organisationId, seg) : null;
+}
+
+/**
+ * Should a new flow for this segment stop for people who leave it? Yes, unless its rules let people drift out on their
+ * own: "joined in the last 7 days" would cut a 9-day flow short for everybody, and "has never been emailed" would end
+ * it after the first email. The owner can still choose either.
+ */
+export async function defaultStopOnLeave(db: Db, organisationId: number, segmentId: number | null): Promise<boolean> {
+    if (!segmentId) return true;
+    const [seg] = await db.select({ kind: audienceSegments.kind, rules: audienceSegments.rules }).from(audienceSegments)
+        .where(and(eq(audienceSegments.id, segmentId), eq(audienceSegments.organisationId, organisationId))).limit(1);
+    if (seg?.kind !== 'dynamic') return true;
+    const parsed = parseRules(seg.rules);
+    return !(parsed.ok && parsed.rules.conditions.some((c) => ['joined', 'opened', 'emailed'].includes(c.field)));
 }
 
 /** Subscribed people in the segment who have not had this flow — the "also start them?" number. Null = unusable. */

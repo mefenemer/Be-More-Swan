@@ -17,7 +17,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
 import {
-    countWaitingMembers, enrolSegmentFlows, flowsUsingSegment, holdNewMatches, resetBaseline, segmentMemberCondition,
+    countWaitingMembers, defaultStopOnLeave, enrolSegmentFlows, flowsUsingSegment, holdNewMatches, resetBaseline, segmentMemberCondition,
     SEGMENT_ENROL_BATCH, stopVerdict,
 } from '../src/utils/newsletter-segment-flow';
 import { enrolAfterSignup, enrolInSequence, processDueSequenceSteps } from '../src/utils/newsletter-sequence';
@@ -175,6 +175,10 @@ async function main() {
             await enrolSegmentFlows(db);
             assert.deepStrictEqual(await started(f), []);
             assert.strictEqual(await stopVerdict(db, { organisationId: ORG, contactId: plain, triggerEvent: 'segment', segmentId: seg, stopOnLeave: true, stopSegmentId: null }), 'unknown');
+        });
+        await check('stop-when-they-leave starts off for rules people drift out of by themselves', async () => {
+            const recent = await segment(ORG, 'dynamic', { match: 'all', conditions: [{ field: 'joined', op: 'within', value: 7 }] });
+            assert.deepStrictEqual([await defaultStopOnLeave(db, ORG, recent), await defaultStopOnLeave(db, ORG, free), await defaultStopOnLeave(db, ORG, players)], [false, true, true]);
         });
         await check('another workspace\'s segment is refused', async () => {
             assert.strictEqual(await segmentMemberCondition(db, OTHER, players), null);

@@ -397,6 +397,7 @@ export async function processDueSequenceSteps(
                     .set({ attempt: 0, lastError: 'A segment this flow depends on cannot be read.', nextSendAt: new Date(now.getTime() + NO_ROUTE_RETRY_MS), updatedAt: new Date() })
                     .where(eq(newsletterSequenceEnrolments.id, row.id));
                 out.waiting++;
+                await notifyBlocked(seq, 'a segment or tag it depends on was deleted or its rules no longer work. Check “Who receives it” and “Stop early” in the flow’s settings — emails already waiting will then go out by themselves.');
                 continue;
             }
             if (verdictNow !== 'go') { await halt(row.id, verdictNow); continue; }
