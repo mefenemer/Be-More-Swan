@@ -31,7 +31,7 @@ import { loadRoleModel, withRoleModel } from './assistant-model';
 import { matchesSearchedUrl } from './compliance-verification';
 import { findMentor, MENTOR_ROLE_KEY } from './mentor-provision';
 import { buildMentorSnapshotParts } from './mentor-snapshot';
-import { parseModelJson } from './model-json';
+import { parseModelJson, salvageArrayElements, salvageStringField } from './model-json';
 import { STRATEGY_KINDS, cleanStrategyPatch, isStrategyKind, loadStrategyDocs, pickVersions, type StrategyKind } from './strategy-documents';
 import { buildStrategyCard, cleanQuestion } from './mentor-plan-cards';
 export { cleanQuestion, QUESTION_MAX, QUESTION_MIN } from './mentor-plan-cards';
@@ -80,6 +80,17 @@ const missing = (err: any) => {
 
 const NOT_READY = 'Research and drafting aren’t switched on for this workspace yet — please try again later.';
 
+/** The reply's answer and sources, and how they were read ('salvaged' = the JSON was damaged or cut off). */
+function readResearchReply(text: string): { parsed: { answer?: unknown; sources?: unknown }; readAs: 'json' | 'salvaged' } {
+    type Reply = { answer?: unknown; sources?: unknown };
+    const parsed = parseModelJson<Reply>(text)
+        // A grounded reply is several text blocks joined by newlines, which can split a JSON string.
+        ?? parseModelJson<Reply>(text.replace(/\n/g, ' '));
+    if (parsed) return { parsed, readAs: 'json' };
+    // Still damaged: keep the answer and every source that closed. parseResearchReply holds them all the same.
+    return { parsed: { answer: salvageStringField(text, 'answer'), sources: salvageArrayElements(text, 'sources') }, readAs: 'salvaged' };
+}
+
 /**
  * Pure: the research answer, held to what the search found. Sources the search tool didn't return are
  * dropped; with no search, or no source left, the answer is replaced by a plain "I couldn't find it" —
@@ -89,10 +100,8 @@ export function parseResearchReply(text: string, searchedUrls: string[], searchC
     if (searchCount === 0) {
         return { outcome: 'no_search', searchCount, sources: [], answer: 'No search ran this time, so I have no sourced answer to give you — and I won’t guess. Nothing was charged. Try asking again in a few minutes.' };
     }
-    const parsed = parseModelJson<{ answer?: unknown; sources?: unknown }>(text)
-        // A grounded reply is several text blocks joined by newlines, which can split a JSON string.
-        ?? parseModelJson<{ answer?: unknown; sources?: unknown }>(text.replace(/\n/g, ' '));
-    const list = Array.isArray(parsed?.sources) ? parsed!.sources : [];
+    const { parsed } = readResearchReply(text);
+    const list = Array.isArray(parsed.sources) ? parsed.sources : [];
     const seen = new Set<string>();
     const sources = list.flatMap((s) => {
         const o = s && typeof s === 'object' ? s as Record<string, unknown> : {};
@@ -103,13 +112,58 @@ export function parseResearchReply(text: string, searchedUrls: string[], searchC
         return [{ url, title }];
     }).slice(0, 6);
     // Any URL written into the answer itself must also be one the search found.
-    const answer = (typeof parsed?.answer === 'string' ? parsed.answer : '')
+    const answer = (typeof parsed.answer === 'string' ? parsed.answer : '')
         .replace(/https?:\/\/[^\s)\]]+/g, (u) => (matchesSearchedUrl(u, searchedUrls) ? u : '[link removed]'))
         .trim().slice(0, 2000);
     if (!sources.length || !answer) {
         return { outcome: 'nothing_found', searchCount, sources: [], answer: `I searched${searchCount > 1 ? ` ${searchCount} times` : ''} but found no source I can show you for that, so I won’t guess. Try asking it a different way.` };
     }
     return { outcome: 'answered', answer, sources, searchCount };
+}
+
+const SECOND_PASS_MS = 5 * 60_000;
+interface GroundedReply { text: string; searchedUrls: string[]; searchCount: number }
+
+/** What the second pass adds to the question when the first came back with nothing to show. */
+export const RESEARCH_SECOND_PASS = 'A first round of searches gave no answer with a source. Search again with different, narrower searches: name likely companies, organisations or publications and look for their own pages, instead of repeating the whole question. A part answer with its sources is fine; say what is missing.';
+
+/**
+ * One research question, held to its sources. If the searches gave nothing it can show, it looks
+ * once more with narrower searches before saying so (issue #137: a common question about games on sale
+ * in the UK got "no source I can show you" after one pass). Never more than two passes: each is paid for.
+ * The second is skipped after a slow first, and has a deadline, so the job ends inside the background
+ * function's limit.
+ */
+export async function researchQuestion(question: string, ask: (content: string, deadlineMs?: number) => Promise<GroundedReply>): Promise<ResearchResult> {
+    const startedAt = Date.now();
+    const first = await ask(`Question: ${question}`);
+    const result = parseResearchReply(first.text, first.searchedUrls, first.searchCount);
+    if (result.outcome !== 'nothing_found') return result;
+    logNothingFound(1, first);
+    if (Date.now() - startedAt > SECOND_PASS_MS) return result;
+    let second: GroundedReply;
+    try {
+        second = await ask(`Question: ${question}\n\n${RESEARCH_SECOND_PASS}`, SECOND_PASS_MS);
+    } catch (err) {
+        // The first pass did finish: its plain "I couldn't find it" stands.
+        console.error('[mentor-jobs] research second pass failed', err instanceof Error ? err.message : err);
+        return result;
+    }
+    const searches = first.searchCount + second.searchCount;
+    const again = parseResearchReply(second.text, [...new Set([...first.searchedUrls, ...second.searchedUrls])], searches);
+    if (again.outcome === 'nothing_found') logNothingFound(2, second);
+    return again;
+}
+
+/** Why nothing could be shown: the job row can't tell an empty source list from an unreadable reply. */
+function logNothingFound(pass: number, r: GroundedReply): void {
+    const { parsed, readAs } = readResearchReply(r.text);
+    const offered = Array.isArray(parsed.sources) ? parsed.sources : [];
+    console.warn('[mentor-jobs] research found nothing to show', {
+        pass, searches: r.searchCount, pagesReturned: r.searchedUrls.length, readAs, sourcesOffered: offered.length,
+        sourcesMatched: offered.filter((o: any) => typeof o?.url === 'string' && matchesSearchedUrl(o.url.trim(), r.searchedUrls)).length,
+        answered: typeof parsed.answer === 'string' && !!parsed.answer.trim(), replyChars: r.text.length,
+    });
 }
 
 /** Pure: how a job reads on the page and in the chat card. */
@@ -264,17 +318,16 @@ async function businessLine(db: Db, orgId: number): Promise<string> {
 async function runResearch(db: Db, job: any): Promise<{ result: ResearchResult; charge: boolean }> {
     const question = String(job.input?.question ?? '');
     const system = `${MENTOR_RESEARCH_CRAFT}\n\nTHE BUSINESS (for context only — the question is about the world, not about their own records): ${await businessLine(db, job.organisationId)}\nAssume the UK unless the question says otherwise.\n\n${SPECIAL_CATEGORY_RULE}`;
-    const gw = await withRoleModel(
+    const result = await researchQuestion(question, async (content, deadlineMs) => withRoleModel(
         await loadRoleModel(db, MENTOR_ROLE_KEY), MENTOR_JOB_DEFAULT_MODEL,
         (m, thinking) => gatewayGenerateGrounded({
-            system, messages: [{ role: 'user', content: `Question: ${question}` }], maxTokens: 1500, model: m, thinking,
+            system, messages: [{ role: 'user', content }], maxTokens: 1500, model: m, thinking, deadlineMs,
             usage: { workspaceId: job.organisationId, userId: job.userId, assistantId: job.aiAssistantId, sessionId: `mentor:research:${job.id}`, dataCategories: ['business_context'] },
         }),
         { label: 'mentor research' },
-    );
-    const result = parseResearchReply(gw.text, gw.searchedUrls, gw.searchCount);
+    ));
     // A search was paid for whenever one ran; with none, nothing was delivered.
-    return { result, charge: gw.searchCount > 0 };
+    return { result, charge: result.searchCount > 0 };
 }
 
 /** Pure: the drafting prompt's document part — keys, labels, hints and limits, and the current text. */
