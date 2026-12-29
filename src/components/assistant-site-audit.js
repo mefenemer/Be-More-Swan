@@ -957,6 +957,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       // check that can see the change confirms.
       const confirmed = live && f.verifiedRunId != null;
       const mate = rejectedMate(f);
+      // The wording found on the page (site-audit-live-text.ts). Not found, a suggestion with a
+      // [placeholder] left in it is still only a suggestion: never call it what the site says now.
+      const nowText = live ? f.liveText || f.afterText : f.afterText;
+      const isNow = live && (!!f.liveText || !/\[[^\]]+\]/.test(f.afterText || ''));
       return `
         <div class="border border-gray-200 rounded-xl p-4">
           <div class="flex flex-wrap items-center gap-2">
@@ -966,7 +970,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           </div>
           <div class="grid gap-2 mt-2 md:grid-cols-2">
             <div class="bg-gray-50 rounded-lg p-2"><p class="text-[10px] font-bold text-gray-500 uppercase">${live ? 'Was' : 'On your site'}</p><p class="text-xs text-gray-700 mt-0.5 break-words">${esc(f.beforeText)}</p></div>
-            <div class="bg-emerald-50 rounded-lg p-2"><p class="text-[10px] font-bold text-emerald-800 uppercase">${live ? 'Now' : 'Suggested'}</p><p class="text-xs text-gray-900 mt-0.5 break-words">${esc(f.afterText)}</p></div>
+            <div class="bg-emerald-50 rounded-lg p-2"><p class="text-[10px] font-bold text-emerald-800 uppercase">${isNow ? 'Now' : 'Suggested'}</p><p class="text-xs text-gray-900 mt-0.5 break-words">${esc(nowText)}</p></div>
           </div>
           ${confirmed ? '' : live
             ? `<button type="button" data-sa-fix="${esc(f.id)}" data-status="accepted" class="mt-2 text-xs text-gray-500 underline">Not done after all</button>`
