@@ -66,13 +66,15 @@ export function matchesSearchedUrl(candidate: string, searched: string[]): strin
     let cand: URL;
     try { cand = new URL(candidate); } catch { return null; }
     if (cand.protocol !== 'http:' && cand.protocol !== 'https:') return null;
-    // Exact match first, then same host + same path — enough to tolerate a stripped query string
-    // without accepting "some other page on a domain that happened to appear in the results".
+    // Exact match first, then same host + same path — enough to tolerate a stripped query string or a
+    // dropped/added "www." (issue #137) without accepting "some other page on a domain that happened to
+    // appear in the results".
+    const bare = (h: string) => h.replace(/^www\./, '');
     for (const s of searched) {
         if (s === candidate) return s;
         try {
             const u = new URL(s);
-            if (u.host === cand.host && u.pathname.replace(/\/$/, '') === cand.pathname.replace(/\/$/, '')) return s;
+            if (bare(u.host) === bare(cand.host) && u.pathname.replace(/\/$/, '') === cand.pathname.replace(/\/$/, '')) return s;
         } catch { /* skip unparseable */ }
     }
     return null;
