@@ -11,6 +11,7 @@ import type { getDb } from '../../db/client';
 import { aiAssistants, siteAuditBriefs, siteAuditCheckWork, siteAuditFixes, siteAuditItemChecks, siteAuditRuns, siteAudits } from '../../db/schema';
 import { itemVerdict, loadItemChecks } from './site-audit-check-work';
 import { auditPageList, samePage } from './site-audit';
+import { hasPlaceholder, loadLiveWording } from './site-audit-live-text';
 import { websiteHelperFor } from './site-audit-recheck';
 import { WEEKDAYS } from './site-audit-setup';
 import { asUtcDate, nextCheckDate } from './site-audit-schedule';
@@ -220,7 +221,12 @@ export async function buildSiteAuditSnapshot(db: Db, orgId: number, assistantId:
     // What has changed — the Website tab's "History". Lets the chat answer "what have we changed?".
     if (done.length) {
         lines.push('Fixes that are done (Done tab):');
-        for (const f of done.slice(0, 8)) lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — was "${clip(f.before, 100)}", now "${clip(f.after, 140)}" (${f.verifiedRunId !== null ? 'a check confirmed it' : 'they marked it done; no check has confirmed it yet'} ${day(f.updatedAt)})`);
+        const shown = done.slice(0, 8);
+        const live = await loadLiveWording(db, audit.id, shown.map((f) => ({ ...f, afterText: f.after })));
+        // A suggestion with a [placeholder] left in it is never quoted as what the site says.
+        const nowSays = (f: { id: number; after: string }) => (live.has(f.id) ? `now "${clip(live.get(f.id), 140)}"`
+            : hasPlaceholder(f.after) ? `suggested "${clip(f.after, 140)}" (the real wording on the site isn't known here)` : `now "${clip(f.after, 140)}"`);
+        for (const f of shown) lines.push(`- ${f.id} — ${f.location || 'Page'}${onWhich(f)} — was "${clip(f.before, 100)}", ${nowSays(f)} (${f.verifiedRunId !== null ? 'a check confirmed it' : 'they marked it done; no check has confirmed it yet'} ${day(f.updatedAt)})`);
     }
     if (dismissed.length) lines.push(`Fixes they rejected ("Reject", in the Archived tab — "Bring back" or a site_audit_fix_update "open" restores one). Never suggest these again: ${dismissed.slice(0, 8).map((f) => `${f.id} (${f.location || 'Page'})`).join(', ')}.`);
     const sent = briefed.filter((b) => b.source !== 'rejected_idea');
