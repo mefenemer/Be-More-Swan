@@ -35,6 +35,7 @@ import { resolveImportStatus } from '../../src/config/audience-import-status';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
 import { SKIP_REASON_LABEL, type AudienceSkipReason } from '../../src/utils/audience-consent';
 import { buildSegmentCondition } from '../../src/utils/audience-segment-rules';
+import { dynamicSegmentIdsByContact } from '../../src/utils/audience-segment-membership';
 import { audienceCustomFields } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -437,11 +438,14 @@ export default withLambda(async (event: HandlerEvent) => {
         let total = 0;
         for (const c of counts) { byStatus[c.status] = c.n; total += c.n; }
 
-        // Manual segments and tags each contact belongs to — for the Tags column, grouping by tag
-        // and the export. Dynamic segments hold no membership rows (their rule IS the membership),
-        // so they never appear here; the sidebar is where a rule-based segment is browsed.
+        // Manual segments and tags each contact belongs to — for the Segments and Tags columns,
+        // grouping by tag and the export. Dynamic segments hold no membership rows (their rule IS the
+        // membership), so they are worked out separately below and sent as `ruleSegmentIds`: the
+        // "remove from…" action must never offer a segment nobody can be removed from.
         const page = rows.slice(0, LIST_CAP);
         const segmentIdsByContact = new Map<number, number[]>();
+        // "In no segment" and "we could not read the segments" must not look the same.
+        let segmentsUnavailable = false;
         if (page.length) {
             try {
                 const links = await db
@@ -455,8 +459,16 @@ export default withLambda(async (event: HandlerEvent) => {
                 }
             } catch (err) {
                 // A courtesy column: losing it must not lose the list.
+                segmentsUnavailable = true;
                 console.error('[audience-contacts] segment memberships failed to load', { orgId, err });
             }
+        }
+        let ruleSegmentIds = new Map<number, number[]>();
+        try {
+            ruleSegmentIds = await dynamicSegmentIdsByContact(db, orgId, page.map((r) => r.id));
+        } catch (err) {
+            segmentsUnavailable = true;
+            console.error('[audience-contacts] rule-based segment memberships failed to load', { orgId, err });
         }
 
         // Opens and sends per contact, for the Engagement columns. One grouped query for the page;
@@ -485,9 +497,11 @@ export default withLambda(async (event: HandlerEvent) => {
 
         return json(200, {
             engagementUnavailable,
+            segmentsUnavailable,
             contacts: page.map((r) => ({
                 ...r,
                 segmentIds: segmentIdsByContact.get(r.id) || [],
+                ruleSegmentIds: ruleSegmentIds.get(r.id) || [],
                 ...(engagementByContact.get(r.id) || { sends: 0, opens: 0, lastOpenedAt: null }),
             })),
             truncated: rows.length > LIST_CAP,
