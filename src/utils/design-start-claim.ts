@@ -43,6 +43,8 @@ const NOT_A_CLAIM = new RegExp([
     String.raw`\b(?:last|earlier|previous) (?:\w+ )?(?:messages?|repl(?:y|ies)) said\b`,
     // "I'm making sure …", "I'm starting with your colours", "I'm sending you three quick questions about the flyer".
     String.raw`\b(?:making sure|making certain|starting (?:with|from|by)\b|(?:sending|sent)\b[^.!?\n]{0,30}\bquestions?\b)`,
+    // Making something else for one: "I'm creating a list of ideas for your flyer", "I'm making the headline bigger on your flyer".
+    String.raw`\b(?:making|creating|building|designing|drawing)\s+(?:(?!(?:it|this|designs?|handouts?|flyers?|posters?|briefs?|leaflets?|banners?|pictures?|images?|graphics?)\b)[\w'’-]+\s+){1,7}?(?:for|on|of|about)\b`,
     String.raw`\?\s*$`,
 ].join('|'), 'i');
 

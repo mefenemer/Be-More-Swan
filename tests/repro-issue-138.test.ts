@@ -120,6 +120,14 @@ const samples = process.env.FLYER_SAMPLES_DIR || null;
         }
     });
 
+    await check('an introduction and closing with no questions are printed, and carried by the chat card', async () => {
+        const content = words({ headline: 'Welcome', intro: 'Thank you for coming today.', closing: 'See you next week.' });
+        const d = await flyerDesign({ content, kit, paperSize: 'A5', layout: 'type_only', photo: null, orgName: 'N', style: flyerPageStyle('type_only', '#1f5a3d', kit) });
+        for (const t of [content.intro!, content.closing!]) assert.ok(textOf(d).includes(t), t);
+        const card = readFileSync(new URL('../src/components/disruptive-ui-registry.js', import.meta.url), 'utf8');
+        assert.ok(card.includes('...(clean(fc.intro, 5000) ? { intro:') && card.includes('...(clean(fc.closing, 5000) ? { closing:'));
+    });
+
     await check('A5 either draws every word or says what is too long', async () => {
         const content = words(RAW);
         const style = flyerPageStyle('type_only', '#1f5a3d', kit);

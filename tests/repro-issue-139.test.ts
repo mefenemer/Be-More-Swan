@@ -28,6 +28,8 @@ const STARTS = [
     "I'm sorry for the mix-up. Your new A4 handout is going through with this message, using your words exactly as agreed. It should appear under \"Being made\" on the Briefs tab, and the editor will open with it.",
     "I'm sorry. My last two messages said the brief was going through, but it never actually did. It's below now with your words exactly as agreed.",
     "I'm sorry. My last messages promised the brief and never sent it. Your new A4 handout is attached to this message, with your words exactly as agreed.",
+    "I'm making a new picture for your post now.",
+    "I'm creating your new A4 handout for the workshop.",
 ];
 const NOT_STARTS = [
     'What should it be about? Once you answer, I will start it.',
@@ -42,6 +44,8 @@ const NOT_STARTS = [
     "I'm making sure your colours match the brand kit.",
     "I'm making sure the handout uses your own words.",
     "I'm sending you three quick questions about the flyer first.",
+    "I'm creating a list of ideas for your flyer headline:",
+    "I'm making the headline bigger on your flyer.",
     'Approving one makes a PDF; it will appear in My Content.',
     'This design will be in your brand colours.',
     "I've sent your report to the Be More Swan team.",

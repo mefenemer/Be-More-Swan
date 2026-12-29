@@ -1594,7 +1594,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         points: (Array.isArray(fc.points) ? fc.points : []).map((p) => clean(p, 110)).filter(Boolean).slice(0, 3),
         callToAction: clean(fc.callToAction, 80), dateLine: clean(fc.dateLine, 80),
         // A handout's questions (Fix pipeline #138). The server checks and limits them; nothing is cut here.
-        ...(Array.isArray(fc.sections) && fc.sections.length ? { intro: clean(fc.intro, 5000), sections: flyerSections(fc), closing: clean(fc.closing, 5000), writingSpace: fc.writingSpace !== false } : {}),
+        ...(Array.isArray(fc.sections) && fc.sections.length ? { sections: flyerSections(fc), writingSpace: fc.writingSpace !== false } : {}),
+        ...(clean(fc.intro, 5000) ? { intro: clean(fc.intro, 5000) } : {}),
+        ...(clean(fc.closing, 5000) ? { closing: clean(fc.closing, 5000) } : {}),
       } : null;
       brief.sources = brief.sources.filter((x) => x === 'stock' || x === 'ai_image');
       delete brief.aspectRatio;

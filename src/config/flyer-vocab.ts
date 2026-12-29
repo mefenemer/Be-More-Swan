@@ -88,9 +88,12 @@ export interface FlyerContent {
     writingSpace?: boolean;
 }
 
-/** A page with headed questions is laid out as a handout: a quiet title, a shallow photo, room to write. */
-export function isHandout(c: Pick<FlyerContent, 'sections'>): boolean {
-    return !!c.sections?.length;
+/**
+ * A page to read or work through is laid out as a handout: a quiet title, a shallow photo, room to write. An introduction
+ * or closing words alone count too: only this layout draws them, and a saved word must never be missing from the page.
+ */
+export function isHandout(c: Pick<FlyerContent, 'sections' | 'intro' | 'closing'>): boolean {
+    return !!(c.sections?.length || c.intro || c.closing);
 }
 
 /** The fields the drafting model may write. Contact details and the QR never come from a model. */
