@@ -125,6 +125,9 @@ const POINTS_BELOW = new RegExp([
     /(?<=(?:^|[.!?\n])[ \t*_]*)below (?:is|are) (?:a|an|the|your|my|this|these)\b/.source,
     /\b(?:scored|drafted|rewritten|shown|listed)\s+(?:it\s+|them\s+)?below\b/.source,
     /\b(?:they(?:'|’)re|it(?:'|’)s|they are|it is)\s+(?:all\s+|just\s+)?below(?:\s+now)?(?=\s*[.!])/.source,
+    // Fix pipeline #139 (prod 2026-12-29, org 40, Brand Designer): "The report is below, and it goes to the Be More Swan
+    // team when you press the button to send it" over no report card, twice.
+    /\b(?:the|your|this)\s+(?:bug\s+|issue\s+)?(?:report|ticket|request|brief)\s+is\s+(?:now\s+|just\s+)?(?:below|ready (?:to send|for you to send))\b/.source,
     /\b(?:the|your|this|that|these|those)\s+(?:leads?|drafts?|emails?|rewrites?|batch|search(?:es)?|version|message|reply)\s+below\b/.source,
 ].join('|'), 'gi');
 

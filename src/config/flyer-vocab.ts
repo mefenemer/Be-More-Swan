@@ -52,9 +52,21 @@ export const FLYER_LIMITS = {
     address: 160,
     qrUrl: 500,
     qrLabel: 60,
+    // A handout (Fix pipeline #138): headed groups of questions. Generous, because these are the user's own words
+    // and anything past a limit is said, never dropped in silence (flyerWordsCut).
+    intro: 600,
+    sections: 4,
+    sectionHeading: 80,
+    questions: 6,
+    totalQuestions: 12,
+    question: 260,
+    closing: 400,
 } as const;
 
 export interface FlyerContact { phone: string | null; email: string | null; website: string | null; address: string | null }
+
+/** One headed group on a handout: "About your days", then its questions. */
+export interface FlyerSection { heading: string | null; questions: string[] }
 
 export interface FlyerContent {
     headline: string;
@@ -68,15 +80,45 @@ export interface FlyerContent {
     contact: FlyerContact;
     /** Where the QR code points, or null for no QR. Only http(s). */
     qr: { url: string; label: string | null } | null;
+    /** A handout to work through (Fix pipeline #138). Absent on an ordinary flyer. */
+    intro?: string | null;
+    sections?: FlyerSection[];
+    closing?: string | null;
+    /** Rules to write on under each question, where the paper has room. On unless turned off. */
+    writingSpace?: boolean;
+}
+
+/**
+ * A page to read or work through is laid out as a handout: a quiet title, a shallow photo, room to write. An introduction
+ * or closing words alone count too: only this layout draws them, and a saved word must never be missing from the page.
+ */
+export function isHandout(c: Pick<FlyerContent, 'sections' | 'intro' | 'closing'>): boolean {
+    return !!(c.sections?.length || c.intro || c.closing);
 }
 
 /** The fields the drafting model may write. Contact details and the QR never come from a model. */
-export const MODEL_WRITTEN_FIELDS = ['headline', 'subheading', 'points', 'callToAction'] as const;
+export const MODEL_WRITTEN_FIELDS = ['headline', 'subheading', 'points', 'callToAction', 'intro', 'sections', 'closing', 'writingSpace'] as const;
 
 function text(v: unknown, max: number): string | null {
     if (typeof v !== 'string') return null;
     const t = v.replace(/\s+/g, ' ').trim();
     return t ? t.slice(0, max) : null;
+}
+
+function sectionsOf(v: unknown): FlyerSection[] {
+    let left: number = FLYER_LIMITS.totalQuestions;
+    const out: FlyerSection[] = [];
+    for (const raw of Array.isArray(v) ? v : []) {
+        if (!raw || typeof raw !== 'object' || out.length >= FLYER_LIMITS.sections || left <= 0) continue;
+        const s = raw as Record<string, unknown>;
+        const questions = (Array.isArray(s.questions) ? s.questions : [])
+            .map((q) => text(q, FLYER_LIMITS.question)).filter((q): q is string => !!q)
+            .slice(0, Math.min(FLYER_LIMITS.questions, left));
+        if (!questions.length) continue;   // a heading with nothing under it is the fault #138 reported
+        left -= questions.length;
+        out.push({ heading: text(s.heading, FLYER_LIMITS.sectionHeading), questions });
+    }
+    return out;
 }
 
 /** An http(s) URL, or null. A bare host ("lovecat.co.uk") is given https://. Nothing else is guessed. */
@@ -107,6 +149,9 @@ export function normaliseFlyerContent(raw: unknown): { ok: true; content: FlyerC
     const c = r.contact && typeof r.contact === 'object' ? r.contact as Record<string, unknown> : {};
     const q = r.qr && typeof r.qr === 'object' ? r.qr as Record<string, unknown> : null;
     const qrUrl = q ? cleanQrUrl(q.url) : null;
+    const sections = sectionsOf(r.sections);
+    const intro = text(r.intro, FLYER_LIMITS.intro);
+    const closing = text(r.closing, FLYER_LIMITS.closing);
     return {
         ok: true,
         content: {
@@ -123,8 +168,56 @@ export function normaliseFlyerContent(raw: unknown): { ok: true; content: FlyerC
                 address: text(c.address, FLYER_LIMITS.address),
             },
             qr: qrUrl ? { url: qrUrl, label: text(q?.label, FLYER_LIMITS.qrLabel) } : null,
+            // Only on a handout, so an ordinary flyer is stored exactly as before.
+            ...(intro ? { intro } : {}),
+            ...(sections.length ? { sections, writingSpace: r.writingSpace !== false } : {}),
+            ...(closing ? { closing } : {}),
         },
     };
+}
+
+/** Every word on the page that someone wrote, for the wording check. Not the contact details. */
+export function flyerWordList(c: FlyerContent): string[] {
+    return [c.headline, c.subheading, c.intro, ...c.points, ...(c.sections ?? []).flatMap((s) => [s.heading, ...s.questions]), c.closing, c.offer, c.callToAction, c.dateLine]
+        .filter((t): t is string => !!t);
+}
+
+/** The parts of the words given that a flyer cannot keep, in the user's words. Empty when it keeps them all. */
+function wordsPastLimits(raw: unknown): string[] {
+    const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    const len = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().length : 0);
+    const cut: string[] = [];
+    const check = (key: 'headline' | 'subheading' | 'intro' | 'closing' | 'callToAction' | 'dateLine', label: string) => {
+        if (len(r[key]) > FLYER_LIMITS[key]) cut.push(`${label} (${FLYER_LIMITS[key]} characters at most)`);
+    };
+    check('headline', 'the headline'); check('subheading', 'the subheading'); check('intro', 'the introduction');
+    const points = (Array.isArray(r.points) ? r.points : []).filter((p) => len(p));
+    if (points.length > FLYER_LIMITS.points || points.some((p) => len(p) > FLYER_LIMITS.point)) cut.push(`the points (${FLYER_LIMITS.points} at most, ${FLYER_LIMITS.point} characters each)`);
+    const given = (Array.isArray(r.sections) ? r.sections : []).filter((s): s is Record<string, unknown> => !!s && typeof s === 'object');
+    const asked = given.flatMap((s) => (Array.isArray(s.questions) ? s.questions : []).filter((q) => len(q)));
+    const kept = sectionsOf(r.sections);
+    if (given.some((s) => len(s.heading) && !(Array.isArray(s.questions) && s.questions.some((q) => len(q))))) cut.push('a heading with no questions under it');
+    if (kept.reduce((n, s) => n + s.questions.length, 0) < asked.length
+        || asked.some((q) => len(q) > FLYER_LIMITS.question) || given.some((s) => len(s.heading) > FLYER_LIMITS.sectionHeading)) {
+        cut.push(`the questions (${FLYER_LIMITS.sections} headings and ${FLYER_LIMITS.totalQuestions} questions at most, ${FLYER_LIMITS.questions} under each heading, ${FLYER_LIMITS.question} characters each)`);
+    }
+    check('closing', 'the closing words'); check('callToAction', 'the call to action'); check('dateLine', 'the date line');
+    return cut;
+}
+
+/**
+ * What a flyer could not keep of the words it was given, or null when it kept them all.
+ * Fix pipeline #138: a handout's last three questions were cut off and nobody was told.
+ */
+export function flyerWordsCut(raw: unknown): string | null {
+    const cut = wordsPastLimits(raw);
+    return cut.length ? `Some of your words did not fit and were left out: ${cut.join('; ')}. Please check them on the brief.` : null;
+}
+
+/** The same check for the form, which refuses to save rather than drop words: what the user typed is still in front of them. */
+export function flyerWordsRefusal(raw: unknown): string | null {
+    const cut = wordsPastLimits(raw);
+    return cut.length ? `Not saved yet, because some words would be left out: ${cut.join('; ')}. Start each question with a dash, shorten what is too long, then save again.` : null;
 }
 
 export function paperSizeOf(v: unknown): PaperSize | null {

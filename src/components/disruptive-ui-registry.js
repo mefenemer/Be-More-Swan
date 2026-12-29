@@ -1558,6 +1558,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   register('campaign_learning_proposal', renderCampaignLearningProposalCard);
 
   // ── Built-in: Visual Brief Proposal Card (Brand Designer) ──────────────────
+  /** A handout's headed questions, as the cards show them. */
+  function flyerSections(fc) {
+    return (Array.isArray(fc.sections) ? fc.sections : []).filter((s) => s && typeof s === 'object')
+      .map((s) => ({ heading: typeof s.heading === 'string' ? s.heading.trim() : '', questions: (Array.isArray(s.questions) ? s.questions : []).filter((q) => typeof q === 'string' && q.trim()).map((q) => q.trim()) }))
+      .filter((s) => s.questions.length);
+  }
+
   // { type: 'visual_brief_proposal', title, message?, headline?, mood?, mustInclude?, mustAvoid?,
   //   purpose?, aspectRatio?, sources?: string[], dueDate? }
   //
@@ -1586,6 +1593,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         headline: clean(fc.headline, 80), subheading: clean(fc.subheading, 160),
         points: (Array.isArray(fc.points) ? fc.points : []).map((p) => clean(p, 110)).filter(Boolean).slice(0, 3),
         callToAction: clean(fc.callToAction, 80), dateLine: clean(fc.dateLine, 80),
+        // A handout's questions (Fix pipeline #138). The server checks and limits them; nothing is cut here.
+        ...(Array.isArray(fc.sections) && fc.sections.length ? { sections: flyerSections(fc), writingSpace: fc.writingSpace !== false } : {}),
+        ...(clean(fc.intro, 5000) ? { intro: clean(fc.intro, 5000) } : {}),
+        ...(clean(fc.closing, 5000) ? { closing: clean(fc.closing, 5000) } : {}),
       } : null;
       brief.sources = brief.sources.filter((x) => x === 'stock' || x === 'ai_image');
       delete brief.aspectRatio;
@@ -1605,7 +1616,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <p class="text-sm font-bold text-gray-900 mt-2 break-words">${brief.title ? esc(brief.title) : '<span class="text-amber-700">No name was given.</span>'}</p>
       ${row(flyer ? 'For' : 'Shows', brief.message)}
       ${row('Words on the card', flyer ? '' : brief.headline)}
-      ${fw ? row('Headline', fw.headline) + row('Subheading', fw.subheading) + (fw.points.length ? `<ul class="text-xs text-gray-700 mt-1 list-disc pl-5">${fw.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '') + row('Call to action', fw.callToAction) + row('Date', fw.dateLine) : ''}
+      ${fw ? row('Headline', fw.headline) + row('Subheading', fw.subheading) + (fw.points.length ? `<ul class="text-xs text-gray-700 mt-1 list-disc pl-5">${fw.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '') + row('Introduction', fw.intro) + (fw.sections || []).map((s) => `${row('Section', s.heading)}<ul class="text-xs text-gray-700 mt-1 list-disc pl-5">${s.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ul>`).join('') + row('Closing words', fw.closing) + row('Call to action', fw.callToAction) + row('Date', fw.dateLine) : ''}
       ${flyer ? `<p class="text-xs text-gray-600 mt-1">${fw ? 'Your contact details and offer are added from what your business has recorded — check them on “Edit flyer” before you print.' : 'No words yet — write or draft them on the Briefs tab.'}</p>` : ''}
       ${row('Mood', brief.mood)}
       ${row('Must include', brief.mustInclude)}
@@ -5132,7 +5143,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     el.innerHTML = `
       <p class="text-xs font-bold text-indigo-700 tracking-wider uppercase">Your design</p>
       <p class="text-sm font-bold text-gray-900 mt-2">${esc(String(ui.title || 'Your design').slice(0, 120))}</p>
-      ${ui.note ? `<p class="text-xs text-gray-700 mt-1">${esc(String(ui.note).slice(0, 300))}</p>` : ''}
+      ${ui.note ? `<p class="text-xs text-gray-700 mt-1">${esc(String(ui.note).slice(0, 700))}</p>` : ''}
       <button type="button" data-ds-open class="btn-primary px-4 py-2 mt-3 text-sm font-bold rounded-lg">Open in editor</button>`;
     el.addEventListener('click', (e) => {
       if (!e.target.closest('[data-ds-open]')) return;
@@ -6009,7 +6020,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       .filter(([k]) => typeof ui[k] === 'string' && ui[k].trim());
     // A flyer's words: the server merged the change into its saved words, so this is the whole set.
     const fw = ui.flyerContent && typeof ui.flyerContent === 'object' && typeof ui.flyerContent.headline === 'string' ? ui.flyerContent : null;
-    const fwRows = fw ? [['Headline', fw.headline], ['Subheading', fw.subheading], ...(Array.isArray(fw.points) ? fw.points.map((p, i) => [i ? '' : 'Points', p]) : []), ['Call to action', fw.callToAction], ['Date or times', fw.dateLine]].filter(([, v]) => typeof v === 'string' && v.trim()) : [];
+    const fwRows = fw ? [['Headline', fw.headline], ['Subheading', fw.subheading], ...(Array.isArray(fw.points) ? fw.points.map((p, i) => [i ? '' : 'Points', p]) : []), ['Introduction', fw.intro], ...flyerSections(fw).flatMap((s) => [['Section', s.heading || 'No heading'], ...s.questions.map((q) => ['', q])]), ['Closing words', fw.closing], ['Call to action', fw.callToAction], ['Date or times', fw.dateLine]].filter(([, v]) => typeof v === 'string' && v.trim()) : [];
     if (!Number.isInteger(briefId) || briefId <= 0 || (!rows.length && !fw)) return null;
     const el = document.createElement('div');
     el.className = 'bg-indigo-50/60 border-2 border-indigo-200 rounded-xl shadow-sm p-5 w-full max-w-md';

@@ -23,27 +23,33 @@ import { loadWebFont } from './brand-card-webfont';
 import { estimateWrappedLines, inlineLogo, resolveCardPalette } from './brand-card';
 import { contrastRatio, readableInkOn, type BrandKit } from '../utils/brand-kit';
 import { mixHex } from '../public/brand-contrast.js';
-import { PAPER_SPECS, type FlyerContent, type FlyerLayout, type PaperSize } from '../config/flyer-vocab';
+import { PAPER_SPECS, isHandout, type FlyerContent, type FlyerLayout, type PaperSize } from '../config/flyer-vocab';
 
 export const PREVIEW_DPI = 150;
 export const PRINT_DPI = 300;
 /** Below this a photo prints visibly soft. The option says so; it is not refused. */
 export const MIN_PHOTO_DPI = 150;
 
-export type FitField = 'headline' | 'subheading' | 'points' | 'offer' | 'callToAction' | 'dateLine' | 'contact';
+export type FitField = 'headline' | 'subheading' | 'points' | 'offer' | 'callToAction' | 'dateLine' | 'contact' | 'intro' | 'sectionHeading' | 'question' | 'closing';
 
 const FIELD_WORDS: Record<FitField, string> = {
     headline: 'The headline is', subheading: 'The subheading is', points: 'The points are', offer: 'The offer is',
     callToAction: 'The call to action is', dateLine: 'The date line is', contact: 'The contact details are',
+    intro: 'The introduction is', sectionHeading: 'The headings are', question: 'The questions are', closing: 'The closing words are',
 };
 
 /** The words do not fit this paper even at the smallest print size. `message` is for the user. */
 export class FlyerFitError extends Error {
     constructor(public readonly field: FitField, public readonly paperSize: PaperSize) {
-        super(`${FIELD_WORDS[field]} too long to fit on ${paperSize}. Shorten it, or choose a bigger paper size.`);
+        super(`${FIELD_WORDS[field]} too long to fit on ${paperSize}. Shorten ${field === 'question' || field === 'sectionHeading' ? 'them' : 'it'}, or choose a bigger paper size.`);
         this.name = 'FlyerFitError';
     }
 }
+
+/** A flyer's QR code grows with the paper, to scan from a step back; a handout is held, so its stays small. */
+export const qrMm = (content: FlyerContent, paperSize: PaperSize): number => (isHandout(content) ? 22 : Math.max(22, PAPER_SPECS[paperSize].widthMm * 0.17));
+/** How much the small print and spacing grow with the paper: not at all on a handout, where the room is for writing. */
+export const trimScale = (content: FlyerContent, scale: number): number => (isHandout(content) ? Math.min(1, scale) : scale);
 
 export interface FlyerPhoto { bytes: Buffer; mimeType: string; width: number | null; height: number | null }
 
@@ -66,7 +72,7 @@ export interface FlyerGeometry {
 }
 
 /** Page geometry for a layout — pure, so the tests can check boxes without rendering. */
-export function flyerGeometry(layout: FlyerLayout, paperSize: PaperSize, dpi: number, bleedMm = 0): FlyerGeometry {
+export function flyerGeometry(layout: FlyerLayout, paperSize: PaperSize, dpi: number, bleedMm = 0, handout = false): FlyerGeometry {
     const spec = PAPER_SPECS[paperSize];
     const pxPerMm = dpi / 25.4;
     const mm = (n: number) => Math.round(n * pxPerMm);
@@ -84,11 +90,11 @@ export function flyerGeometry(layout: FlyerLayout, paperSize: PaperSize, dpi: nu
     if (layout === 'photo_framed') {
         // The photo sits on the coloured page with a margin all round, and the words start below it,
         // so no word can ever land on the picture.
-        photo = { left: bleed + pad, top: bleed + pad, width: trimWidth - pad * 2, height: Math.round(trimHeight * 0.38) };
+        photo = { left: bleed + pad, top: bleed + pad, width: trimWidth - pad * 2, height: Math.round(trimHeight * (handout ? 0.14 : 0.38)) };
         const top = photo.top + photo.height + Math.round(pad * 0.7);
         text = { left: bleed + pad, top, width: trimWidth - pad * 2, height: bleed + trimHeight - pad - top };
     } else if (layout === 'photo_top') {
-        const photoTrim = Math.round(trimHeight * 0.42);
+        const photoTrim = Math.round(trimHeight * (handout ? 0.16 : 0.42));
         // The photo runs into the bleed on three sides; the words start below it.
         photo = { left: 0, top: 0, width: canvasWidth, height: bleed + photoTrim };
         const top = bleed + photoTrim + Math.round(pad * 0.8);
@@ -167,6 +173,10 @@ export function flyerPageStyle(layout: FlyerLayout, colour: string | null, kit: 
 
 interface BlockSpec {
     field: FitField;
+    /** The design layer's name, when a field has more than one block (a handout's headings and questions). */
+    id?: string;
+    /** Print minimums that do not grow with the paper: a handout is read in the hand, not across a room. */
+    fixedMin?: boolean;
     /** Point size on A5, and the floor (scaled, then never below `absMin`). */
     base: number; min: number; absMin: number;
     weight: 400 | 800; lineHeight: number;
@@ -183,6 +193,7 @@ interface BlockSpec {
 const CHAR_EM: Record<400 | 800, number> = { 400: 0.56, 800: 0.62 };
 
 export function blockSpecs(content: FlyerContent, layout: FlyerLayout): BlockSpec[] {
+    if (isHandout(content)) return handoutSpecs(content);
     const specs: BlockSpec[] = [];
     const add = (s: Omit<BlockSpec, 'insetEm' | 'padEm' | 'itemGapEm'> & Partial<BlockSpec>) =>
         specs.push({ insetEm: 0, padEm: 0, itemGapEm: 0, ...s });
@@ -193,6 +204,52 @@ export function blockSpecs(content: FlyerContent, layout: FlyerLayout): BlockSpe
     if (content.offer) add({ field: 'offer', base: 15, min: 9, absMin: 8, weight: 800, lineHeight: 1.25, texts: [content.offer], insetEm: 1.6, padEm: 1.0 });
     if (content.callToAction) add({ field: 'callToAction', base: 16, min: 10, absMin: 8, weight: 800, lineHeight: 1.25, texts: [content.callToAction] });
     return specs;
+}
+
+/** A handout's blocks, top to bottom: a quiet title, the introduction, then each heading with its questions. */
+function handoutSpecs(content: FlyerContent): BlockSpec[] {
+    const specs: BlockSpec[] = [];
+    const add = (field: FitField, base: number, weight: 400 | 800, text: string | null | undefined, over: Partial<BlockSpec> = {}) => {
+        if (text) specs.push({ field, base, min: 9.5, absMin: 9, fixedMin: true, weight, lineHeight: 1.3, texts: [text], insetEm: 0, padEm: 0, itemGapEm: 0, ...over });
+    };
+    add('dateLine', 10, 800, content.dateLine);
+    add('headline', 20, 800, content.headline, { min: 14, absMin: 13, lineHeight: 1.15 });
+    add('subheading', 12, 400, content.subheading);
+    add('intro', 10.5, 400, content.intro);
+    content.points.forEach((p, i) => add('points', 10.5, 400, `•  ${p}`, { id: `points${i + 1}` }));
+    let q = 0;
+    (content.sections ?? []).forEach((s, i) => {
+        add('sectionHeading', 13, 800, s.heading, { id: `heading${i + 1}`, min: 10.5, absMin: 10 });
+        for (const text of s.questions) add('question', 10.5, 400, text, { id: `question${++q}` });
+    });
+    add('closing', 10.5, 400, content.closing);
+    if (content.offer) add('offer', 11, 800, content.offer, { insetEm: 1.6, padEm: 1.0 });
+    add('callToAction', 11.5, 800, content.callToAction);
+    return specs;
+}
+
+/** Room for one handwritten line. */
+export const WRITING_LINE_MM = 7.5;
+const MAX_WRITING_LINES = 3;
+
+export interface FittedPage { blocks: FittedBlock[]; gap: number; /** Rules under each question (0 = no room, or not wanted). */ lines: number; lineGap: number }
+
+/**
+ * The words sized for the page and, on a handout, as many writing lines under each question as the paper has room for.
+ * The words come first: no lines rather than words left out. The page and the editor's layers both come from this.
+ */
+export function fitPage(content: FlyerContent, layout: FlyerLayout, width: number, available: number, g: Pick<FlyerGeometry, 'dpi' | 'scale' | 'pxPerMm'>, paperSize: PaperSize): FittedPage {
+    const handout = isHandout(content);
+    const gap = Math.round((handout ? 2.2 : 3.5 * g.scale) * g.pxPerMm);
+    const lineGap = Math.round(WRITING_LINE_MM * g.pxPerMm);
+    const specs = blockSpecs(content, layout);
+    const questions = specs.filter((s) => s.field === 'question').length;
+    for (let lines = handout && content.writingSpace !== false ? MAX_WRITING_LINES : 0; lines > 0; lines--) {
+        try {
+            return { blocks: fitBlocks(specs, width, available - questions * lines * lineGap, g, gap, paperSize), gap, lines, lineGap };
+        } catch (err) { if (!(err instanceof FlyerFitError)) throw err; }
+    }
+    return { blocks: fitBlocks(specs, width, available, g, gap, paperSize), gap, lines: 0, lineGap };
 }
 
 function blockHeight(b: BlockSpec, sizePx: number, width: number): number {
@@ -209,7 +266,7 @@ export interface FittedBlock { spec: BlockSpec; sizePx: number; height: number }
  */
 export function fitBlocks(specs: BlockSpec[], width: number, available: number, g: Pick<FlyerGeometry, 'dpi' | 'scale'>, gap: number, paperSize: PaperSize): FittedBlock[] {
     const pt = (n: number) => n * g.dpi / 72;
-    const minPx = (b: BlockSpec) => pt(Math.max(b.absMin, b.min * g.scale));
+    const minPx = (b: BlockSpec) => pt(Math.max(b.absMin, b.fixedMin ? b.min : b.min * g.scale));
     const total = (blocks: FittedBlock[]) => blocks.reduce((n, b) => n + b.height, 0) + gap * Math.max(0, blocks.length - 1);
     let s = 1;
     for (;;) {
@@ -234,6 +291,8 @@ export interface FlyerRender {
     geometry: FlyerGeometry;
     /** The photo's printed dpi at this layout, or null (no photo / size unknown). */
     photoDpi: number | null;
+    /** Writing lines under each question of a handout. */
+    writingLines: number;
 }
 
 type Node = { type: string; props: Record<string, unknown> };
@@ -273,8 +332,9 @@ export async function renderFlyer(opts: {
 }): Promise<FlyerRender> {
     const { content, kit, paperSize, layout } = opts;
     const dpi = opts.dpi ?? PREVIEW_DPI;
-    const g = flyerGeometry(layout, paperSize, dpi, opts.bleedMm ?? 0);
+    const g = flyerGeometry(layout, paperSize, dpi, opts.bleedMm ?? 0, isHandout(content));
     if (g.photo && !opts.photo) throw new Error('flyer_needs_photo');
+    const small = trimScale(content, g.scale);
     const pt = (n: number) => n * dpi / 72;
     const mm = (n: number) => Math.round(n * g.pxPerMm);
 
@@ -286,7 +346,7 @@ export async function renderFlyer(opts: {
         loadWebFont(kit.fontFamily),
         content.qr ? qrToDataURL(content.qr.url, {
             // Black on white whatever the brand: a QR in brand colours is the one that will not scan.
-            errorCorrectionLevel: 'M', margin: 4, width: mm(Math.max(22, PAPER_SPECS[paperSize].widthMm * 0.17)),
+            errorCorrectionLevel: 'M', margin: 4, width: mm(qrMm(content, paperSize)),
             color: { dark: '#000000', light: '#ffffff' },
         }) : Promise.resolve(null),
         rasterLibs(),
@@ -295,16 +355,16 @@ export async function renderFlyer(opts: {
     const fontFamily = webFont ? `${webFont[0].name}, ${BRAND_CARD_FONT_FAMILY}` : BRAND_CARD_FONT_FAMILY;
 
     const box = g.text;
-    const gap = mm(3.5 * g.scale);
+    const gap = mm(3.5 * small);
 
     // ── Wordmark row ──
     const eyebrowText = (kit.wordmark || opts.orgName || '').trim().toUpperCase().slice(0, 32);
-    const eyebrowSize = pt(Math.max(8, 10 * g.scale));
-    const logoHeight = mm(9 * g.scale);
+    const eyebrowSize = pt(Math.max(8, 10 * small));
+    const logoHeight = mm(9 * small);
     const wordmarkHeight = logoSrc ? logoHeight : eyebrowText ? Math.round(eyebrowSize * 1.3) : 0;
 
     // ── Footer: contact lines beside the QR ──
-    const qrSize = qrSrc ? mm(Math.max(22, PAPER_SPECS[paperSize].widthMm * 0.17)) : 0;
+    const qrSize = qrSrc ? mm(qrMm(content, paperSize)) : 0;
     const contactLines = [
         content.qr?.label ? { text: content.qr.label, weight: 800 as const, wrap: true } : null,
         content.contact.phone ? { text: content.contact.phone, weight: 800 as const, wrap: false } : null,
@@ -313,7 +373,7 @@ export async function renderFlyer(opts: {
         content.contact.address ? { text: content.contact.address, weight: 400 as const, wrap: true } : null,
     ].filter((l): l is { text: string; weight: 400 | 800; wrap: boolean } => !!l);
     const contactWidth = box.width - (qrSize ? qrSize + gap : 0);
-    let contactSize = pt(Math.max(7, 9 * g.scale));
+    let contactSize = pt(Math.max(7, 9 * small));
     const contactHeight = (size: number) => contactLines.reduce((n, l) => {
         const perLine = Math.max(1, Math.floor(contactWidth / (size * CHAR_EM[l.weight])));
         // A phone number, email or web address must never wrap mid-way: it is shrunk to fit one line.
@@ -327,7 +387,7 @@ export async function renderFlyer(opts: {
 
     const available = box.height - (wordmarkHeight ? wordmarkHeight + gap : 0) - (footerHeight ? footerHeight + gap : 0);
     if (available <= 0) throw new FlyerFitError('contact', paperSize);
-    const blocks = fitBlocks(blockSpecs(content, layout), box.width, available, g, gap, paperSize);
+    const { blocks, gap: stackGap, lines: writingLines, lineGap } = fitPage(content, layout, box.width, available, g, paperSize);
 
     // ── Building the page ──
     const textNode = (s: string, style: Record<string, unknown>) => el({ display: 'flex', wordBreak: 'break-word', ...style }, s);
@@ -336,13 +396,19 @@ export async function renderFlyer(opts: {
         switch (spec.field) {
             case 'dateLine': return textNode(spec.texts[0], { ...common, color: accent, textTransform: 'uppercase', letterSpacing: Math.round(sizePx * 0.04) });
             case 'headline': return textNode(spec.texts[0], { ...common, color: style.headline });
-            case 'subheading': return textNode(spec.texts[0], { ...common, color: ink });
+            case 'subheading': case 'intro': case 'closing': return textNode(spec.texts[0], { ...common, color: ink });
+            case 'sectionHeading': return textNode(spec.texts[0], { ...common, color: style.headline });
+            case 'question': return el({ display: 'flex', flexDirection: 'column' }, [
+                textNode(spec.texts[0], { ...common, color: ink }),
+                ...Array.from({ length: writingLines }, () => el({ height: lineGap, borderBottom: `${Math.max(1, mm(0.25))}px solid ${ink}` })),
+            ]);
             case 'callToAction': return textNode(spec.texts[0], { ...common, color: style.headline });
             case 'offer': return el({
                 display: 'flex', alignSelf: 'flex-start', maxWidth: '100%', backgroundColor: offerBg, color: offerInk,
                 padding: `${Math.round(sizePx * 0.5)}px ${Math.round(sizePx * 0.8)}px`, borderRadius: Math.round(sizePx * 0.4), ...common,
             }, textNode(spec.texts[0], {}));
-            case 'points': return el({ display: 'flex', flexDirection: 'column', gap: Math.round(sizePx * spec.itemGapEm) },
+            case 'points': if (spec.id) return textNode(spec.texts[0], { ...common, color: ink });
+                return el({ display: 'flex', flexDirection: 'column', gap: Math.round(sizePx * spec.itemGapEm) },
                 spec.texts.map((p) => el({ display: 'flex', flexDirection: 'row', alignItems: 'flex-start' }, [
                     el({
                         width: Math.round(sizePx * 0.38), height: Math.round(sizePx * 0.38), borderRadius: 999, backgroundColor: accent,
@@ -362,7 +428,7 @@ export async function renderFlyer(opts: {
                 : textNode(eyebrowText, { fontSize: eyebrowSize, fontWeight: 800, letterSpacing: Math.round(eyebrowSize * 0.12), color: accent })));
     }
     column.push(el({
-        display: 'flex', flexDirection: 'column', gap, height: available, overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', gap: stackGap, height: available, overflow: 'hidden',
         justifyContent: layout === 'photo_top' ? 'flex-start' : 'center',
     }, stackChildren));
     if (footerHeight) {
@@ -420,6 +486,7 @@ export async function renderFlyer(opts: {
     return {
         png, width: g.canvasWidth, height: g.canvasHeight, geometry: g,
         photoDpi: g.photo && opts.photo ? effectivePhotoDpi(opts.photo, g.photo, dpi) : null,
+        writingLines,
     };
 }
 

@@ -76,7 +76,7 @@ check('the picture and the QR code can only ever be the ones the server put ther
 check('sizes and positions are held in range, and the layer count is capped', () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `t${i}`, kind: 'text', text: 'x', fontSizePct: 9, x: 99 }));
     const d = normaliseDesign({ layers: many }, stored());
-    assert.strictEqual(d.layers.length, 40);
+    assert.strictEqual(d.layers.length, 60);
     const l = d.layers[0];
     assert.ok(l.kind === 'text' && l.fontSizePct <= 0.3 && l.x <= 1.5);
 });

@@ -1097,11 +1097,16 @@ const designOf = (p: unknown) => (p && typeof p === 'object' ? (p as { design?: 
 
 /** A flyer's saved words for the chat, so a new version can carry them all, not only the headline. */
 function flyerWordsForChat(content: unknown): string {
-    const c = (content ?? {}) as { headline?: string; subheading?: string; points?: string[]; callToAction?: string; dateLine?: string };
+    const c = (content ?? {}) as { headline?: string; subheading?: string; points?: string[]; callToAction?: string; dateLine?: string; intro?: string; closing?: string; sections?: Array<{ heading?: string | null; questions?: string[] }>; writingSpace?: boolean };
     return [
         c.headline ? `headline "${clip(c.headline, 80)}"` : '',
         c.subheading ? `subheading "${clip(c.subheading, 140)}"` : '',
         Array.isArray(c.points) && c.points.length ? `points ${c.points.map((p) => `"${clip(p, 80)}"`).join(', ')}` : '',
+        // In full: a new version has to carry every question the user wrote (Fix pipeline #138).
+        c.intro ? `intro "${c.intro}"` : '',
+        ...(Array.isArray(c.sections) ? c.sections : []).map((s) => `section "${s.heading ?? ''}" with questions ${(s.questions ?? []).map((q) => `"${q}"`).join(', ')}`),
+        c.sections?.length ? (c.writingSpace === false ? 'no lines to write on' : 'lines to write on') : '',
+        c.closing ? `closing "${c.closing}"` : '',
         c.callToAction ? `call to action "${clip(c.callToAction, 80)}"` : '',
         c.dateLine ? `date line "${clip(c.dateLine, 80)}"` : '',
     ].filter(Boolean).join(', ') || 'no words saved yet';
