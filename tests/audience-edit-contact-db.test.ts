@@ -38,7 +38,7 @@ async function main() {
     try {
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
         for (const t of ['audience_contacts', 'audience_consent_events', 'audience_confirmations', 'lead_opt_outs',
-            'newsletter_sends', 'newsletter_sequence_enrolments', 'webhook_endpoints', 'webhook_deliveries']) {
+            'newsletter_sends', 'newsletter_sequence_enrolments', 'webhook_endpoints', 'webhook_deliveries', 'newsletter_issues', 'organisations']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}`);
@@ -123,6 +123,23 @@ async function main() {
             assert.deepStrictEqual(sends.map((s) => s.email), ['flow@old.com', 'flow@new.com', 'flow@old.com']);
             const enrolled = await sql.unsafe('SELECT email FROM newsletter_sequence_enrolments ORDER BY sequence_id');
             assert.deepStrictEqual(enrolled.map((e) => e.email), ['flow@new.com', 'flow@old.com']);
+        });
+
+        await check('"unsubscribe" in an email sent to the old address stops emails to the new one', async () => {
+            const id = await seed('leaver@old.com');
+            await sql.unsafe(`INSERT INTO newsletter_sends (organisation_id, issue_id, contact_id, email, status, unsubscribe_token) VALUES (5, 9, ${id}, 'leaver@old.com', 'sent', 'token-for-the-old-email')`);
+            await sql.unsafe(`INSERT INTO newsletter_sequence_enrolments (organisation_id, sequence_id, contact_id, email, state) VALUES (5, 9, ${id}, 'leaver@old.com', 'active')`);
+            await change(id, 'leaver@new.com');
+            // The real handler, on this schema: its own connection takes the search_path from the URL.
+            const own = new URL(url);
+            own.searchParams.set('search_path', schema);
+            process.env.NETLIFY_DATABASE_URL = own.toString();
+            const { default: handler } = await import('../netlify/functions/newsletter-unsubscribe');
+            const res = await (handler as any)(new Request('https://example.com/api/newsletter/unsubscribe?t=token-for-the-old-email', { method: 'POST' }), {});
+            assert.strictEqual(res.status, 200);
+            assert.deepStrictEqual({ ...await row(id) }, { email: 'leaver@new.com', status: 'unsubscribed', consent_basis: 'manual_entry' });
+            const [e] = await sql.unsafe(`SELECT state FROM newsletter_sequence_enrolments WHERE contact_id = ${id}`);
+            assert.strictEqual(e.state, 'halted');
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

@@ -1088,7 +1088,7 @@
       <form id="aud-edit-form" class="space-y-4" novalidate>
         <div class="grid grid-cols-2 gap-3">
           ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${input(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
-            ${f.key === 'email' ? '<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.</p>' : ''}</div>`).join('')}
+            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, use “Mark as subscribed” afterwards.' : ''}</p>` : ''}</div>`).join('')}
         </div>
         ${state.customFields.map((f) => `<div>${input(`aud-edit-custom-${f.id}`, `data-custom-key="${esc(f.key)}"`, f.label, (contact.customFields || {})[f.key])}</div>`).join('')}
         ${ticks('Segments', state.segments.filter((s) => s.kind === 'manual'))}
