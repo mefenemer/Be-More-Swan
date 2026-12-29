@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Be More Swan vs Claude Duet: Which Suits a Small Business? | Be More Swan</title>
+    <!-- SEO: canonical + social share metadata -->
+    <meta name="description" content="Claude Duet is a general work agent for your inbox, calendar and documents. Be More Swan is a ready-made team for your marketing, leads and website. A fair comparison.">
+    <link rel="canonical" href="https://bemoreswan.com/be-more-swan-vs-claude-duet">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Be More Swan">
+    <meta property="og:title" content="Be More Swan vs Claude Duet: Which Suits a Small Business?">
+    <meta property="og:description" content="One looks after your working day. The other gets your marketing done. See what each does, what it costs and where you can use it.">
+    <meta property="og:url" content="https://bemoreswan.com/be-more-swan-vs-claude-duet">
+    <meta property="og:image" content="https://bemoreswan.com/images/og-default.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="607">
+    <meta property="og:image:alt" content="Be More Swan — your digital workforce">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Be More Swan vs Claude Duet: Which Suits a Small Business?">
+    <meta name="twitter:description" content="One looks after your working day. The other gets your marketing done. See what each does, what it costs and where you can use it.">
+    <meta name="twitter:image" content="https://bemoreswan.com/images/og-default.png">
+    <meta name="twitter:image:alt" content="Be More Swan — your digital workforce">
+    <!-- /SEO -->
+    <!-- style.css @imports this font, which made it wait for style.css first (Lighthouse, 2026-11-22). The preload starts it now, in parallel. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&amp;display=swap">
+    <link href="./style.css" rel="stylesheet">
+    <script src="/site-theme.js"></script>
+    <link rel="icon" href="/favicon/favicon.ico" sizes="any">
+    <link rel="apple-touch-icon" href="/favicon/apple-touch-icon.png">
+    <link rel="manifest" href="/public.webmanifest">
+    <meta name="theme-color" content="#ffffff">
+    <script src="/src/i18n.js"></script>
+  <script src="/waitlist-mode.js" defer></script>
+  <script src="/visit-count.js" defer></script>
+    <!-- Comparison page (owner, 2026-12-29): Be More Swan vs Claude Duet, Anthropic's proactive agent.
+
+         EVERY Claude Duet claim was checked on 2026-12-29 against Anthropic's own pages (linked at the
+         foot of this page). Duet changes quickly: re-check the UK availability row, the price and the
+         "checked on" date before relying on this page, and as soon as Duet opens in the UK. The UK
+         status is stated in the hero note, the table, "Where Claude Duet is the better choice", the
+         questions and the FAQPage JSON-LD.
+
+         Our claims follow connections.html, pricing.html and db/assistant-showcases.json:
+         · LinkedIn is the owner's personal feed; Company Pages and TikTok are still coming soon.
+         · approval is the default, not absolute: a platform can be set to publish on its own.
+         · NOT claimed: that Duet cannot post to social media. It has thousands of connectors and its
+           own browser, so we say it depends on what you connect.
+         Our prices are data-plan-price slots, filled by plan-prices.js and baked at build.
+
+         Styles are plain CSS on the site's theme tokens, as in be-more-swan-vs-chatgpt.html. -->
+    <style>
+        .vs-wrap { max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
+        .vs-narrow { max-width: 46rem; margin: 0 auto; }
+        .vs-eyebrow { display:inline-block; padding:.25rem .75rem; border-radius:9999px; font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; background:var(--color-emerald-50); color:var(--color-emerald-700); border:1px solid var(--color-emerald-100); }
+        .vs-h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; color: #111827; margin: 1.25rem 0; }
+        .vs-h1 em { font-style: normal; color: var(--color-emerald-700); }
+        .vs-h2 { font-size: clamp(1.6rem, 3.5vw, 2.3rem); font-weight: 800; line-height: 1.15; letter-spacing: -.015em; color: #111827; margin: 0 0 1rem; }
+        .vs-lead { font-size: 1.15rem; line-height: 1.65; color: #4b5563; }
+        .vs-p { font-size: 1.05rem; line-height: 1.7; color: #4b5563; margin: 0 0 1rem; }
+        .vs-section { padding: 4.5rem 0; }
+        .vs-section-white { background: #fff; border-top: 1px solid #f0ebe0; border-bottom: 1px solid #f0ebe0; }
+        .vs-center { text-align: center; }
+        .vs-small { font-size: .9rem; color: #6b7280; margin-top: 1rem; }
+        .vs-ctas { display:flex; flex-wrap:wrap; gap:.75rem; justify-content:center; margin-top:2rem; }
+
+        /* The comparison table scrolls inside its own box on a phone; the page never does. */
+        .vs-table-box { margin-top: 2.5rem; overflow-x: auto; -webkit-overflow-scrolling: touch; border:1px solid #f0ebe0; border-radius:1.25rem; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+        .vs-table { width: 100%; min-width: 44rem; border-collapse: collapse; font-size: .95rem; }
+        .vs-table th, .vs-table td { padding: .9rem 1rem; text-align: left; vertical-align: top; border-bottom: 1px solid #f3efe6; line-height: 1.5; }
+        .vs-table thead th { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; background: #fcfbf8; }
+        .vs-table tbody th { font-weight: 700; color: #111827; width: 22%; }
+        /* Row labels stay put while the other columns swipe past them on a phone. */
+        .vs-table th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; }
+        .vs-table thead th:first-child { background: #fcfbf8; }
+        .vs-table td { color: #4b5563; }
+        .vs-table .vs-us { background: var(--color-emerald-50); color: #111827; font-weight: 600; }
+        .vs-table thead .vs-us { color: var(--color-emerald-700); }
+        .vs-table tr:last-child th, .vs-table tr:last-child td { border-bottom: 0; }
+        .vs-scroll-hint { display:block; font-size:.8rem; color:#9ca3af; margin-top:.6rem; text-align:center; }
+        @media (min-width: 768px) { .vs-scroll-hint { display:none; } }
+
+        /* Cost cards */
+        .vs-costs { display:grid; grid-template-columns:1fr; gap:1rem; margin-top:2.5rem; }
+        @media (min-width: 768px) { .vs-costs { grid-template-columns:repeat(3,1fr); } }
+        .vs-cost { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.5rem; }
+        .vs-cost strong { display:block; font-size:1rem; color:#111827; margin-bottom:.25rem; }
+        .vs-cost .vs-num { display:block; font-size:1.9rem; font-weight:800; color:#6b7280; margin:.5rem 0; letter-spacing:-.01em; }
+        .vs-cost p { margin:0; color:#4b5563; line-height:1.55; font-size:.95rem; }
+        .vs-cost.vs-cost-us { background: var(--color-emerald-50); border-color: var(--color-emerald-100); }
+        .vs-cost.vs-cost-us .vs-num { color: var(--color-emerald-700); }
+
+        /* Promise cards */
+        .vs-cards { display:grid; grid-template-columns:1fr; gap:1rem; margin-top:2.5rem; }
+        @media (min-width: 768px) { .vs-cards { grid-template-columns:repeat(2,1fr); } }
+        .vs-card { background:#fff; border:1px solid #f0ebe0; border-radius:1rem; padding:1.5rem; }
+        .vs-card h3 { font-size:1.1rem; font-weight:800; color:#111827; margin:0 0 .5rem; }
+        .vs-card p { margin:0; color:#4b5563; line-height:1.6; }
+
+        /* When to hire people */
+        .vs-honest { background:#fff; border:1px solid #f0ebe0; border-radius:1.25rem; padding:1.75rem; margin-top:2rem; }
+        .vs-honest ul { margin:.5rem 0 1rem; padding:0; list-style:none; }
+        .vs-honest li { position:relative; padding-left:1.4rem; margin:.7rem 0; color:#4b5563; line-height:1.6; }
+        .vs-honest li::before { content:''; position:absolute; left:0; top:.6em; width:.55rem; height:.55rem; border-radius:9999px; background:var(--color-emerald-700); opacity:.75; }
+        .vs-honest li strong { color:#111827; }
+
+        /* Questions */
+        .vs-faq { margin-top:2rem; }
+        .vs-faq details { background:#fff; border:1px solid #f0ebe0; border-radius:1rem; padding:1.1rem 1.25rem; margin-bottom:.75rem; }
+        .vs-faq summary { cursor:pointer; font-weight:700; color:#111827; list-style:none; }
+        .vs-faq summary::-webkit-details-marker { display:none; }
+        .vs-faq summary::after { content:'+'; float:right; color:var(--color-emerald-700); font-weight:800; }
+        .vs-faq details[open] summary::after { content:'−'; }
+        .vs-faq details p { margin:.75rem 0 0; color:#4b5563; line-height:1.65; }
+
+        .vs-band { background: var(--color-emerald-700); color:#fff; border-radius:1.75rem; padding:3rem 1.5rem; text-align:center; }
+        @media (min-width: 768px) { .vs-band { padding:4rem; } }
+        .vs-band h2 { color:#fff; }
+        .vs-band p { color:rgba(255,255,255,.92); font-size:1.1rem; line-height:1.7; margin:0 auto 1rem; max-width:40rem; }
+        .vs-band a.vs-band-link { color:#fff; text-decoration:underline; }
+
+        .vs-sources { font-size:.8rem; color:#9ca3af; line-height:1.6; margin-top:2rem; }
+        .vs-sources a { color:#6b7280; text-decoration:underline; }
+
+        .vs-num-badge { display:inline-flex; width:1.8rem; height:1.8rem; align-items:center; justify-content:center; border-radius:9999px; background:var(--color-emerald-50); color:var(--color-emerald-700); font-weight:800; font-size:.85rem; margin-bottom:.75rem; border:1px solid var(--color-emerald-100); }
+    /* ---- new for this page: "same request, two outcomes" ---- */
+        .vs-duo { display:grid; grid-template-columns:1fr; gap:1.25rem; margin-top:2.5rem; }
+        @media (min-width: 900px) { .vs-duo { grid-template-columns:1fr 1fr; } }
+        .vs-pane { border-radius:1.25rem; padding:1.5rem; border:1px solid #e5e7eb; background:#fff; }
+        .vs-pane-head { font-size:.75rem; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:#6b7280; margin-bottom:1rem; }
+        .vs-pane.us { border-color:var(--color-emerald-100); background:var(--color-emerald-50); }
+        .vs-pane.us .vs-pane-head { color:var(--color-emerald-700); }
+        .vs-ask { background:#f3f4f6; border-radius:1rem 1rem .25rem 1rem; padding:.75rem 1rem; margin-left:auto; max-width:85%; color:#111827; font-size:.95rem; }
+        .vs-reply { background:#fff; border:1px solid #e5e7eb; border-radius:1rem 1rem 1rem .25rem; padding:.9rem 1rem; margin-top:.75rem; max-width:90%; color:#374151; font-size:.92rem; line-height:1.55; }
+        .vs-reply .q { color:#6b7280; font-style:italic; }
+        .vs-todo { margin:1.25rem 0 0; padding:0; list-style:none; }
+        .vs-todo li { display:flex; gap:.6rem; align-items:flex-start; padding:.45rem 0; color:#4b5563; font-size:.93rem; border-top:1px dashed #e5e7eb; }
+        .vs-todo li::before { content:''; flex:none; width:1rem; height:1rem; margin-top:.15rem; border:2px solid #d1d5db; border-radius:.25rem; }
+        .vs-todo-title { font-weight:700; color:#111827; font-size:.9rem; margin-top:1.25rem; }
+        .vs-post { background:#fff; border:1px solid var(--color-emerald-100); border-radius:1rem; overflow:hidden; box-shadow:0 4px 14px rgba(0,0,0,.05); }
+        .vs-post-img { height:9rem; background:linear-gradient(135deg,#fde2ec,#fff4e0 60%,#e9f5ef); display:flex; align-items:center; justify-content:center; color:#9ca3af; font-size:.8rem; }
+        .vs-post-body { padding:1rem; font-size:.92rem; color:#374151; line-height:1.55; }
+        .vs-chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.75rem 0 0; }
+        .vs-chip { font-size:.75rem; font-weight:700; padding:.2rem .55rem; border-radius:9999px; background:#f3f4f6; color:#374151; }
+        .vs-chip.on { background:var(--color-emerald-50); color:var(--color-emerald-700); border:1px solid var(--color-emerald-100); }
+        .vs-post-foot { display:flex; gap:.5rem; padding:.75rem 1rem; border-top:1px solid #f3efe6; background:#fcfbf8; }
+        .vs-fake-btn { font-size:.85rem; font-weight:700; padding:.45rem .9rem; border-radius:.5rem; border:1px solid #e5e7eb; background:#fff; color:#374151; }
+        .vs-fake-btn.go { background:var(--color-emerald-700); border-color:var(--color-emerald-700); color:#fff; }
+        .vs-done { margin:1.25rem 0 0; padding:0; list-style:none; }
+        .vs-done li { display:flex; gap:.6rem; padding:.45rem 0; color:#111827; font-size:.93rem; border-top:1px dashed var(--color-emerald-100); }
+        .vs-done li::before { content:'✓'; flex:none; width:1rem; height:1rem; margin-top:.1rem; border-radius:.25rem; background:var(--color-emerald-700); color:#fff; font-size:.7rem; font-weight:800; display:flex; align-items:center; justify-content:center; }
+        .vs-quote { font-size:1.35rem; line-height:1.5; font-weight:700; color:#111827; }
+    </style>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Can I use Claude Duet in the UK?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not yet, as of 29 December 2026. Anthropic says it is working to bring Claude Duet to the UK, the EEA and Switzerland next, and you can join a waitlist if your paid Claude plan is billed there. Be More Swan is run from the UK and available now."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Be More Swan use Claude?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Anthropic’s Claude is the main AI model behind our assistants’ drafting, chat and review. What we add is the part around it: ready-made roles, your business details in one place, a content calendar, a review queue and the connections to publish."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Could Claude Duet do my social media?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It can help, for example by drafting posts and working in the apps you connect. You would decide the process, connect the tools and tell it how you like things done. Be More Swan’s Social Media Assistant comes with that already set up: a posting rhythm, previews for each platform, a calendar and publishing once you approve."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Will either of them act without asking me?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Both ask first by default for the things that matter, and both let you loosen that. Be More Swan holds every post, article and email for your approval unless you let a platform publish on its own. Claude Duet asks before important actions such as sending an email, but scheduled tasks and standing rules can run without asking. It always asks before paying for something."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use both?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, where Claude Duet is available. They are separate subscriptions that do different jobs: Claude Duet for your inbox, diary and documents, and Be More Swan for the marketing, leads and website work that has to happen every week."
+          }
+        }
+      ]
+    }
+    </script>
+</head>
+<body class="font-sans text-gray-800 antialiased bg-gray-50 flex flex-col min-h-screen">
+
+<div id="nav-placeholder"></div>
+
+<main class="flex-grow">
+
+    <!-- Hero -->
+        <section class="vs-section">
+            <div class="vs-wrap vs-center">
+                <div class="vs-narrow">
+                    <span class="vs-eyebrow">Compare</span>
+                    <h1 class="vs-h1">Be More Swan vs <em>Claude Duet</em></h1>
+                    <p class="vs-lead">Claude Duet looks after your working day: your inbox, diary and documents. Be More Swan gets your marketing done: posts, articles, emails, leads and your website. Both work in the background and check with you.</p>
+                    <div class="vs-ctas">
+                        <a href="register.html" data-waitlist-label="Join the waitlist" class="btn-primary inline-block px-8 py-4 text-lg font-bold rounded-lg shadow-lg hover:shadow-xl transition">Start your free trial</a>
+                        <a href="pricing.html" class="btn-secondary inline-block px-8 py-4 text-lg font-bold rounded-lg border transition">See pricing</a>
+                    </div>
+                    <p class="vs-small">14 days free &middot; no card needed</p>
+                    <p class="vs-small"><strong>In the UK?</strong> Claude Duet isn’t available here yet, as of 29 December 2026.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Two Mondays -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">What’s waiting for you on Monday morning</h2>
+                    <p class="vs-lead">An example of what each one is built to hand you.</p>
+                </div>
+                <div class="vs-duo">
+                    <div class="vs-pane us">
+                        <div class="vs-pane-head">Be More Swan</div>
+                        <ul class="vs-done" style="margin-top:0;">
+                            <li>This week’s social posts, with pictures, ready to approve</li>
+                            <li>A blog article drafted for your website</li>
+                            <li>A newsletter written for your mailing list</li>
+                            <li>New companies that fit your ideal customer, with a first email drafted</li>
+                            <li>Progress against the goals you set</li>
+                        </ul>
+                    </div>
+                    <div class="vs-pane">
+                        <div class="vs-pane-head">Claude Duet</div>
+                        <ul class="vs-done" style="margin-top:0;">
+                            <li>A morning brief with today’s priorities</li>
+                            <li>Draft replies to emails that need you</li>
+                            <li>Prep for each of the day’s meetings</li>
+                            <li>Reminders about follow-ups you promised</li>
+                            <li>Longer jobs you handed over, such as research or a spreadsheet</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- At a glance -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">The short version</h2>
+                </div>
+                <div class="vs-table-box">
+                    <table class="vs-table">
+                        <thead>
+                            <tr>
+                                <th scope="col"><span class="sr-only">Compared on</span></th>
+                                <th scope="col" class="vs-us">Be More Swan</th>
+                                <th scope="col">Claude Duet</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><th scope="row">What it is</th><td class="vs-us">A team of ready-made assistants, each hired for one job: social media, blog, email, leads, your website and more</td><td>One general agent for your working day</td></tr>
+                            <tr><th scope="row">Where it starts</th><td class="vs-us">A few questions about your business, then a rhythm you choose, such as three posts a week</td><td>Your inbox, calendar and the other apps you connect</td></tr>
+                            <tr><th scope="row">Works in the background</th><td class="vs-us">Yes, to the schedule you set</td><td>Yes. It has its own cloud computer, sends a morning brief and checks your apps every few hours</td></tr>
+                            <tr><th scope="row">Social posts and articles</th><td class="vs-us">Built in: drafts, pictures, a preview for each platform, a calendar and publishing</td><td>Can draft them. Publishing depends on the apps you connect and how you set it up</td></tr>
+                            <tr><th scope="row">Mailing list and website</th><td class="vs-us">Built in: sign-up forms, segments, email flows, and a website with bookings and forms</td><td>Works with tools you already have, such as HubSpot, and can build prototype sites</td></tr>
+                            <tr><th scope="row">Inbox, diary and meeting prep</th><td class="vs-us">Not its main job</td><td>A real strength: priorities, draft replies and prep for each meeting</td></tr>
+                            <tr><th scope="row">Research, spreadsheets and slides</th><td class="vs-us">Only where they support your marketing and sales</td><td>A real strength: research briefs, financial models, slide decks and dashboards</td></tr>
+                            <tr><th scope="row">Staying in control</th><td class="vs-us">One review queue. Nothing goes out until you approve it, unless you let a platform publish on its own</td><td>Asks before important actions. You can set standing rules, and scheduled tasks may run without asking</td></tr>
+                            <tr><th scope="row">Price</th><td class="vs-us"><span data-plan-prices-ready hidden><span data-plan-price="saver"></span> a month for one assistant, or <span data-plan-price="buster"></span> a month for every assistant</span></td><td>Included in paid Claude plans, from US$20 a month. Not on the free plan</td></tr>
+                            <tr><th scope="row">If you reach your limit</th><td class="vs-us">Your assistants pause until next month. We never bill you for going over</td><td>Shares your Claude usage limits. The brief and check-ins pause, and other work carries on only if you have switched on paid usage credits</td></tr>
+                            <tr><th scope="row">Use it in the UK</th><td class="vs-us">Yes</td><td>Not yet, as of 29 December 2026. There is a waitlist</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <span class="vs-scroll-hint">Swipe the table to see both side by side</span>
+            </div>
+        </section>
+
+        <!-- Where we fit -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow vs-center">
+                    <h2 class="vs-h2">Where Be More Swan is the better choice</h2>
+                    <p class="vs-lead">When the job that keeps slipping is finding customers and staying visible.</p>
+                </div>
+                <div class="vs-cards">
+                    <div class="vs-card"><span class="vs-num-badge">1</span><h3>The process is already built</h3><p>A general agent can do almost anything, once you have worked out what to ask for. Our assistants arrive knowing their job: what to plan, what to draft and what to show you.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">2</span><h3>Made to publish, not just prepare</h3><p>Approved posts go to Facebook, Instagram, LinkedIn, X and Threads, and videos to YouTube, on the day you planned. Approved articles appear on your own website.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">3</span><h3>One team, one set of facts</h3><p>Your products, prices, voice and rules are set up once. Every assistant uses them, and they can hand work to each other.</p></div>
+                    <div class="vs-card"><span class="vs-num-badge">4</span><h3>One flat price in pounds</h3><p>Your plan has a monthly task allowance that includes the AI. If you use it all, work pauses. There is no bill for going over.</p></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Honest -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-narrow">
+                    <h2 class="vs-h2 vs-center">Where Claude Duet is the better choice</h2>
+                    <div class="vs-honest">
+                        <p class="vs-p" style="margin-bottom:0;">If it’s available where you are, look at Claude Duet when:</p>
+                        <ul>
+                            <li><strong>Your inbox and diary are the problem.</strong> Sorting what needs you today, drafting replies and preparing for meetings is what it’s built for.</li>
+                            <li><strong>Your work is different every day.</strong> It takes on open-ended jobs, from research to spreadsheets to slide decks, and connects to thousands of apps.</li>
+                            <li><strong>You already pay for Claude.</strong> It’s included in the Pro, Max, Ultra and Team plans at no extra cost, and shares their usage limits.</li>
+                            <li><strong>You want it to buy things for you.</strong> In some countries it can pay for purchases you approve. Be More Swan doesn’t do that.</li>
+                        </ul>
+                        <p class="vs-p" style="margin:0;">Be More Swan is built on leading AI models, including Anthropic’s Claude, so this isn’t about whose AI is cleverer. It’s about which job you want off your plate.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Questions -->
+        <section class="vs-section vs-section-white">
+            <div class="vs-wrap">
+                <div class="vs-narrow">
+                    <h2 class="vs-h2 vs-center">Common questions</h2>
+                    <div class="vs-faq">
+                        <details><summary>Can I use Claude Duet in the UK?</summary><p>Not yet, as of 29 December 2026. Anthropic says it is working to bring Claude Duet to the UK, the EEA and Switzerland next, and you can join a waitlist if your paid Claude plan is billed there. Be More Swan is run from the UK and available now.</p></details>
+                        <details><summary>Does Be More Swan use Claude?</summary><p>Yes. Anthropic’s Claude is the main AI model behind our assistants’ drafting, chat and review. What we add is the part around it: ready-made roles, your business details in one place, a content calendar, a review queue and the connections to publish.</p></details>
+                        <details><summary>Could Claude Duet do my social media?</summary><p>It can help, for example by drafting posts and working in the apps you connect. You would decide the process, connect the tools and tell it how you like things done. Be More Swan’s Social Media Assistant comes with that already set up: a posting rhythm, previews for each platform, a calendar and publishing once you approve.</p></details>
+                        <details><summary>Will either of them act without asking me?</summary><p>Both ask first by default for the things that matter, and both let you loosen that. Be More Swan holds every post, article and email for your approval unless you let a platform publish on its own. Claude Duet asks before important actions such as sending an email, but scheduled tasks and standing rules can run without asking. It always asks before paying for something.</p></details>
+                        <details><summary>Can I use both?</summary><p>Yes, where Claude Duet is available. They are separate subscriptions that do different jobs: Claude Duet for your inbox, diary and documents, and Be More Swan for the marketing, leads and website work that has to happen every week.</p></details>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Closing -->
+        <section class="vs-section">
+            <div class="vs-wrap">
+                <div class="vs-band">
+                    <h2 class="vs-h2">Give your marketing to a team that already knows the job</h2>
+                    <p>Try every assistant free for 14 days. No card needed, and you can cancel any time.</p>
+                    <div class="vs-ctas"><a href="register.html" data-waitlist-label="Join the waitlist" class="btn-inverse inline-block px-8 py-4 text-lg font-bold rounded-lg shadow-lg hover:shadow-xl transition">Start your free trial</a></div>
+                </div>
+                <p class="vs-small vs-center">Also compare: <a href="be-more-swan-vs-chatgpt.html" class="underline">Be More Swan vs ChatGPT, Claude or your own AI agents</a> &middot; <a href="be-more-swan-vs-marketing-agency.html" class="underline">vs a marketing agency or freelancer</a> &middot; <a href="be-more-swan-vs-website-builders.html" class="underline">our Website Assistant vs Squarespace, Wix, Webador and Lovable</a></p>
+                <p class="vs-sources vs-center">Claude Duet details checked on 29 December 2026 against Anthropic’s
+                    <a href="https://claude.com/product/claude-duet" rel="noopener" target="_blank">product page</a>,
+                    <a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" rel="noopener" target="_blank">help guide</a>,
+                    <a href="https://claude.com/resources/articles/claude-duet-waitlist-lifted" rel="noopener" target="_blank">launch announcement</a> and
+                    <a href="https://claude.com/pricing" rel="noopener" target="_blank">pricing page</a>. They may have changed since. US$20 is the Pro plan paid monthly. Our prices exclude VAT.
+                    Claude and Claude Duet are trademarks of Anthropic. Be More Swan uses Anthropic’s Claude models but is not endorsed by Anthropic.</p>
+            </div>
+        </section>
+
+</main>
+
+<div id="footer-placeholder"></div>
+
+<script src="./mobileMenu.js"></script>
+<script src="./plan-prices.js"></script>
+<script>
+    async function loadComponent(id, path) {
+        try {
+            const r = await fetch(path);
+            if (r.ok) document.getElementById(id).innerHTML = await r.text();
+        } catch {}
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        await loadComponent('nav-placeholder', './components/nav.html');
+        loadComponent('footer-placeholder', './components/footer.html');
+        if (window.i18n) window.i18n.apply();
+        setupMobileMenu();
+    });
+</script>
+</body>
+</html>

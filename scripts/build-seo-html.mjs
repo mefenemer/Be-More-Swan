@@ -79,6 +79,7 @@ const FOOTER_PAGES = [
     'be-more-swan-vs-marketing-agency.html',
     'be-more-swan-vs-website-builders.html',
     'be-more-swan-vs-chatgpt.html',
+    'be-more-swan-vs-claude-duet.html',
     'website-builder-for-small-business.html',
     'faq.html',
     'trust.html',
