@@ -179,11 +179,8 @@ export function flyerWordList(c: FlyerContent): string[] {
         .filter((t): t is string => !!t);
 }
 
-/**
- * What a flyer could not keep of the words it was given, in the user's words, or null when it kept them all.
- * Fix pipeline #138: a handout's last three questions were cut off and nobody was told.
- */
-export function flyerWordsCut(raw: unknown): string | null {
+/** The parts of the words given that a flyer cannot keep, in the user's words. Empty when it keeps them all. */
+function wordsPastLimits(raw: unknown): string[] {
     const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
     const len = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().length : 0);
     const cut: string[] = [];
@@ -196,12 +193,28 @@ export function flyerWordsCut(raw: unknown): string | null {
     const given = (Array.isArray(r.sections) ? r.sections : []).filter((s): s is Record<string, unknown> => !!s && typeof s === 'object');
     const asked = given.flatMap((s) => (Array.isArray(s.questions) ? s.questions : []).filter((q) => len(q)));
     const kept = sectionsOf(r.sections);
-    if (kept.reduce((n, s) => n + s.questions.length, 0) < asked.length || kept.length < given.length
+    if (given.some((s) => len(s.heading) && !(Array.isArray(s.questions) && s.questions.some((q) => len(q))))) cut.push('a heading with no questions under it');
+    if (kept.reduce((n, s) => n + s.questions.length, 0) < asked.length
         || asked.some((q) => len(q) > FLYER_LIMITS.question) || given.some((s) => len(s.heading) > FLYER_LIMITS.sectionHeading)) {
-        cut.push(`the questions (${FLYER_LIMITS.sections} headings and ${FLYER_LIMITS.totalQuestions} questions at most, ${FLYER_LIMITS.question} characters each)`);
+        cut.push(`the questions (${FLYER_LIMITS.sections} headings and ${FLYER_LIMITS.totalQuestions} questions at most, ${FLYER_LIMITS.questions} under each heading, ${FLYER_LIMITS.question} characters each)`);
     }
     check('closing', 'the closing words'); check('callToAction', 'the call to action'); check('dateLine', 'the date line');
+    return cut;
+}
+
+/**
+ * What a flyer could not keep of the words it was given, or null when it kept them all.
+ * Fix pipeline #138: a handout's last three questions were cut off and nobody was told.
+ */
+export function flyerWordsCut(raw: unknown): string | null {
+    const cut = wordsPastLimits(raw);
     return cut.length ? `Some of your words did not fit and were left out: ${cut.join('; ')}. Please check them on the brief.` : null;
+}
+
+/** The same check for the form, which refuses to save rather than drop words: what the user typed is still in front of them. */
+export function flyerWordsRefusal(raw: unknown): string | null {
+    const cut = wordsPastLimits(raw);
+    return cut.length ? `Not saved yet, because some words would be left out: ${cut.join('; ')}. Start each question with a dash, shorten what is too long, then save again.` : null;
 }
 
 export function paperSizeOf(v: unknown): PaperSize | null {

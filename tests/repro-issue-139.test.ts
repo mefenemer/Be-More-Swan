@@ -38,6 +38,14 @@ const NOT_STARTS = [
     'Calm green suits your business, and white keeps it easy to read.',
     'You can see every design you have asked for on the Briefs tab.',
     'If you want a bigger page, A4 gives each question more room.',
+    // Review of #1164: everyday replies, and a report, are not design starts.
+    "I'm making sure your colours match the brand kit.",
+    "I'm making sure the handout uses your own words.",
+    "I'm sending you three quick questions about the flyer first.",
+    'Approving one makes a PDF; it will appear in My Content.',
+    'This design will be in your brand colours.',
+    "I've sent your report to the Be More Swan team.",
+    "Your report about the handout is ready. I'm sending it now.",
 ];
 
 (async () => {
@@ -54,6 +62,19 @@ const NOT_STARTS = [
         const { replyClaimsDesignStart } = await import('../src/utils/design-start-claim');
         for (const t of STARTS) assert.ok(replyClaimsDesignStart(t), t);
         for (const t of NOT_STARTS) assert.ok(!replyClaimsDesignStart(t), t);
+    });
+
+    await check('a report said to be sent, on the Brand Designer, gets the report card asked for and the report note', async () => {
+        const { replyClaimsDesignStart, withoutDesignStartClaims } = await import('../src/utils/design-start-claim');
+        const { REPORT_NOT_SENT_NOTE, reportClaimNeedsCard, reportClaimReply } = await import('../src/utils/report-sent-claim');
+        const sent = "I've sent your report to the Be More Swan team.";
+        assert.ok(reportClaimNeedsCard(sent, { talk: true, uiElement: null, state: 'none' }) && !replyClaimsDesignStart(sent));
+        // Both in one reply: the design sentence goes, the report sentence is left for the report check.
+        const both = withoutDesignStartClaims(`${sent} I'm starting your new handout now.`, null);
+        assert.strictEqual(both, sent);
+        assert.strictEqual(reportClaimReply(both, { talk: true, hasSupportCard: false, state: 'none' }), REPORT_NOT_SENT_NOTE);
+        const chat = readFileSync(new URL('../netlify/functions/chat-orchestrator.ts', import.meta.url), 'utf8');
+        assert.ok(chat.includes('reportRetry ? REPORT_CARD_RETRY : designClaim ? DESIGN_START_RETRY'), 'the report is asked for first');
     });
 
     await check('what is left says plainly that nothing started, and claims nothing', async () => {

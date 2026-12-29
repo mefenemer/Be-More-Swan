@@ -4378,7 +4378,8 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 .where(and(eq(visualBriefs.organisationId, orgId), eq(visualBriefs.aiAssistantId, session.aiAssistantId), eq(visualBriefs.status, 'generating'))).limit(1)
                 // Unreadable: leave the reply as it is rather than call a true "it's being made" false.
                 .catch(() => [{ id: 0 }])).length;
-        const reportRetry = !strictProse && !lostCard && !designClaim && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
+        // A report the user was told had gone comes before a design: its card is the one asked for.
+        const reportRetry = !strictProse && !lostCard && talk && reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState });
         if (route.parseResponse === parseStructuredReply && retryMs > 0 && (strictProse || lostCard || designClaim || reportRetry)) {
             try {
                 const retry = await anthropic.messages.create(adaptForModel({
@@ -4386,7 +4387,7 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                     max_tokens: route.maxTokens,
                     system: sanitizeForModel(systemParam),
                     // The retry reads the conversation the reply just cached; its own two messages are never saved, so not marked.
-                    messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : designClaim ? DESIGN_START_RETRY : reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY }]),
+                    messages: sanitizeForModel([...messagesForCall(llmMessages, markConversation), { role: 'assistant' as const, content: raw.trim() || '(no reply)' }, { role: 'user' as const, content: strictProse ? JSON_FORMAT_RETRY : reportRetry ? REPORT_CARD_RETRY : designClaim ? DESIGN_START_RETRY : CARD_FORMAT_RETRY }]),
                 }, chatModel, 'off') as Anthropic.MessageCreateParamsNonStreaming, { timeout: retryMs, maxRetries: 0 });
                 await logAiUsage({ workspaceId: orgId, userId, assistantId: assistantRow.id, model: chatModel, inputTokens: retry.usage.input_tokens, outputTokens: retry.usage.output_tokens, cacheReadTokens: retry.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: retry.usage.cache_creation_input_tokens ?? 0, sessionId: `chat:${session.id}:card-retry`, dataCategories: ['business_context'] });
                 const again = extractAssistantNote(replyText(retry.content)).text;

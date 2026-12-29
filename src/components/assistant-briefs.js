@@ -596,9 +596,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function sectionsFromText(t) {
     const out = [];
     let blank = true;
-    for (const line of String(t || '').split('\n').map((l) => l.trim())) {
+    const lines = String(t || '').split('\n').map((l) => l.trim());
+    const DASH = /^[-–—•*]\s*(.+)$/;
+    for (const [i, line] of lines.entries()) {
       if (!line) { blank = true; continue; }
-      const q = /^[-•*]\s*(.+)$/.exec(line);
+      // A question typed without its dash is still a question, unless dashed ones follow it: then it is their heading.
+      const plain = !DASH.test(line) && line.endsWith('?') && !DASH.test(lines[i + 1] || '');
+      if (plain) blank = false;
+      const q = plain ? [line, line] : DASH.exec(line);
       if (!q) out.push({ heading: line, questions: [] });
       else {
         // A group after a blank line with no heading of its own stays a group of its own.

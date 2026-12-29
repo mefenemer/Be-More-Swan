@@ -5,7 +5,7 @@
 // said they were all there, and the chat was only shown each layer's first 60 characters, so it could not tell.
 // Run: npx tsx tests/repro-issue-138.test.ts      (FLYER_SAMPLES_DIR=/some/dir writes the pages, to look at)
 import assert from 'node:assert';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import * as vocab from '../src/config/flyer-vocab';
@@ -70,7 +70,21 @@ const samples = process.env.FLYER_SAMPLES_DIR || null;
     await check('what cannot be kept is said', () => {
         assert.match(vocab.flyerWordsCut({ headline: 'H', points: ['a', 'b', 'c', 'd'] }) ?? '', /the points \(3 at most/);
         assert.match(vocab.flyerWordsCut({ headline: 'H', sections: [{ heading: 'A', questions: Array(14).fill('Why?') }] }) ?? '', /12 questions at most/);
-        assert.match(vocab.flyerWordsCut({ headline: 'H', sections: [...SECTIONS, { heading: 'Empty', questions: [] }] }) ?? '', /the questions/);
+        assert.match(vocab.flyerWordsCut({ headline: 'H', sections: [...SECTIONS, { heading: 'Empty', questions: [] }] }) ?? '', /a heading with no questions/);
+    });
+
+    await check('the Edit brief form keeps questions typed without a dash, and refuses to save words it would drop', () => {
+        const js = readFileSync(new URL('../src/components/assistant-briefs.js', import.meta.url), 'utf8');
+        const src = js.slice(js.indexOf('function sectionsToText('), js.indexOf('function flyerFormHtml('));
+        const { sectionsFromText, sectionsToText } = new Function(`${src}; return { sectionsFromText, sectionsToText };`)();
+        assert.deepStrictEqual(sectionsFromText(sectionsToText(SECTIONS)), SECTIONS);
+        assert.deepStrictEqual(sectionsFromText('About you\nWhat now?\nWhat next?'), [{ heading: 'About you', questions: ['What now?', 'What next?'] }]);
+        assert.deepStrictEqual(sectionsFromText('What now?\n\nWhat next?'), [{ heading: '', questions: ['What now?', 'What next?'] }]);
+        assert.deepStrictEqual(sectionsFromText('What matters?\n- One thing'), [{ heading: 'What matters?', questions: ['One thing'] }]);
+        assert.strictEqual(vocab.flyerWordsRefusal({ headline: 'H', sections: SECTIONS }), null);
+        assert.match(vocab.flyerWordsRefusal({ headline: 'H', sections: sectionsFromText('Tell me about your day\nTell me about your week') }) ?? '', /^Not saved yet.*heading with no questions/);
+        const api = readFileSync(new URL('../netlify/functions/brand-briefs.ts', import.meta.url), 'utf8');
+        assert.strictEqual(api.split('flyerWordsRefusal(body.flyerContent)').length - 1, 2, 'create and edit both check');
     });
 
     await check('a change to one part keeps the questions, and the questions can be replaced', () => {

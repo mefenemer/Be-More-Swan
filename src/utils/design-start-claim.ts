@@ -23,9 +23,15 @@ const CLAIM = new RegExp([
     String.raw`\b(?:is|are|it(?:'|’)s)\s+(?:now\s+)?attached to this\b`,
     String.raw`\b(?:it(?:'|’)s|it is|(?:brief|design|flyer|handout|poster)\s+is)\s+(?:now\s+)?below\b`,
     // "It should appear under Being made", "The editor will open with your design"
-    String.raw`\b(?:it|this|design|flyer|handout|poster|brief)\s+(?:will|should)\s+(?:now\s+|then\s+|also\s+)?(?:appear|show up|show|be)\s+(?:shortly\s+)?(?:under|in|on)\b`,
+    String.raw`\b(?:will|should)\s+(?:now\s+|then\s+|also\s+)?(?:appear|show up|show|be)\s+(?:shortly\s+)?(?:under|in|on)\s+["'“‘]?Being made\b`,
     String.raw`\beditor will (?:now\s+)?open\b`,
 ].join('|'), 'i');
+
+// The sentence names a design. Or it says only "it" or "this", and the reply around it is about a design and not about a
+// report: "I'm making sure your colours match" and "I've sent your report" are not design starts (review of #1164).
+const DESIGN = /\b(?:designs?|handouts?|flyers?|posters?|briefs?|leaflets?|banners?|pictures?|images?|graphics?)\b/i;
+const IT = /\b(?:it|this)\b/i;
+const REPORT = /\b(?:reports?|bugs?|tickets?|feature requests?|support|Be More Swan)\b/i;
 
 /** An offer, a condition, a question or a denial: not a claim. */
 const NOT_A_CLAIM = new RegExp([
@@ -35,15 +41,18 @@ const NOT_A_CLAIM = new RegExp([
     String.raw`\b(?:never|not|didn(?:'|’)t|hasn(?:'|’)t|haven(?:'|’)t|wasn(?:'|’)t|isn(?:'|’)t|hadn(?:'|’)t)\s+(?:\w+\s+){0,2}?(?:sen[dt]|start(?:ed|ing)?|made|making|being|gone|going|went|under\s*way|below|attached)\b`,
     // About an earlier message: "My last message said it was starting".
     String.raw`\b(?:last|earlier|previous) (?:\w+ )?(?:messages?|repl(?:y|ies)) said\b`,
+    // "I'm making sure …", "I'm starting with your colours", "I'm sending you three quick questions about the flyer".
+    String.raw`\b(?:making sure|making certain|starting (?:with|from|by)\b|(?:sending|sent)\b[^.!?\n]{0,30}\bquestions?\b)`,
     String.raw`\?\s*$`,
 ].join('|'), 'i');
 
-const isClaim = (s: string): boolean => CLAIM.test(s) && !NOT_A_CLAIM.test(s);
+const isClaim = (s: string, reply: string): boolean => CLAIM.test(s) && !NOT_A_CLAIM.test(s) && !REPORT.test(s)
+    && (DESIGN.test(s) || (IT.test(s) && DESIGN.test(reply) && !REPORT.test(reply)));
 const SPLIT = /(?<=[.!?])\s+/;
 
 /** True when some sentence says a design is starting, on its way or there to see. */
 export function replyClaimsDesignStart(content: string): boolean {
-    return content.split('\n').some((line) => line.split(SPLIT).some((s) => isClaim(s.trim())));
+    return content.split('\n').some((line) => line.split(SPLIT).some((s) => isClaim(s.trim(), content)));
 }
 
 export const DESIGN_NOT_STARTED_NOTE = 'Your design has not started: my request to start it didn’t go through, so nothing has been made and nothing was used. Say “try again” and I’ll send it.';
@@ -52,7 +61,7 @@ export const DESIGN_WAITING_NOTE = 'Nothing is made until you press the button b
 /** The reply without the sentences that claim a start, and a line that says what is true. */
 export function withoutDesignStartClaims(content: string, note: string | null): string {
     const kept = content.split('\n')
-        .map((line) => line.split(SPLIT).filter((s) => !isClaim(s.trim())).join(' ').trim())
+        .map((line) => line.split(SPLIT).filter((s) => !isClaim(s.trim(), content)).join(' ').trim())
         .join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return [kept, note].filter(Boolean).join('\n\n');
 }
