@@ -1,6 +1,9 @@
 /**
  * src/components/assistant-comments.js
- * Comments tab — the Social Media assistant's LinkedIn Company Page comments (registry `commentsTab`).
+ * Comments — the Social Media assistant's comments on its own posts (registry `commentsTab`). Since
+ * 2026-12-21 they are part of the Replies section of the Engagement tab (assistant-engagement.js), in one
+ * queue with the Facebook / Instagram messages: that file draws the heading, the "Check for new comments"
+ * button, the Waiting / Replied / Dismissed filter and the empty state; this one draws the cards.
  *
  * Comments people left on the posts this assistant published to a LinkedIn Company Page, fetched
  * every 6 hours (ingest-linkedin-insights.ts) or now with "Check for new comments". On each one the
@@ -82,34 +85,14 @@
     render();
   }
 
-  function setBadge() {
-    const b = document.getElementById('comments-badge');
-    if (!b) return;
-    const n = state.counts.new || 0;
-    b.textContent = n > 99 ? '99+' : String(n);
-    b.classList.toggle('hidden', !n);
-    b.style.display = n ? '' : 'none';
-  }
+  // The tab badge is the Engagement tab's: it adds these to the messages and Engage posts waiting.
+  function setBadge() { window.AssistantEngagement?.update?.(); }
 
   // ── Rendering ──────────────────────────────────────────────────────────────
 
   function when(iso) {
     if (!iso) return '';
     return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  }
-
-  function headerHtml() {
-    const syncing = state.busy === 'sync';
-    return `
-      <section class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h3 class="text-base font-bold text-gray-900">${state.metaComments ? 'Comments on your LinkedIn, Facebook and Instagram posts' : 'Comments on your LinkedIn Page posts'}</h3>
-            <p class="text-sm text-gray-600 mt-1">New comments are fetched every few hours. ${esc(state.assistantName || 'Your assistant')} drafts a reply in your brand’s voice — you edit it and press “Post reply” to post it as your Page. Nothing is posted until you do.</p>
-          </div>
-          <button type="button" data-cmt-sync class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50" ${syncing || !state.hasPageConnection ? 'disabled' : ''}>${syncing ? 'Checking…' : 'Check for new comments'}</button>
-        </div>
-      </section>`;
   }
 
   function notConnectedHtml() {
@@ -119,12 +102,6 @@
           ? '<span class="font-bold">Connect your LinkedIn Company Page, Facebook Page or Instagram account to see comments here.</span> Comments on a personal profile or X aren’t fetched.'
           : '<span class="font-bold">Connect your LinkedIn Company Page to see comments here.</span> In Connections, reconnect LinkedIn and choose “A Company Page”. Comments on a personal profile, Facebook, Instagram or X aren’t fetched yet.'}
       </div>`;
-  }
-
-  function chipsHtml() {
-    const chip = (key, label) => `
-      <button type="button" data-cmt-filter="${key}" aria-pressed="${state.filter === key}" class="px-3 py-1.5 text-xs font-bold rounded-full border transition ${state.filter === key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-300'}">${label} (${esc(state.counts[key] || 0)})</button>`;
-    return `<div class="flex flex-wrap gap-2" role="group" aria-label="Show comments">${chip('new', 'New')}${chip('replied', 'Replied')}${chip('dismissed', 'Dismissed')}</div>`;
   }
 
   function cardHtml(c) {
@@ -183,31 +160,28 @@
     if (!state.loaded) { el.innerHTML = '<p class="text-sm text-gray-600 p-4">Loading comments…</p>'; return; }
     if (state.notSetUp) {
       el.innerHTML = '<div class="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-700">Comments aren’t set up on this server yet.</div>';
+      window.AssistantEngagement?.update?.();
       return;
     }
-    const list = state.comments.filter((c) => c.status === state.filter);
-    const empty = state.filter === 'new'
-      ? (state.hasPageConnection
-          ? (state.metaComments
-              ? 'No new comments. Comments on the posts this assistant published to your Company Page, Facebook Page or Instagram in the last 30 days appear here.'
-              : 'No new comments. Comments on the posts this assistant published to your Company Page in the last 30 days appear here.')
-          : 'No comments yet.')
-      : state.filter === 'replied' ? 'Comments you reply to are kept here.' : 'Comments you dismiss are kept here, in case you change your mind.';
+    const list = shownList();
     const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
     const caret = focused && document.activeElement.selectionStart;
     el.innerHTML = `
       <div class="space-y-4">
         ${state.error ? `<p class="text-sm text-red-600" role="alert">${esc(state.error)}</p>` : ''}
-        ${headerHtml()}
         ${state.hasPageConnection ? '' : notConnectedHtml()}
-        ${chipsHtml()}
-        ${list.length ? list.map(cardHtml).join('') : `<p class="text-sm text-gray-600 bg-white border border-gray-200 rounded-xl p-6">${esc(empty)}</p>`}
+        ${list.map(cardHtml).join('')}
       </div>`;
+    // No cards and nothing to say: no gap in the Replies queue (the Engagement tab says when it is empty).
+    if (!list.length && !state.error && state.hasPageConnection) el.innerHTML = '';
     if (focused) {
       const f = document.getElementById(focused);
       if (f) { f.focus(); if (typeof caret === 'number' && f.setSelectionRange) try { f.setSelectionRange(caret, caret); } catch { /* not a text field */ } }
     }
+    window.AssistantEngagement?.update?.();
   }
+
+  function shownList() { return state.comments.filter((c) => c.status === state.filter); }
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
@@ -304,8 +278,6 @@
     if (!el || !el.contains(e.target)) return;
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
-    if (b.dataset.cmtFilter) { state.filter = b.dataset.cmtFilter; render(); return; }
-    if (b.hasAttribute('data-cmt-sync')) { sync(); return; }
     if (b.dataset.cmtDraft) { draft(Number(b.dataset.cmtDraft)); return; }
     if (b.dataset.cmtSaveDraft) { saveDraft(Number(b.dataset.cmtSaveDraft)); return; }
     if (b.dataset.cmtPost) { postReply(Number(b.dataset.cmtPost)); return; }
@@ -339,7 +311,7 @@
       if (state.assistantId !== assistantId) {
         Object.assign(state, {
           assistantId, comments: [], counts: { new: 0, replied: 0, dismissed: 0 }, hasPageConnection: false,
-          filter: 'new', loaded: false, notSetUp: false, error: null, edits: {}, busy: null,
+          filter: window.AssistantEngagement?.filter?.() || 'new', loaded: false, notSetUp: false, error: null, edits: {}, busy: null,
         });
       }
       load();
@@ -350,5 +322,15 @@
       if (state.loaded) load();
     },
     reload: load,
+    /** For the Engagement tab's shell: what this source adds to the Replies queue. */
+    summary() {
+      return {
+        available: !state.notSetUp, loaded: state.loaded, counts: state.counts,
+        shown: state.loaded && !state.notSetUp ? shownList().length : 0,
+        syncing: state.busy === 'sync', canSync: state.hasPageConnection, metaComments: !!state.metaComments,
+      };
+    },
+    setFilter(f) { state.filter = f; render(); },
+    sync,
   };
 })();

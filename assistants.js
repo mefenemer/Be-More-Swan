@@ -37,7 +37,7 @@ function _assistantRenamed(assistantId, name) {
     window.bmsCachedFetch?.invalidate?.();
     window.ChatPane?.renameAll?.(assistantId, name);
     [window.AssistantDataHub, window.AssistantCampaigns, window.AssistantMentorOverview, window.AssistantMentorPlan, window.MentorCommitments,
-        window.AssistantBriefs, window.AssistantVideos, window.AssistantSiteEditor, window.AssistantSiteAudit, window.AssistantDiscussions, window.AssistantComments, window.AssistantEngage, window.AssistantMessages, window.AssistantWatchList, window.AssistantInspo]
+        window.AssistantBriefs, window.AssistantVideos, window.AssistantSiteEditor, window.AssistantSiteAudit, window.AssistantDiscussions, window.AssistantComments, window.AssistantEngage, window.AssistantMessages, window.AssistantEngagement, window.AssistantWatchList, window.AssistantInspo]
         .forEach((m) => { try { m?.rename?.(name); } catch (e) { console.warn('[assistant-detail] a tab could not take the new name', e); } });
     document.dispatchEvent(new CustomEvent('assistant:renamed', { detail: { assistantId, name } }));
 }
@@ -1095,6 +1095,8 @@ function _resizeBriefAutoGrow() {
 // Activate a main tab by name ('datahub' | 'goals' | 'activity'). Exposed so other code
 // (deep-links, attention CTAs, child-tab clicks) can surface the right section.
 // Set up, Design, Pages and Publish are the Website tab's sub tabs (owner, 2026-11-06). An old name opens that sub tab.
+/** Tab names retired into the Engagement tab's sections (assistant-engagement.js SECTION_OF). */
+const _ENGAGEMENT_OLD_TABS = ['comments', 'messages', 'engage'];
 const _SITE_SUBTAB_OF = { sitesetup: 'setup', sitedesign: 'design', sitepages: 'pages', sitepublish: 'publish' };
 // The chat docked on the right of the assistant page (owner, 2026-11-06, first beside the Social Media Assistant's
 // Posts). Fix pipeline #114 (prod, 2026-12-01): on EVERY main tab of every role, not a per-role list of tabs — the
@@ -1159,6 +1161,10 @@ window._activateMainTab = function(name) {
         name = 'review-queue';
         window._assistantDetailInitialRqStatus = window._assistantDetailInitialRqStatus || 'conversations';
     }
+    // The retired Comments, Engage and Messages tabs are sections of the Engagement tab (2026-12-21).
+    // Notifications, chat links and bookmarks still say the old names; they open the right section.
+    const engagementSection = _ENGAGEMENT_OLD_TABS.includes(name) ? name : null;
+    if (engagementSection) name = 'engagement';
     // The strip belongs to the landing tab only; re-judged after the tab has switched.
     setTimeout(() => window._renderNeedsYou?.(), 0);
     _syncTabChat(name);
@@ -1186,12 +1192,9 @@ window._activateMainTab = function(name) {
     if (name === 'signals') window.AssistantSignalInbox?.activate();
     // Discussions likewise — init() already fetched for the new-threads badge.
     if (name === 'discussions') window.AssistantDiscussions?.activate();
-    // Comments likewise — init() already fetched for the new-comments badge.
-    if (name === 'comments') window.AssistantComments?.activate();
-    // Engage likewise — init() already fetched for the new-posts badge (and to hide the tab when the flag is off).
-    if (name === 'engage') window.AssistantEngage?.activate();
-    // Messages likewise — init() already fetched for the waiting-conversations badge.
-    if (name === 'messages') window.AssistantMessages?.activate();
+    // Engagement likewise — its three sources already fetched for the badge. An old tab name
+    // ('comments' / 'messages' / 'engage', mapped above) opens its section.
+    if (name === 'engagement') window.AssistantEngagement?.activate(engagementSection);
     if (name === 'watchlist') window.AssistantWatchList?.activate();
     if (name === 'leadboard') window.AssistantLeadBoard?.activate();
     // Campaigns renders lazily for the same reason — init() already fetched, because the count
@@ -8111,36 +8114,20 @@ function _applyDashboardRegistry(data) {
         window.AssistantDiscussions?.init({ assistantId: data.id, assistantName: data.name });
     }
 
-    // Comments tab — Social Media only (commentsTab: social_media_manager): comments on its LinkedIn
-    // Company Page posts, each answered with a reply a person posts as the Page. init() loads eagerly
-    // because the count of new comments is the tab badge.
-    const commentsTab = cfg.commentsTab;
-    toggle('maintab-btn-comments', !!commentsTab);
-    if (commentsTab) {
-        setText('comments-tab-label', commentsTab.label || 'Comments');
-        window.AssistantComments?.init({ assistantId: data.id, assistantName: data.name });
-    }
-
-    // Engage tab — Social Media only (engageTab: social_media_manager): other people's posts worth
-    // commenting on, with drafted comments the user posts themselves, and the weekly engagement report.
-    // Behind the engage_tab feature flag: the button starts hidden and init() shows it only when the
-    // server answers (a 404 'off' keeps it hidden). docs/engage-tab-plan.md.
-    const engageTab = cfg.engageTab;
-    if (!engageTab) toggle('maintab-btn-engage', false);
-    if (engageTab) {
-        setText('engage-tab-label', engageTab.label || 'Engage');
-        window.AssistantEngage?.init({ assistantId: data.id, assistantName: data.name });
-    }
-
-    // Messages tab — Social Media only (messagesTab: social_media_manager): Facebook Page + Instagram
-    // messages, each answered with a reply a person sends (docs/meta-messages-plan.md). init() loads
-    // eagerly for the badge, and hides the tab again on a server where messages are switched off
-    // (META_MESSAGING_ENABLED) and nothing has ever arrived.
-    const messagesTab = cfg.messagesTab;
-    toggle('maintab-btn-messages', !!messagesTab);
-    if (messagesTab) {
-        setText('messages-tab-label', messagesTab.label || 'Messages');
-        window.AssistantMessages?.init({ assistantId: data.id, assistantName: data.name });
+    // Engagement tab — Social Media only (engagementTab: social_media_manager; owner 2026-12-21). One tab
+    // for the Comments, Engage and Messages sources, in two sections (assistant-engagement.js): Replies
+    // (comments + messages) and Join conversations (Engage). Each source still loads eagerly, because the
+    // tab badge adds up what waits in all three, and each says whether it shows: messages hide on a server
+    // where they're switched off (META_MESSAGING_ENABLED) and nothing has ever arrived, Engage hides while
+    // the engage_tab flag is off (docs/engage-tab-plan.md).
+    const engagementTab = cfg.engagementTab;
+    toggle('maintab-btn-engagement', !!engagementTab);
+    if (engagementTab) {
+        setText('engagement-tab-label', engagementTab.label || 'Engagement');
+        window.AssistantEngagement?.init({ assistantId: data.id, assistantName: data.name });
+        if (cfg.commentsTab) window.AssistantComments?.init({ assistantId: data.id, assistantName: data.name });
+        if (cfg.engageTab) window.AssistantEngage?.init({ assistantId: data.id, assistantName: data.name });
+        if (cfg.messagesTab) window.AssistantMessages?.init({ assistantId: data.id, assistantName: data.name });
     }
 
     // Watch list tab — lead roles only (watchListTab: lead_qualifier): Companies House news on customers,
@@ -9977,7 +9964,8 @@ window.initAssistantDetail = async function(assistantId, loadViewCb) {
             }
             // :not(.hidden) — a role-hidden tab (e.g. social's retired Data Hub) must not be
             // reachable by deep-link either, or activating it re-shows a panel the role retired.
-            if (_SITE_SUBTAB_OF[wanted] && !document.getElementById('maintab-btn-sitebuilder')?.classList.contains('hidden')) {
+            if ((_SITE_SUBTAB_OF[wanted] && !document.getElementById('maintab-btn-sitebuilder')?.classList.contains('hidden'))
+                || (_ENGAGEMENT_OLD_TABS.includes(wanted) && !document.getElementById('maintab-btn-engagement')?.classList.contains('hidden'))) {
                 window._activateMainTab?.(wanted);
             } else if (document.querySelector(`.main-tab-btn[data-maintab="${wanted}"]:not(.hidden)`)) {
                 window._activateMainTab?.(wanted);

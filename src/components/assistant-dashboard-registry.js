@@ -75,6 +75,9 @@
  *                //   chat (OWN_CHAT_TABS: Briefs, Videos, Campaigns, Mentor, Website) are the only exceptions.
  *   cfg.inspoTab // → optional Inspo tab config (assistant-inspo.js); the content roles
  *                //   (social_media_manager, blog_writer) only — { label, description }
+ *   cfg.engagementTab // → optional Engagement tab config (assistant-engagement.js); social_media_manager only —
+ *                //   { label }. ONE tab holding the three sources below (messagesTab, commentsTab, engageTab)
+ *                //   in two sections, Replies and Join conversations. Each source key is still what turns it on.
  *   cfg.messagesTab // → optional Messages tab config (assistant-messages.js); social_media_manager only —
  *                   Facebook Page + Instagram messages (social-messages.ts).
  *   cfg.commentsTab // → optional Comments tab config (assistant-comments.js); social_media_manager only —
@@ -172,6 +175,11 @@
       // AI-generated images/video) this assistant draws on for posts, or that feeds Inspo.
       // Placed right after Calendar (issue #213).
       myContentTab: { label: 'My Content' },
+      // Engagement tab (assistant-engagement.js, owner 2026-12-21) — one tab for the three below, in two
+      // sections: Replies (Comments + Messages, one queue) and Join conversations (Engage). The three keys
+      // below say which sources the tab has; this one names the tab. ⚠️ The chat prompts name the tab and
+      // its sections; rename them together.
+      engagementTab: { label: 'Engagement' },
       // Comments tab (assistant-comments.js → page-comments.ts) — comments on the posts this assistant
       // published to a LinkedIn Company Page, each with a drafted reply a person posts AS the Page.
       // Sits straight after Posts. ⚠️ The chat-orchestrator prompt names this tab; rename both together.

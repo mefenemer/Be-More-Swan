@@ -818,28 +818,16 @@
         <span id="review-queue-tab-label">Review</span>
         <span id="detail-rq-pending-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
       </button>
-      <!-- Comments — Social Media only (commentsTab: social_media_manager). Comments on the posts it
-           published to a LinkedIn Company Page, each with a reply the assistant drafts and a person
-           posts as the Page. Badge = new comments. assistant-comments.js → page-comments.ts. -->
-      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-comments" id="maintab-btn-comments" data-maintab="comments" class="main-tab-btn hidden">
-        <span id="comments-tab-label">Comments</span>
-        <span id="comments-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
-      </button>
-      <!-- Engage — Social Media only (engageTab: social_media_manager), and only with the engage_tab
-           feature flag on. Other people's posts worth commenting on, each with a drafted comment the
-           user posts themselves, plus the weekly engagement report. Hidden by default in two ways:
-           this class and the inline display (hidden loses to inline-flex); assistant-engage.js shows
-           it once the server confirms the flag. Badge = new posts. assistant-engage.js → engage.ts. -->
-      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-engage" id="maintab-btn-engage" data-maintab="engage" style="display:none" class="main-tab-btn hidden">
-        <span id="engage-tab-label">Engage</span>
-        <span id="engage-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
-      </button>
-      <!-- Messages — Social Media only (messagesTab). Facebook Page + Instagram private messages, each
-           with a reply the assistant drafts and a person sends inside Meta's 24-hour window. Badge =
-           conversations waiting. assistant-messages.js → social-messages.ts. -->
-      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-messages" id="maintab-btn-messages" data-maintab="messages" class="main-tab-btn hidden">
-        <span id="messages-tab-label">Messages</span>
-        <span id="messages-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
+      <!-- Engagement — Social Media only (engagementTab: social_media_manager). One tab for talking with
+           people (owner, 2026-12-21), replacing the Comments, Engage and Messages tabs. Two sections:
+           Replies (comments on its posts + Facebook / Instagram messages, each answered as the Page on the
+           user's click) and Join conversations (Engage: posts worth a comment the user posts themselves;
+           only with the engage_tab flag on). Badge = comments + messages + posts waiting.
+           assistant-engagement.js draws the shell; assistant-comments.js, assistant-messages.js and
+           assistant-engage.js draw their cards. Old tab names still land here (assistants.js). -->
+      <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="maintab-engagement" id="maintab-btn-engagement" data-maintab="engagement" class="main-tab-btn hidden">
+        <span id="engagement-tab-label">Engagement</span>
+        <span id="engagement-badge" style="display:none" class="hidden ml-1 min-w-[1.25rem] h-4 px-1 bg-amber-100 text-amber-700 text-[10px] font-black rounded-full inline-flex items-center justify-center"></span>
       </button>
       <!-- Email flows — Email Marketing Assistant only (emailCampaignsTab). Its automatic email
            series (welcome + form-started) with status and results; each opens in the Email Studio.
@@ -1223,17 +1211,24 @@
     <div id="signal-inbox-host"></div>
   </div><!-- /maintab-signals -->
 
-  <div id="maintab-comments" role="tabpanel" aria-labelledby="maintab-btn-comments" class="main-tab-content hidden">
-    <div id="comments-host"></div>
-  </div><!-- /maintab-comments -->
-
-  <div id="maintab-engage" role="tabpanel" aria-labelledby="maintab-btn-engage" class="main-tab-content hidden">
-    <div id="engage-host"></div>
-  </div><!-- /maintab-engage -->
-
-  <div id="maintab-messages" role="tabpanel" aria-labelledby="maintab-btn-messages" class="main-tab-content hidden">
-    <div id="messages-host"></div>
-  </div><!-- /maintab-messages -->
+  <!-- Engagement: the weekly report (Engage's, above both sections), the section switch, then Replies
+       (heading + filter by assistant-engagement.js, then messages first, then comments) or Join
+       conversations (Engage). -->
+  <div id="maintab-engagement" role="tabpanel" aria-labelledby="maintab-btn-engagement" class="main-tab-content hidden">
+    <div class="space-y-4">
+      <div id="engage-report-host"></div>
+      <div id="engagement-switch" class="hidden"></div>
+      <div id="engagement-replies" class="space-y-4">
+        <div id="engagement-replies-head" class="space-y-4"></div>
+        <div id="messages-host"></div>
+        <div id="comments-host"></div>
+        <div id="engagement-replies-empty"></div>
+      </div>
+      <div id="engagement-join" class="hidden">
+        <div id="engage-host"></div>
+      </div>
+    </div>
+  </div><!-- /maintab-engagement -->
 
   <div id="maintab-discussions" role="tabpanel" aria-labelledby="maintab-btn-discussions" class="main-tab-content hidden">
     <div id="discussions-host"></div>

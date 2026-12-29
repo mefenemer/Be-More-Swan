@@ -3397,10 +3397,10 @@ OR, to act on a post that already exists (see EXISTING POSTS), uiElement is inst
 
 ${voiceOptionsBlock()}
 
-OR, to act on a comment on the Comments tab (see YOUR COMMENTS TAB), uiElement is instead:
+OR, to act on a comment in Replies on the Engagement tab (see YOUR COMMENTS TAB), uiElement is instead:
 { "type": "comment_action_proposal", "action": "draft" | "post_reply" | "dismiss", "commentId": <the number after # in YOUR COMMENTS TAB>, "instruction": "<draft only: what to change>" | null }
 
-OR, to act on a Facebook / Instagram conversation on the Messages tab (see YOUR MESSAGES TAB), uiElement is instead:
+OR, to act on a Facebook / Instagram conversation in Replies on the Engagement tab (see YOUR MESSAGES TAB), uiElement is instead:
 { "type": "message_action_proposal", "action": "draft" | "send" | "dismiss", "conversationId": <the number after # in YOUR MESSAGES TAB>, "instruction": "<draft only: what to change>" | null }
 
 OR, to offer redrafting the upcoming drafts after a change to what you post about (see UPCOMING DRAFTS AFTER A CHANGE), uiElement is instead:
@@ -4903,14 +4903,14 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
         const commentReq = route === ROUTES.social_media_manager ? commentActionFromUiElement(uiElement) : null;
         if (commentReq) {
             uiElement = await resolveCommentActionProposal(db, orgId, session.aiAssistantId, commentReq);
-            if (!uiElement) content = 'I couldn’t find that comment on this assistant’s Comments tab, so I haven’t set anything up. Which one do you mean? You can also find it on the "Comments" tab.';
+            if (!uiElement) content = 'I couldn’t find that comment in this assistant’s Replies, so I haven’t set anything up. Which one do you mean? You can also find it under Replies on the "Engagement" tab.';
         }
         // And its Messages tab (src/utils/chat-message-action.ts), rebuilt from the social_conversations row;
         // the click calls social-messages.ts, the same endpoint as the tab's buttons.
         const messageReq = route === ROUTES.social_media_manager ? messageActionFromUiElement(uiElement) : null;
         if (messageReq) {
             uiElement = await resolveMessageActionProposal(db, orgId, session.aiAssistantId, messageReq);
-            if (!uiElement) content = 'I couldn’t find that conversation on this assistant’s Messages tab, so I haven’t set anything up. Which one do you mean? You can also find it on the "Messages" tab.';
+            if (!uiElement) content = 'I couldn’t find that conversation in this assistant’s Replies, so I haven’t set anything up. Which one do you mean? You can also find it under Replies on the "Engagement" tab.';
         }
         // And its Watch list (src/utils/chat-watch-action.ts); the click calls lead-watch.ts, the tab's endpoint.
         const watchReq = route === ROUTES.lead_qualifier ? watchActionFromUiElement(uiElement) : null;

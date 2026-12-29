@@ -70,13 +70,13 @@ export default withLambda(async (event) => {
             if (ctx.role !== 'owner' && ctx.role !== 'admin') return json(403, { error: 'Only the workspace owner or an admin can delete a conversation.' });
             return (await deleteConversation(db, orgId, assistantId, id))
                 ? json(200, { deleted: true })
-                : json(404, { error: 'That conversation isn’t on this assistant’s Messages tab.' });
+                : json(404, { error: 'That conversation isn’t in this assistant’s Replies (on its Engagement tab).' });
         }
         if (action === 'set_status') {
             const status = body.status === 'new' || body.status === 'dismissed' ? body.status : null;
             if (!status) return json(400, { error: 'status must be new or dismissed.' });
             const c = await setConversationStatus(db, orgId, assistantId, id, status, userId ?? null);
-            return c ? json(200, { conversation: c }) : json(404, { error: 'That conversation isn’t on this assistant’s Messages tab.' });
+            return c ? json(200, { conversation: c }) : json(404, { error: 'That conversation isn’t in this assistant’s Replies (on its Engagement tab).' });
         }
         return json(400, { error: `Unknown action "${action}".` });
     } catch (err) {

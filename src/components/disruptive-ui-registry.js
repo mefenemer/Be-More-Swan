@@ -7328,7 +7328,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       ${ui.linkedInUrl ? `<a href="${esc(ui.linkedInUrl)}" target="_blank" rel="noopener noreferrer" class="text-xs underline text-gray-700">Open on LinkedIn</a>` : ''}
       ${ui.action === 'draft' ? `<p class="text-sm text-gray-800 mt-3">${ui.instruction ? `<span class="font-bold">What to change:</span> ${esc(ui.instruction)}` : 'I’ll write a reply in your brand’s voice. Nothing is posted until you press Post reply.'}</p>` : ''}
       ${ui.action === 'post_reply' && !blocked ? replyBox(ui.draftReply) : ''}
-      ${ui.action === 'dismiss' ? '<p class="text-xs text-gray-600 mt-3">It moves to Dismissed on the Comments tab and nothing is posted. You can put it back from there.</p>' : ''}
+      ${ui.action === 'dismiss' ? '<p class="text-xs text-gray-600 mt-3">It moves to Dismissed in Replies, on the Engagement tab, and nothing is posted. You can put it back from there.</p>' : ''}
       <div data-cap-drafted></div>
       ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>` : ''}
       <div class="flex flex-wrap items-center gap-2 mt-3" data-cap-buttons>
@@ -7375,7 +7375,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
               <button type="button" data-cap-post class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">Post reply</button>
             </div>`;
           el.querySelector('[data-cap-buttons]').innerHTML = '';
-          say('Drafted — nothing has been posted. Edit it here or on the Comments tab.');
+          say('Drafted — nothing has been posted. Edit it here or in Replies, on the Engagement tab.');
         });
         return;
       }
@@ -7423,7 +7423,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       <div class="mt-2 space-y-1.5">${thread}</div>
       ${ui.action === 'draft' ? `<p class="text-sm text-gray-800 mt-3">${ui.instruction ? `<span class="font-bold">What to change:</span> ${esc(ui.instruction)}` : 'I’ll write a reply in your brand’s voice. Nothing is sent until you press Send.'}</p>` : ''}
       ${ui.action === 'send' && !blocked ? replyBox(ui.draftReply) : ''}
-      ${ui.action === 'dismiss' ? '<p class="text-xs text-gray-600 mt-3">It moves to Dismissed on the Messages tab and nothing is sent. You can put it back from there.</p>' : ''}
+      ${ui.action === 'dismiss' ? '<p class="text-xs text-gray-600 mt-3">It moves to Dismissed in Replies, on the Engagement tab, and nothing is sent. You can put it back from there.</p>' : ''}
       <div data-map-drafted></div>
       ${blocked ? `<p class="text-sm ${ui.settled ? 'text-gray-600' : 'text-amber-800'} mt-3">${esc(blocked)}</p>` : ''}
       <div class="flex flex-wrap items-center gap-2 mt-3" data-map-buttons>
@@ -7470,7 +7470,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
               <button type="button" data-map-send class="btn-primary min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">Send</button>
             </div>`;
           el.querySelector('[data-map-buttons]').innerHTML = '';
-          say('Drafted — nothing has been sent. Edit it here or on the Messages tab.');
+          say('Drafted — nothing has been sent. Edit it here or in Replies, on the Engagement tab.');
         });
         return;
       }

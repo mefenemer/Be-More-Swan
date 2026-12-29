@@ -45,6 +45,7 @@ import { asUtcDate, nextCheckDate } from '../../src/utils/site-audit-schedule';
 import { HANDOFF_TARGETS, type Handoff } from '../../src/utils/site-audit-prompts';
 import { plainLocation, type CheckOutcome } from '../../src/utils/site-score';
 import { CHECK_WORK_STALLED_DAYS, CHECK_WORK_STATUSES, decideCheckWork, isCheckWorkTableMissing, ITEM_KINDS, itemVerdict, loadItemChecks, websiteChangeBrief, type CheckWorkStatus } from '../../src/utils/site-audit-check-work';
+import { loadLiveWording } from '../../src/utils/site-audit-live-text';
 import { websiteHelperFor } from '../../src/utils/site-audit-recheck';
 import { listedPage, pageViews } from '../../src/utils/site-audit-pages';
 import { pickSecondaryPages, type SitePage } from '../../src/utils/site-extract';
@@ -201,7 +202,7 @@ export default withLambda(async (event) => {
         // Fixes from runs that finished. A run swept as stuck after writing its fixes never showed
         // its report, so its fixes must not appear either.
         // plainLocation: rows saved before 2026-10-18 can carry a field name ("pricingAndGuarantees").
-        const fixes = (await db.select({
+        const fixRows = (await db.select({
             id: siteAuditFixes.id, runId: siteAuditFixes.runId, lens: siteAuditFixes.lens, location: siteAuditFixes.location,
             problem: siteAuditFixes.problem, beforeText: siteAuditFixes.beforeText, afterText: siteAuditFixes.afterText,
             whyItMatters: siteAuditFixes.whyItMatters, impact: siteAuditFixes.impact, status: siteAuditFixes.status,
@@ -213,6 +214,9 @@ export default withLambda(async (event) => {
             // Every fix, not the latest few: History lists the done and dismissed ones (paged in the tab).
             .orderBy(desc(siteAuditFixes.id)).limit(1000))
             .map((f) => ({ ...f, location: f.location ? plainLocation(f.location) : f.location }));
+        // Done says what the site says now, not the suggestion with its [placeholders] still in it.
+        const liveWording = await loadLiveWording(db, audit.id, fixRows);
+        const fixes = fixRows.map((f) => ({ ...f, liveText: liveWording.get(f.id) ?? null }));
 
         // Who can take a hand-off brief: this workspace's working Social / Blog / Campaign assistants.
         // The Website tab opens their chat with the brief typed in — the user sends it.

@@ -316,15 +316,15 @@ check('the ingest is scheduled and driven on staging', () => {
     assert.ok(read('netlify/functions/ingest-linkedin-insights.ts').includes('linkClicks: null'), 'clickCount is not link clicks');
 });
 
-check('the Comments tab is declared for Social Media and wired into the page', () => {
+check('comments are declared for Social Media and wired into the Engagement tab', () => {
     assert.match(read('src/components/assistant-dashboard-registry.js'), /^\s*commentsTab: \{ label: 'Comments' \},/m);
     const html = read('assistant-detail.html');
-    assert.ok(html.includes('id="maintab-btn-comments" data-maintab="comments"'));
+    assert.ok(html.includes('id="maintab-btn-engagement" data-maintab="engagement"'));
     assert.ok(html.includes('<div id="comments-host"></div>'));
     assert.ok(read('workspace.html').includes('<script src="/src/components/assistant-comments.js"></script>'));
     const js = read('assistants.js');
-    assert.ok(js.includes("if (name === 'comments') window.AssistantComments?.activate();"));
-    assert.ok(js.includes('window.AssistantComments?.init({ assistantId: data.id, assistantName: data.name });'));
+    assert.ok(js.includes("const _ENGAGEMENT_OLD_TABS = ['comments', 'messages', 'engage'];"), "an old 'comments' link still lands");
+    assert.ok(js.includes('if (cfg.commentsTab) window.AssistantComments?.init({ assistantId: data.id, assistantName: data.name });'));
 });
 
 check('the chat sees the tab, resolves the card from the row, and the click goes to the tab’s endpoint', () => {
