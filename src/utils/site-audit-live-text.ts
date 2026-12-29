@@ -18,6 +18,8 @@ export const hasPlaceholder = (s: string | null | undefined): boolean => PLACEHO
 
 /** The most words one placeholder can stand for: longer than that and the two halves are unrelated text. */
 const MAX_FILL_WORDS = 15;
+/** ...and at the very start or end, where only the sentence's edge stops it: past this it is other text, so no match. */
+const MAX_EDGE_WORDS = 8;
 
 type Word = { w: string; start: number; end: number };
 const words = (s: string): Word[] => [...s.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length }));
@@ -51,13 +53,13 @@ function filledIn(suggested: string, line: string): string | null {
         // A placeholder at either end has no words to stop at: it runs to the edge of its sentence.
         if (opens) {
             const from = first;
-            while (first > 0 && from - first < MAX_FILL_WORDS && !sentenceEnds(first - 1)) first--;
-            if (first === from) continue;
+            while (first > 0 && from - first <= MAX_EDGE_WORDS && !sentenceEnds(first - 1)) first--;
+            if (first === from || from - first > MAX_EDGE_WORDS) continue;
         }
         if (closes) {
             const from = last;
-            while (last < text.length - 1 && last - from < MAX_FILL_WORDS && !sentenceEnds(last)) last++;
-            if (last === from) continue;
+            while (last < text.length - 1 && last - from <= MAX_EDGE_WORDS && !sentenceEnds(last)) last++;
+            if (last === from || last - from > MAX_EDGE_WORDS) continue;
         }
         // Two or so words prove little inside a long paragraph ("Plans from …"), but do as a whole headline.
         if (fixedWords < 3 && !(first === 0 && last === text.length - 1)) continue;
@@ -112,7 +114,10 @@ export async function loadLiveWording(
     const pages = new Map(rows.map((r) => [r.id, r.page]));
     for (const f of wanted) {
         const page = pages.get(f.verifiedRunId!);
-        const text = page ? liveWording(f.afterText, page) : null;
+        let text: string | null = null;
+        // A page saved in an older shape costs this one card its live wording, never the whole tab.
+        try { text = page ? liveWording(f.afterText, page) : null; }
+        catch (err) { console.warn(`[site-audit] live wording of fix ${f.id} not read`, err instanceof Error ? err.message : err); }
         if (text) out.set(f.id, text);
     }
     return out;

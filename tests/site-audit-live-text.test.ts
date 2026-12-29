@@ -38,6 +38,9 @@ const page = (html: string): SitePage => extractSitePage(`<html><head><title>Bri
         assert.strictEqual(liveWording('Cleaning from [price]', page('<h1>Cleaning from £180</h1>')), 'Cleaning from £180');
         assert.strictEqual(liveWording('Cleaning from [price]', page('<h1>Hi</h1><p>We offer cleaning from Monday to Friday in Leeds.</p>')), null);
     });
+    await check('a placeholder at the end never drags in the rest of a long sentence', () => {
+        assert.strictEqual(liveWording('Call our team on [phone]', page('<h1>Hi</h1><p>Call our team on 0113 496 0000 and we will send someone round to look at your office this week.</p>')), null);
+    });
     await check('reworded, missing or unfilled: nothing is made up', () => {
         assert.strictEqual(liveWording(PRICE, page('<h1>Prices start at £180</h1>')), null);
         assert.strictEqual(liveWording(PRICE, page('<h1>A fixed monthly price, from a month, agreed before we start.</h1>')), null);
@@ -50,11 +53,11 @@ const page = (html: string): SitePage => extractSitePage(`<html><head><title>Bri
     };
     const live = page('<h1>A fixed monthly price, from £180 a month, agreed before we start.</h1>');
     await check('looked up from the check that confirmed it, and only for those', async () => {
-        const { db } = fakeDb([{ id: 2, page: live }, { id: 3, page: null }]);
+        const { db } = fakeDb([{ id: 2, page: live }, { id: 3, page: null }, { id: 4, page: {} }]);
         const fix = { status: 'done', afterText: PRICE, verifiedRunId: 2 as number | null };
         const got = await loadLiveWording(db, 1, [
             { ...fix, id: 10 }, { ...fix, id: 11, status: 'accepted' }, { ...fix, id: 12, verifiedRunId: null },
-            { ...fix, id: 13, afterText: 'No brackets here' }, { ...fix, id: 14, verifiedRunId: 3 },
+            { ...fix, id: 13, afterText: 'No brackets here' }, { ...fix, id: 14, verifiedRunId: 3 }, { ...fix, id: 15, verifiedRunId: 4 },
         ]);
         assert.deepStrictEqual([...got], [[10, 'A fixed monthly price, from £180 a month, agreed before we start.']]);
         const none = fakeDb([]);
@@ -65,8 +68,17 @@ const page = (html: string): SitePage => extractSitePage(`<html><head><title>Bri
     await check('the tab and the chat both use it', () => {
         const src = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
         const tab = src('src/components/assistant-site-audit.js');
-        assert.match(tab, /const nowText = live \? f\.liveText \|\| f\.afterText : f\.afterText;/);
-        assert.match(tab, /\$\{isNow \? 'Now' : 'Suggested'\}/);
+        // The real card function, run on example rows.
+        const from = tab.indexOf('  function historyItem(e)');
+        const card = new Function('esc', 'when', 'rejectedMate', 'mateToRestore',
+            `${tab.slice(from, tab.indexOf("    if (e.kind === 'check' && e.w.status === 'dismissed')", from))}}; return historyItem;`,
+        )(String, String, () => null, () => null) as (e: unknown) => string;
+        const shows = (f: object) => /emerald-800 uppercase">(.*?)<.*?break-words">(.*?)</.exec(card({ kind: 'fix', f: { beforeText: 'old', afterText: 'from [price] a month', ...f } }))!.slice(1);
+        assert.deepStrictEqual(shows({ status: 'done', verifiedRunId: 2, liveText: 'from £180 a month' }), ['Now', 'from £180 a month']);
+        assert.deepStrictEqual(shows({ status: 'done', verifiedRunId: 2, liveText: null }), ['Suggested', 'from [price] a month']);
+        assert.deepStrictEqual(shows({ status: 'done', verifiedRunId: null }), ['Suggested', 'from [price] a month']);
+        assert.deepStrictEqual(shows({ status: 'done', verifiedRunId: 2, afterText: 'plain' }), ['Now', 'plain']);
+        assert.deepStrictEqual(shows({ status: 'dismissed' }), ['Suggested', 'from [price] a month']);
         assert.match(src('netlify/functions/site-audits.ts'), /liveText: liveWording\.get\(f\.id\) \?\? null/);
         assert.match(src('src/utils/site-audit-snapshot.ts'), /await loadLiveWording\(db, audit\.id/);
     });
