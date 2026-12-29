@@ -70,6 +70,8 @@ async function prepareDefinition(db: Db, orgId: number, raw: unknown, opts: { fo
         if (!seq) { def.campaign = { sequenceId: null, skipWelcome: false }; warnings.push('The chosen email flow no longer exists, so the form was unlinked.'); }
         // review #903: never a first-order flow — it refuses form sign-ups, and with the
         // welcome flow skipped they'd get no series at all.
+        // Nor a segment's flow: joining the segment is what starts it, and the form can add people to that segment.
+        else if (seq.triggerEvent === 'segment') { def.campaign = { sequenceId: null, skipWelcome: false }; warnings.push('That email flow starts from a segment or tag, not a form, so the form was unlinked. Have the form add people to that segment or tag instead.'); }
         else if (seq.triggerEvent === 'first_order') { def.campaign = { sequenceId: null, skipWelcome: false }; warnings.push('That email flow is for shop buyers’ first orders, not sign-up forms, so the form was unlinked. New sign-ups get your welcome flow.'); }
     }
     if (def.style.logo) {

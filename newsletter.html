@@ -118,7 +118,7 @@
       <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden mt-4">
         <div class="px-4 py-3 border-b border-gray-100">
           <p class="text-sm font-bold text-gray-900">Email Flows</p>
-          <p class="text-[11px] text-gray-500">Series of emails that send by themselves when someone subscribes or fills in a form. Click one to edit its emails or switch it on.</p>
+          <p class="text-[11px] text-gray-500">Series of emails that send by themselves when someone subscribes, joins a segment or tag, or fills in a form. Click one to edit its emails or switch it on.</p>
         </div>
         <ul id="nl-auto-list" class="divide-y divide-gray-100"></ul>
       </div>
@@ -305,7 +305,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <p class="text-sm text-gray-500 mb-5">A flow sends its emails on its own — to everyone who confirms their subscription, or to people who fill in a sign-up form linked to it. Everything else you might want to send — a product update, a notice that something is fixed, a change to your terms — is a one-off: you write it as a new email and pick what kind of email it is.</p>
+      <p class="text-sm text-gray-500 mb-5">A flow sends its emails on its own — to everyone who confirms their subscription, to people who join a segment or tag you choose, or to people who fill in a sign-up form linked to it. Everything else you might want to send — a product update, a notice that something is fixed, a change to your terms — is a one-off: you write it as a new email and pick what kind of email it is.</p>
       <div id="nl-seq-picker"></div>
       <div id="nl-welcome-body"></div>
     </div>
@@ -373,6 +373,8 @@
 
         <p class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Who is in it?</p>
         <div id="nl-cmp-who" class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2"></div>
+        <select id="nl-cmp-segment" aria-label="Segment or tag" style="display:none"
+          class="hidden w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-600 outline-none text-sm mb-5 cursor-pointer"></select>
         <input type="text" id="nl-cmp-audience" maxlength="300" placeholder="e.g. customers whose renewal is next month"
           class="w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-600 outline-none text-sm mb-5">
 

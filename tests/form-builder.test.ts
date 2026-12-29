@@ -129,7 +129,7 @@ check('tags wait for confirmation on double opt-in, and apply at once on single'
 check('a linked campaign starts, and replaces the welcome sequence unless told otherwise', () => {
     const fn = ENGINE.slice(landmark(ENGINE, 'export async function enrolAfterSignup'), landmark(ENGINE, 'export async function haltEnrolmentsForContact'));
     assert.match(fn, /if \(args\.formSequenceId\) await enrolInSequence/);
-    assert.match(fn, /if \(!args\.formSequenceId \|\| !args\.skipWelcome\) await enrolInWelcomeSequence/);
+    assert.match(fn, /if \(args\.formSequenceId \? !args\.skipWelcome : !inSegmentFlow\) await enrolInWelcomeSequence/);
     assert.match(BUILDER, /d\.campaign\.skipWelcome = !!d\.campaign\.sequenceId;/, 'linking defaults to REPLACE (decision D2)');
 });
 

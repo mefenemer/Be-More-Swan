@@ -35,7 +35,7 @@ check('provider events reach campaign emails when they are not one-off emails', 
 
 check('the campaign API returns settings (forms + segments) and standard stats, tolerating no table', () => {
     const fn = read('netlify/functions/newsletter-sequences.ts');
-    assert.match(fn, /return json\(200, \{ sequence, steps, enrolments, halted, forms: formRows, stats, sequences \}\);/);
+    assert.match(fn, /return json\(200, \{ sequence, steps, enrolments, halted, forms: formRows, stats, sequences, segments, segmentWaiting \}\);/);
     for (const k of ['openRate', 'clickRate', 'clickToOpenRate', 'bounceRate', 'complaintRate', 'unsubscribeRate', 'deliveryRate']) assert.ok(fn.includes(`${k}:`), k);
     assert.match(fn, /async function sequenceStats[\s\S]*?if \(code === '42P01'\) return null;/);
     const ui = read('newsletter.js');

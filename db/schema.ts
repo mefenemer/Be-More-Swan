@@ -5388,6 +5388,11 @@ export const newsletterSequences = pgTable("newsletter_sequences", {
   assistantId: integer("assistant_id").references(() => aiAssistants.id, { onDelete: "set null" }),
   name: text("name").notNull().default("Welcome sequence"),
   triggerEvent: text("trigger_event").notNull().default("subscribed"),
+  // Who a 'segment' flow is for, and when ANY flow stops early (db/z-segment-email-flows.sql,
+  // src/utils/newsletter-segment-flow.ts). A deleted segment leaves NULL, which starts nobody.
+  segmentId: integer("segment_id").references(() => audienceSegments.id, { onDelete: "set null" }),
+  stopOnLeave: boolean("stop_on_leave").notNull().default(true),
+  stopSegmentId: integer("stop_segment_id").references(() => audienceSegments.id, { onDelete: "set null" }),
   // ⚠️ OFF until a human turns it on — drafted steps must not start sending to real subscribers
   // the moment they are written.
   isEnabled: boolean("is_enabled").notNull().default(false),
@@ -5404,7 +5409,18 @@ export const newsletterSequences = pgTable("newsletter_sequences", {
   uniqueIndex("newsletter_sequences_org_everyone_on_uidx").on(t.organisationId).where(sql`trigger_event = 'subscribed' AND is_enabled`),
   // At most ONE "first order" flow on per org (db/z-shop-first-order-flow.sql, online shop slice 4b).
   uniqueIndex("newsletter_sequences_org_first_order_on_uidx").on(t.organisationId).where(sql`trigger_event = 'first_order' AND is_enabled`),
-  check("newsletter_sequences_trigger_check", sql`${t.triggerEvent} IN ('subscribed', 'form', 'first_order')`),
+  index("newsletter_sequences_segment_on_idx").on(t.organisationId).where(sql`trigger_event = 'segment' AND is_enabled`),
+  check("newsletter_sequences_trigger_check", sql`${t.triggerEvent} IN ('subscribed', 'form', 'first_order', 'segment')`),
+]);
+
+// People who were ALREADY in a 'segment' flow's segment when it was switched on: not started. A row goes when its
+// person leaves the segment, so joining again counts as joining (db/z-segment-email-flows.sql).
+export const newsletterSequenceBaseline = pgTable("newsletter_sequence_baseline", {
+  sequenceId: integer("sequence_id").notNull().references(() => newsletterSequences.id, { onDelete: "cascade" }),
+  contactId: integer("contact_id").notNull().references(() => audienceContacts.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.sequenceId, t.contactId] }),
 ]);
 
 export const newsletterSequenceSteps = pgTable("newsletter_sequence_steps", {
@@ -5461,7 +5477,7 @@ export const newsletterSequenceEnrolments = pgTable("newsletter_sequence_enrolme
   uniqueIndex("newsletter_sequence_enrolments_token_uidx").on(t.unsubscribeToken).where(sql`unsubscribe_token IS NOT NULL`),
   index("newsletter_sequence_enrolments_due_idx").on(t.state, t.nextSendAt),
   check("newsletter_sequence_enrolments_state_check", sql`${t.state} IN ('active','completed','halted')`),
-  check("newsletter_sequence_enrolments_halt_check", sql`${t.haltReason} IS NULL OR ${t.haltReason} IN ('unsubscribed','bounced','complained','suppressed','consent_check_failed','no_route','send_failed','sequence_disabled','no_steps','manual')`),
+  check("newsletter_sequence_enrolments_halt_check", sql`${t.haltReason} IS NULL OR ${t.haltReason} IN ('unsubscribed','bounced','complained','suppressed','consent_check_failed','no_route','send_failed','sequence_disabled','no_steps','manual','left_segment','joined_stop_segment')`),
 ]);
 
 // One row per email a campaign (sequence) sends to one person — db/newsletter-sequence-sends.sql.

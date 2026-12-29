@@ -29,6 +29,7 @@ import { sendEmail } from './email';
 import { sendGmailMessage } from './gmail';
 import { sendOutlookMessage } from './outlook';
 import { createNotification } from './notify';
+import { enrolSegmentFlows, stopVerdict } from './newsletter-segment-flow';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -53,7 +54,8 @@ const BLOCKED_NOTIFY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 export type HaltReason =
     | 'unsubscribed' | 'bounced' | 'complained' | 'suppressed' | 'consent_check_failed'
-    | 'no_route' | 'send_failed' | 'sequence_disabled' | 'no_steps' | 'manual';
+    | 'no_route' | 'send_failed' | 'sequence_disabled' | 'no_steps' | 'manual'
+    | 'left_segment' | 'joined_stop_segment';
 
 /**
  * Put a newly-subscribed contact into their organisation's welcome sequence.
@@ -101,6 +103,8 @@ export async function enrolInSequence(
         // review #903: a "first order" flow is started by the shop only — never by a sign-up form still linked to it
         // by id (a flow moved from "form" to "first order"), which would send "thanks for your order" to sign-ups.
         if (seq.triggerEvent === 'first_order' && args.via !== 'shop') return { enrolled: false, reason: 'no_sequence' };
+        // Same rule for a flow that a segment or tag starts: only newsletter-segment-flow.ts puts people in it.
+        if (seq.triggerEvent === 'segment') return { enrolled: false, reason: 'no_sequence' };
         // Enrol even when it is disabled? No. An enrolment carries a next_send_at, and creating one
         // against a sequence nobody has switched on would fire the moment they did — sending a
         // "welcome" to somebody who subscribed weeks earlier.
@@ -146,7 +150,8 @@ export async function enrolInSequence(
  *
  * A form linked to an email campaign starts THAT campaign, and by default it REPLACES the welcome
  * sequence rather than running beside it (skipWelcome) — two series starting on the same day reads
- * as spam. An unlinked form gets the welcome sequence, as every form always has.
+ * as spam. An unlinked form gets the welcome sequence, as every form always has — unless the sign-up
+ * put them in a segment or tag that has a flow of its own, which replaces it for the same reason.
  */
 export async function enrolAfterSignup(
     db: Db,
@@ -154,7 +159,8 @@ export async function enrolAfterSignup(
 ): Promise<void> {
     const base = { organisationId: args.organisationId, contactId: args.contactId, email: args.email };
     if (args.formSequenceId) await enrolInSequence(db, { ...base, sequenceId: args.formSequenceId });
-    if (!args.formSequenceId || !args.skipWelcome) await enrolInWelcomeSequence(db, base);
+    const inSegmentFlow = await enrolSegmentFlows(db, { only: { organisationId: args.organisationId, contactId: args.contactId } }) > 0;
+    if (args.formSequenceId ? !args.skipWelcome : !inSegmentFlow) await enrolInWelcomeSequence(db, base);
 }
 
 /**
@@ -355,6 +361,8 @@ export async function processDueSequenceSteps(
                     triggerEvent: newsletterSequences.triggerEvent,
                     isEnabled: newsletterSequences.isEnabled, assistantId: newsletterSequences.assistantId,
                     enabledBy: newsletterSequences.enabledBy, createdBy: newsletterSequences.createdBy,
+                    segmentId: newsletterSequences.segmentId, stopOnLeave: newsletterSequences.stopOnLeave,
+                    stopSegmentId: newsletterSequences.stopSegmentId,
                 })
                 .from(newsletterSequences)
                 .where(eq(newsletterSequences.id, row.sequenceId))
@@ -380,6 +388,18 @@ export async function processDueSequenceSteps(
                 out.completed++;
                 continue;
             }
+
+            // Left the flow's segment, or joined the one that ends it (a free player who started paying)?
+            const verdictNow = await stopVerdict(db, { ...seq, organisationId: row.organisationId, contactId: row.contactId });
+            if (verdictNow === 'unknown') {
+                // The segment cannot be read right now. Held, not sent and not ended for good.
+                await db.update(newsletterSequenceEnrolments)
+                    .set({ attempt: 0, lastError: 'A segment this flow depends on cannot be read.', nextSendAt: new Date(now.getTime() + NO_ROUTE_RETRY_MS), updatedAt: new Date() })
+                    .where(eq(newsletterSequenceEnrolments.id, row.id));
+                out.waiting++;
+                continue;
+            }
+            if (verdictNow !== 'go') { await halt(row.id, verdictNow); continue; }
 
             const snapshot = step.renderedPayload as IssueSnapshot | null;
             if (!snapshot?.html) { await halt(row.id, 'no_steps'); continue; }

@@ -8,7 +8,9 @@
 //   POST { action: 'saveStep' }    → add or edit a step; re-renders its snapshot
 //   POST { action: 'deleteStep' }  → remove a step
 //   POST { action: 'deleteSequence' } → delete the whole series (must be switched off; owner/admin)
-//   POST { action: 'enable' }      → turn it on / off
+//   POST { action: 'setTrigger', trigger, segmentId? } → who receives it
+//   POST { action: 'setStop', stopOnLeave, stopSegmentId } → who stops receiving it part way
+//   POST { action: 'enable', includeExisting? } → turn it on / off
 //   POST { action: 'generate' }    → draft a step with the assistant
 //   POST { action: 'refine' }      → revise a step's copy. RETURNS ONLY; the author accepts it.
 //   POST { action: 'preview' }     → the step rendered exactly as a subscriber will see it
@@ -43,15 +45,19 @@ import { resolveBaseUrl } from '../../src/utils/base-url';
 import { resolveSendRoute } from '../../src/utils/newsletter-send';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { FIRST_ORDER_TRIGGER } from '../../src/utils/shop-first-order-flow';
+import { countWaitingMembers, resetBaseline, segmentMemberCondition, SEGMENT_TRIGGER } from '../../src/utils/newsletter-segment-flow';
 
 /** The trigger check refused a value (db/z-shop-first-order-flow.sql not applied yet) — say so, not a bare 500. */
 function isTriggerCheck(err: unknown): boolean {
     const e = err as { code?: string; cause?: { code?: string; constraint_name?: string }; constraint_name?: string };
     return (e?.code ?? e?.cause?.code) === '23514' && /trigger_check/.test(String(e?.constraint_name ?? e?.cause?.constraint_name ?? err));
 }
-const NEEDS_FIRST_ORDER_UPDATE = { code: 'NEEDS_UPDATE', error: 'This workspace is not yet set up for first-order flows. Nothing was changed — try again after the next update.' };
+const NEEDS_FIRST_ORDER_UPDATE = { code: 'NEEDS_UPDATE', error: 'This workspace is not yet set up for this kind of flow. Nothing was changed — try again after the next update.' };
 /** "Everyone who subscribes" and "first order": at most one flow of each may be on. */
 const ONE_ON = (t: string) => t === 'subscribed' || t === FIRST_ORDER_TRIGGER;
+
+const BAD_SEGMENT = { code: 'BAD_SEGMENT', error: 'Choose a segment or tag. If you did, it was deleted or its rules no longer work — check it on the Audience page.' };
+const SAME_SEGMENT = { code: 'SAME_SEGMENT', error: 'A flow cannot start and stop on the same segment or tag.' };
 
 const json = (statusCode: number, obj: unknown) => ({
     statusCode,
@@ -76,9 +82,10 @@ export default withLambda(async (event: HandlerEvent) => {
             // and the form builder's campaign dropdown both read this list.
             const sequences = await db.select({
                 id: newsletterSequences.id, name: newsletterSequences.name, triggerEvent: newsletterSequences.triggerEvent,
-                isEnabled: newsletterSequences.isEnabled,
+                isEnabled: newsletterSequences.isEnabled, segmentName: audienceSegments.name, segmentKind: audienceSegments.kind,
                 steps: sql<number>`(SELECT count(*)::int FROM newsletter_sequence_steps s WHERE s.sequence_id = ${newsletterSequences.id})`,
             }).from(newsletterSequences)
+                .leftJoin(audienceSegments, eq(audienceSegments.id, newsletterSequences.segmentId))
                 .where(eq(newsletterSequences.organisationId, ctx.organisationId))
                 .orderBy(asc(newsletterSequences.createdAt));
             // ?summary=1 — every campaign with its headline numbers, for the Email Marketing
@@ -97,6 +104,13 @@ export default withLambda(async (event: HandlerEvent) => {
                 .orderBy(desc(newsletterSequences.isEnabled), asc(newsletterSequences.createdAt))
                 .limit(1);
             if (!sequence) return json(200, { sequence: null, steps: [], enrolments: {}, sequences });
+
+            // For the "Who receives it" and "Stop early" pickers, and the question asked on switching on.
+            const segments = await db.select({ id: audienceSegments.id, name: audienceSegments.name, kind: audienceSegments.kind })
+                .from(audienceSegments).where(eq(audienceSegments.organisationId, ctx.organisationId)).orderBy(asc(audienceSegments.name));
+            const segmentWaiting = sequence.triggerEvent === SEGMENT_TRIGGER
+                ? await countWaitingMembers(db, { organisationId: ctx.organisationId, sequenceId: sequence.id, segmentId: sequence.segmentId })
+                : null;
 
             const steps = await db.select().from(newsletterSequenceSteps)
                 .where(eq(newsletterSequenceSteps.sequenceId, sequence.id))
@@ -138,12 +152,15 @@ export default withLambda(async (event: HandlerEvent) => {
                         ? eq(audienceForms.sequenceId, sequence.id)
                         // A first-order flow is started by the shop, never by a form (slice 4b).
                         : sequence.triggerEvent === FIRST_ORDER_TRIGGER ? sql`false`
+                        // A segment flow is started by joining the segment: list the forms that add people to it.
+                        : sequence.triggerEvent === SEGMENT_TRIGGER
+                            ? (sequence.segmentId ? eq(audienceForms.segmentId, sequence.segmentId) : sql`false`)
                         : sql`${audienceForms.sequenceId} IS NULL AND ${audienceForms.status} = 'active'`,
                 ))
                 .orderBy(asc(audienceForms.name));
 
             const stats = await sequenceStats(db, sequence.id, enrolments, halted);
-            return json(200, { sequence, steps, enrolments, halted, forms: formRows, stats, sequences });
+            return json(200, { sequence, steps, enrolments, halted, forms: formRows, stats, sequences, segments, segmentWaiting });
         } catch (err) {
             const code = (err as { code?: string; cause?: { code?: string } })?.code
                 ?? (err as { cause?: { code?: string } })?.cause?.code;
@@ -243,13 +260,17 @@ export default withLambda(async (event: HandlerEvent) => {
         // emails only, so a second press of Save is a no-op rather than a duplicate.
         const formTrigger = body.trigger === 'form';
         const firstOrderTrigger = body.trigger === FIRST_ORDER_TRIGGER;
-        const savedTrigger = formTrigger ? 'form' : firstOrderTrigger ? FIRST_ORDER_TRIGGER : 'subscribed';
-        const campaignName = String(body.name || '').trim().slice(0, 80) || (formTrigger ? 'Form email flow' : firstOrderTrigger ? 'First order thank-you' : 'Welcome sequence');
+        const segmentTrigger = body.trigger === SEGMENT_TRIGGER;
+        const savedTrigger = formTrigger ? 'form' : firstOrderTrigger ? FIRST_ORDER_TRIGGER : segmentTrigger ? SEGMENT_TRIGGER : 'subscribed';
+        const segmentId = segmentTrigger ? Number(body.segmentId || '') || null : null;
+        if (segmentTrigger && !await segmentMemberCondition(db, orgId, segmentId)) return json(400, BAD_SEGMENT);
+        const campaignName = String(body.name || '').trim().slice(0, 80) || (formTrigger ? 'Form email flow' : firstOrderTrigger ? 'First order thank-you' : segmentTrigger ? 'Segment email flow' : 'Welcome sequence');
         const [existing] = await db.select().from(newsletterSequences)
             .where(and(
                 eq(newsletterSequences.organisationId, orgId),
                 eq(newsletterSequences.triggerEvent, savedTrigger),
                 eq(newsletterSequences.name, campaignName),
+                segmentId ? eq(newsletterSequences.segmentId, segmentId) : undefined,
             )).limit(1);
         const current = existing
             ? await db.select({
@@ -290,6 +311,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 organisationId: orgId,
                 assistantId,
                 triggerEvent: savedTrigger,
+                segmentId,
                 name: campaignName,
                 createdBy: ctx.userId,
             }).returning();
@@ -561,14 +583,24 @@ export default withLambda(async (event: HandlerEvent) => {
     // The welcome sequence is just a campaign with the first audience (2026-10-06). Moving an ON
     // campaign to "everyone" while another "everyone" one is on is refused, as switching on is.
     if (action === 'setTrigger') {
-        const to = body.trigger === 'form' ? 'form' : body.trigger === 'subscribed' ? 'subscribed' : body.trigger === FIRST_ORDER_TRIGGER ? FIRST_ORDER_TRIGGER : null;
+        const to = body.trigger === SEGMENT_TRIGGER ? SEGMENT_TRIGGER : (body.trigger === 'form' ? 'form' : body.trigger === 'subscribed' ? 'subscribed' : body.trigger === FIRST_ORDER_TRIGGER ? FIRST_ORDER_TRIGGER : null);
         if (!to) return json(400, { error: 'Choose who receives this campaign.' });
-        if (to === sequence.triggerEvent) return json(200, { sequence });
+        const segmentId = to === SEGMENT_TRIGGER ? Number(body.segmentId || '') || null : null;
+        if (to === sequence.triggerEvent && segmentId === sequence.segmentId) return json(200, { sequence });
+        // Who is "already there" is recorded when a segment flow is switched on, and people part way through are held to
+        // its segment — so a live one never changes audience underneath them.
+        if (sequence.isEnabled && (to === SEGMENT_TRIGGER || sequence.triggerEvent === SEGMENT_TRIGGER)) {
+            return json(409, { code: 'SWITCH_OFF_FIRST', error: 'Switch this flow off before changing who receives it.' });
+        }
+        if (to === SEGMENT_TRIGGER) {
+            if (!await segmentMemberCondition(db, orgId, segmentId)) return json(400, BAD_SEGMENT);
+            if (segmentId === sequence.stopSegmentId) return json(400, SAME_SEGMENT);
+        }
         // review #903: a flow sign-up forms still start can't become a first-order flow — say which forms to unlink.
-        if (to === FIRST_ORDER_TRIGGER) {
+        if (to === FIRST_ORDER_TRIGGER || to === SEGMENT_TRIGGER) {
             const linked = await db.select({ name: audienceForms.name }).from(audienceForms)
                 .where(and(eq(audienceForms.organisationId, orgId), eq(audienceForms.sequenceId, sequence.id))).limit(5);
-            if (linked.length) return json(409, { code: 'FORMS_LINKED', error: `Sign-up forms still start this flow (${linked.map((f) => `"${f.name}"`).join(', ')}). Unlink them in Audience ▸ Sign-up forms first, or make a new flow for shop buyers.` });
+            if (linked.length) return json(409, { code: 'FORMS_LINKED', error: `Sign-up forms still start this flow (${linked.map((f) => `"${f.name}"`).join(', ')}). Unlink them in Audience ▸ Sign-up forms first, or make a new flow for ${to === SEGMENT_TRIGGER ? 'this segment' : 'shop buyers'}.` });
         }
         if (ONE_ON(to) && sequence.isEnabled) {
             const [other] = await db.select({ name: newsletterSequences.name }).from(newsletterSequences)
@@ -585,13 +617,28 @@ export default withLambda(async (event: HandlerEvent) => {
         let updated;
         try {
             [updated] = await db.update(newsletterSequences)
-                .set({ triggerEvent: to, updatedAt: new Date() })
+                .set({ triggerEvent: to, segmentId, updatedAt: new Date() })
                 .where(and(eq(newsletterSequences.id, sequence.id), eq(newsletterSequences.organisationId, orgId)))
                 .returning();
         } catch (err) {
             if (isTriggerCheck(err)) return json(409, NEEDS_FIRST_ORDER_UPDATE);
             throw err;
         }
+        return json(200, { sequence: updated });
+    }
+
+    // Who stops receiving it part way: people who leave its segment, and people who join another one ("Paying").
+    // Allowed while it is on — it can only ever mean fewer emails, or carrying on with ones already agreed to.
+    if (action === 'setStop') {
+        const stopSegmentId = Number(body.stopSegmentId || '') || null;
+        if (stopSegmentId) {
+            if (!await segmentMemberCondition(db, orgId, stopSegmentId)) return json(400, BAD_SEGMENT);
+            if (sequence.triggerEvent === SEGMENT_TRIGGER && stopSegmentId === sequence.segmentId) return json(400, SAME_SEGMENT);
+        }
+        const [updated] = await db.update(newsletterSequences)
+            .set({ stopOnLeave: body.stopOnLeave !== false, stopSegmentId, updatedAt: new Date() })
+            .where(and(eq(newsletterSequences.id, sequence.id), eq(newsletterSequences.organisationId, orgId)))
+            .returning();
         return json(200, { sequence: updated });
     }
 
@@ -612,6 +659,14 @@ export default withLambda(async (event: HandlerEvent) => {
             // Enabling an empty sequence would enrol every new subscriber into nothing and complete
             // them immediately — a switch that looks on and does nothing.
             if (!n) return json(400, { error: 'Write at least one email before switching this on.' });
+        }
+
+        // A segment flow records who is already in the segment as it goes on; they are not emailed unless asked for.
+        const inSegment = enable && sequence.triggerEvent === SEGMENT_TRIGGER
+            ? await segmentMemberCondition(db, orgId, sequence.segmentId) : null;
+        if (enable && sequence.triggerEvent === SEGMENT_TRIGGER && !inSegment) return json(400, BAD_SEGMENT);
+        if (enable && sequence.stopSegmentId && !await segmentMemberCondition(db, orgId, sequence.stopSegmentId)) {
+            return json(400, { error: 'The segment that stops this flow early cannot be used any more. Choose another under Stop early.' });
         }
 
         // Only ONE "everyone who subscribes" (or "first order") flow may be on (the database enforces it too). If
@@ -643,6 +698,10 @@ export default withLambda(async (event: HandlerEvent) => {
                 await tx.update(newsletterSequences)
                     .set({ isEnabled: false, enabledAt: null, enabledBy: null, updatedAt: new Date() })
                     .where(eq(newsletterSequences.id, other.id));
+            }
+            // Pressing "on" for a flow that is already on must not forget who was waiting to be started.
+            if (inSegment && !sequence.isEnabled) {
+                await resetBaseline(tx as unknown as Db, { organisationId: orgId, sequenceId: sequence.id, inSegment, includeExisting: body.includeExisting === true });
             }
             return tx.update(newsletterSequences).set({
                 isEnabled: enable,
