@@ -38,7 +38,7 @@ import {
 import { readBrandGuidelines } from '../../src/utils/brand-guidelines';
 import { normalizeBrandKit } from '../../src/utils/brand-kit';
 import { applyDesignCard, openDesign, saveDesign, copyDesignAtSize, downloadDesignPng, removePictureBackground, saveAsTemplate, useTemplate, downloadDesignPdf } from '../../src/utils/design-options';
-import { PRINT_BLEED_MM } from '../../src/config/flyer-vocab';
+import { PRINT_BLEED_MM, flyerWordList } from '../../src/config/flyer-vocab';
 import { deleteDesignTemplate, listDesignTemplates } from '../../src/utils/design-templates';
 import { presignR2Attachment } from '../../src/utils/social-publish';
 import { DESIGN_EDIT_TYPE, designEditFromUiElement } from '../../src/utils/design-doc';
@@ -58,7 +58,7 @@ function json(statusCode: number, body: unknown) {
 function briefText(b: Pick<BriefRow, 'title' | 'message' | 'headline' | 'mood' | 'mustInclude' | 'flyerContent'>): string {
     // A flyer's own words are what gets printed, so they are checked too.
     const f = b.flyerContent ? normaliseFlyerContent(b.flyerContent) : null;
-    const flyer = f && f.ok ? [f.content.headline, f.content.subheading, ...f.content.points, f.content.offer, f.content.callToAction, f.content.dateLine] : [];
+    const flyer = f && f.ok ? flyerWordList(f.content) : [];
     return [b.title, b.message, b.headline, b.mood, b.mustInclude, ...flyer].filter(Boolean).join('\n');
 }
 

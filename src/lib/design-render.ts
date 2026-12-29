@@ -8,9 +8,9 @@ import { BRAND_CARD_FONT_FAMILY, pdfLib, qrToDataURL, rasterLibs } from './rende
 type PdfLib = Awaited<ReturnType<typeof pdfLib>>;
 import { loadWebFont, type SatoriFont } from './brand-card-webfont';
 import { inlineLogo } from './brand-card';
-import { PREVIEW_DPI, PRINT_DPI, blockSpecs, fitBlocks, flyerGeometry, flyerPageStyle, olderPageStyle, pdfCanEmbed, type FlyerPageStyle, type FlyerPhoto } from './flyer';
-import { PAPER_SPECS, type FlyerContent, type FlyerLayout, type PaperSize } from '../config/flyer-vocab';
-import { BOX_PAD_RATIO, LINE_HEIGHT, cropRect, pageFill, sideOf, type Design, type DesignCrop, type DesignLayer, type DesignPhotoRef, type TextLayer } from '../utils/design-doc';
+import { PREVIEW_DPI, PRINT_DPI, fitPage, flyerGeometry, flyerPageStyle, olderPageStyle, pdfCanEmbed, qrMm, trimScale, type FlyerPageStyle, type FlyerPhoto } from './flyer';
+import { PAPER_SPECS, isHandout, type FlyerContent, type FlyerLayout, type PaperSize } from '../config/flyer-vocab';
+import { BOX_PAD_RATIO, DESIGN_LIMITS, LINE_HEIGHT, cropRect, pageFill, sideOf, type Design, type DesignCrop, type DesignLayer, type DesignPhotoRef, type TextLayer } from '../utils/design-doc';
 import type { BrandKit } from '../utils/brand-kit';
 
 type Node = { type: string; props: Record<string, unknown> };
@@ -261,13 +261,14 @@ export async function flyerDesign(args: {
 }): Promise<Design> {
     const { content, kit, paperSize, layout } = args;
     const style = args.style ?? olderPageStyle(layout, kit);
-    const g = flyerGeometry(layout, paperSize, PREVIEW_DPI, 0);
+    const g = flyerGeometry(layout, paperSize, PREVIEW_DPI, 0, isHandout(content));
     const W = g.canvasWidth;
     const H = g.canvasHeight;
+    const small = trimScale(content, g.scale);
     const mm = (n: number) => Math.round(n * g.pxPerMm);
     const pt = (n: number) => n * g.dpi / 72;
     const box = g.text;
-    const gap = mm(3.5 * g.scale);
+    const gap = mm(3.5 * small);
     const layers: DesignLayer[] = [];
 
     if (style.decor) {
@@ -281,9 +282,9 @@ export async function flyerDesign(args: {
     });
 
     // ── The footer first: it sets the room the words have. ──
-    const qrSize = content.qr ? mm(Math.max(22, PAPER_SPECS[paperSize].widthMm * 0.17)) : 0;
+    const qrSize = content.qr ? mm(qrMm(content, paperSize)) : 0;
     const contactLines = [content.qr?.label, content.contact.phone, content.contact.email, content.contact.website, content.contact.address].filter((l): l is string => !!l);
-    const contactSize = pt(Math.max(7, 9 * g.scale));
+    const contactSize = pt(Math.max(7, 9 * small));
     const footerH = Math.ceil(Math.max(qrSize, contactLines.length * contactSize * LINE_HEIGHT));
     const bottom = box.top + box.height;
     if (contactLines.length) {
@@ -297,8 +298,8 @@ export async function flyerDesign(args: {
 
     // ── The wordmark or logo at the top. ──
     const mark = (kit.wordmark || args.orgName || '').trim().toUpperCase().slice(0, 32);
-    const markSize = pt(Math.max(8, 10 * g.scale));
-    const logoH = mm(9 * g.scale);
+    const markSize = pt(Math.max(8, 10 * small));
+    const logoH = mm(9 * small);
     const markH = kit.logoUrl ? logoH : mark ? Math.round(markSize * 1.3) : 0;
     if (kit.logoUrl) layers.push({ id: 'logo', kind: 'logo', role: 'logo', x: box.left / W, y: box.top / H, w: Math.min(box.width, logoH * 4) / W, h: logoH / H, src: kit.logoUrl });
     else if (mark) layers.push(words('wordmark', mark, box.left, box.top, box.width, markSize, { bold: true, color: style.accent }));
@@ -306,16 +307,31 @@ export async function flyerDesign(args: {
     // ── The words, stacked as the round's page stacks them. ──
     const top = box.top + (markH ? markH + gap : 0);
     const available = box.height - (markH ? markH + gap : 0) - (footerH ? footerH + gap : 0);
-    const blocks = fitBlocks(blockSpecs(content, layout), box.width, available, g, gap, paperSize);
-    const total = blocks.reduce((n, b) => n + b.height, 0) + gap * Math.max(0, blocks.length - 1);
+    const { blocks, gap: stackGap, lines, lineGap } = fitPage(content, layout, box.width, available, g, paperSize);
+    const questions = blocks.filter((b) => b.spec.field === 'question').length;
+    // Every rule is a layer of its own, moved with its question, so there are only as many as a design can hold.
+    const drawn = questions ? Math.min(lines, Math.floor((DESIGN_LIMITS.layers - layers.length - blocks.length) / questions)) : 0;
+    const total = blocks.reduce((n, b) => n + b.height, 0) + stackGap * Math.max(0, blocks.length - 1) + questions * lines * lineGap;
     let y = layout === 'photo_top' || layout === 'photo_framed' ? top : top + Math.max(0, (available - total) / 2);
     for (const { spec, sizePx, height } of blocks) {
-        const texts = spec.field === 'points' ? spec.texts.map((t) => `•  ${t}`).join('\n') : spec.texts[0];
-        const over: Partial<TextLayer> = spec.field === 'headline' || spec.field === 'callToAction' ? { bold: true, color: style.headline }
+        const texts = spec.field === 'points' && !spec.id ? spec.texts.map((t) => `•  ${t}`).join('\n') : spec.texts[0];
+        const over: Partial<TextLayer> = spec.field === 'headline' || spec.field === 'callToAction' || spec.field === 'sectionHeading' ? { bold: true, color: style.headline }
             : spec.field === 'dateLine' ? { bold: true, color: style.accent }
                 : spec.field === 'offer' ? { bold: true, color: style.offerInk, boxFill: style.offerBg, boxOpacity: 1 } : {};
-        layers.push(words(spec.field, texts, box.left, y, box.width, sizePx, over));
-        y += height + gap;
+        const id = spec.id ?? spec.field;
+        const isQuestion = spec.field === 'question' && lines > 0;
+        layers.push({ ...words(id, texts, box.left, y, box.width, sizePx, over), ...(isQuestion && drawn ? { group: `${id}-group` } : {}) });
+        y += height;
+        if (isQuestion) {
+            for (let i = 1; i <= drawn; i++) {
+                layers.push({
+                    id: `${id}-line${i}`, kind: 'shape', role: 'line', x: box.left / W, y: (y + (lineGap * lines * i) / drawn) / H, w: box.width / W,
+                    h: Math.max(1, mm(0.25)) / H, color: style.ink, round: false, opacity: 0.6, group: `${id}-group`,
+                });
+            }
+            y += lines * lineGap;
+        }
+        y += stackGap;
     }
 
     const photo = args.photo && g.photo

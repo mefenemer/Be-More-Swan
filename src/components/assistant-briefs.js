@@ -589,6 +589,27 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       : 'Each round draws up to three pages and uses no extra tasks.';
   }
 
+  /** A handout's questions as the form shows them: a heading on its own line, each question under it after a dash. */
+  function sectionsToText(sections) {
+    return (Array.isArray(sections) ? sections : []).map((s) => [s.heading || '', ...(s.questions || []).map((q) => `- ${q}`)].filter(Boolean).join('\n')).join('\n\n');
+  }
+  function sectionsFromText(t) {
+    const out = [];
+    let blank = true;
+    for (const line of String(t || '').split('\n').map((l) => l.trim())) {
+      if (!line) { blank = true; continue; }
+      const q = /^[-•*]\s*(.+)$/.exec(line);
+      if (!q) out.push({ heading: line, questions: [] });
+      else {
+        // A group after a blank line with no heading of its own stays a group of its own.
+        if (!out.length || (blank && out[out.length - 1].questions.length)) out.push({ heading: '', questions: [] });
+        out[out.length - 1].questions.push(q[1]);
+      }
+      blank = false;
+    }
+    return out;
+  }
+
   function flyerFormHtml(editing) {
     const F = V().flyer || { paperSizes: [], limits: {}, defaultPaperSize: 'A5', photoSources: ['stock', 'ai_image'] };
     const L = F.limits || {};
@@ -648,6 +669,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           ${field('Headline', input('headline', c.headline, 'e.g. Calm grooming for nervous cats', L.headline, 'required'))}
           ${field('Subheading (optional)', input('subheading', c.subheading, 'One sentence of detail', L.subheading))}
           ${points.map((p, i) => field(i === 0 ? 'Points (optional, up to three)' : '', input(`point${i}`, p, i === 0 ? 'e.g. Fear-free handling' : '', L.point))).join('')}
+          ${field('Introduction, for a handout (optional)', `<textarea data-keep="${k('intro')}" name="intro" maxlength="${L.intro || 600}" rows="2" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm">${esc(c.intro || '')}</textarea>`)}
+          ${field('Questions, for a handout people fill in (optional)', `<textarea data-keep="${k('sections')}" name="sections" rows="6" placeholder="About your days&#10;- What would a good day look like?&#10;- What do you want to keep?" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm">${esc(sectionsToText(c.sections))}</textarea>`, `Put each heading on its own line, then its questions under it, each starting with a dash. Up to ${L.sections || 4} headings and ${L.totalQuestions || 12} questions.`)}
+          <label class="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" data-keep="${k('writingSpace')}" name="writingSpace" value="1" ${c.writingSpace === false ? '' : 'checked'} class="mt-1"><span>Lines to write on under each question, where the paper has room</span></label>
+          ${field('Closing words, for a handout (optional)', input('closing', c.closing, '', L.closing))}
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             ${field('Offer (optional)', input('offer', c.offer, 'e.g. 20% off your first visit', L.offer), 'Only an offer you really run.')}
             ${field('Call to action (optional)', input('callToAction', c.callToAction, 'e.g. Book online or call us', L.callToAction))}
@@ -1266,6 +1291,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     return {
       headline: g('headline'), subheading: g('subheading'),
       points: [0, 1, 2].map((i) => g(`point${i}`)).filter(Boolean),
+      intro: g('intro'), sections: sectionsFromText(fd.get('sections')), closing: g('closing'), writingSpace: fd.get('writingSpace') === '1',
       offer: g('offer'), callToAction: g('callToAction'), dateLine: g('dateLine'),
       contact: { phone: g('phone'), email: g('email'), website: g('website'), address: g('address') },
       qr: g('qrUrl') ? { url: g('qrUrl'), label: g('qrLabel') } : null,

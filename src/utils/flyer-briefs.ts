@@ -28,7 +28,7 @@ import { PexelsRateLimitError, searchUniqueImages } from './pexels';
 import { resolveAssetDisplayUrl } from './social-publish';
 import {
     FLYER_LAYOUT_LABELS, PAPER_SPECS, PRINT_BLEED_MM, normaliseFlyerContent, paperSizeOf,
-    type FlyerContent, type FlyerLayout, type PaperSize,
+    type FlyerContent, type FlyerLayout, type PaperSize, isHandout,
 } from '../config/flyer-vocab';
 import { FLYER_SOURCE, PURPOSE_SPECS } from '../config/visual-brief-vocab';
 import { IMAGE_CREDIT_COST } from './ai-credits';
@@ -261,6 +261,7 @@ export async function flyerRoundOptions(db: Db, args: {
             const style = flyerPageStyle(layout, colourForPage(colours, layout), ctx.kit);
             const r = await renderFlyer({ content, kit: ctx.kit, paperSize, layout, photo: p?.photo ?? null, orgName: ctx.orgName, dpi: PREVIEW_DPI, style });
             const { storageKey } = await persistBufferToR2({ orgId: brief.organisationId, bytes: r.png, contentType: 'image/png', folder: 'briefs' });
+            if (isHandout(content) && content.writingSpace !== false && !r.writingLines) fitNotes.add(`${FLYER_LAYOUT_LABELS[layout]}: there was no room on ${paperSize} for lines to write on.${paperSize === 'A4' ? ' Fewer or shorter questions would make room.' : ' A4 has more room.'}`);
             // Pixels per inch of PAPER, so the same at any render dpi.
             const lowResPhoto = r.photoDpi !== null && r.photoDpi < MIN_PHOTO_DPI;
             options.push({

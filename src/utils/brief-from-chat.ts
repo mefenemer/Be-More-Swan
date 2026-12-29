@@ -10,7 +10,7 @@
 import { visualBriefs } from '../../db/schema';
 import type { getDb } from '../../db/client';
 import { FLYER_PURPOSE, normaliseBrief } from '../config/visual-brief-vocab';
-import { normaliseFlyerContent } from '../config/flyer-vocab';
+import { flyerWordList, flyerWordsCut, normaliseFlyerContent } from '../config/flyer-vocab';
 import { contactDefaults, offerLine } from './flyer-words';
 import { loadIntroOffer } from './intro-offer';
 import { endRound, startRound } from './visual-briefs';
@@ -22,7 +22,7 @@ type Db = ReturnType<typeof getDb>;
 export const AI_PICTURE_ANSWER = 'An AI-made picture (uses tasks)';
 export const DESIGN_STARTED_TYPE = 'design_started';
 
-export interface DesignStartedCard { type: typeof DESIGN_STARTED_TYPE; briefId: number; title: string; note: string | null }
+export interface DesignStartedCard { type: typeof DESIGN_STARTED_TYPE; briefId: number; title: string; note: string | null; /** False when the brief was saved but its round did not start (the note says why). */ started: boolean }
 
 /**
  * Whether this user's own answers picked the AI picture. Only their words count, never the model's, and only their
@@ -64,13 +64,15 @@ export async function startDesignFromChat(db: Db, args: {
         const d = await contactDefaults(db, args.orgId, intro);
         n.brief.flyerContent = { ...n.brief.flyerContent, contact: d.contact, qr: d.qr, offer: n.brief.flyerContent.offer ?? offerLine(intro) };
     }
+    // Their own words, so what the page could not hold is said on the card, never dropped in silence (#138).
+    const cut = n.brief.purpose === FLYER_PURPOSE ? flyerWordsCut(args.proposal.flyerContent) : null;
     const [brief] = await db.insert(visualBriefs).values({
         organisationId: args.orgId, aiAssistantId: args.assistantId, createdBy: args.userId, ...n.brief, origin: 'chat',
     }).returning();
-    const card = (note: string | null): DesignStartedCard => ({ type: DESIGN_STARTED_TYPE, briefId: brief.id, title: brief.title, note });
+    const card = (note: string | null, ran = false): DesignStartedCard => ({ type: DESIGN_STARTED_TYPE, briefId: brief.id, title: brief.title, note, started: ran });
     // The same check as the button on a brief.
-    const f = n.brief.flyerContent;
-    const blocked = await enforcePromptModeration({ text: [brief.title, brief.message, brief.mood, f?.headline, f?.subheading].filter(Boolean).join('\n'), userId: args.userId, organisationId: args.orgId, source: 'brand-briefs' });
+    const words = n.brief.flyerContent ? flyerWordList(n.brief.flyerContent) : [];
+    const blocked = await enforcePromptModeration({ text: [brief.title, brief.message, brief.mood, ...words].filter(Boolean).join('\n'), userId: args.userId, organisationId: args.orgId, source: 'brand-briefs' });
     if (blocked) return card('It was not started, because the wording could not be used. Please change it on the brief.');
     const started = await startRound(db, { orgId: args.orgId, brief });
     if (!started.ok) return card(started.error);
@@ -78,5 +80,5 @@ export async function startDesignFromChat(db: Db, args: {
         await endRound(db, brief.id, { chargeAi: false, note: 'Could not start making options. Nothing was charged — try again.' });
         return card('It could not start just now, and nothing was charged. Please try again on the brief.');
     }
-    return card(null);
+    return card(cut, true);
 }

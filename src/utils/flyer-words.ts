@@ -160,6 +160,8 @@ export async function draftFlyerWords(db: Db, args: { orgId: number; brief: Brie
     const defaults = saved && saved.ok ? null : await contactDefaults(db, orgId, intro);
     const n = normaliseFlyerContent({
         ...drafted,
+        // A handout's questions are the user's own, so a redraft of the title never drops them.
+        ...(saved && saved.ok ? { intro: saved.content.intro, sections: saved.content.sections, closing: saved.content.closing, writingSpace: saved.content.writingSpace } : {}),
         offer: saved && saved.ok ? saved.content.offer : offerLine(intro),
         dateLine: saved && saved.ok ? saved.content.dateLine : null,
         contact: saved && saved.ok ? saved.content.contact : defaults!.contact,
