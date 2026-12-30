@@ -119,12 +119,12 @@ async function taskSummary(db: ReturnType<typeof getDb>, orgId: number) {
         db.execute<{ kind: string; units: number }>(sql`
             SELECT kind, SUM(units)::int AS units FROM task_ledger
              WHERE organisation_id = ${orgId} AND period_start = ${period} AND source = 'work'
-             GROUP BY kind ORDER BY units DESC`),
+             GROUP BY kind HAVING SUM(units) <> 0 ORDER BY units DESC`),
         db.execute<{ assistant_id: number | null; name: string | null; units: number }>(sql`
             SELECT l.assistant_id, a.name, SUM(l.units)::int AS units FROM task_ledger l
               LEFT JOIN ai_assistants a ON a.id = l.assistant_id
              WHERE l.organisation_id = ${orgId} AND l.period_start = ${period} AND l.source = 'work'
-             GROUP BY l.assistant_id, a.name`),
+             GROUP BY l.assistant_id, a.name HAVING SUM(l.units) <> 0`),
     ]);
     const byKind = (kindRows as unknown as Array<{ kind: string; units: number }>).map(r => ({
         kind: r.kind,
