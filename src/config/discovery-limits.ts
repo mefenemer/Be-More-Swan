@@ -78,6 +78,14 @@ export const MAX_SEARCH_CALLS_PER_RUN_CEILING = 1500;
 export const MAX_ACTIVE_CAMPAIGNS_PER_ORG = 10;
 
 /**
+ * How many lead searches a free trial includes, over the whole trial (owner decision 2026-12-30).
+ * Three is one to try, one to adjust the description, one to run it again, and it keeps the paid
+ * contact lookups of a workspace that has given no card to about £5. Enforced in
+ * src/utils/trial-lead-searches.ts. Paid plans have no such limit.
+ */
+export const TRIAL_LEAD_SEARCHES = 3;
+
+/**
  * Clamp a caller-supplied guardrail value into (0, ceiling].
  *
  * Returns undefined for anything that is not a usable positive number, which the callers spread as

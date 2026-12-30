@@ -58,6 +58,7 @@ import {
 } from '../../src/config/discovery-limits';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { hasTaskCapacity, recordCompletedWork } from '../../src/utils/work-metering';
+import { claimTrialSearch, trialSearchLimitMessage } from '../../src/utils/trial-lead-searches';
 import { recordPlatformIncident } from '../../src/utils/platform-incident';
 
 type Db = ReturnType<typeof getDb>;
@@ -358,6 +359,24 @@ async function processJob(db: Db, job: JobRow): Promise<void> {
                 })
                 .where(eq(discoveryJobs.id, job.id));
             console.log(`[process-discovery-jobs] job ${job.job_id} deferred to ${nextMonth.toISOString()}: org ${job.organisation_id} is out of tasks`);
+            return;
+        }
+
+        // ── A free trial's lead searches (src/utils/trial-lead-searches.ts) ───────
+        // Asked until the run has made its first web search. NOT "no cursor yet", as above: an approved
+        // plan arrives with its cursor already filled in. Held rather than failed, on the pause's timer,
+        // so it starts by itself if the workspace chooses a plan.
+        if (searchCallsMade === 0 && state?.stage !== 'promoting' && state?.stage !== 'enriching'
+            && !(await claimTrialSearch(db, { organisationId: job.organisation_id, assistantId: campaign.aiAssistantId, jobId: job.job_id }))) {
+            await db.update(discoveryJobs)
+                .set({
+                    status: 'queued',
+                    nextRetryAt: new Date(Date.now() + PAUSED_RETRY_SECS * 1000),
+                    errorMessage: trialSearchLimitMessage(),
+                    updatedAt: new Date(),
+                })
+                .where(eq(discoveryJobs.id, job.id));
+            console.log(`[process-discovery-jobs] job ${job.job_id} held: org ${job.organisation_id} has used its trial searches`);
             return;
         }
 
