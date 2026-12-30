@@ -151,7 +151,7 @@ jobs:
           # what approving a meeting or lead sends — follow-up email, Slack, Notion, Jira/Asana, CRM. Idempotent:
           # each job is claimed atomically. NOT `process-scenario-jobs` itself: scheduled, so a URL call is a 403.
           # `run-newsletter-sequences` (15m) is the email flows' tick: starts people who joined a flow's segment, sends due
-          # steps, stops early (process-newsletter-sequences.ts). Idempotent: each enrolment is claimed before sending.
+          # steps, stops early (process-newsletter-sequences.ts). A second run finds only what is newly due.
           # `run-lead-sends` (10m) sends first emails waiting under the 50-a-day cap / background runs
           # (process-lead-sends.ts). Idempotent: rows are claimed with a lease; paced to working hours.
           # `run-partner-sweep` (24h) makes partner commissions past their holding period payable.

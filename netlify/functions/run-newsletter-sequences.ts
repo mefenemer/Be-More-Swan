@@ -12,6 +12,9 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { drainNewsletterSequences } from './process-newsletter-sequences';
 
+/** Small enough to finish inside the 26s an HTTP function gets (netlify.toml): one cut off mid-send repeats an email. */
+const BATCH = 10;
+
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
 
@@ -28,7 +31,7 @@ export default withLambda(async (event) => {
     if (!baseUrl) return { statusCode: 500, body: JSON.stringify({ ok: false, error: 'BASE_URL is not configured.' }) };
 
     try {
-        return await drainNewsletterSequences(baseUrl);
+        return await drainNewsletterSequences(baseUrl, BATCH);
     } catch (err) {
         console.error('[run-newsletter-sequences]', err);
         return { statusCode: 500, body: JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'error' }) };
