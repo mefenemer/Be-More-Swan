@@ -42,7 +42,9 @@ export interface CampaignPlanInput {
     goal: string;
     audience: string;
     /** 'subscribed' → the welcome sequence; anything else → draft emails the user sends. */
-    triggerEvent: 'subscribed' | 'form' | 'first_order' | 'custom';
+    triggerEvent: 'subscribed' | 'form' | 'first_order' | 'segment' | 'custom';
+    /** 'segment' only: the chosen segment or tag, carried onto the draft so Save knows it. */
+    segmentId?: number | null;
     /** Links and facts the person supplied. The ONLY source a URL may come from. */
     facts: string;
     avoid: string;
@@ -76,7 +78,7 @@ export async function draftCampaignEmails(db: Db, input: CampaignPlanInput): Pro
         `THE CAMPAIGN — "${input.name}" (${kind.label}).
 Goal — what the reader has done when it worked: ${input.goal || '(not stated — infer it from the plan)'}
 Who is in it: ${input.audience || org?.targetAudience || 'their subscribers'}
-${input.triggerEvent === 'subscribed' ? 'They enter the moment they subscribe.' : input.triggerEvent === 'form' ? 'They enter the moment they fill in a sign-up form (and confirm their email).' : input.triggerEvent === 'first_order' ? 'They enter the moment they pay for their FIRST order in this business\'s online shop, having ticked "Send me news" at checkout. They have just bought: thank them, never ask them to buy that same thing again, and never mention the price they paid or promise delivery dates.' : 'The business sends each email to this group by hand on its day.'}
+${input.triggerEvent === 'subscribed' ? 'They enter the moment they subscribe.' : input.triggerEvent === 'form' ? 'They enter the moment they fill in a sign-up form (and confirm their email).' : input.triggerEvent === 'first_order' ? 'They enter the moment they pay for their FIRST order in this business\'s online shop, having ticked "Send me news" at checkout. They have just bought: thank them, never ask them to buy that same thing again, and never mention the price they paid or promise delivery dates.' : input.triggerEvent === 'segment' ? 'They enter the moment they join that group — some straight after signing up, others after a long time on the list, so never assume they are new to the business unless the group says so.' : 'The business sends each email to this group by hand on its day.'}
 The whole plan (you write ONE of these; the others are written separately, in the same voice):
 ${plan}`,
         input.facts
@@ -134,7 +136,7 @@ ${plan}`,
         stage: 'draft',
         campaign: {
             name: input.name, campaignType: input.campaignType, goal: input.goal, audience: input.audience,
-            trigger: { event: input.triggerEvent, description: input.audience }, tone,
+            trigger: { event: input.triggerEvent, segmentId: input.segmentId ?? null, description: input.audience }, tone,
             newsletters: written,
         },
     // The product links are supplied links too — the prompt offered them, so grounding must keep them.

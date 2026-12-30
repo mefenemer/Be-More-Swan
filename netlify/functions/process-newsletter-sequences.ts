@@ -6,6 +6,7 @@
 
 import { getDb } from '../../db/client';
 import { processDueSequenceSteps } from '../../src/utils/newsletter-sequence';
+import { enrolSegmentFlows } from '../../src/utils/newsletter-segment-flow';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
@@ -20,7 +21,9 @@ export default withLambda(async (event) => {
 
     const db = getDb();
     try {
-        const result = await processDueSequenceSteps(db, { baseUrl });
+        // First, start the segment flows for whoever has joined their segment since the last tick (never throws).
+        const segmentStarts = await enrolSegmentFlows(db);
+        const result = { segmentStarts, ...await processDueSequenceSteps(db, { baseUrl }) };
         // One line per tick, so a schedule that silently stopped firing is visible in the log.
         console.log('[process-newsletter-sequences]', JSON.stringify(result));
         return { statusCode: 200, body: JSON.stringify(result) };
