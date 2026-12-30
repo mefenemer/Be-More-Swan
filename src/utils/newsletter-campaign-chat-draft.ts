@@ -31,7 +31,7 @@ export type CampaignType = typeof CAMPAIGN_TYPES[number];
  * newsletter_sequences_trigger_check (db/schema.ts, db/form-builder.sql) — a test holds them together, and the prompt's
  * "TRIGGERS THAT START BY THEMSELVES" line is held to this list.
  */
-export const AUTOMATIC_TRIGGERS = ['subscribed', 'form', 'first_order'] as const;
+export const AUTOMATIC_TRIGGERS = ['subscribed', 'form', 'first_order', 'segment'] as const;
 
 /** The prompt caps a campaign at 7; the welcome sequence holds 8 (MAX_STEPS). Below both. */
 export const MAX_CAMPAIGN_EMAILS = 7;
@@ -64,7 +64,11 @@ export interface NewsletterCampaignDraft {
     campaignType: CampaignType;
     goal: string;
     audience: string;
-    trigger: { event: 'subscribed' | 'form' | 'first_order' | 'custom'; description: string; startsAutomatically: boolean };
+    trigger: {
+        event: 'subscribed' | 'form' | 'first_order' | 'segment' | 'custom'; description: string; startsAutomatically: boolean;
+        /** 'segment' only: the segment or tag that starts it. A suggestion — the card asks, and saving checks it is theirs. */
+        segmentId: number | null;
+    };
     tone: string;
     newsletters: CampaignEmail[];
     /** What was changed on the way in, so the card can say so rather than silently editing. */
@@ -82,6 +86,8 @@ const DEFAULT_NAMES: Record<CampaignType, string> = {
 };
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+/** "#12" or 12 → 12. */
+const positiveId = (v: unknown): number | null => { const n = Number(String(v ?? '').replace(/^#/, '')); return Number.isInteger(n) && n > 0 ? n : null; };
 const int = (v: unknown): number | null => {
     const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
     return Number.isFinite(n) ? Math.round(n) : null;
@@ -174,7 +180,7 @@ export function campaignDraftFromUiElement(uiElement: unknown, suppliedText = ''
     const campaignType: CampaignType = (CAMPAIGN_TYPES as readonly string[]).includes(String(c.campaignType))
         ? c.campaignType as CampaignType : 'custom';
     const trig = c.trigger && typeof c.trigger === 'object' ? c.trigger as Record<string, unknown> : {};
-    const event: 'subscribed' | 'form' | 'first_order' | 'custom' = trig.event === 'subscribed' ? 'subscribed' : trig.event === 'form' ? 'form' : trig.event === 'first_order' ? 'first_order' : 'custom';
+    const event: 'subscribed' | 'form' | 'first_order' | 'segment' | 'custom' = trig.event === 'segment' ? 'segment' : trig.event === 'subscribed' ? 'subscribed' : trig.event === 'form' ? 'form' : trig.event === 'first_order' ? 'first_order' : 'custom';
 
     return {
         stage,
@@ -185,6 +191,7 @@ export function campaignDraftFromUiElement(uiElement: unknown, suppliedText = ''
         trigger: {
             event,
             description: text(trig.description, 300),
+            segmentId: event === 'segment' ? positiveId(trig.segmentId) : null,
             // Derived — see the header. The model's own value is never read.
             startsAutomatically: (AUTOMATIC_TRIGGERS as readonly string[]).includes(event),
         },

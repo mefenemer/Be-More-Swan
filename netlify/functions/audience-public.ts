@@ -31,7 +31,7 @@ import { looksLikeEmail, normaliseEmail, cleanName } from '../../src/utils/audie
 import { addToSegment, applyTagsByName, recordConsentEvent, setContactStatus, upsertContact } from '../../src/utils/audience-store';
 import { bindConversion } from '../../src/utils/campaign-attribution-store';
 import { creditOfferSignup } from '../../src/utils/outreach-offer';
-import { enrolAfterSignup, enrolInWelcomeSequence } from '../../src/utils/newsletter-sequence';
+import { enrolAfterSignup } from '../../src/utils/newsletter-sequence';
 import { deliverFormReward } from '../../src/utils/form-reward';
 import {
     FORM_KEY_RE, MIN_FILL_MS, originAllowed,
@@ -388,11 +388,11 @@ export default withLambda(async (event: HandlerEvent) => {
                 } catch (err) { console.error('[audience-public] confirmed but tagging failed', { formId: row.formId }, err); }
             }
 
-            // The moment of maximum interest. Best-effort by design: enrolInWelcomeSequence never
+            // The moment of maximum interest. Best-effort by design: enrolAfterSignup never
             // throws, because a confirmation that 500s over a welcome email would leave somebody
             // who just clicked "confirm" believing they had failed to subscribe.
-            // ⚠️ enrolInWelcomeSequence is still the floor (a contact confirmed through a form that has
-            // since been deleted gets the welcome sequence); enrolAfterSignup adds the form's own campaign.
+            // A contact confirmed through a form that has since been deleted still gets the welcome
+            // sequence (or their segment's own flow); a form's own campaign is added when it has one.
             if (row.contactId) {
                 const [src] = row.formId
                     ? await db.select({ definition: audienceForms.definition, sequenceId: audienceForms.sequenceId })
@@ -405,10 +405,9 @@ export default withLambda(async (event: HandlerEvent) => {
                         skipWelcome: src.definition ? normaliseFormDefinition(src.definition).definition.campaign.skipWelcome : false,
                     });
                 } else {
-                    await enrolInWelcomeSequence(db, {
-                        organisationId: row.organisationId,
-                        contactId: row.contactId,
-                        email: row.email,
+                    await enrolAfterSignup(db, {
+                        organisationId: row.organisationId, contactId: row.contactId, email: row.email,
+                        formSequenceId: null, skipWelcome: false,
                     });
                 }
                 // Confirmed: now the form's free download, if it has one (form-reward.ts). Never throws.

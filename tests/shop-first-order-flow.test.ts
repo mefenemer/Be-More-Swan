@@ -46,7 +46,7 @@ check('the database: CHECK allows first_order (schema + migration), one first-or
     assert.ok(migration.includes("WHERE trigger_event = 'first_order' AND is_enabled"));
     assert.ok(migration.includes("NOT LIKE '%first_order%'"), 're-runnable: only drops the old check');
     const schema = read('db/schema.ts');
-    assert.ok(schema.includes("IN ('subscribed', 'form', 'first_order')") && schema.includes('newsletter_sequences_org_first_order_on_uidx'));
+    assert.ok(schema.includes("IN ('subscribed', 'form', 'first_order', 'segment')") && schema.includes('newsletter_sequences_org_first_order_on_uidx'));
     assert.ok((AUTOMATIC_TRIGGERS as readonly string[]).includes(FIRST_ORDER_TRIGGER));
 });
 
