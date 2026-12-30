@@ -304,6 +304,10 @@ jobs:
       # statements took production capacity checks down on 2026-10-17 — only Postgres can catch that.
       - name: Task metering
         run: npx tsx tests/task-metering-db.test.ts
+      # A free trial's 3 lead searches (src/utils/trial-lead-searches.ts): counted once per run, not reset
+      # by cancelling, and held when several start at once — the lock and the SQL need real Postgres.
+      - name: Trial lead search limit
+        run: npx tsx tests/trial-lead-searches-db.test.ts
       # The Affiliate Partner Programme's commission ledger (src/utils/partner-ledger.ts): rate lock at
       # first payment, one row per Stripe payment, refunds/disputes, the nightly release — money owed
       # to people outside the company, so it is proven on Postgres, not mocks.
