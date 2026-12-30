@@ -60,6 +60,15 @@ await check('mailboxes are polled through run-poll-mailboxes, which shares the p
     assert.ok(!/schedule/.test(wrapper.replace(/^\/\/.*$/gm, '')), 'the wrapper must not be scheduled itself');
 });
 
+await check('email flows are driven on staging through a wrapper that shares the tick and fails closed', () => {
+    assert.ok(jobNames.includes('run-newsletter-sequences'));
+    const wrapper = read('netlify/functions/run-newsletter-sequences.ts');
+    assert.match(wrapper, /import \{ drainNewsletterSequences \} from '\.\/process-newsletter-sequences'/);
+    assert.match(wrapper, /CRON_TRIGGER_SECRET/);
+    assert.match(wrapper, /statusCode: 503/);
+    assert.match(wrapper, /statusCode: 401/);
+});
+
 console.log('\n──── poke() only reports a hand-off the target accepted ────');
 
 const realFetch = globalThis.fetch;
