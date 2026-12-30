@@ -10,15 +10,8 @@ import { enrolSegmentFlows } from '../../src/utils/newsletter-segment-flow';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
-export default withLambda(async (event) => {
-    const baseUrl = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
-    if (!baseUrl) {
-        // Every footer needs an absolute unsubscribe link, and a welcome email is the first thing a
-        // new subscriber sees. Refusing beats sending one they cannot leave.
-        console.error('[process-newsletter-sequences] no BASE_URL — refusing to send without a working unsubscribe link');
-        return { statusCode: 500, body: JSON.stringify({ error: 'BASE_URL is not configured.' }) };
-    }
-
+/** One tick. Shared with run-newsletter-sequences.ts, which staging calls over HTTP. */
+export async function drainNewsletterSequences(baseUrl: string): Promise<{ statusCode: number; body: string }> {
     const db = getDb();
     try {
         // First, start the segment flows for whoever has joined their segment since the last tick (never throws).
@@ -39,4 +32,16 @@ export default withLambda(async (event) => {
         }
         throw err;
     }
+}
+
+export default withLambda(async (event) => {
+    const baseUrl = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
+    if (!baseUrl) {
+        // Every footer needs an absolute unsubscribe link, and a welcome email is the first thing a
+        // new subscriber sees. Refusing beats sending one they cannot leave.
+        console.error('[process-newsletter-sequences] no BASE_URL — refusing to send without a working unsubscribe link');
+        return { statusCode: 500, body: JSON.stringify({ error: 'BASE_URL is not configured.' }) };
+    }
+
+    return drainNewsletterSequences(baseUrl);
 });
