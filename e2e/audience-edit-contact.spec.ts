@@ -17,19 +17,32 @@ test.use({ viewport: { width: 1280, height: 900 } });
 test.beforeEach(async ({ page, api, signedIn }) => {
     let contact = { ...CONTACT };
     let ids = [1, 3];
-    api.set('audience-segments', { segments: SEGMENTS });
-    api.set('audience-custom-fields', { fields: [{ id: 1, key: 'city', label: 'City' }, { id: 2, key: 'plan', label: 'Plan' }] });
+    const segments = [...SEGMENTS];
+    const fields = [{ id: 1, key: 'city', label: 'City' }, { id: 2, key: 'plan', label: 'Plan' }];
+    api.set('audience-segments', (_r, body) => {
+        const b = body as any;
+        if (b?.action !== 'create') return { segments };
+        segments.push({ id: 5, name: b.name, kind: b.kind });
+        return { segment: segments[segments.length - 1] };
+    });
+    api.set('audience-custom-fields', (_r, body) => {
+        const b = body as any;
+        if (b?.action !== 'create') return { fields };
+        fields.push({ id: 3, key: 'met', label: b.label });
+        return { field: fields[2] };
+    });
     api.set('audience-contacts', (route, body) => {
         const req = route.request();
         const b = body as any;
         if (req.method() === 'POST') {
             if (b.email === 'taken@example.com') { return route.fulfill({ status: 409, json: { error: 'Someone else in your audience already has that email address. Nothing was saved.' } }) as never; }
-            if (b.action === 'update') { const { action, id, custom, ...f } = b; contact = { ...contact, ...f, customFields: { ...contact.customFields, ...custom } }; }
+            if (b.action === 'update') { const { action, id, custom, emails, ...f } = b; contact = { ...contact, ...f, customFields: { ...contact.customFields, ...custom } }; }
+            if (b.action === 'status') contact = { ...contact, status: b.status };
             if (b.action === 'segment') ids = b.remove ? ids.filter((x) => x !== b.segmentId) : [...ids, b.segmentId];
             return {};
         }
         if (new URL(req.url()).searchParams.get('id')) {
-            return { contact, segments: SEGMENTS.filter((s) => ids.includes(s.id)), timeline: [], newsletters: [] };
+            return { contact, segments: segments.filter((s) => ids.includes(s.id)), timeline: [], newsletters: [] };
         }
         return { contacts: [{ ...contact, segmentIds: ids }], counts: { subscribed: 1 }, total: 1 };
     });
@@ -42,7 +55,6 @@ const writes = (api: any) => api.called('audience-contacts').filter((c: any) => 
 
 test('saves the changed details, fields and tags, and nothing else', async ({ page, api, pageErrors }) => {
     await expect(page.locator('#aud-edit-form')).not.toContainText('Opened lately');
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     await page.locator('#aud-edit-form').getByLabel('Email', { exact: true }).fill('jo@example.com');
     await page.locator('#aud-edit-form').getByLabel('Phone', { exact: true }).fill('07700 900123');
     await page.locator('#aud-edit-form').getByLabel('Company', { exact: true }).fill('');
@@ -83,4 +95,53 @@ test('closing with unsaved changes asks first; without any it just closes', asyn
     await page.keyboard.press('Escape');
     await expect(page.locator('#aud-detail')).toBeHidden();
     expect(writes(api)).toEqual([]);
+});
+
+test('status, email frequency and timezone save, with the unsubscribe before any tag', async ({ page, api, pageErrors }) => {
+    const form = page.locator('#aud-edit-form');
+    await form.getByLabel('Status').selectOption('unsubscribed');
+    await form.getByLabel('Email frequency').selectOption('pause_30');
+    await form.getByLabel('Timezone').selectOption('Europe/London');
+    await form.getByLabel('Trade').check();
+    if (process.env.SHOT) { await page.setViewportSize({ width: 1280, height: 1420 }); await page.screenshot({ path: process.env.SHOT }); }
+    await page.locator('#aud-edit-save').click();
+    await expect(page.locator('#aud-edit')).toBeVisible();
+    await expect(page.locator('#aud-detail-body')).toContainText('Europe/London');
+    expect(writes(api)).toEqual([
+        { action: 'update', id: 7, timezone: 'Europe/London', emails: 'pause_30' },
+        { action: 'status', emails: ['jo@exmaple.com'], status: 'unsubscribed' },
+        { action: 'segment', segmentId: 4, contactIds: [7], remove: false },
+    ]);
+
+    // Going back to subscribed asks first, and saying no saves nothing.
+    await page.locator('#aud-edit').click();
+    await form.getByLabel('Status').selectOption('subscribed');
+    await page.locator('#aud-edit-save').click();
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    await expect(page.locator('#aud-edit-save')).toBeEnabled();
+    expect(writes(api)).toHaveLength(3);
+    await page.locator('#aud-edit-save').click();
+    await page.getByRole('button', { name: 'Mark as subscribed' }).last().click();
+    await expect(page.locator('#aud-edit')).toBeVisible();
+    expect(writes(api)[3]).toEqual({ action: 'status', emails: ['jo@exmaple.com'], status: 'subscribed' });
+    expect(pageErrors).toEqual([]);
+});
+
+test('a new tag and a new field can be made from the form without losing what was typed', async ({ page, api }) => {
+    const form = page.locator('#aud-edit-form');
+    await form.getByLabel('Phone', { exact: true }).fill('123');
+    await page.locator('#aud-edit-new-tag').click();
+    await page.getByPlaceholder('Bought something').fill('Speaker');
+    await page.getByRole('button', { name: 'Create tag' }).click();
+    await expect(form.getByLabel('Speaker')).toBeChecked();
+    await page.locator('#aud-edit-new-field').click();
+    await page.getByPlaceholder('City').fill('Where we met');
+    await page.getByRole('button', { name: 'Add field' }).click();
+    await form.getByLabel('Where we met').fill('Expo');
+    await page.locator('#aud-edit-save').click();
+    await expect(page.locator('#aud-edit')).toBeVisible();
+    expect(writes(api)).toEqual([
+        { action: 'update', id: 7, phone: '123', custom: { met: 'Expo' } },
+        { action: 'segment', segmentId: 5, contactIds: [7], remove: false },
+    ]);
 });
