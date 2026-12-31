@@ -23,7 +23,7 @@ import {
 } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import {
-    buildSegmentCondition, checkRuleReferences, describeRules, parseRules,
+    buildSegmentCondition, checkRuleReferences, contactSource, describeRules, parseRules,
 } from '../../src/utils/audience-segment-rules';
 import { previewSegmentRules } from '../../src/utils/audience-segment-preview';
 import { flowsUsingSegment, holdNewMatches } from '../../src/utils/newsletter-segment-flow';
@@ -130,7 +130,14 @@ export default withLambda(async (event: HandlerEvent) => {
             });
         }
 
-        return json(200, { segments });
+        // Every source this audience uses, for the pickers: a tenant can name their own.
+        let sources: string[] = [];
+        try {
+            sources = (await db.selectDistinct({ source: contactSource }).from(audienceContacts)
+                .where(eq(audienceContacts.organisationId, ctx.organisationId)).limit(200)).map((r) => r.source);
+        } catch (err) { console.error('[audience-segments] sources failed to load', { orgId: ctx.organisationId, err }); }
+
+        return json(200, { segments, sources });
     }
 
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });

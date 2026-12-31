@@ -1,5 +1,5 @@
 // tests/audience-edit-contact-db.test.ts
-// Editing a contact's email address, timezone and email frequency (Audience ▸ a contact ▸ Edit) — on REAL Postgres.
+// Editing a contact's email address, source, timezone and email frequency (Audience ▸ a contact ▸ Edit) — on REAL Postgres.
 // src/utils/audience-store.ts changeContactEmail.
 //
 // The address is what consent, campaigns and queued emails are all looked up by, so a careless change could lift an
@@ -167,6 +167,35 @@ async function main() {
             assert.deepStrictEqual(await saved(), { email: 'edit@new.com', timezone: null, email_frequency: 'monthly', paused: null });
             const [ev] = await sql.unsafe(`SELECT evidence FROM audience_consent_events WHERE contact_id = ${id} AND event = 'frequency_changed'`);
             assert.match(ev.evidence, /at most one a month by user 9/);
+        });
+
+        await check('a source set by hand sits beside how they were added, and the list filter follows it', async () => {
+            const id = await seed('from@example.com');
+            await sql.unsafe(`UPDATE audience_contacts SET source_detail = '{"formId": 3}' WHERE id = ${id}`);
+            const { default: handler } = await import('../netlify/functions/audience-contacts');
+            const cookie = `aura_session=${jwt.sign({ userId: 9, activeOrganisationId: 5 }, process.env.JWT_SECRET!)}`;
+            const base = 'https://example.com/.netlify/functions/audience-contacts';
+            const setSource = async (source: string): Promise<number> => (await (handler as any)(new Request(base, {
+                method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'update', id, source }),
+            }), {})).status;
+            const found = async (source: string) => ((await (await (handler as any)(new Request(`${base}?q=from@&source=${encodeURIComponent(source)}`, { headers: { cookie } }), {})).json()).contacts as { source: string }[]).map((c) => c.source);
+            const stored = async () => { const [r] = await sql.unsafe(`SELECT source, source_detail FROM audience_contacts WHERE id = ${id}`); return { ...r }; };
+
+            assert.strictEqual(await setSource('  Leeds   Expo '), 200);
+            assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3, cameFrom: 'Leeds Expo' } });
+            assert.deepStrictEqual(await found('Leeds Expo'), ['Leeds Expo']);
+            assert.deepStrictEqual(await found('web_form'), []);
+            for (const bad of ['', 'x'.repeat(61), 'carrier_pigeon']) assert.strictEqual(await setSource(bad), 400);
+            assert.strictEqual(await setSource('web_form'), 200);
+            assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3 } });
+            assert.deepStrictEqual(await found('web_form'), ['web_form']);
+
+            // Adding somebody who is already here keeps their record but takes the source that was picked.
+            const again = await (handler as any)(new Request(base, {
+                method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create', email: 'from@example.com', source: 'Instagram' }),
+            }), {});
+            assert.strictEqual(again.status, 200);
+            assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3, cameFrom: 'Instagram' } });
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

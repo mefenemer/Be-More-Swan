@@ -3171,7 +3171,7 @@ To build a rule-based segment of the audience, uiElement is instead:
       { "field": "joined", "op": "within" | "not_within", "value": <days, 1-3650> },
       { "field": "opened", "op": "within" | "not_within", "value": <days> },
       { "field": "emailed", "op": "never" | "ever" },
-      { "field": "source", "op": "is" | "is_not", "value": "web_form" | "csv_import" | "manual" | "api" | "lead_promotion" },
+      { "field": "source", "op": "is" | "is_not", "value": "web_form" | "csv_import" | "manual" | "api" | "lead_promotion" | "<a source they set by hand, exactly as named, e.g. Instagram>" },
       { "field": "form", "op": "is", "value": <form #id> },
       { "field": "email_domain", "op": "is" | "is_not", "value": "<domain, e.g. gmail.com>" },
       { "field": "tag", "op": "in" | "not_in", "value": <tag or hand-picked segment #id — never a rule-based one> },
