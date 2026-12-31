@@ -89,6 +89,9 @@
     promoted: 'Became a customer — added to the Audience',
     manual_added: 'Added by hand',
     erased: 'Removed from the audience',
+    paused: 'Emails paused',
+    resumed: 'Emails back to normal',
+    frequency_changed: 'Email frequency changed',
   };
 
   const fmtDate = (v) => {
@@ -534,6 +537,41 @@
     await loadApiKeys();
       } catch (err) { window.showToast(err.message); }
     }));
+  }
+
+  /** Ask for a name and create the field. Returns it, or null if cancelled or refused. */
+  async function createCustomField() {
+    const label = await window.promptModal('What is this field called?', {
+      title: 'New custom field', placeholder: 'City', confirmLabel: 'Add field',
+    });
+    if (!label) return null;
+    try {
+      const { field } = await api(FIELDS_API, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create', label }),
+      });
+      // ⚠️ The key is shown once, on creation, because it is the thing they will type inside
+      // {{contact.custom.…}} and the one thing they cannot change afterwards.
+      window.showToast(`Added. Use {{contact.custom.${field.key}}} in an email.`, { duration: 7000 });
+      await loadCustomFields();
+      return field;
+    } catch (err) { window.showToast(err.message); return null; }
+  }
+
+  /** Ask for a name and create the tag. Returns it, or null if cancelled or refused. */
+  async function createTag() {
+    const name = await window.promptModal('Name this tag', {
+      title: 'New tag', placeholder: 'Bought something', confirmLabel: 'Create tag',
+    });
+    if (!name) return null;
+    try {
+      const { segment } = await api(SEGMENTS_API, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create', name, kind: 'tag' }),
+      });
+      await loadSegments();
+      return segment;
+    } catch (err) { window.showToast(err.message); return null; }
   }
 
   // ── API keys ───────────────────────────────────────────────────────────────
@@ -993,6 +1031,8 @@
           <div><p class="text-xs font-bold text-gray-500 uppercase">Added</p><p class="text-gray-800">${esc(fmtDate(contact.createdAt))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Confirmed</p><p class="text-gray-800">${esc(fmtDate(contact.confirmedAt))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Last emailed</p><p class="text-gray-800">${esc(fmtDate(contact.lastSentAt))}</p></div>
+          <div><p class="text-xs font-bold text-gray-500 uppercase">Email frequency</p><p class="text-gray-800">${esc(FREQUENCY_LABEL[contact.emailFrequency] || '—')}</p></div>
+          <div><p class="text-xs font-bold text-gray-500 uppercase">Timezone</p><p class="text-gray-800 break-words">${esc(contact.timezone || 'Not known')}</p></div>
         </div>
 
         ${state.customFields.length ? `
@@ -1054,8 +1094,8 @@
   }
 
   // ── Edit a contact ─────────────────────────────────────────────────────────
-  // Replaces the panel's contents until saved or cancelled. Status is not here on purpose: it is
-  // changed by Unsubscribe / Mark as subscribed, which record why.
+  // Replaces the panel's contents until saved or cancelled. Status and email frequency go through the
+  // same writers as everywhere else, so each change is recorded in the consent history.
 
   const EDIT_FIELDS = [
     { key: 'firstName', label: 'First name', half: true },
@@ -1065,34 +1105,81 @@
     { key: 'phone', label: 'Phone', type: 'tel' },
   ];
 
+  const EDIT_INPUT_CLS = 'w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-700 outline-none text-sm';
+  const RESUBSCRIBE_WARNING = 'Mark this person as subscribed? Only do this if they have asked to hear from you again — it is recorded against your account.';
+
+  const editInput = (id, attr, label, value, type = 'text') => `
+      <label for="${id}" class="block text-xs font-bold text-gray-700 mb-1">${esc(label)}</label>
+      <input type="${type}" id="${id}" ${attr} value="${esc(value || '')}" autocomplete="off" class="${EDIT_INPUT_CLS}">`;
+  const editSelect = (id, label, options, value, hint) => `
+      <div><label for="${id}" class="block text-xs font-bold text-gray-700 mb-1">${esc(label)}</label>
+      <select id="${id}" class="${EDIT_INPUT_CLS} bg-white cursor-pointer">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${hint ? `<p class="text-xs text-gray-500 mt-1">${esc(hint)}</p>` : ''}</div>`;
+  const editCustom = (f, value) => `<div>${editInput(`aud-edit-custom-${f.id}`, `data-custom-key="${esc(f.key)}"`, f.label, value)}</div>`;
+  const editTick = (s, on) => `
+          <label class="flex items-center gap-2 py-1 text-sm text-gray-700 cursor-pointer">
+            <input type="checkbox" data-edit-segment="${s.id}" ${on ? 'checked' : ''}
+              class="rounded border-gray-300 text-emerald-700 focus:ring-emerald-700">${esc(s.name)}</label>`;
+
+  /** How often they are emailed now. A pause outranks the frequency underneath it. */
+  function emailChoice(c) {
+    return c.emailChoice || (c.pausedUntil && new Date(c.pausedUntil) > new Date() ? 'paused' : c.emailFrequency || 'all');
+  }
+
+  function statusField(c) {
+    if (!['subscribed', 'pending', 'unsubscribed'].includes(c.status)) {
+      return `<div><p class="text-xs font-bold text-gray-700 mb-1">Status</p>
+        <p class="text-sm text-gray-800">${esc((STATUS[c.status] || { label: c.status }).label)}</p>
+        <p class="text-xs text-gray-500 mt-1">Set automatically, so it cannot be changed here.</p></div>`;
+    }
+    const options = [['subscribed', 'Subscribed'], ['unsubscribed', 'Unsubscribed']];
+    if (c.status === 'pending') options.unshift(['pending', STATUS.pending.label]);
+    return editSelect('aud-edit-status', 'Status', options, c.status);
+  }
+
+  function frequencyField(c) {
+    const now = emailChoice(c);
+    const options = [['all', FREQUENCY_LABEL.all], ['monthly', FREQUENCY_LABEL.monthly], ['pause_30', 'Pause for 30 days'], ['pause_90', 'Pause for 3 months']];
+    if (now === 'paused') options.unshift(['paused', `Paused until ${fmtDate(c.pausedUntil)}`]);
+    return editSelect('aud-edit-emails', 'Email frequency', options, now,
+      now === 'all' ? '' : 'They may have chosen this themselves. Only email them more often if they have asked you to.');
+  }
+
+  function timezoneField(c) {
+    let zones = [];
+    try { zones = Intl.supportedValuesOf('timeZone'); } catch { /* older browser: only the saved one is offered */ }
+    if (c.timezone && !zones.includes(c.timezone)) zones = [c.timezone, ...zones];
+    return editSelect('aud-edit-timezone', 'Timezone', [['', 'Not known'], ...zones.map((z) => [z, z.replace(/_/g, ' ')])], c.timezone || '',
+      'Used when an email is set to arrive at each person’s local time.');
+  }
+
   function renderEditForm() {
     const body = $('aud-detail-body');
     if (!body || !state.detail) return;
     const { contact, segmentIds } = state.detail;
     state.editing = true;
-    const cls = 'w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-700 outline-none text-sm';
-    const input = (id, attr, label, value, type = 'text') => `
-      <label for="${id}" class="block text-xs font-bold text-gray-700 mb-1">${esc(label)}</label>
-      <input type="${type}" id="${id}" ${attr} value="${esc(value || '')}" autocomplete="off" class="${cls}">`;
     // Rule-based segments choose their own members, so they are never offered here.
-    const ticks = (heading, list) => (list.length ? `
-      <fieldset>
-        <legend class="text-xs font-bold text-gray-700 mb-1">${heading}</legend>
-        <div class="space-y-1">${list.map((s) => `
-          <label class="flex items-center gap-2 py-1 text-sm text-gray-700 cursor-pointer">
-            <input type="checkbox" data-edit-segment="${s.id}" ${segmentIds.includes(s.id) ? 'checked' : ''}
-              class="rounded border-gray-300 text-emerald-700 focus:ring-emerald-700">${esc(s.name)}</label>`).join('')}</div>
-      </fieldset>` : '');
+    const ticks = (list) => list.map((s) => editTick(s, segmentIds.includes(s.id))).join('');
+    const segments = state.segments.filter((s) => s.kind === 'manual');
+    const add = (id, label) => `<button type="button" id="${id}" class="text-xs font-bold text-emerald-700 hover:underline cursor-pointer">${label}</button>`;
 
     body.innerHTML = `
       <form id="aud-edit-form" class="space-y-4" novalidate>
         <div class="grid grid-cols-2 gap-3">
-          ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${input(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
-            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, use “Mark as subscribed” afterwards.' : ''}</p>` : ''}</div>`).join('')}
+          ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${editInput(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
+            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, set Status to Subscribed below.' : ''}</p>` : ''}</div>`).join('')}
         </div>
-        ${state.customFields.map((f) => `<div>${input(`aud-edit-custom-${f.id}`, `data-custom-key="${esc(f.key)}"`, f.label, (contact.customFields || {})[f.key])}</div>`).join('')}
-        ${ticks('Segments', state.segments.filter((s) => s.kind === 'manual'))}
-        ${ticks('Tags', state.segments.filter((s) => s.kind === 'tag'))}
+        ${statusField(contact)}
+        ${frequencyField(contact)}
+        ${timezoneField(contact)}
+        <div id="aud-edit-customs" class="space-y-4">${state.customFields.map((f) => editCustom(f, (contact.customFields || {})[f.key])).join('')}</div>
+        ${add('aud-edit-new-field', '+ New custom field')}
+        ${segments.length ? `<fieldset><legend class="text-xs font-bold text-gray-700 mb-1">Segments</legend><div class="space-y-1">${ticks(segments)}</div></fieldset>` : ''}
+        <fieldset>
+          <legend class="text-xs font-bold text-gray-700 mb-1">Tags</legend>
+          <div id="aud-edit-tags" class="space-y-1">${ticks(state.segments.filter((s) => s.kind === 'tag'))}</div>
+          ${add('aud-edit-new-tag', '+ New tag')}
+        </fieldset>
         <p id="aud-edit-error" role="alert" class="text-sm text-red-600"></p>
         <div class="flex justify-end gap-2 pt-4 border-t border-gray-100">
           <button type="button" id="aud-edit-cancel" class="btn-secondary px-4 py-2 text-sm font-bold border rounded-lg cursor-pointer">Cancel</button>
@@ -1119,10 +1206,16 @@
       if (el.value.trim() !== ((contact.customFields || {})[key] || '')) custom[key] = el.value.trim();
     });
     if (Object.keys(custom).length) patch.custom = custom;
+    const timezone = $('aud-edit-timezone').value;
+    if (timezone !== (contact.timezone || '')) patch.timezone = timezone;
+    const emails = $('aud-edit-emails').value;
+    if (emails !== emailChoice(contact)) patch.emails = emails;
+    const picked = $('aud-edit-status')?.value;
+    const status = picked && picked !== contact.status ? picked : null;
     const segments = [...body.querySelectorAll('[data-edit-segment]')]
       .map((el) => ({ id: Number(el.getAttribute('data-edit-segment')), on: el.checked }))
       .filter((s) => s.on !== segmentIds.includes(s.id));
-    return { patch, segments, any: Object.keys(patch).length > 0 || segments.length > 0 };
+    return { patch, status, segments, any: Object.keys(patch).length > 0 || !!status || segments.length > 0 };
   }
 
   /** True when it is fine to leave the form: nothing changed, or they said to discard it. */
@@ -1134,7 +1227,7 @@
 
   async function saveEdit() {
     const id = state.detailId;
-    const { patch, segments, any } = editChanges();
+    const { patch, status, segments, any } = editChanges();
     if (!any) { await openDetail(id); return; }
     const error = $('aud-edit-error');
     const save = $('aud-edit-save');
@@ -1145,14 +1238,25 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
     save.disabled = true;
+    if (status === 'subscribed' && !(await window.confirmModal(RESUBSCRIBE_WARNING,
+      { title: 'Mark as subscribed?', confirmLabel: 'Mark as subscribed', tone: 'primary' }))) {
+      save.disabled = false;
+      return;
+    }
     save.textContent = 'Saving…';
     try {
       if (Object.keys(patch).length) {
         await post({ action: 'update', id, ...patch });
         // Kept in step, so if a tag below fails, trying again sends only what is left.
-        const { custom, ...fields } = patch;
+        const { custom, emails, ...fields } = patch;
         Object.assign(state.detail.contact, fields);
+        if (emails) state.detail.contact.emailChoice = emails;
         state.detail.contact.customFields = { ...state.detail.contact.customFields, ...custom };
+      }
+      // Before the tags: a tag can start emails, and somebody being unsubscribed must not get them.
+      if (status) {
+        await post({ action: 'status', emails: [state.detail.contact.email], status });
+        state.detail.contact.status = status;
       }
       for (const s of segments) {
         await post({ action: 'segment', segmentId: s.id, contactIds: [id], remove: !s.on });
@@ -2125,39 +2229,11 @@
       } catch (err) { window.showToast(err.message); }
     });
 
-    $('aud-new-field')?.addEventListener('click', async () => {
-      const label = await window.promptModal('What is this field called?', {
-        title: 'New custom field', placeholder: 'City', confirmLabel: 'Add field',
-      });
-      if (!label) return;
-      try {
-        const { field } = await api(FIELDS_API, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'create', label }),
-        });
-        // ⚠️ The key is shown once, on creation, because it is the thing they will type inside
-        // {{contact.custom.…}} and the one thing they cannot change afterwards.
-        window.showToast(`Added. Use {{contact.custom.${field.key}}} in an email.`, { duration: 7000 });
-        await loadCustomFields();
-    await loadApiKeys();
-      } catch (err) { window.showToast(err.message); }
-    });
+    $('aud-new-field')?.addEventListener('click', createCustomField);
 
     $('aud-new-rule-segment')?.addEventListener('click', () => openRuleModal(null));
 
-    $('aud-new-tag')?.addEventListener('click', async () => {
-      const name = await window.promptModal('Name this tag', {
-        title: 'New tag', placeholder: 'Bought something', confirmLabel: 'Create tag',
-      });
-      if (!name) return;
-      try {
-        await api(SEGMENTS_API, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'create', name, kind: 'tag' }),
-        });
-        await loadSegments();
-      } catch (err) { window.showToast(err.message); }
-    });
+    $('aud-new-tag')?.addEventListener('click', createTag);
 
     $('aud-bulk-tag')?.addEventListener('click', async () => {
       const tags = state.segments.filter((s) => s.kind === 'tag');
@@ -2264,6 +2340,20 @@
           return;
         }
         if (e.target.closest('#aud-edit')) { renderEditForm(); return; }
+        // Added to the open form rather than redrawing it, which would lose what has been typed.
+        if (e.target.closest('#aud-edit-new-field')) {
+          const field = await createCustomField();
+          if (field && $('aud-edit-customs')) {
+            $('aud-edit-customs').insertAdjacentHTML('beforeend', editCustom(field, ''));
+            $(`aud-edit-custom-${field.id}`).focus();
+          }
+          return;
+        }
+        if (e.target.closest('#aud-edit-new-tag')) {
+          const tag = await createTag();
+          if (tag && $('aud-edit-tags')) $('aud-edit-tags').insertAdjacentHTML('beforeend', editTick(tag, true));
+          return;
+        }
         if (e.target.closest('#aud-edit-cancel')) {
           if (await canLeaveEdit()) await openDetail(state.detailId);
           return;
@@ -2273,7 +2363,7 @@
         const resub = e.target.closest('[data-aud-resub]');
         if (resub) {
           const ok = await window.confirmModal(
-            'Mark this person as subscribed? Only do this if they have asked to hear from you again — it is recorded against your account.',
+            RESUBSCRIBE_WARNING,
             // Not the default red: this one is not destructive. An ordinary next step is primary.
             { title: 'Mark as subscribed?', confirmLabel: 'Mark as subscribed', tone: 'primary' },
           );
