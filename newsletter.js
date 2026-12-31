@@ -17,7 +17,13 @@
 
   const esc = (s) => window.escapeHtml ? window.escapeHtml(s) : String(s ?? '');
   /** Who a flow goes to, lower case, for lists and pickers ('first_order': online shop slice 4b). */
-  const flowWho = (t) => t === 'subscribed' ? 'everyone who subscribes' : t === 'first_order' ? 'shop buyers after their first order' : 'people who fill in a linked form';
+  const flowWho = (t) => t === 'subscribed' ? 'everyone who subscribes' : t === 'first_order' ? 'shop buyers after their first order' : t === 'segment' ? 'people in a segment or tag' : 'people who fill in a linked form';
+  const inGroup = (kind, name) => `people ${kind === 'tag' ? 'tagged' : 'in'} “${name}”`;
+  /** Segment then tag <optgroup>s, for any picker of who an email reaches. */
+  const segmentOptions = (list, selected, prefix = '') => ['Segments', 'Tags'].map((label) => {
+    const items = (list || []).filter((s) => (s.kind === 'tag') === (label === 'Tags'));
+    return items.length ? `<optgroup label="${label}">${items.map((s) => `<option value="${prefix}${s.id}" ${Number(selected) === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>` : '';
+  }).join('');
   const $ = (id) => document.getElementById(id);
 
   // `hidden` loses to any utility that sets display, so every toggle touches both.
@@ -280,7 +286,7 @@
               <p class="text-sm font-bold text-gray-900 truncate">${esc(x.name)}</p>
               <span class="shrink-0 inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border ${x.isEnabled ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-600 border-gray-200'}">${x.isEnabled ? 'On' : 'Off'}</span>
             </div>
-            <p class="text-xs text-gray-500 mt-0.5">${esc(String(x.steps || 0))} email${x.steps === 1 ? '' : 's'} · ${flowWho(x.triggerEvent)}</p>
+            <p class="text-xs text-gray-500 mt-0.5">${esc(String(x.steps || 0))} email${x.steps === 1 ? '' : 's'} · ${x.triggerEvent === 'segment' && x.segmentName ? esc(inGroup(x.segmentKind, x.segmentName)) : flowWho(x.triggerEvent)}</p>
           </button></li>`).join('')
         : '<li class="px-4 py-4 text-xs text-gray-500">None yet. Use <span class="font-bold">New email flow</span> to create one.</li>';
     } catch { host.innerHTML = ''; }
@@ -319,6 +325,18 @@
   }
 
   const NEW_SEGMENT = '__new_segment';
+
+  /** The Audience page's segment builder, opened over whatever is on screen. */
+  function createSegment(then) {
+    window.AudienceSegmentBuilder.open({
+      onSaved: (segment) => {
+        if (!segment) return;
+        state.segments = [...state.segments.filter((s) => s.id !== segment.id), segment];
+        fillSegments();
+        then(segment);
+      },
+    }).catch((err) => window.showToast(err.message || 'Could not open the segment builder.'));
+  }
 
   function fillSegments() {
     const sel = $('nl-segment');
@@ -2084,6 +2102,8 @@
       seqState.steps = data.steps || [];
       seqState.enrolments = data.enrolments || {};
       seqState.forms = data.forms || [];
+      seqState.segments = data.segments || [];
+      seqState.segmentWaiting = data.segmentWaiting ?? null;
       seqState.stats = data.stats || null;
       if (!seqState.editing) seqState.editing = { stepNumber: 1, design: null, revision: null };
       seqState.editing.stepNumber = seqState.steps.length + 1;
@@ -2179,7 +2199,13 @@
           <span class="block text-[11px] text-gray-500">${f.segmentName ? `Adds people to the segment <strong>${esc(f.segmentName)}</strong>` : 'Does not add people to a segment'}</span></span>
         <button type="button" data-seq-open-forms class="link text-xs font-semibold shrink-0">Edit form</button>
       </li>`;
-    const who = seq.triggerEvent === 'first_order'
+    const isSeg = seq.triggerEvent === 'segment';
+    const seg = isSeg ? seqState.segments.find((s) => s.id === seq.segmentId) : null;
+    const who = isSeg
+      ? (seg
+        ? `<p class="text-sm text-gray-700">Starts when someone who can be emailed ${seg.kind === 'tag' ? `is tagged <strong>${esc(seg.name)}</strong>` : `joins the segment <strong>${esc(seg.name)}</strong>`}, whether that happens as they sign up or months later, and including people you add by hand or import. New people are picked up within about 15 minutes, and each person gets this flow once.</p>${forms.length ? `<p class="text-[11px] text-gray-500 mt-2">Sign-up forms that add people to it:</p><ul class="divide-y divide-gray-100">${forms.map(formLine).join('')}</ul>` : ''}`
+        : '<p class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">The segment or tag this flow was for has been deleted, so nobody will receive it. Choose another above.</p>')
+      : seq.triggerEvent === 'first_order'
       ? '<p class="text-sm text-gray-700">Starts when someone pays for their <strong>first order</strong> in your online shop, having ticked “Send me news” at checkout. Buyers who don’t tick the box never receive it. It replaces the “everyone who subscribes” flow for them, so nobody gets two series at once.</p>'
       : seq.triggerEvent === 'form'
       ? (forms.length
@@ -2194,12 +2220,32 @@
             <option value="subscribed" ${seq.triggerEvent === 'subscribed' ? 'selected' : ''}>Everyone who subscribes</option>
             <option value="form" ${seq.triggerEvent === 'form' ? 'selected' : ''}>People who fill in a linked form</option>
             <option value="first_order" ${seq.triggerEvent === 'first_order' ? 'selected' : ''}>Shop buyers, after their first order</option>
+            ${isSeg && !seg ? '<option value="segment:" selected>A deleted segment or tag</option>' : ''}
+            ${segmentOptions(seqState.segments, isSeg ? seq.segmentId : null, 'segment:')}
+            ${window.AudienceSegmentBuilder ? `<option value="${NEW_SEGMENT}">+ Create a new segment…</option>` : ''}
           </select></dd></div>
         <div><dt class="text-[11px] text-gray-500">Status</dt><dd class="font-semibold text-gray-900">${seq.isEnabled ? `On${since ? ` since ${esc(since)}` : ''}` : 'Off'}</dd></div>
         <div><dt class="text-[11px] text-gray-500">Emails</dt><dd class="font-semibold text-gray-900">${seqState.steps.length} · over ${seqState.steps.reduce((a, s) => a + Number(s.delayDays || 0), 0)} days</dd></div>
       </dl>
       <p class="text-[11px] text-gray-500 mb-1">Who receives it</p>
       ${who}
+      ${renderSeqStop(seq, seg)}
+    </div>`;
+  }
+
+  /** Who stops receiving it part way: "a free player who started paying". Any kind of flow can have one. */
+  function renderSeqStop(seq, seg) {
+    const others = seqState.segments.filter((s) => !seg || s.id !== seg.id);
+    if (!others.length && !seg) return '';
+    return `<div class="border-t border-gray-100 mt-3 pt-3">
+      <p class="text-[11px] text-gray-500 mb-1">Stop early</p>
+      ${seg ? `<label class="flex items-start gap-2 text-sm text-gray-700 cursor-pointer mb-2">
+        <input type="checkbox" id="nl-seq-stop-leave" class="mt-1" ${seq.stopOnLeave !== false ? 'checked' : ''}>
+        <span>Stop sending to anyone who ${seg.kind === 'tag' ? 'loses this tag' : 'leaves this segment'} before the last email.</span></label>` : ''}
+      ${others.length ? `<label class="block text-sm text-gray-700" for="nl-seq-stop">Stop sending to anyone who joins</label>
+      <select id="nl-seq-stop" class="mt-1 w-full sm:w-auto px-2 py-1.5 rounded-lg border border-gray-300 text-sm text-gray-900 bg-white cursor-pointer">
+        <option value="">Nothing: keep sending</option>${segmentOptions(others, seq.stopSegmentId)}</select>
+      <p class="text-[11px] text-gray-500 mt-1">For example, end the emails for free customers when they become paying ones.</p>` : ''}
     </div>`;
   }
 
@@ -2292,9 +2338,9 @@
         </div>
         <p class="text-[11px] text-gray-400 mt-1">Only you see this.${isFormSeq ? ' Who receives these emails is set by the sign-up form you link it to.' : ''}</p>
       </div>
-      ${isFormSeq || seq.triggerEvent === 'first_order' ? '' : `<div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 mb-4 text-sm text-sky-900">
+      ${isFormSeq || seq.triggerEvent === 'first_order' ? '' : seq.triggerEvent === 'segment' ? '' : `<div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 mb-4 text-sm text-sky-900">
         <p class="font-bold">This flow goes to everyone who subscribes.</p>
-        <p>It goes to <strong>everyone who joins your list</strong>, from any sign-up form that is not linked to a flow of its own. For one group only — such as beta testers — create a separate flow with <strong>New email flow → People who fill in a form</strong>, and link it to that group’s form. Only one flow for everyone can be on at a time — switching another on offers to swap them.</p>
+        <p>It goes to <strong>everyone who joins your list</strong>, from any sign-up form that is not linked to a flow of its own. For one group only — such as beta testers — create a separate flow with <strong>New email flow</strong> and choose <strong>People in a segment or tag</strong> or <strong>People who fill in a form</strong>. Only one flow for everyone can be on at a time — switching another on offers to swap them.</p>
       </div>`}
       <div class="flex items-center justify-between rounded-xl border border-gray-200 p-4 mb-4">
         <div>
@@ -2538,10 +2584,28 @@
 
     $('nl-seq-toggle')?.addEventListener('click', async () => {
       const turningOn = !seq.isEnabled;
-      const ok = await window.confirmModal(
+      let includeExisting = false;
+      const group = seq.triggerEvent === 'segment' ? seqState.segments.find((s) => s.id === seq.segmentId) : null;
+      if (turningOn && seq.triggerEvent === 'segment' && !group) { window.showToast('Choose who receives this flow first.'); return; }
+      const waiting = Number(seqState.segmentWaiting || 0);
+      let ok;
+      if (turningOn && group && waiting) {
+        // People are already in it: whether THEY get the emails is a real choice, never a default.
+        const pick = await window.choiceModal(
+          `${waiting.toLocaleString()} ${waiting === 1 ? 'person is' : 'people are'} already ${group.kind === 'tag' ? 'tagged' : 'in'} “${esc(group.name)}”. Once this is on, the emails go out automatically, without anyone reading them again first.`,
+          [
+            { value: 'new', label: 'Only people who join from now on', description: `Nobody already ${group.kind === 'tag' ? 'tagged' : 'in it'} is emailed.` },
+            { value: 'all', label: `Also send it to the ${waiting.toLocaleString()} already there`, description: waiting > 25 ? 'They start in small groups, up to 100 people an hour.' : 'They start within about 15 minutes.' },
+          ],
+          { title: `Switch on "${esc(seq.name)}"?` });
+        ok = !!pick;
+        includeExisting = pick === 'all';
+      } else ok = await window.confirmModal(
         turningOn
           ? (seq.triggerEvent === 'form'
             ? 'From now on, everyone who fills in a sign-up form linked to this flow (and confirms) will receive these emails automatically, without anyone reading them again first.'
+            : group
+            ? `From now on, everyone who ${group.kind === 'tag' ? 'is tagged' : 'joins'} “${esc(group.name)}” will receive these emails automatically, without anyone reading them again first.`
             : seq.triggerEvent === 'first_order'
             ? 'From now on, every shop buyer who ticks “Send me news” at checkout will receive these emails automatically after their first order, without anyone reading them again first.'
             : 'From now on, everyone who confirms their subscription will receive these emails automatically, without anyone reading them again first.')
@@ -2555,7 +2619,7 @@
       try {
         const send = (takeOver) => fetch(SEQ_API, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          body: JSON.stringify({ action: 'enable', enabled: turningOn, sequenceId: seq.id, ...(takeOver ? { takeOver: true } : {}) }),
+          body: JSON.stringify({ action: 'enable', enabled: turningOn, sequenceId: seq.id, ...(takeOver ? { takeOver: true } : {}), ...(includeExisting ? { includeExisting: true } : {}) }),
         });
         let r = await send(false);
         let res = await r.json().catch(() => ({}));
@@ -2575,14 +2639,38 @@
     });
 
     // Who receives it — the welcome sequence is just a flow with the "everyone" audience.
-    $('nl-seq-trigger')?.addEventListener('change', async (e) => {
-      const to = e.target.value;
+    const triggerValue = seq.triggerEvent === 'segment' ? `segment:${seq.segmentId ?? ''}` : seq.triggerEvent;
+    const setTrigger = async (value) => {
+      const [to, segId] = value.split(':');
+      const picked = to === 'segment' ? seqState.segments.find((s) => s.id === Number(segId)) : null;
       try {
-        await seqApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'setTrigger', trigger: to }) });
-        window.showToast(to === 'subscribed' ? 'This flow now goes to everyone who subscribes.' : to === 'first_order' ? 'This flow now goes to shop buyers who ask for news, after their first order.' : 'This flow now goes to people who fill in a linked sign-up form.');
+        await seqApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'setTrigger', trigger: to, ...(to === 'segment' ? { segmentId: Number(segId) } : {}) }) });
+        window.showToast(to === 'segment' ? `This flow now goes to ${picked ? inGroup(picked.kind, picked.name) : 'that segment'}.` : to === 'subscribed' ? 'This flow now goes to everyone who subscribes.' : to === 'first_order' ? 'This flow now goes to shop buyers who ask for news, after their first order.' : 'This flow now goes to people who fill in a linked sign-up form.');
+        loadAutoList();
         await openWelcomeModal();
-      } catch (err) { window.showToast(err.message); e.target.value = seq.triggerEvent; }
+      } catch (err) { window.showToast(err.message); $('nl-seq-trigger').value = triggerValue; }
+    };
+    $('nl-seq-trigger')?.addEventListener('change', (e) => {
+      if (e.target.value !== NEW_SEGMENT) { setTrigger(e.target.value); return; }
+      e.target.value = triggerValue;
+      createSegment((segment) => { seqState.segments = [...seqState.segments, segment]; return setTrigger(`segment:${segment.id}`); });
     });
+    const saveStop = async () => {
+      try {
+        const { sequence } = await seqApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          action: 'setStop', stopOnLeave: $('nl-seq-stop-leave') ? $('nl-seq-stop-leave').checked : seq.stopOnLeave !== false,
+          stopSegmentId: Number($('nl-seq-stop')?.value || '') || null,
+        }) });
+        Object.assign(seq, { stopOnLeave: sequence.stopOnLeave, stopSegmentId: sequence.stopSegmentId });
+        window.showToast('Saved.', { icon: '✓' });
+      } catch (err) {
+        window.showToast(err.message);
+        if ($('nl-seq-stop-leave')) $('nl-seq-stop-leave').checked = seq.stopOnLeave !== false;
+        if ($('nl-seq-stop')) $('nl-seq-stop').value = String(seq.stopSegmentId || '');
+      }
+    };
+    $('nl-seq-stop-leave')?.addEventListener('change', saveStop);
+    $('nl-seq-stop')?.addEventListener('change', saveStop);
   }
 
   // ── The step editor's own copies of what the issue editor does ─────────────
@@ -2831,7 +2919,7 @@
   function openCampaignModal() {
     const first = state.campaignCadences[0];
     if (!first) { window.showToast('Could not load the flow shapes — refresh the page and try again.'); return; }
-    state.campaign = { stage: 'plan', type: '', who: 'subscribed', steps: [], draft: null };
+    state.campaign = { stage: 'plan', type: '', who: 'subscribed', segmentId: null, steps: [], draft: null };
     $('nl-cmp-facts').value = '';
     $('nl-cmp-avoid').value = '';
     $('nl-cmp-audience').value = '';
@@ -2864,6 +2952,8 @@
     $('nl-cmp-who').innerHTML =
       tile(cmp.who === 'subscribed', 'Everyone who subscribes',
         'Starts by itself the moment someone joins your list. Saved as a new flow, switched off until you turn it on.', 'data-cmp-who="subscribed"')
+      + tile(cmp.who === 'segment', 'People in a segment or tag',
+        'Starts by itself when someone joins the segment or gets the tag you choose, as they sign up or later — free players, paying members. Switched off until you turn it on.', 'data-cmp-who="segment"')
       + tile(cmp.who === 'form', 'People who fill in a form',
         'Starts by itself when someone fills in a sign-up form you link it to — a guide download, a waitlist, a purchase registration. Switched off until you turn it on.', 'data-cmp-who="form"')
       + tile(cmp.who === 'first_order', 'Shop buyers, after their first order',
@@ -2872,6 +2962,9 @@
         'Does not start by itself — each email is saved as a draft, and you send it to the right people on its day.', 'data-cmp-who="custom"');
     const aud = $('nl-cmp-audience');
     if (cmp.who === 'custom') show(aud, 'block'); else hide(aud);
+    const segSel = $('nl-cmp-segment');
+    segSel.innerHTML = `<option value="">${state.segments.length ? 'Choose a segment or tag…' : 'No segments or tags yet'}</option>${segmentOptions(state.segments, cmp.segmentId)}${window.AudienceSegmentBuilder ? `<option value="${NEW_SEGMENT}">+ Create a new segment…</option>` : ''}`;
+    if (cmp.who === 'segment') show(segSel, 'block'); else hide(segSel);
 
     $('nl-cmp-steps').innerHTML = cmp.steps.map((st, i) => `
       <div class="flex items-center gap-2">
@@ -2906,6 +2999,8 @@
       .map((st) => ({ day: Math.max(1, Math.round(Number(st.day) || 1)), role: String(st.role || '').trim() }))
       .sort((a, b) => a.day - b.day);
     if (steps.some((st) => !st.role)) { window.showToast('Say what each email is for — it is what the assistant writes to.'); return; }
+    const group = cmp.who === 'segment' ? state.segments.find((s) => s.id === cmp.segmentId) : null;
+    if (cmp.who === 'segment' && !group) { window.showToast('Choose the segment or tag that receives this flow.'); return; }
     cmp.steps = steps;
     const btn = $('nl-cmp-write');
     btn.disabled = true;
@@ -2919,8 +3014,9 @@
           name: $('nl-cmp-name').value,
           campaignType: cmp.type,
           goal: $('nl-cmp-goal').value,
-          audience: cmp.who === 'subscribed' ? 'Everyone who subscribes' : cmp.who === 'form' ? 'People who fill in a sign-up form' : cmp.who === 'first_order' ? 'Shop buyers who asked for news, after their first order' : $('nl-cmp-audience').value,
+          audience: cmp.who === 'subscribed' ? 'Everyone who subscribes' : cmp.who === 'form' ? 'People who fill in a sign-up form' : cmp.who === 'first_order' ? 'Shop buyers who asked for news, after their first order' : group ? `The people ${group.kind === 'tag' ? 'tagged' : 'in the group'} "${group.name}"` : $('nl-cmp-audience').value,
           triggerEvent: cmp.who,
+          ...(group ? { segmentId: group.id } : {}),
           facts: $('nl-cmp-facts').value,
           avoid: $('nl-cmp-avoid').value,
           steps,
@@ -2942,7 +3038,10 @@
     const automatic = d.trigger && d.trigger.startsAutomatically;
     const isForm = d.trigger && d.trigger.event === 'form';
     const n = d.newsletters.length;
-    $('nl-cmp-review-note').textContent = d.trigger && d.trigger.event === 'first_order'
+    const group = d.trigger && d.trigger.event === 'segment' ? state.segments.find((s) => s.id === d.trigger.segmentId) : null;
+    $('nl-cmp-review-note').textContent = group
+      ? `${n} emails over ${d.newsletters[n - 1].sendDay} days. Edit anything, then save — it becomes a flow for ${inGroup(group.kind, group.name)}, switched off until you turn it on under Email Flows. Nobody is emailed by saving.`
+      : d.trigger && d.trigger.event === 'first_order'
       ? `${n} emails over ${d.newsletters[n - 1].sendDay} days. Edit anything, then save — it becomes a first-order email flow under Email Flows, switched off until you turn it on. Nobody is emailed by saving.`
       : isForm
       ? `${n} emails over ${d.newsletters[n - 1].sendDay} days. Edit anything, then save — it becomes an email flow under Email Flows, switched off. Link it to a sign-up form in Audience → Sign-up forms, then turn it on. Nobody is emailed by saving.`
@@ -2987,7 +3086,7 @@
       const res = await fetch(automatic ? SEQ_API : ISSUES_API, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
         body: JSON.stringify(automatic
-          ? { action: 'importCampaign', assistantId: state.assistant.id, name: d.name, steps: emails, trigger: d.trigger.event }
+          ? { action: 'importCampaign', assistantId: state.assistant.id, name: d.name, steps: emails, trigger: d.trigger.event, ...(d.trigger.event === 'segment' ? { segmentId: d.trigger.segmentId } : {}) }
           : { action: 'createCampaign', assistantId: state.assistant.id, emails }),
       });
       const data = await res.json().catch(() => ({}));
@@ -2997,6 +3096,8 @@
       loadAutoList();
       if (d.trigger.event === 'first_order') {
         window.showToast(data.deduped ? 'Already saved — it is under Email Flows.' : 'Saved as a first-order email flow, switched off. Turn it on under Email Flows when you are ready.');
+      } else if (d.trigger.event === 'segment') {
+        window.showToast(data.deduped ? 'Already saved — it is under Email Flows.' : 'Saved as an email flow for that segment, switched off. Turn it on under Email Flows when you are ready.');
       } else if (d.trigger.event === 'form') {
         window.showToast(data.deduped ? 'Already saved — it is under Email Flows.' : 'Saved as an email flow, switched off. Link it to a sign-up form in Audience → Sign-up forms, then turn it on under Email Flows.');
       } else if (automatic) {
@@ -3133,6 +3234,12 @@
     $('nl-cmp-who')?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-cmp-who]');
       if (b && state.campaign) { state.campaign.who = b.getAttribute('data-cmp-who'); renderCampaignPlan(); }
+    });
+    $('nl-cmp-segment')?.addEventListener('change', (e) => {
+      if (!state.campaign) return;
+      if (e.target.value !== NEW_SEGMENT) { state.campaign.segmentId = Number(e.target.value) || null; return; }
+      e.target.value = String(state.campaign.segmentId || '');
+      createSegment((segment) => { if (state.campaign) { state.campaign.segmentId = segment.id; renderCampaignPlan(); } });
     });
     $('nl-cmp-steps')?.addEventListener('input', (e) => {
       const cmp = state.campaign;

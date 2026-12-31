@@ -49,6 +49,7 @@ import { meterInteraction } from '../../src/utils/task-credit';
 import { requireTenant } from '../../src/utils/tenant';
 import { logAiUsage } from '../../src/utils/ai-usage';
 import { activeCampaignCapacity, campaignCapacityMessage, createDiscoveryRun } from '../../src/utils/discovery';
+import { trialSearchAllowance, trialSearchLimitMessage } from '../../src/utils/trial-lead-searches';
 import { triggerDiscoveryDrain } from '../../src/utils/trigger-drain';
 import { isSearchConfigured } from '../../src/lib/discovery-search';
 import { sendGmailMessage } from '../../src/utils/gmail';
@@ -2402,6 +2403,15 @@ Return STRICT JSON only (no markdown), an array of exactly 3 objects:
             // run. Same per-org ceiling. Reported as a 200 with `runStarted: false` rather than an
             // error: the idea approval itself is a legitimate act and the status line below has to
             // stay truthful about what did and did not happen.
+            const trial = await trialSearchAllowance(db, orgId);
+            if (!trial.ok) {
+                return json(200, {
+                    ideaId: idea.id,
+                    runStarted: false,
+                    reason: 'trial_search_limit',
+                    message: trialSearchLimitMessage(trial.limit),
+                });
+            }
             const capacity = await activeCampaignCapacity(db, orgId);
             if (!capacity.ok) {
                 return json(200, {

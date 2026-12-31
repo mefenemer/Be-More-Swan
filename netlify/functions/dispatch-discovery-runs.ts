@@ -10,6 +10,7 @@ import { and, eq, lte, or, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { discoveryCampaigns, discoverySchedules, discoveryJobs } from '../../db/schema';
 import { computeNextRun, normaliseDaysOfWeek } from '../../src/utils/discovery-schedule';
+import { trialSearchAllowance } from '../../src/utils/trial-lead-searches';
 import { triggerDiscoveryDrain } from '../../src/utils/trigger-drain';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
@@ -70,7 +71,9 @@ export async function dispatchDueRuns(): Promise<number> {
             ))
             .limit(1);
 
-        if (!inflight) {
+        // A free trial that has used its searches skips this run and keeps its schedule, so the search
+        // simply carries on at its next time once the workspace is on a plan.
+        if (!inflight && (await trialSearchAllowance(db, s.organisationId)).ok) {
             const jobId = randomUUID();
             await db.insert(discoveryJobs).values({
                 jobId,

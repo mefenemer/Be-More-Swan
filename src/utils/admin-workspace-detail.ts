@@ -143,7 +143,7 @@ export async function loadWorkspaceDetail(
         rows(sql`
             SELECT kind, SUM(units)::int AS units FROM task_ledger
             WHERE organisation_id = ${orgId} AND period_start = ${periodIso} AND source = 'work'
-            GROUP BY kind ORDER BY units DESC`),
+            GROUP BY kind HAVING SUM(units) <> 0 ORDER BY units DESC`),
         rows(sql`
             SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(*)::int AS calls
             FROM ai_usage_log WHERE workspace_id = ${orgId} AND created_at >= now() - interval '30 days'`),

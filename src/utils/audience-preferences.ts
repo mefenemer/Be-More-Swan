@@ -59,6 +59,8 @@ export interface ApplyPreferenceArgs {
     /** For the consent record: how they told us. */
     channel?: string | null;
     issueId?: number | null;
+    /** Set when the business changed it on the contact's record, so the evidence never says the reader did. */
+    byUserId?: number | null;
 }
 
 export interface ApplyPreferenceResult {
@@ -116,6 +118,7 @@ export async function applyPreference(
     // ⚠️ Best effort, and deliberately after the write. The preference is the thing the reader asked
     // for; losing the audit line is bad, but refusing the request because we could not write the
     // audit line would be worse — they would press unsubscribe instead.
+    const what = pauseDays ? `paused for ${pauseDays} days` : args.choice === 'monthly' ? 'at most one a month' : 'every email';
     try {
         await recordConsentEvent(db, {
             organisationId: args.organisationId,
@@ -124,7 +127,7 @@ export async function applyPreference(
             event,
             channel: args.channel ?? 'email_link',
             issueId: args.issueId ?? null,
-            evidence: pauseDays
+            evidence: args.byUserId ? `Emails set to ${what} by user ${args.byUserId} from the Audience page.` : pauseDays
                 ? `Paused their own emails for ${pauseDays} days from the preference page.`
                 : args.choice === 'monthly'
                     ? 'Asked for at most one email a month from the preference page.'

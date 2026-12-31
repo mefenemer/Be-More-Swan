@@ -304,6 +304,10 @@ jobs:
       # statements took production capacity checks down on 2026-10-17 — only Postgres can catch that.
       - name: Task metering
         run: npx tsx tests/task-metering-db.test.ts
+      # A free trial's 3 lead searches (src/utils/trial-lead-searches.ts): counted once per run, not reset
+      # by cancelling, and held when several start at once — the lock and the SQL need real Postgres.
+      - name: Trial lead search limit
+        run: npx tsx tests/trial-lead-searches-db.test.ts
       # The Affiliate Partner Programme's commission ledger (src/utils/partner-ledger.ts): rate lock at
       # first payment, one row per Stripe payment, refunds/disputes, the nightly release — money owed
       # to people outside the company, so it is proven on Postgres, not mocks.
@@ -357,8 +361,20 @@ jobs:
       # recorded when they end up subscribed (pending → single opt-in / manual entry), refusals never lifted — on Postgres.
       - name: Website enquirers to Audience
         run: npx tsx tests/enquiry-audience-db.test.ts
+      # Two-step sign-up forms (audience-public.ts saveSecondStep): step two adds to step one's sign-up — never a
+      # second one, never a lifted opt-out — through the real handler on Postgres.
+      - name: Two-step sign-up forms
+        run: npx tsx tests/form-two-step-db.test.ts
+      # Editing a contact's email address (src/utils/audience-store.ts changeContactEmail): refusals carry over, the old
+      # address stays blocked, and queued emails and campaigns follow the person — only Postgres proves it.
+      - name: Editing an Audience contact
+        run: npx tsx tests/audience-edit-contact-db.test.ts
       - name: Shop first-order email flows
         run: npx tsx tests/shop-first-order-flow-db.test.ts
+      # Email flows for one segment or tag (src/utils/newsletter-segment-flow.ts): who starts, who never does (already there,
+      # unsubscribed, a broken rule), and a free player's emails ending when they start paying — on Postgres.
+      - name: Segment email flows
+        run: npx tsx tests/segment-email-flows-db.test.ts
       # The abandoned-checkout reminder (src/utils/shop-checkout-reminder.ts, online shop Phase 2): ticked checkouts only,
       # the basket's latest checkout, never twice, never to a refused address, no route = not sent — on Postgres.
       - name: Shop abandoned-checkout reminder

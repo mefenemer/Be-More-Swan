@@ -31,6 +31,7 @@ import { getDb } from '../../db/client';
 import { aiAssistants, discoveryCampaigns, discoveryGuardrails, discoverySchedules, discoveryJobs, discoveredLeads } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { activeCampaignCapacity, campaignCapacityMessage, createDiscoveryRun, setDiscoverySearchStatus } from '../../src/utils/discovery';
+import { trialSearchAllowance, trialSearchLimitMessage } from '../../src/utils/trial-lead-searches';
 import {
     clampGuardrail, MAX_LEADS_PER_MONTH_CEILING, MAX_LEADS_PER_RUN_CEILING,
 } from '../../src/config/discovery-limits';
@@ -112,6 +113,13 @@ const EXCLUSION_CATEGORY_LABELS: Record<string, string> = {
     content_page: 'articles, guides and PDFs',
 };
 
+/** The refusal when a free trial has used its lead searches; null when the search may start. */
+async function trialSearchRefusal(db: ReturnType<typeof getDb>, orgId: number) {
+    const trial = await trialSearchAllowance(db, orgId);
+    if (trial.ok) return null;
+    return json(409, { error: trialSearchLimitMessage(trial.limit), code: 'TRIAL_SEARCH_LIMIT', used: trial.used, limit: trial.limit });
+}
+
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
 
@@ -174,6 +182,8 @@ export default withLambda(async (event) => {
         // Per-org ceiling on RUNNING searches. Checked only for a real start: a draft spends nothing
         // and must always be creatable, or a tenant at the cap cannot even write down the next idea.
         if (!asDraft) {
+            const refused = await trialSearchRefusal(db, orgId);
+            if (refused) return refused;
             const capacity = await activeCampaignCapacity(db, orgId);
             if (!capacity.ok) {
                 return json(409, {
@@ -326,7 +336,12 @@ export default withLambda(async (event) => {
                 ne(discoveryCampaigns.status, 'archived'),
             ))
             .orderBy(desc(discoveryCampaigns.createdAt));
-        return json(200, { campaigns, searchConfigured: isSearchConfigured() });
+        const trial = await trialSearchAllowance(db, orgId);
+        return json(200, {
+            campaigns, searchConfigured: isSearchConfigured(),
+            // Only on a free trial, so the screen can say how many searches are left.
+            trialSearches: trial.onTrial ? { used: trial.used, limit: trial.limit } : null,
+        });
     }
 
     // ── one campaign, in full ───────────────────────────────────────────────────
@@ -779,6 +794,10 @@ export default withLambda(async (event) => {
         const flat = flattenQueries(queries);
         if (flat.length === 0) return json(400, { error: 'A search plan needs at least one query.' });
 
+        // A trial's search limit applies to every run, not only a draft's first.
+        const refused = await trialSearchRefusal(db, orgId);
+        if (refused) return refused;
+
         // Approving a brief PROMOTES a draft, so it is one of the three doors into 'active' and has
         // to answer to the same per-org ceiling. Refused before the brief is stored: saving the plan
         // and then declining to run it would leave the user with a campaign that looks started.
@@ -861,6 +880,9 @@ export default withLambda(async (event) => {
             .where(and(eq(discoveryCampaigns.id, campaignId), eq(discoveryCampaigns.organisationId, orgId)))
             .limit(1);
         if (!campaign) return json(404, { error: 'Campaign not found.' });
+
+        const refused = await trialSearchRefusal(db, orgId);
+        if (refused) return refused;
 
         // Starting a draft is what promotes it. Without this a chat-proposed DAILY campaign would
         // run exactly once and never again — status stays 'draft', which the dispatcher filters

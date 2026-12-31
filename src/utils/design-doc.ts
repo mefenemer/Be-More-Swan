@@ -10,7 +10,7 @@
 
 import { cleanFontFamily, normalizeHex } from './brand-kit';
 
-export const DESIGN_LIMITS = { layers: 40, pictures: 6, shelf: 12, text: 600, minFontPct: 0.006, maxFontPct: 0.3, minLineHeight: 0.8, maxLineHeight: 3, maxZoom: 5 } as const;
+export const DESIGN_LIMITS = { layers: 60, pictures: 6, shelf: 12, text: 3000, minFontPct: 0.006, maxFontPct: 0.3, minLineHeight: 0.8, maxLineHeight: 3, maxZoom: 5 } as const;
 /** Padding of a text box with a background, as a share of its type size. Shared with design-studio.js. */
 export const BOX_PAD_RATIO = 0.35;
 export const LINE_HEIGHT = 1.25;
@@ -374,6 +374,9 @@ export function designEditFromUiElement(uiElement: unknown): DesignEditCard | nu
         if (!layer) continue;
         const out: DesignLayerChange = { layer };
         if (o.remove === true) { out.remove = true; card.changes.push(out); continue; }
+        // Words past the limit refuse the card rather than lose their end (Fix pipeline #138: at 600 characters, a
+        // heading was saved with none of its questions, and the reply said it was all there).
+        if (typeof o.text === 'string' && o.text.length > DESIGN_LIMITS.text) return null;
         if (typeof o.text === 'string' && o.text.trim()) out.text = text(o.text, DESIGN_LIMITS.text);
         const color = normalizeHex(o.color); if (color) out.color = color;
         const f = cleanFontFamily(o.fontFamily); if (f) out.fontFamily = f;
@@ -396,6 +399,7 @@ export function designEditFromUiElement(uiElement: unknown): DesignEditCard | nu
     for (const a of (Array.isArray(ui.add) ? ui.add : []).slice(0, 5)) {
         if (!a || typeof a !== 'object') continue;
         const o = a as Record<string, unknown>;
+        if (typeof o.text === 'string' && o.text.length > DESIGN_LIMITS.text) return null;
         const t = text(o.text, DESIGN_LIMITS.text).trim();
         if (!t) continue;
         card.add.push({
@@ -602,11 +606,23 @@ export function moveLayer(layers: DesignLayer[], id: string, order: DesignOrder)
 }
 
 /** The design as a few words per layer, for the chat's list of briefs. */
+/**
+ * A layer's words for the chat. Long ones show their start, their END and their length: shown only the first 60
+ * characters, the model could not see that a handout's last questions were missing, and said they were there (#138).
+ */
+function wordsForChat(t: string): string {
+    const s = t.replace(/\s+/g, ' ').trim();
+    return s.length <= 240 ? `"${s}"` : `"${s.slice(0, 140)} […] ${s.slice(-80)}" (${s.length} characters in all)`;
+}
+/** A handout's writing lines (design-render.ts flyerDesign), listed together rather than one by one. */
+const WRITING_LINE_ID = /^question\d+-line\d+$/;
+
 export function designForChat(design: Design): string {
-    const layers = design.layers.map((l) => (l.kind === 'text'
-        ? `${l.role === 'text' ? l.id : l.role} "${l.text.replace(/\s+/g, ' ').slice(0, 60)}" (${l.color}${l.boxFill ? `, background ${l.boxFill} at ${Math.round(l.boxOpacity * 100)}%` : ''}${l.fontFamily ? `, ${l.fontFamily}` : ''})`
+    const ruled = design.layers.filter((l) => WRITING_LINE_ID.test(l.id)).map((l) => l.id);
+    const layers = design.layers.filter((l) => !WRITING_LINE_ID.test(l.id)).map((l) => (l.kind === 'text'
+        ? `${l.role === 'text' ? l.id : l.role} ${wordsForChat(l.text)} (${l.color}${l.boxFill ? `, background ${l.boxFill} at ${Math.round(l.boxOpacity * 100)}%` : ''}${l.fontFamily ? `, ${l.fontFamily}` : ''})`
         : `${l.role} (layer "${l.id}"${l.kind === 'shape' ? `, ${l.color}` : ''})`) + (l.group ? ` [group ${l.group}]` : ''));
     const held = design.removed ? [...design.removed.layers.map((l) => (l.kind === 'picture' ? l.id : l.role)), ...(design.removed.photo ? ['photo'] : [])] : [];
     const page = (design.pageOpacity ?? 1) < 1 ? ` at ${Math.round((design.pageOpacity ?? 1) * 100)}% strength` : '';
-    return `page colour ${design.pageColor}${page}${design.photo ? `, picture at ${Math.round(design.photo.opacity * 100)}% strength` : ', no picture'}; layers, back to front: ${layers.join('; ') || 'none'}${held.length ? `; can be put back: ${held.join(', ')}` : ''}${design.back ? `. THE BACK OF THE FLYER (say "side": "back" to change it): ${designForChat(sideOf(design, 'back'))}` : design.kind === 'flyer' ? '. One-sided so far' : ''}`;
+    return `page colour ${design.pageColor}${page}${design.photo ? `, picture at ${Math.round(design.photo.opacity * 100)}% strength` : ', no picture'}; layers, back to front: ${layers.join('; ') || 'none'}${ruled.length ? `; lines to write on under the questions: ${ruled.join(', ')}` : ''}${held.length ? `; can be put back: ${held.join(', ')}` : ''}${design.back ? `. THE BACK OF THE FLYER (say "side": "back" to change it): ${designForChat(sideOf(design, 'back'))}` : design.kind === 'flyer' ? '. One-sided so far' : ''}`;
 }

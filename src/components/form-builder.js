@@ -25,7 +25,7 @@
   const SEQ_API = '/.netlify/functions/newsletter-sequences';
   const ASSETS_API = '/.netlify/functions/content-assets';
   const PRODUCTS_API = '/.netlify/functions/org-products';
-  const MAX_FIELDS = 12;
+  const MAX_FIELDS = 25;   // form-definition.ts MAX_FIELDS
 
   const esc = (s) => (window.escapeHtml ? window.escapeHtml(s) : String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const $ = (id) => document.getElementById(id);
@@ -253,7 +253,23 @@
       <div class="flex flex-wrap gap-2">${PALETTE.map((p) => {
         const off = full || (CONTACT_LABELS[p.key] && usedCols.has(p.key));
         return `<button type="button" data-fb-add="${p.key}" ${off ? 'disabled' : ''} class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">+ ${p.label}</button>`;
-      }).join('')}</div>`;
+      }).join('')}</div>
+      ${panelSteps()}`;
+  }
+
+  // Two steps (form-definition.ts secondStep): the email is saved first, the rest asked after.
+  function panelSteps() {
+    const d = S.def, two = d.secondStep;
+    if (d.quiz || d.calculator) return '';
+    return `<div class="rounded-xl border border-gray-200 bg-gray-50 p-3 mt-5">
+      <label class="flex items-start gap-2 text-sm text-gray-700 cursor-pointer"><input type="checkbox" data-fb-two-step ${two ? 'checked' : ''} class="mt-0.5">
+        <span><span class="font-bold" data-explain="form-two-step">Ask in two steps</span><span class="block text-[11px] text-gray-500">The first step asks only for their email and saves it. Your other questions come next, so someone who stops half way is still on your list.</span></span></label>
+      ${two ? `<div class="mt-3">
+        ${d.fields.length < 2 ? '<p class="text-xs text-amber-700 mb-3">Add another question for the second step to appear.</p>' : ''}
+        ${label('Second step: heading', 'form-step-heading')}${input('data-fb-step="heading" maxlength="120" placeholder="A few quick questions"', two.heading)}
+        ${label('Second step: a line under it (optional)', 'form-step-intro')}${input('data-fb-step="intro" maxlength="600"', two.intro)}
+        ${label('Second step: button', 'form-step-button')}${input('data-fb-step="buttonLabel" maxlength="40" placeholder="Finish"', two.buttonLabel)}</div>` : ''}
+    </div>`;
   }
 
   function inspector(f, i) {
@@ -575,7 +591,7 @@
         ? 'Your sign-up page — the page we host for this form, with its own address. Submitting here sends nothing.'
         : 'On your website — the form appears wherever you paste the code, in your page\'s own font if you choose "My website\'s font". Submitting here sends nothing.';
       window.BmsForm.render({
-        content: d.content, fields: d.fields, consent: d.consent,
+        content: d.content, fields: d.fields, consent: d.consent, secondStep: d.secondStep || null,
         style: { ...d.style, logoUrl: null }, senderName: 'Your business',
       }, $('fb-preview'), {
         surface: 'preview', previewAs: S.previewAs, preview: true,
@@ -620,6 +636,7 @@
       // A form is a quiz OR a calculator — turning this on stops it being a quiz.
       S.def.quiz = null;
       S.def.fields.forEach((f) => (f.options || []).forEach((o) => { delete o.scores; }));
+      S.def.secondStep = null;
       S.def.calculator = blankCalc();
       if (S.def.purpose === 'newsletter' || S.def.purpose === 'quiz') S.def.purpose = 'calculator';
       if (S.def.content.buttonLabel === 'Subscribe' || S.def.content.buttonLabel === 'See my result') S.def.content.buttonLabel = 'Work it out';
@@ -648,6 +665,7 @@
       // A quiz OR a calculator — making it a quiz stops it being a calculator.
       S.def.calculator = null;
       S.def.fields.forEach((f) => (f.options || []).forEach((o) => { delete o.amount; }));
+      S.def.secondStep = null;
       S.def.quiz = { results: [blankResult(1), blankResult(2)] };
       if (S.def.purpose === 'newsletter' || S.def.purpose === 'calculator') S.def.purpose = 'quiz';
       if (S.def.content.buttonLabel === 'Subscribe' || S.def.content.buttonLabel === 'Work it out') S.def.content.buttonLabel = 'See my result';
@@ -761,6 +779,12 @@
       if (e.type === 'change' && k === 'title') renderPanel();
       return;
     }
+    if (t.hasAttribute('data-fb-two-step')) {
+      if (e.type !== 'change') return;
+      d.secondStep = t.checked ? { heading: 'A few quick questions', intro: '', buttonLabel: 'Finish' } : null;
+      touched(); renderPanel(); renderPreview(); return;
+    }
+    if (t.hasAttribute('data-fb-step')) { if (d.secondStep) d.secondStep[t.getAttribute('data-fb-step')] = t.value; touched(); renderPreview(); return; }
     if (t.hasAttribute('data-fb-range')) {
       const f = d.fields[Number(t.getAttribute('data-fb-range'))];
       if (!f) return;

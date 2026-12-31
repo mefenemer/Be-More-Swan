@@ -33,7 +33,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const API = '/.netlify/functions/sites';
   const POLL_MS = 5000;
 
-  const TYPE_LABEL = { hero: 'Hero', features: 'Features', steps: 'Steps', text: 'Text', faq: 'Questions', testimonials: 'Testimonials', cta: 'Call to action', contact: 'Contact form', signup: 'Sign-up form', products: 'Products for sale', booking: 'Bookings', hours: 'Opening hours & contact', menu: 'Menu / price list', gallery: 'Gallery', reviews: 'Reviews', social_feed: 'Latest social posts', blog_posts: 'Latest blog posts', listings: 'Listings', stays: 'Stays (holiday lets, rooms)' };
+  const TYPE_LABEL = { switch: 'Visitor switch', tap_cards: 'Yes or no cards', tap_results: 'Example results', hero: 'Hero', features: 'Features', steps: 'Steps', text: 'Text', faq: 'Questions', testimonials: 'Testimonials', cta: 'Call to action', contact: 'Contact form', signup: 'Sign-up form', products: 'Products for sale', booking: 'Bookings', hours: 'Opening hours & contact', menu: 'Menu / price list', gallery: 'Gallery', reviews: 'Reviews', social_feed: 'Latest social posts', blog_posts: 'Latest blog posts', listings: 'Listings', stays: 'Stays (holiday lets, rooms)' };
   /** The edit form for each section type — the props the gate accepts (site-definition.ts cleanSection). */
   const FORMS = {
     hero: [
@@ -136,7 +136,32 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       { k: 'showAddress', kind: 'checkbox', label: 'Show the address' },
       { k: 'showContact', kind: 'checkbox', label: 'Show Call, WhatsApp, Email and Get directions buttons' }],
   };
+  // A switch, and the examples a visitor can answer (owner, 2026-12-31): no script on the site, so
+  // these are closed shapes the renderer draws with tick boxes (site-render.ts widgetCss).
+  FORMS.switch = [{ k: 'label', kind: 'text', label: 'What visitors are choosing (read out by screen readers)' },
+    { k: 'options', kind: 'items', label: 'Choices (2 to 4)', fields: [['id', 'hidden', ''], ['label', 'text', 'e.g. I\'m a business'], ['color', 'color', 'Give the page its own main colour for this choice']] },
+    { k: '_switchInfo', kind: 'info', text: 'Once this is on the page, open any other section and use "Who sees this" to show it to some visitors only. The first choice is picked when the page opens.' }];
+  FORMS.tap_cards = [{ k: 'heading', kind: 'text', label: 'Heading (optional)' }, { k: 'intro', kind: 'textarea', label: 'Introduction (optional)' },
+    { k: 'besideHero', kind: 'checkbox', label: 'Put it beside the opening section (a hero above it with the "Text beside picture" layout and no picture)' },
+    { k: 'items', kind: 'items', label: 'Example cards', fields: [['title', 'text', 'Title — e.g. £150 + product'], ['body', 'textarea', 'A line about it'], ['image', 'image', 'Picture (optional)']] },
+    { k: 'noLabel', kind: 'text', label: 'No button' }, { k: 'yesLabel', kind: 'text', label: 'Yes button' },
+    { k: 'yesTitle', kind: 'text', label: 'After Yes: heading' }, { k: 'yesBody', kind: 'textarea', label: 'After Yes: text', plain: true },
+    { k: 'noTitle', kind: 'text', label: 'After No: heading' }, { k: 'noBody', kind: 'textarea', label: 'After No: text', plain: true },
+    { k: 'reasons', kind: 'items', label: 'Reasons to pick from after No (optional)', fields: [['label', 'text', 'Reason — e.g. Too expensive'], ['reply', 'text', 'What they see after picking it']] },
+    { k: 'replyTitle', kind: 'text', label: 'Heading above each reply' }, { k: 'nextLabel', kind: 'text', label: 'Button to the next card' },
+    { k: 'caption', kind: 'text', label: 'Small line underneath — say these are examples' }];
+  FORMS.tap_results = [{ k: 'heading', kind: 'text', label: 'Heading (optional)' }, { k: 'intro', kind: 'textarea', label: 'Introduction (optional)' },
+    { k: 'besideHero', kind: 'checkbox', label: 'Put it beside the opening section (a hero above it with the "Text beside picture" layout and no picture)' },
+    { k: 'count', kind: 'number', label: 'Big number' }, { k: 'countLabel', kind: 'text', label: 'What it counts — e.g. of 20 people said yes', required: true },
+    { k: 'items', kind: 'items', label: 'Bars', fields: [['label', 'text', 'Label'], ['before', 'number', 'Number'], ['after', 'number', 'Number after the button']] },
+    { k: 'tip', kind: 'text', label: 'Tip under the bars' }, { k: 'buttonLabel', kind: 'text', label: 'Button that changes the numbers (leave empty for none)' },
+    { k: 'countAfter', kind: 'number', label: 'Big number after the button' }, { k: 'tipAfter', kind: 'text', label: 'Tip after the button' },
+    { k: 'buttonAfterLabel', kind: 'text', label: 'Button to go back to the start' },
+    { k: 'caption', kind: 'text', label: 'Small line underneath — say these are examples' }];
   const BLANK = {
+    switch: { label: 'Choose who you are', options: [{ label: '' }, { label: '' }] },
+    tap_cards: { besideHero: false, items: [{ title: '', body: '' }], noLabel: 'No', yesLabel: 'Yes', yesTitle: 'That\'s a yes.', yesBody: '', noTitle: 'What put you off?', noBody: '', reasons: [{ label: '', reply: '' }], replyTitle: 'Noted.', nextLabel: 'Show another', caption: 'Just examples. Try one.' },
+    tap_results: { besideHero: false, count: 0, countLabel: '', items: [{ label: '', before: 0, after: 0 }], tip: '', buttonLabel: '', countAfter: 0, tipAfter: '', buttonAfterLabel: 'Start again', caption: 'Example figures.' },
     hero: { layout: 'centered', headline: '' }, features: { items: [{ title: '', body: '' }] }, steps: { items: [{ title: '', body: '' }, { title: '', body: '' }] },
     text: { body: '' }, faq: { items: [{ q: '', a: '' }] }, testimonials: { items: [{ quote: '', name: '', detail: '' }] }, cta: { heading: '', button: { label: '', href: '/' } },
     contact: { heading: 'Get in touch', intro: '', askPhone: false, buttonLabel: 'Send message', offerUpdates: true }, signup: { formId: null },
@@ -438,6 +463,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const p = s.props;
     if (s.type === 'blog_posts') return `${p.enabled === false ? 'Switched off · ' : ''}${p.heading || 'Latest blog posts'} · ${p.count} post${p.count === 1 ? '' : 's'}`;
     if (s.type === 'social_feed') return `${p.enabled === false ? 'Switched off · ' : ''}${p.heading || 'Latest posts'} · ${p.count} post${p.count === 1 ? '' : 's'}`;
+    if (s.type === 'switch') return p.options.map((o) => o.label).join(' / ');
+    if (s.type === 'tap_results') return p.heading || `${p.count} ${p.countLabel}`;
     return p.headline || p.heading || (p.items && p.items[0] && (p.items[0].title || p.items[0].q || p.items[0].name)) || (p.body || '').slice(0, 60) || '';
   }
 
@@ -482,6 +509,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (f.kind === 'textarea') return `<label class="block text-xs font-bold text-gray-700 mt-3">${esc(f.label)}${req}</label>${f.plain ? '' : fmtBar({ heading: !!f.heading })}<textarea name="${name}" rows="${f.rows || 3}" class="${inputCls}"${limitAttr(max)}>${esc(value || '')}</textarea>${limitNote(max)}`;
     if (f.kind === 'select') return `<label class="block text-xs font-bold text-gray-700 mt-3">${esc(f.label)}</label><select name="${name}" class="${inputCls}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     if (f.kind === 'checkbox') return `<label class="flex items-center gap-2 text-xs font-bold text-gray-700 mt-3"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}> ${esc(f.label)}</label>`;
+    if (f.kind === 'number') return `<label class="block text-xs font-bold text-gray-700 mt-3">${esc(f.label)}</label><input type="number" min="0" max="9999" step="1" name="${name}" class="${inputCls}" value="${esc(value == null ? '' : value)}">`;
+    if (f.kind === 'info') return `<p class="text-xs text-gray-600 mt-3 bg-gray-50 border border-gray-200 rounded-lg p-3">${esc(f.text)}</p>`;
     if (f.kind === 'csv') return `<label class="block text-xs font-bold text-gray-700 mt-3">${esc(f.label)}</label><input name="${name}" class="${inputCls}" value="${esc((Array.isArray(value) ? value : []).join(', '))}" placeholder="e.g. Music, Food & drink, Family">`;
     if (f.kind === 'staysInfo') {
       // The stays themselves are added and changed beside the site, in the drawer (site-facts-drawer.js);
@@ -662,7 +691,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       return `<p class="text-xs font-bold text-gray-700 mt-3">${esc(f.label)}</p>
         <div data-items="${esc(f.k)}" class="space-y-2">${list.map((it, i) => `
           <div class="border border-gray-200 rounded-lg p-3" data-item>
-            ${f.fields.map(([k, kind, label]) => kind === 'image'
+            ${f.fields.map(([k, kind, label]) => kind === 'hidden'
+              ? `<input type="hidden" data-item-field="${esc(k)}" value="${esc(it[k] || '')}">`
+              : kind === 'number'
+              ? `<label class="block text-xs text-gray-700 mt-1">${esc(label)}<input type="number" min="0" max="9999" step="1" data-item-field="${esc(k)}" class="${inputCls}" value="${esc(it[k] == null ? '' : it[k])}"></label>`
+              : kind === 'color'
+              ? `<div class="flex items-center gap-2 text-xs text-gray-700 mt-2"><label class="flex items-center gap-2"><input type="checkbox" data-item-color-on ${it[k] ? 'checked' : ''}> ${esc(label)}</label><input type="color" data-item-color="${esc(k)}" aria-label="${esc(f.label)} ${i + 1}: colour" value="${esc(it[k] || def().theme.primaryColor)}"></div>`
+              : kind === 'image'
               ? `<div data-item-image>${pictureHtml(it[k], { pick: `data-site-item-pick="${esc(f.k)}:${i}"`, clear: `data-site-item-pick-clear="${esc(f.k)}:${i}"` }, false)}
                   <input type="hidden" data-item-img="asset" value="${esc((it[k] && it[k].assetId) || '')}"><input type="hidden" data-item-img="url" value="${esc((it[k] && !it[k].assetId && it[k].url) || '')}">
                   ${it[k] && (it[k].assetId || it[k].url) ? `<input data-item-img="alt" aria-label="${esc(f.label)} ${i + 1}: what the picture shows" class="${inputCls} mt-1" placeholder="What the picture shows (needed)" value="${esc(it[k].alt || '')}">` : ''}</div>`
@@ -684,7 +719,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const props = {};
     for (const f of FORMS[type]) {
       const n = `f-${f.k}`;
-      if (f.kind === 'text' || f.kind === 'textarea' || f.kind === 'select') props[f.k] = form.querySelector(`[name="${n}"]`).value;
+      if (f.kind === 'text' || f.kind === 'textarea' || f.kind === 'select' || f.kind === 'number') props[f.k] = form.querySelector(`[name="${n}"]`).value;
       else if (f.kind === 'checkbox') props[f.k] = form.querySelector(`[name="${n}"]`).checked;
       else if (f.kind === 'csv') props[f.k] = form.querySelector(`[name="${n}"]`).value.split(',').map((x) => x.trim()).filter(Boolean);
       else if (f.kind === 'formpick') props[f.k] = Number(form.querySelector(`[name="${n}"]`).value) || null;
@@ -722,6 +757,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         props[f.k] = [...form.querySelectorAll(`[data-items="${f.k}"] [data-item]`)].map((row) => {
           const o = {};
           row.querySelectorAll('[data-item-field]').forEach((el) => { o[el.dataset.itemField] = el.value; });
+          row.querySelectorAll('[data-item-color]').forEach((el) => { o[el.dataset.itemColor] = row.querySelector('[data-item-color-on]').checked ? el.value : null; });
           const ia = row.querySelector('[data-item-img="asset"]');
           if (ia) {
             const assetId = Number(ia.value) || null, url = row.querySelector('[data-item-img="url"]').value, alt = (row.querySelector('[data-item-img="alt"]') || {}).value || '';
@@ -743,11 +779,17 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const l = e.look || LOOK_DEFAULT;
     const onePage = def().structure === 'one_page';
     const sel = (name, options, value) => `<select name="${name}" class="${inputCls}">${options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    const bg = e.type === 'hero' ? '' : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Automatic'], ['plain', 'Plain'], ['soft', 'Soft tint'], ['brand', 'Your main colour'], ['gradient', 'Soft gradient of your colours']], l.background)}</div>`;
+    const bg = e.type === 'hero' ? (e.props.layout === 'banner' || e.props.layout === 'cover' ? '' : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Plain'], ['brand', 'Your main colour']], l.background)}</div>`) : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Automatic'], ['plain', 'Plain'], ['soft', 'Soft tint'], ['brand', 'Your main colour'], ['gradient', 'Soft gradient of your colours']], l.background)}</div>`;
     const cols = GRID_TYPES.includes(e.type) ? `<div><label class="block text-xs font-bold text-gray-700">Columns on a wide screen</label>${sel('look-columns', [['auto', 'Automatic'], ['2', 'Two'], ['3', 'Three']], l.columns)}</div>` : '';
     const menu = onePage || l.menuLabel ? `<div><label class="block text-xs font-bold text-gray-700">Menu label${onePage ? '' : ' (one-page sites)'}</label><input name="look-menu" class="${inputCls}" maxlength="30" value="${esc(l.menuLabel || '')}" placeholder="e.g. Prices — leave empty to keep it out of the menu"></div>` : '';
-    if (!bg && !cols && !menu) return '';
-    return `<details class="mt-4 border border-gray-200 rounded-lg p-3" ${l.background !== 'auto' || l.columns !== 'auto' || l.menuLabel ? 'open' : ''}>
+    // The page's switch: which of its choices this section is for (none or all ticked = everyone).
+    const pg = def().pages.find((x) => x.id === e.pageId) || page();
+    const sw = e.type === 'switch' ? null : pg.sections.find((x) => x.type === 'switch');
+    const who = sw ? `<fieldset class="mt-4 border border-gray-200 rounded-lg p-3" data-look-audiences><legend class="text-xs font-bold text-gray-700 px-1">Who sees this</legend>
+      <div class="flex flex-wrap gap-3">${sw.props.options.map((o) => `<label class="flex items-center gap-2 text-xs text-gray-800"><input type="checkbox" data-look-audience value="${esc(o.id)}" ${!l.audiences || l.audiences.includes(o.id) ? 'checked' : ''}> ${esc(o.label)}</label>`).join('')}</div>
+      <p class="text-xs text-gray-500 mt-1">The choices in this page's switch. Tick them all to show it to everyone.</p></fieldset>` : '';
+    if (!bg && !cols && !menu) return who;
+    return `${who}<details class="mt-4 border border-gray-200 rounded-lg p-3" ${l.background !== 'auto' || l.columns !== 'auto' || l.menuLabel ? 'open' : ''}>
       <summary class="text-xs font-bold text-gray-700 cursor-pointer">Look${onePage ? ' & menu' : ''}</summary>
       <div class="grid gap-3 md:grid-cols-2 mt-2">${bg}${cols}${menu}</div></details>`;
   }
@@ -757,6 +799,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (v('look-background') !== undefined) out.background = v('look-background');
     if (v('look-columns') !== undefined) out.columns = v('look-columns') === 'auto' ? 'auto' : Number(v('look-columns'));
     if (v('look-menu') !== undefined) out.menuLabel = v('look-menu').trim() || null;
+    if (form.querySelector('[data-look-audiences]')) {
+      const all = [...form.querySelectorAll('[data-look-audience]')];
+      const on = all.filter((el) => el.checked);
+      out.audiences = on.length === all.length ? [] : on.map((el) => el.value);
+    }
     return out;
   }
   /** Keep what is typed in the open form (props AND look) across a re-render. */
@@ -814,7 +861,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     let doc;
     try { doc = frame.contentDocument; } catch { return; }
     // The page the preview is showing, which may not be the one open in the list.
-    const pg = def() && (def().pages.find((x) => pathOf(x) === state.previewPath.split('#')[0]) || page());
+    const pg = def() && (def().pages.find((x) => pathOf(x) === state.previewPath.split(/[?#]/)[0]) || page());
     if (!doc || !pg) return;
     for (const sec of pg.sections) {
       const el = doc.getElementById(sec.id);
@@ -851,12 +898,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     social_feed: ['📣', 'Your latest posts published through Be More Swan'],
     blog_posts: ['📰', 'Your newest posts from your Blog Assistant'],
     listings: ['📅', 'An events calendar or a directory, from your Listings tab'],
+    switch: ['🔀', 'A switch at the top — visitors say who they are and the page changes to suit'],
+    tap_cards: ['👆', 'Example cards visitors can answer Yes or No to, to see how you work'],
+    tap_results: ['📊', 'Example results with a button that changes the numbers'],
     stays: ['🏡', 'Your holiday lets or B&B rooms, each with dates and prices'],
   };
   // The kinds of section in groups by what they are for (owner, 2026-11-10: one long list was hard to choose
   // from). A kind in no group is listed under "More"; a group with nothing this site offers is left out.
   const SECTION_GROUPS = [
-    ['Introduce your business', ['hero', 'text', 'features', 'steps']],
+    ['Introduce your business', ['hero', 'switch', 'text', 'features', 'steps', 'tap_cards', 'tap_results']],
     ['Sell, book and show what you offer', ['products', 'booking', 'stays', 'menu', 'listings']],
     ['Build trust', ['testimonials', 'reviews', 'gallery', 'faq']],
     ['Get people to act or get in touch', ['cta', 'contact', 'signup', 'hours']],
@@ -2201,7 +2251,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   function importLookLine(look) {
     if (!look) return '<p class="text-xs text-gray-700 mt-1">Look: we couldn\'t read your old site\'s colours, so your current design is kept — change it in Design.</p>';
     const sw = (hex, name) => (hex ? `<span class="inline-flex items-center gap-1 mr-2"><span class="inline-block w-3.5 h-3.5 rounded-full border border-gray-300 align-middle" style="background:${esc(hex)}"></span>${esc(name)}</span>` : '');
-    const pairs = { editorial: 'Fraunces & Inter', classic: 'Playfair Display & Lora', elegant: 'Cormorant Garamond & Work Sans', modern: 'Manrope', bold: 'Oswald & Inter', friendly: 'Nunito', tech: 'Space Grotesk & Inter', warm: 'DM Serif Display & Work Sans', serif: 'a classic serif', sans: 'a clean sans-serif' };
+    const pairs = { editorial: 'Fraunces & Inter', classic: 'Playfair Display & Lora', elegant: 'Cormorant Garamond & Work Sans', modern: 'Manrope', bold: 'Oswald & Inter', friendly: 'Nunito', tech: 'Space Grotesk & Inter', warm: 'DM Serif Display & Work Sans', expressive: 'Unbounded & Onest', characterful: 'Bricolage Grotesque & Onest', geometric: 'Outfit', startup: 'Plus Jakarta Sans', arty: 'Syne & Inter', poster: 'Montserrat', soft: 'Sora & Inter', serif: 'a classic serif', sans: 'a clean sans-serif' };
     return `<p class="text-xs text-gray-700 mt-1">Look: your old site's colours and lettering come across — ${sw(look.primaryColor, 'main colour')}${sw(look.backgroundColor, 'background')}${sw(look.textColor, 'words')}${sw(look.secondaryColor, 'second colour')}${sw(look.headerColor, 'header')}${sw(look.footerColor, 'footer')}${look.font ? `lettering ${esc(pairs[look.font] || look.font)}${look.headingFont && !String(pairs[look.font] || '').includes(look.headingFont) ? ` (closest to your ${esc(look.headingFont)})` : ''}` : ''}. Using this draft sets them in Design, where you can change them.</p>`;
   }
 

@@ -38,7 +38,7 @@ import {
 import { readBrandGuidelines } from '../../src/utils/brand-guidelines';
 import { normalizeBrandKit } from '../../src/utils/brand-kit';
 import { applyDesignCard, openDesign, saveDesign, copyDesignAtSize, downloadDesignPng, removePictureBackground, saveAsTemplate, useTemplate, downloadDesignPdf } from '../../src/utils/design-options';
-import { PRINT_BLEED_MM } from '../../src/config/flyer-vocab';
+import { PRINT_BLEED_MM, flyerWordList, flyerWordsRefusal } from '../../src/config/flyer-vocab';
 import { deleteDesignTemplate, listDesignTemplates } from '../../src/utils/design-templates';
 import { presignR2Attachment } from '../../src/utils/social-publish';
 import { DESIGN_EDIT_TYPE, designEditFromUiElement } from '../../src/utils/design-doc';
@@ -58,7 +58,7 @@ function json(statusCode: number, body: unknown) {
 function briefText(b: Pick<BriefRow, 'title' | 'message' | 'headline' | 'mood' | 'mustInclude' | 'flyerContent'>): string {
     // A flyer's own words are what gets printed, so they are checked too.
     const f = b.flyerContent ? normaliseFlyerContent(b.flyerContent) : null;
-    const flyer = f && f.ok ? [f.content.headline, f.content.subheading, ...f.content.points, f.content.offer, f.content.callToAction, f.content.dateLine] : [];
+    const flyer = f && f.ok ? flyerWordList(f.content) : [];
     return [b.title, b.message, b.headline, b.mood, b.mustInclude, ...flyer].filter(Boolean).join('\n');
 }
 
@@ -228,6 +228,9 @@ export default withLambda(async (event) => {
     if (action === 'create') {
         const designer = await requireDesigner(body.assistantId);
         if (!designer) return json(404, { error: 'Assistant not found.' });
+        // From the form, words that would be dropped are refused, so nothing typed is lost. A chat card already said what was cut.
+        const wontFit = body.purpose === 'flyer' && body.flyerContent && body.origin !== 'chat' ? flyerWordsRefusal(body.flyerContent) : null;
+        if (wontFit) return json(400, { error: wontFit });
         const n = normaliseBrief(body);
         if (!n.ok) return json(400, { error: n.error });
         // A flyer whose words arrived without contact details (a chat card never carries them): fill
@@ -261,6 +264,8 @@ export default withLambda(async (event) => {
         if (brief.status === 'cancelled') return json(409, { error: 'This brief was cancelled.' });
         // Its PDF is made and no more rounds run, so new words here would never reach the printed flyer.
         if (brief.purpose === 'flyer' && brief.status === 'approved') return json(409, { error: 'This flyer is finished. Press "Change this flyer" to make a new version.' });
+        const wontFit = brief.purpose === 'flyer' && body.flyerContent ? flyerWordsRefusal(body.flyerContent) : null;
+        if (wontFit) return json(400, { error: wontFit });
         // Merge over the stored brief, then normalise the whole thing: an edit cannot produce a brief
         // that create would have refused.
         const merged = {

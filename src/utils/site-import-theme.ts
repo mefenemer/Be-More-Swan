@@ -45,6 +45,7 @@ export interface ImportedLook {
 const PAIR_BY_HEADING: Record<string, FontKey> = {
     fraunces: 'editorial', 'playfair display': 'classic', 'cormorant garamond': 'elegant', cormorant: 'elegant',
     manrope: 'modern', oswald: 'bold', nunito: 'friendly', 'nunito sans': 'friendly', 'space grotesk': 'tech', 'dm serif display': 'warm',
+    unbounded: 'expressive', 'bricolage grotesque': 'characterful', outfit: 'geometric', 'plus jakarta sans': 'startup', syne: 'arty', montserrat: 'poster', sora: 'soft',
 };
 const SERIF_HINT = /serif|georgia|garamond|times|baskerville|caslon|didot|bodoni|merriweather|lora|playfair|libre|crimson|spectral|cormorant|fraunces|domine|bitter|slab/i;
 const SANS_HINT = /sans|inter|helvetica|arial|roboto|lato|open sans|montserrat|poppins|raleway|work sans|source sans|system-ui|segoe|dm sans|figtree|outfit|plus jakarta/i;

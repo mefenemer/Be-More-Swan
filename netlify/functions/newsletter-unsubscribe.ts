@@ -24,7 +24,7 @@
 
 import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
-import { newsletterIssues, newsletterSends, newsletterSequenceEnrolments, organisations } from '../../db/schema';
+import { audienceContacts, newsletterIssues, newsletterSends, newsletterSequenceEnrolments, organisations } from '../../db/schema';
 import { setContactStatus } from '../../src/utils/audience-store';
 import { applyPreference, parseChoice, PREFERENCE_OPTIONS } from '../../src/utils/audience-preferences';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
@@ -90,6 +90,7 @@ export default withLambda(async (event) => {
                 sendId: newsletterSends.id,
                 organisationId: newsletterSends.organisationId,
                 issueId: newsletterSends.issueId,
+                contactId: newsletterSends.contactId,
                 email: newsletterSends.email,
                 senderName: organisations.name,
             })
@@ -117,7 +118,7 @@ export default withLambda(async (event) => {
             .limit(1);
 
         const row = sendRow
-            ? { ...sendRow, contactId: null as number | null, fromSequence: false }
+            ? { ...sendRow, fromSequence: false }
             : seqRow
                 ? { sendId: null as number | null, issueId: null as number | null, ...seqRow, fromSequence: true }
                 : null;
@@ -159,15 +160,28 @@ export default withLambda(async (event) => {
         // reader's behalf. Only a submitted form can carry a choice; anything else unsubscribes.
         const choice = oneClick ? 'unsubscribe' : (parseChoice(new URLSearchParams(event.body || '').get('choice')) ?? 'unsubscribe');
 
+        // The address this email went to — and, if the tenant has since corrected that contact's
+        // address (changeContactEmail), the one they hold now. Without it, "stop" pressed in an
+        // older email would match nobody and the emails would carry on to the new address.
+        const [holder] = row.contactId ? await db
+            .select({ email: audienceContacts.email })
+            .from(audienceContacts)
+            .where(and(eq(audienceContacts.id, row.contactId), eq(audienceContacts.organisationId, row.organisationId)))
+            .limit(1) : [];
+        const addresses = [...new Set([row.email, holder?.email].filter((e): e is string => !!e))];
+
         if (choice !== 'unsubscribe') {
-            const result = await applyPreference(db, {
-                organisationId: row.organisationId,
-                email: row.email,
-                contactId: row.contactId,
-                choice,
-                channel: 'email_link',
-                issueId: row.issueId,
-            });
+            let result: Awaited<ReturnType<typeof applyPreference>> = null;
+            for (const email of addresses) {
+                result = await applyPreference(db, {
+                    organisationId: row.organisationId,
+                    email,
+                    contactId: row.contactId,
+                    choice,
+                    channel: 'email_link',
+                    issueId: row.issueId,
+                }) ?? result;
+            }
             // No contact row means the person was erased. Nothing to pause, and nothing that could
             // email them either — so this is a success from where they are standing.
             return page(200, 'That is saved',
@@ -177,27 +191,29 @@ export default withLambda(async (event) => {
         // ⚠️ The audience row is the source of truth for every assistant, so this is the write that
         // matters — not the ledger row below. setContactStatus records the consent event in the
         // same transaction, so an unsubscribe can never exist without evidence of how it happened.
-        await setContactStatus(db, {
-            organisationId: row.organisationId,
-            email: row.email,
-            status: 'unsubscribed',
-            event: 'unsubscribed',
-            channel: oneClick ? 'one_click' : 'email_link',
-            issueId: row.issueId,
-            evidence: oneClick
-                ? 'RFC 8058 one-click unsubscribe (List-Unsubscribe-Post)'
-                : 'Clicked the unsubscribe link in a newsletter',
-        });
+        for (const email of addresses) {
+            await setContactStatus(db, {
+                organisationId: row.organisationId,
+                email,
+                status: 'unsubscribed',
+                event: 'unsubscribed',
+                channel: oneClick ? 'one_click' : 'email_link',
+                issueId: row.issueId,
+                evidence: oneClick
+                    ? 'RFC 8058 one-click unsubscribe (List-Unsubscribe-Post)'
+                    : 'Clicked the unsubscribe link in a newsletter',
+            });
 
-        // Stop anything already queued. The consent check at send time would catch them anyway —
-        // this closes the enrolment at the same moment, so "why did this stop?" is answerable from
-        // the row rather than inferable from an absence.
-        await haltEnrolmentsForContact(db, {
-            organisationId: row.organisationId,
-            contactId: row.contactId,
-            email: row.email,
-            reason: 'unsubscribed',
-        });
+            // Stop anything already queued. The consent check at send time would catch them anyway —
+            // this closes the enrolment at the same moment, so "why did this stop?" is answerable from
+            // the row rather than inferable from an absence.
+            await haltEnrolmentsForContact(db, {
+                organisationId: row.organisationId,
+                contactId: email === holder?.email ? row.contactId : null,
+                email,
+                reason: 'unsubscribed',
+            });
+        }
 
         // Best-effort reporting. The person is already unsubscribed; a failure here costs a number
         // on a dashboard, and must not turn a completed unsubscribe into an error page.

@@ -108,7 +108,7 @@ check('the old settings panel writes THROUGH the definition, not beside it', () 
 // ── 4. The server decides ───────────────────────────────────────────────────
 
 check('answers are validated against the stored definition before anything is written', () => {
-    const sub = PUBLIC.slice(landmark(PUBLIC, 'const checked = validateAnswers(def, rawAnswers'));
+    const sub = PUBLIC.slice(landmark(PUBLIC, 'const checked = validateAnswers(stepOne ? firstStepOf(def) : def, rawAnswers'));
     assert.ok(landmark(sub, 'if (!checked.ok)') < landmark(sub, 'upsertContact('));
     assert.match(PUBLIC, /customFields: answers\.custom/);
 });
@@ -129,7 +129,7 @@ check('tags wait for confirmation on double opt-in, and apply at once on single'
 check('a linked campaign starts, and replaces the welcome sequence unless told otherwise', () => {
     const fn = ENGINE.slice(landmark(ENGINE, 'export async function enrolAfterSignup'), landmark(ENGINE, 'export async function haltEnrolmentsForContact'));
     assert.match(fn, /if \(args\.formSequenceId\) await enrolInSequence/);
-    assert.match(fn, /if \(!args\.formSequenceId \|\| !args\.skipWelcome\) await enrolInWelcomeSequence/);
+    assert.match(fn, /if \(args\.formSequenceId \? !args\.skipWelcome : !inSegmentFlow\) await enrolInWelcomeSequence/);
     assert.match(BUILDER, /d\.campaign\.skipWelcome = !!d\.campaign\.sequenceId;/, 'linking defaults to REPLACE (decision D2)');
 });
 

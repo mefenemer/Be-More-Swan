@@ -23,9 +23,10 @@ import {
 } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import {
-    buildSegmentCondition, checkRuleReferences, describeRules, parseRules,
+    buildSegmentCondition, checkRuleReferences, contactSource, describeRules, parseRules,
 } from '../../src/utils/audience-segment-rules';
 import { previewSegmentRules } from '../../src/utils/audience-segment-preview';
+import { flowsUsingSegment, holdNewMatches } from '../../src/utils/newsletter-segment-flow';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const json = (statusCode: number, obj: unknown) => ({
@@ -129,7 +130,14 @@ export default withLambda(async (event: HandlerEvent) => {
             });
         }
 
-        return json(200, { segments });
+        // Every source this audience uses, for the pickers: a tenant can name their own.
+        let sources: string[] = [];
+        try {
+            sources = (await db.selectDistinct({ source: contactSource }).from(audienceContacts)
+                .where(eq(audienceContacts.organisationId, ctx.organisationId)).limit(200)).map((r) => r.source);
+        } catch (err) { console.error('[audience-segments] sources failed to load', { orgId: ctx.organisationId, err }); }
+
+        return json(200, { segments, sources });
     }
 
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });
@@ -201,10 +209,15 @@ export default withLambda(async (event: HandlerEvent) => {
         const refError = await checkRuleReferences(db, orgId, body.rules);
         if (refError) return json(400, { error: refError });
 
-        const [updated] = await db.update(audienceSegments)
-            .set({ kind: 'dynamic', rules: parsed.rules, updatedAt: new Date() })
-            .where(and(eq(audienceSegments.id, id), eq(audienceSegments.organisationId, orgId)))
-            .returning({ id: audienceSegments.id });
+        const updated = await db.transaction(async (tx) => {
+            // An email flow may start from this segment: a wider rule must not email everyone it lets in.
+            await holdNewMatches(tx as unknown as typeof db, { organisationId: orgId, segmentId: id, newRules: parsed.rules });
+            const [row] = await tx.update(audienceSegments)
+                .set({ kind: 'dynamic', rules: parsed.rules, updatedAt: new Date() })
+                .where(and(eq(audienceSegments.id, id), eq(audienceSegments.organisationId, orgId)))
+                .returning({ id: audienceSegments.id });
+            return row;
+        });
         if (!updated) return json(404, { error: 'Segment not found.' });
         return json(200, { updated: true, description: describeRules(parsed.rules) });
     }
@@ -230,6 +243,11 @@ export default withLambda(async (event: HandlerEvent) => {
     if (action === 'delete') {
         const id = Number(body.id || '');
         if (!Number.isFinite(id) || !id) return json(400, { error: 'Invalid segment.' });
+
+        const inUse = await flowsUsingSegment(db, orgId, id);
+        if (inUse.length) {
+            return json(409, { code: 'USED_BY_FLOW', error: `${inUse.map((n) => `"${n}"`).join(', ')} ${inUse.length === 1 ? 'is an email flow that is' : 'are email flows that are'} switched on and ${inUse.length === 1 ? 'depends' : 'depend'} on this. Switch ${inUse.length === 1 ? 'it' : 'them'} off or change ${inUse.length === 1 ? 'its' : 'their'} settings first.` });
+        }
 
         const [deleted] = await db.delete(audienceSegments)
             .where(and(eq(audienceSegments.id, id), eq(audienceSegments.organisationId, orgId)))

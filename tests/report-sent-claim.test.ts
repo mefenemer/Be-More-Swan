@@ -128,7 +128,7 @@ assert.strictEqual(reportClaimNeedsCard(PROD_1, { talk: false, uiElement: null, 
         "reportState = 'unknown';",
         "if (reportState === 'unanswered' && !reportCardRecent) reportState = 'none';",
         'reportClaimNeedsCard(parsed.content, { talk, uiElement: parsed.uiElement, state: reportState })',
-        'reportRetry ? REPORT_CARD_RETRY : CARD_FORMAT_RETRY',
+        'reportRetry ? REPORT_CARD_RETRY : designClaim ? DESIGN_START_RETRY : CARD_FORMAT_RETRY',
         't === SUPPORT_CARD_TYPE || (!reparsed.uiElement && reparsed.content.trim() && !replyClaimsReportSent(reparsed.content))',
         'reportClaimReply(content, { talk, hasSupportCard, state: reportState })',
     ]) assert.ok(src.includes(marker), marker);

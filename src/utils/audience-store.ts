@@ -11,9 +11,12 @@
 // ⚠️ Reads are NOT here. "May we email this person" is src/utils/audience-consent.ts, and it is the
 // only thing allowed to answer that question.
 
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { audienceConsentEvents, audienceContactSegments, audienceContacts, audienceSegments } from '../../db/schema';
+import {
+    audienceConfirmations, audienceConsentEvents, audienceContactSegments, audienceContacts, audienceSegments,
+    leadOptOuts, newsletterSends, newsletterSequenceEnrolments,
+} from '../../db/schema';
 import { cleanName, looksLikeEmail, normaliseEmail } from './audience-contacts';
 import { emitWebhook, type WebhookEvent } from './webhooks';
 
@@ -260,6 +263,104 @@ export async function setContactStatus(
         }
     }
     return result;
+}
+
+/** Marks a consent event as an address correction. The event itself is 'manual_added' — this address was put here by hand. */
+export const EMAIL_CHANGE_CHANNEL = 'email_change';
+
+/**
+ * Move a contact to a different email address, keeping their history, segments and tags.
+ *
+ * The address is the key almost everything else looks people up by, so changing it alone would:
+ *   - free an address that UNSUBSCRIBED (or bounced, or complained) to be re-added by the next form.
+ *     The block is kept on the old address first, exactly as THE DELETE RULE does it;
+ *   - let a confirmation link sent to the OLD inbox confirm the NEW one, so open ones are dropped;
+ *   - strand emails already queued, and the campaign they are part-way through, on an address that is
+ *     no longer in the Audience — both move with them.
+ *
+ * ⚠️ It never lifts a refusal: unsubscribed, complained and suppressed all carry over. A BOUNCE is a
+ * fact about the old address, not about the person, so it does not — they return to whatever they
+ * were before it. And proof that the old inbox was confirmed says nothing about the new one, so the
+ * consent basis becomes the tenant's own word.
+ */
+export async function changeContactEmail(
+    db: Db,
+    args: { organisationId: number; contactId: number; email: string; userId: number },
+): Promise<'changed' | 'unchanged' | 'taken' | 'not_found'> {
+    const email = normaliseEmail(args.email);
+    if (!looksLikeEmail(email)) throw new Error('Refusing to store an unusable address.');
+    const mine = and(eq(audienceContacts.id, args.contactId), eq(audienceContacts.organisationId, args.organisationId));
+
+    let backInUse = false;
+    try {
+        const outcome = await db.transaction(async (tx: any) => {
+            const [c] = await tx.select({
+                email: audienceContacts.email, status: audienceContacts.status,
+                consentBasis: audienceContacts.consentBasis, confirmedAt: audienceContacts.confirmedAt,
+            }).from(audienceContacts).where(mine).for('update');
+            if (!c) return 'not_found' as const;
+            if (c.email === email) return 'unchanged' as const;
+
+            const now = new Date();
+            const bounced = c.status === 'bounced';
+            const consented = !!c.confirmedAt || (!!c.consentBasis && c.consentBasis !== 'double_opt_in');
+            const status = bounced ? (consented ? 'subscribed' : 'pending') : c.status;
+            await tx.update(audienceContacts).set({
+                email,
+                status,
+                ...(status === 'subscribed' ? { consentBasis: 'manual_entry' } : {}),
+                updatedAt: now,
+            }).where(mine);
+
+            if (['unsubscribed', 'complained', 'bounced', 'suppressed'].includes(c.status)) {
+                await tx.insert(leadOptOuts).values({
+                    organisationId: args.organisationId,
+                    email: c.email,
+                    reason: `audience_${c.status}`,
+                    source: 'manual',
+                    matchedRule: 'audience_contact_email_changed',
+                    evidence: `Contact moved to a new address while '${c.status}'; the block is kept so the old address cannot be re-added silently.`,
+                }).onConflictDoNothing();
+            }
+
+            await tx.delete(audienceConfirmations).where(and(
+                eq(audienceConfirmations.contactId, args.contactId), isNull(audienceConfirmations.confirmedAt)));
+            await tx.update(newsletterSequenceEnrolments).set({ email, updatedAt: now }).where(and(
+                eq(newsletterSequenceEnrolments.organisationId, args.organisationId),
+                eq(newsletterSequenceEnrolments.contactId, args.contactId),
+                eq(newsletterSequenceEnrolments.state, 'active')));
+            // An issue holds one row per address. Where the new address already has one (somebody
+            // deleted and re-added), the queued copy stays put and the consent check skips it.
+            await tx.update(newsletterSends).set({ email, updatedAt: now }).where(and(
+                eq(newsletterSends.organisationId, args.organisationId),
+                eq(newsletterSends.contactId, args.contactId),
+                eq(newsletterSends.status, 'queued'),
+                sql`NOT EXISTS (SELECT 1 FROM newsletter_sends other WHERE other.issue_id = ${newsletterSends.issueId} AND other.email = ${email})`));
+
+            await tx.insert(audienceConsentEvents).values({
+                organisationId: args.organisationId,
+                contactId: args.contactId,
+                email,
+                event: 'manual_added',
+                channel: EMAIL_CHANGE_CHANNEL,
+                evidence: `Email address changed from ${c.email} to ${email} by user ${args.userId} from the Audience page.`,
+            });
+            backInUse = bounced && status === 'subscribed';
+            return 'changed' as const;
+        });
+        if (backInUse) {
+            await emitWebhook(db, {
+                organisationId: args.organisationId,
+                event: 'contact.subscribed',
+                data: { email, status: 'subscribed', contactId: args.contactId, reason: EMAIL_CHANGE_CHANNEL },
+            });
+        }
+        return outcome;
+    } catch (err) {
+        const code = (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
+        if (code === '23505') return 'taken';
+        throw err;
+    }
 }
 
 /** Only these four statuses are worth telling somebody else about. */

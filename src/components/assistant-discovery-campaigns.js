@@ -23,7 +23,7 @@
 
   const API = '/.netlify/functions/discovery-campaigns';
   // briefCampaignId / brief hold the Phase 0 review step between generate_brief and approve_brief.
-  const state = { assistantId: null, cfg: null, overlay: null, searchConfigured: true, briefCampaignId: null, brief: null };
+  const state = { assistantId: null, cfg: null, overlay: null, searchConfigured: true, trialSearches: null, briefCampaignId: null, brief: null };
 
   function esc(value) {
     return String(value ?? '')
@@ -356,10 +356,18 @@
       <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs font-semibold text-amber-800">
         No web search provider is connected yet — campaigns will run but find nothing until one is set up.
       </div>`;
+    // Free trial only: say how many searches are left before one is spent, not after.
+    const t = state.trialSearches;
+    const trial = !t ? '' : `
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs font-semibold text-amber-800">
+        ${t.used >= t.limit
+          ? `You have used all ${esc(t.limit)} lead searches in your free trial. Choose a plan on the Billing page to keep searching.`
+          : `Your free trial includes ${esc(t.limit)} lead searches. You have used ${esc(t.used)}.`}
+      </div>`;
     const list = campaigns.length
       ? `<div class="space-y-3">${campaigns.map(campaignCard).join('')}</div>`
       : `<p class="text-sm text-gray-400 text-center py-4">No campaigns yet — describe your first one above.</p>`;
-    setBody(`<div class="space-y-4">${warn}${form()}<div><p class="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Your campaigns</p>${list}</div></div>`);
+    setBody(`<div class="space-y-4">${warn}${trial}${form()}<div><p class="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Your campaigns</p>${list}</div></div>`);
     wire();
   }
 
@@ -381,7 +389,8 @@
   async function refresh() {
     setBody('<p class="text-sm text-gray-400 py-8 text-center">Loading…</p>');
     try {
-      const { campaigns, searchConfigured } = await call('list');
+      const { campaigns, searchConfigured, trialSearches } = await call('list');
+      state.trialSearches = trialSearches || null;
       state.searchConfigured = searchConfigured !== false;
       render(campaigns || []);
     } catch (err) {

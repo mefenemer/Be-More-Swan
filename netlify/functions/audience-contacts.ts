@@ -5,7 +5,7 @@
 //   GET    ?id=<n>                → one contact + its segments + its consent timeline + its issues
 //   GET    [?status=&segmentId=&q=]  → the list, plus per-status counts for the header
 //   POST   { action: 'create' }   → add one contact by hand
-//   POST   { action: 'update' }   → edit name/company/phone
+//   POST   { action: 'update' }   → edit email/name/company/phone/source/timezone/custom fields, and how often they are emailed
 //   POST   { action: 'status' }   → unsubscribe / resubscribe (writes the consent event too)
 //   POST   { action: 'segment' }  → add/remove contacts to a segment (bulk)
 //   POST   { action: 'import' }   → one chunk of a CSV import
@@ -28,13 +28,15 @@ import {
 } from '../../db/schema';
 import { cleanName, looksLikeEmail, normaliseEmail } from '../../src/utils/audience-contacts';
 import {
-    addToSegment, bulkUpsertContacts, recordConsentEvent, recordConsentEvents, removeFromSegment,
+    addToSegment, bulkUpsertContacts, changeContactEmail, recordConsentEvent, recordConsentEvents, removeFromSegment,
     setContactStatus, upsertContact, type BulkUpsertRow, type ContactStatus,
 } from '../../src/utils/audience-store';
+import { applyPreference, parseChoice } from '../../src/utils/audience-preferences';
+import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import { resolveImportStatus } from '../../src/config/audience-import-status';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
 import { SKIP_REASON_LABEL, type AudienceSkipReason } from '../../src/utils/audience-consent';
-import { buildSegmentCondition } from '../../src/utils/audience-segment-rules';
+import { buildSegmentCondition, cleanSource, contactSource, withCameFrom } from '../../src/utils/audience-segment-rules';
 import { dynamicSegmentIdsByContact } from '../../src/utils/audience-segment-membership';
 import { audienceCustomFields } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
@@ -49,6 +51,7 @@ const json = (statusCode: number, obj: unknown) => ({
 /** Roles allowed to change the audience. A viewer can read it and nothing else. */
 const WRITE_ROLES = ['owner', 'admin', 'member'];
 const DESTRUCTIVE_ROLES = ['owner', 'admin'];
+const SOURCE_ERROR = 'Give the source a name of up to 60 characters.';
 
 // ⚠️ A deliberate exception to the "lists are client-paged, never a server LIMIT" rule, and the
 // reason is scale: every other list in this product is tens or hundreds of rows, and an audience is
@@ -218,7 +221,12 @@ export default withLambda(async (event: HandlerEvent) => {
             const history = await sendHistory(db, orgId, id, contact.email);
 
             return json(200, {
-                contact, segments, timeline,
+                contact: {
+                    ...contact,
+                    source: String((contact.sourceDetail as { cameFrom?: string } | null)?.cameFrom || '') || contact.source,
+                    addedVia: contact.source,
+                },
+                segments, timeline,
                 newsletters: history.rows,
                 newslettersUnavailable: history.unavailable,
             });
@@ -230,7 +238,7 @@ export default withLambda(async (event: HandlerEvent) => {
             try {
                 const rows = await db.execute<{ week: string; source: string; n: number }>(sql`
                     SELECT to_char(date_trunc('week', ${audienceContacts.createdAt}), 'YYYY-MM-DD') AS week,
-                           ${audienceContacts.source} AS source, count(*)::int AS n
+                           ${contactSource} AS source, count(*)::int AS n
                       FROM ${audienceContacts}
                      WHERE ${audienceContacts.organisationId} = ${orgId}
                        AND ${audienceContacts.createdAt} >= date_trunc('week', now()) - interval '11 weeks'
@@ -315,7 +323,7 @@ export default withLambda(async (event: HandlerEvent) => {
 
         const filters = [eq(audienceContacts.organisationId, orgId)];
         if (status) filters.push(eq(audienceContacts.status, status));
-        if (source) filters.push(eq(audienceContacts.source, source));
+        if (source) filters.push(sql`${contactSource} = ${source}`);
         if (joinedFrom) filters.push(sql`${audienceContacts.createdAt} >= ${joinedFrom.toISOString()}::timestamptz`);
         if (joinedTo) filters.push(sql`${audienceContacts.createdAt} < (${joinedTo.toISOString()}::timestamptz + interval '1 day')`);
         // Engagement presets compile through the SAME rule compiler a segment uses, so "Saved as a
@@ -355,7 +363,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 company: audienceContacts.company,
                 phone: audienceContacts.phone,
                 status: audienceContacts.status,
-                source: audienceContacts.source,
+                source: contactSource,
                 consentBasis: audienceContacts.consentBasis,
                 confirmedAt: audienceContacts.confirmedAt,
                 unsubscribedAt: audienceContacts.unsubscribedAt,
@@ -613,6 +621,8 @@ export default withLambda(async (event: HandlerEvent) => {
     if (action === 'create') {
         const email = normaliseEmail(body.email);
         if (!looksLikeEmail(email)) return json(400, { error: 'Enter a valid email address.' });
+        const cameFrom = body.source ? cleanSource(body.source) : null;
+        if (body.source && !cameFrom) return json(400, { error: SOURCE_ERROR });
 
         // A hand-added contact is 'subscribed' on the tenant's own say-so — they are asserting they
         // have a relationship with this person. That assertion is recorded as 'manual_entry', which
@@ -628,8 +638,19 @@ export default withLambda(async (event: HandlerEvent) => {
             source: 'manual',
             consentBasis: 'manual_entry',
             confirmedAt: new Date(),
-            sourceDetail: body.via === 'chat' ? { addedBy: ctx.userId, via: 'chat' } : { addedBy: ctx.userId },
+            sourceDetail: {
+                addedBy: ctx.userId,
+                ...(body.via === 'chat' ? { via: 'chat' } : {}),
+                ...(cameFrom && cameFrom !== 'manual' ? { cameFrom } : {}),
+            },
         });
+
+        // Somebody already here keeps their source_detail on an upsert, so a source that was picked
+        // ("Added by hand" is only the dialog's default) is set on its own.
+        if (!res.created && cameFrom && cameFrom !== 'manual') {
+            await db.update(audienceContacts).set({ sourceDetail: withCameFrom(cameFrom) })
+                .where(and(eq(audienceContacts.id, res.id), eq(audienceContacts.organisationId, orgId)));
+        }
 
         await recordConsentEvent(db, {
             organisationId: orgId,
@@ -658,13 +679,35 @@ export default withLambda(async (event: HandlerEvent) => {
         const id = Number(body.id || '');
         if (!Number.isFinite(id) || !id) return json(400, { error: 'Invalid contact id.' });
 
-        // Only the descriptive fields. Status changes go through 'status' so they can never happen
+        // Everything that can be refused is checked before anything is saved.
+        const timezone = String(body.timezone ?? '').trim();
+        if (timezone && !isValidTimezone(timezone)) return json(400, { error: 'Choose a valid timezone.' });
+        const emails = 'emails' in body ? parseChoice(body.emails) : null;
+        // Unsubscribing has its own action, which also stops their campaigns.
+        if ('emails' in body && (!emails || emails === 'unsubscribe')) return json(400, { error: 'Choose how often to email them.' });
+
+        const cameFrom = 'source' in body ? cleanSource(body.source) : null;
+        if ('source' in body && !cameFrom) return json(400, { error: SOURCE_ERROR });
+
+        // The address first, on its own: it can still be refused, and nothing else should have been
+        // saved when it is.
+        if ('email' in body) {
+            if (!looksLikeEmail(body.email)) return json(400, { error: 'Enter a valid email address.' });
+            const moved = await changeContactEmail(db, { organisationId: orgId, contactId: id, email: body.email, userId: ctx.userId });
+            if (moved === 'not_found') return json(404, { error: 'Contact not found.' });
+            if (moved === 'taken') return json(409, { error: 'Someone else in your audience already has that email address. Nothing was saved.' });
+        }
+
+        // The descriptive fields. Status changes go through 'status' so they can never happen
         // without a consent event beside them.
         const patch: Record<string, unknown> = { updatedAt: new Date() };
         if ('firstName' in body) patch.firstName = cleanName(body.firstName);
         if ('lastName' in body) patch.lastName = cleanName(body.lastName);
         if ('company' in body) patch.company = cleanName(body.company);
         if ('phone' in body) patch.phone = cleanName(body.phone);
+        if ('timezone' in body) patch.timezone = timezone || null;
+        // Beside how they were added, never over it (contactSource). Choosing that again clears it.
+        if (cameFrom) patch.sourceDetail = withCameFrom(cameFrom);
 
         // The tenant's own columns. MERGED into what is already there, through the same allow-list
         // the import uses — sending one field must not erase the others, and a key nobody defined
@@ -692,8 +735,13 @@ export default withLambda(async (event: HandlerEvent) => {
 
         const [updated] = await db.update(audienceContacts).set(patch)
             .where(and(eq(audienceContacts.id, id), eq(audienceContacts.organisationId, orgId)))
-            .returning({ id: audienceContacts.id });
+            .returning({ id: audienceContacts.id, email: audienceContacts.email });
         if (!updated) return json(404, { error: 'Contact not found.' });
+        if (emails) {
+            await applyPreference(db, {
+                organisationId: orgId, email: updated.email, contactId: id, choice: emails, channel: 'admin', byUserId: ctx.userId,
+            });
+        }
         return json(200, { updated: true });
     }
 

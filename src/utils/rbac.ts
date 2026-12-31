@@ -129,6 +129,14 @@ export function requirePermission(
 }
 
 /**
+ * Our own admin accounts never buy a plan: create-plan-checkout-intent refuses them. check-capacity
+ * reports the same answer, so the workspace never hard-gates them behind a picker that cannot work.
+ */
+export function isPlanGateExempt(role: string | null | undefined): boolean {
+    return role === 'admin' || role === 'super_admin';
+}
+
+/**
  * Checks whether a role is a valid admin role (i.e. can access the admin portal at all).
  */
 export function isAdminRole(role: string | null | undefined): boolean {

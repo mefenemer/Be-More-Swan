@@ -25,7 +25,8 @@ import { SOCIAL_PLATFORMS, type SocialPlatform } from '../config/platform-format
  * we host ourselves (/site-fonts — no visitor is sent to Google), drawn by site-render.ts FONT_PAIRS.
  */
 export type FontKey = 'sans' | 'serif' | 'rounded' | 'system'
-    | 'editorial' | 'classic' | 'elegant' | 'modern' | 'bold' | 'friendly' | 'tech' | 'warm';
+    | 'editorial' | 'classic' | 'elegant' | 'modern' | 'bold' | 'friendly' | 'tech' | 'warm'
+    | 'expressive' | 'characterful' | 'geometric' | 'startup' | 'arty' | 'poster' | 'soft';
 export type SpacingKey = 'compact' | 'regular' | 'airy';
 export type HeaderKey = 'standard' | 'centered';
 export type RadiusKey = 'none' | 'small' | 'medium' | 'large';
@@ -262,6 +263,41 @@ export interface ListingsProps { heading: string | null; intro: string | null; k
  * has its own page at /stays/<slug> with its calendar; booking starts at /_book?stay=<id>.
  */
 export interface StaysProps { heading: string | null; intro: string | null; stayIds: number[]; buttonLabel: string; }
+/**
+ * A switch at the top of a page: "I'm an influencer / I'm a business" (owner, 2026-12-31). Each option
+ * is an audience; any section on the page can be shown to some of them only (SectionLook.audiences), so
+ * the page changes as the visitor picks — with no script (radio buttons and CSS, site-render.ts). The
+ * first option is picked unless the address says otherwise (?for=<option id>). `color` repaints the
+ * page's main colour for that audience; null keeps the site's own.
+ */
+export interface SwitchOption { id: string; label: string; color: string | null; }
+export interface SwitchProps { label: string; options: SwitchOption[]; }
+/**
+ * Example cards a visitor can answer (owner, 2026-12-31): each card shows a picture, a title and a line,
+ * with a No and a Yes button. Yes shows the yes words; No asks why (`reasons`, each with its own reply),
+ * or shows the no words when there are no reasons. Nothing is sent or stored — it shows how the business
+ * works. No script. `besideHero` puts it in the opening section above it, in place of a picture.
+ */
+export interface TapReason { label: string; reply: string; }
+export interface TapCardsProps {
+    heading: string | null; intro: string | null; besideHero: boolean;
+    items: Array<{ title: string; body: string; image?: Image | null }>;
+    noLabel: string; yesLabel: string;
+    yesTitle: string; yesBody: string | null;
+    noTitle: string; noBody: string | null; reasons: TapReason[];
+    replyTitle: string; nextLabel: string; caption: string | null;
+}
+/**
+ * Example results with a button that changes them (owner, 2026-12-31): a big number ("7 of 20 said yes"),
+ * bars, and a tip whose button shows the after figures ("Raise it to £150" → 10). No script. The figures
+ * are the owner's own example, so `caption` says they are one.
+ */
+export interface TapResultsProps {
+    heading: string | null; intro: string | null; besideHero: boolean;
+    count: number; countAfter: number; countLabel: string;
+    items: Array<{ label: string; before: number; after: number }>;
+    tip: string; buttonLabel: string; tipAfter: string; buttonAfterLabel: string; caption: string | null;
+}
 export interface HoursProps { heading: string | null; intro: string | null; showHours: boolean; showContact: boolean; showAddress: boolean; }
 /** 'class': classes and events — dated sessions with places (class-sessions.ts), not times from opening hours. */
 export type BookingSectionKind = 'appointment' | 'consultation' | 'table' | 'class';
@@ -275,7 +311,9 @@ export interface ProductsProps { heading: string | null; intro: string | null; p
  * applies to grid sections (features, steps, testimonials, products); `menuLabel` makes the section
  * a menu entry on a one-page site (the menu links down the page to it).
  */
-export interface SectionLook { background: 'auto' | 'plain' | 'soft' | 'brand' | 'gradient'; columns: 'auto' | 2 | 3; menuLabel: string | null; }
+export interface SectionLook { background: 'auto' | 'plain' | 'soft' | 'brand' | 'gradient'; columns: 'auto' | 2 | 3; menuLabel: string | null;
+    /** Only for these options of the page's switch (SwitchOption ids). Absent = everyone. */
+    audiences?: string[]; }
 export const DEFAULT_LOOK: SectionLook = { background: 'auto', columns: 'auto', menuLabel: null };
 
 export type Section = SectionBody & { look?: SectionLook };
@@ -298,9 +336,12 @@ export type SectionBody =
     | { id: string; type: 'social_feed'; props: SocialFeedProps }
     | { id: string; type: 'blog_posts'; props: BlogPostsProps }
     | { id: string; type: 'listings'; props: ListingsProps }
-    | { id: string; type: 'stays'; props: StaysProps };
+    | { id: string; type: 'stays'; props: StaysProps }
+    | { id: string; type: 'switch'; props: SwitchProps }
+    | { id: string; type: 'tap_cards'; props: TapCardsProps }
+    | { id: string; type: 'tap_results'; props: TapResultsProps };
 export type SectionType = SectionBody['type'];
-export const SECTION_TYPES: readonly SectionType[] = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays'];
+export const SECTION_TYPES: readonly SectionType[] = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays', 'switch', 'tap_cards', 'tap_results'];
 
 export interface SitePageDef {
     id: string;
@@ -348,12 +389,13 @@ export interface SiteRedirect { from: string; to: string; }
 export const LIMITS = {
     siteName: 80, description: 170, locality: 80, email: 254, phone: 30,
     pageTitle: 80, seoTitle: 65, seoDescription: 170, slug: 80,
-    redirects: 100, sectionsPerPage: 20, navItems: 7, navChildren: 12, navLabel: 30, navChildLabel: 48, footer: 300,
+    redirects: 100, sectionsPerPage: 40, navItems: 7, navChildren: 12, navLabel: 30, navChildLabel: 48, footer: 300,
     headline: 120, subheadline: 300, eyebrow: 40, ctaLabel: 40, href: 500, alt: 150,
     itemTitle: 80, itemBody: 400, intro: 300, textBody: 3000, faqItems: 15, q: 200, a: 1000,
     features: 9, stepsMin: 2, steps: 6, testimonials: 9, quote: 500, personName: 80, personDetail: 80,
     buttonLabel: 40, products: 12, productName: 80, productDescription: 400,
     menuGroups: 12, menuItems: 100, menuNote: 300, galleryImages: 24, caption: 150, reviewsShown: 12, socialPosts: 12, blogPosts: 12, listingsShown: 60, listingCategories: 20, listingCategory: 40,
+    switchOptionsMin: 2, switchOptions: 4, tapCards: 6, tapReasons: 6, tapLabel: 30, tapText: 200, tapBars: 6, tapFigure: 9999,
     /** Pence. Stripe's GBP minimum is 30p; the ceiling is a sanity bound for a small-business shop. */
     minPrice: 30, maxPrice: 1_000_000,
 } as const;
@@ -436,6 +478,8 @@ export function cleanHref(v: unknown): string | null {
     const s = cleanText(v, LIMITS.href);
     if (!s) return null;
     if (s === '/' || /^\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)) return s;
+    // A page with a switch, opened at one of its choices (SwitchProps): /?for=business.
+    if (/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*)?\?for=[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)) return s;
     if (/^#[a-z0-9_-]{1,40}$/i.test(s)) return s;
     if (/^mailto:[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/i.test(s)) return s;
     if (/^tel:\+?[0-9 ()-]{5,20}$/i.test(s)) return s.replace(/\s+/g, '');
@@ -705,10 +749,74 @@ export function cleanSection(type: unknown, rawProps: unknown, warn: (m: string)
                 image: cleanImage(p.image, warn),
             } };
         }
+        case 'switch': {
+            const used = new Set<string>();
+            const options = (Array.isArray(p.options) ? p.options : []).map((x) => {
+                const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+                const label = cleanText(o.label, LIMITS.tapLabel);
+                if (!label) return null;
+                // The id is what sections and links (?for=) refer to, so renaming an option keeps it.
+                const base = (typeof o.id === 'string' && o.id.length <= 24 && AUDIENCE_RE.test(o.id) ? o.id : slugify(label).slice(0, 24).replace(/-+$/, '')) || 'option';
+                let id = base; let n = 2;
+                while (used.has(id)) id = `${base.slice(0, 21)}-${n++}`;
+                used.add(id);
+                return { id, label, color: normalizeHex(typeof o.color === 'string' ? o.color : '') ?? null };
+            }).filter((x): x is SwitchOption => !!x);
+            if (options.length < LIMITS.switchOptionsMin) { warn('A switch was left out: it needs at least two choices.'); return null; }
+            if (options.length > LIMITS.switchOptions) warn(`A switch can have up to ${LIMITS.switchOptions} choices; the rest were left out.`);
+            return { type: 'switch', props: { label: cleanText(p.label, LIMITS.itemTitle) || 'Choose who you are', options: options.slice(0, LIMITS.switchOptions) } };
+        }
+        case 'tap_cards': {
+            const list = items(p.items, LIMITS.tapCards, warn).map(({ link: _link, ...it }) => it);
+            if (!list.length) { warn('An example cards section was left out: it needs at least one card with a title.'); return null; }
+            const allReasons = (Array.isArray(p.reasons) ? p.reasons : []).map((x) => {
+                const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+                return { label: cleanText(o.label, LIMITS.tapLabel), reply: cleanText(o.reply, LIMITS.tapText) };
+            }).filter((x) => x.label);
+            if (allReasons.length > LIMITS.tapReasons) warn(`Only the first ${LIMITS.tapReasons} reasons were kept.`);
+            return { type: 'tap_cards', props: {
+                heading: textOrNull(p.heading, LIMITS.headline), intro: textOrNull(p.intro, LIMITS.intro, true), besideHero: p.besideHero === true,
+                items: list,
+                noLabel: cleanText(p.noLabel, LIMITS.tapLabel) || 'No', yesLabel: cleanText(p.yesLabel, LIMITS.tapLabel) || 'Yes',
+                yesTitle: cleanText(p.yesTitle, LIMITS.itemTitle) || 'That\'s a yes.', yesBody: textOrNull(p.yesBody, LIMITS.tapText),
+                noTitle: cleanText(p.noTitle, LIMITS.itemTitle) || (allReasons.length ? 'What put you off?' : 'That\'s a no.'), noBody: textOrNull(p.noBody, LIMITS.tapText),
+                reasons: allReasons.slice(0, LIMITS.tapReasons),
+                replyTitle: cleanText(p.replyTitle, LIMITS.itemTitle) || 'Noted.',
+                nextLabel: cleanText(p.nextLabel, LIMITS.buttonLabel) || 'Show another',
+                caption: textOrNull(p.caption, LIMITS.caption),
+            } };
+        }
+        case 'tap_results': {
+            const figure = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(LIMITS.tapFigure, n)) : 0; };
+            const after = (v: unknown, before: unknown) => figure(v === undefined || v === null || v === '' ? before : v);
+            const bars = (Array.isArray(p.items) ? p.items : []).map((x) => {
+                const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+                return { label: cleanText(o.label, LIMITS.tapLabel), before: figure(o.before), after: after(o.after, o.before) };
+            }).filter((x) => x.label);
+            if (bars.length > LIMITS.tapBars) warn(`Only the first ${LIMITS.tapBars} bars were kept.`);
+            const countLabel = cleanText(p.countLabel, LIMITS.itemTitle);
+            if (!countLabel) { warn('An example results section was left out: say what the big number counts.'); return null; }
+            const buttonLabel = cleanText(p.buttonLabel, LIMITS.buttonLabel);
+            return { type: 'tap_results', props: {
+                heading: textOrNull(p.heading, LIMITS.headline), intro: textOrNull(p.intro, LIMITS.intro, true), besideHero: p.besideHero === true,
+                count: figure(p.count), countAfter: after(p.countAfter, p.count), countLabel,
+                items: bars.slice(0, LIMITS.tapBars),
+                tip: cleanText(p.tip, LIMITS.tapText), buttonLabel,
+                tipAfter: cleanText(p.tipAfter, LIMITS.tapText), buttonAfterLabel: cleanText(p.buttonAfterLabel, LIMITS.buttonLabel) || 'Start again',
+                caption: textOrNull(p.caption, LIMITS.caption),
+            } };
+        }
         default:
             warn(`A section of an unknown kind was left out.`);
             return null;
     }
+}
+
+/** A switch option's id, as sections (look.audiences) and links (?for=) name it. */
+export const AUDIENCE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The page's switch, or null. The gate keeps at most one per page. */
+export function switchOf(page: Pick<SitePageDef, 'sections'>): Extract<Section, { type: 'switch' }> | null {
+    return (page.sections.find((s) => s.type === 'switch') as Extract<Section, { type: 'switch' }> | undefined) ?? null;
 }
 
 /** A section's look: a closed set of choices, so nothing here can become CSS. */
@@ -717,17 +825,23 @@ export function cleanLook(raw: unknown, type: SectionType): SectionLook {
     const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const background = o.background === 'plain' || o.background === 'soft' || o.background === 'brand' || o.background === 'gradient' ? o.background : 'auto';
     const cols = Number(o.columns);
+    const audiences = type === 'switch' || !Array.isArray(o.audiences) ? []
+        : [...new Set(o.audiences.filter((a): a is string => typeof a === 'string' && a.length <= 24 && AUDIENCE_RE.test(a)))].slice(0, LIMITS.switchOptions);
     return {
-        // The opening section already has its own layouts (centred / beside a picture / banner).
-        background: type === 'hero' ? 'auto' : background,
+        // The opening section already has its own layouts (centred / beside a picture / banner); it can
+        // also sit on the brand colour, for a picture or a widget beside the words on a coloured page.
+        background: type === 'hero' && background !== 'brand' ? 'auto' : background,
         columns: GRID_TYPES.includes(type) && (cols === 2 || cols === 3) ? cols : 'auto',
         menuLabel: textOrNull(o.menuLabel, LIMITS.navLabel),
+        // Only when set, so a stored definition only grows when used.
+        ...(audiences.length ? { audiences } : {}),
     };
 }
 
 // ── Theme and settings ──────────────────────────────────────────────────────────────────────
 
-export const FONTS: readonly FontKey[] = ['sans', 'serif', 'rounded', 'system', 'editorial', 'classic', 'elegant', 'modern', 'bold', 'friendly', 'tech', 'warm'];
+export const FONTS: readonly FontKey[] = ['sans', 'serif', 'rounded', 'system', 'editorial', 'classic', 'elegant', 'modern', 'bold', 'friendly', 'tech', 'warm',
+    'expressive', 'characterful', 'geometric', 'startup', 'arty', 'poster', 'soft'];
 const SPACINGS: readonly SpacingKey[] = ['compact', 'regular', 'airy'];
 const HEADERS: readonly HeaderKey[] = ['standard', 'centered'];
 const RADII: readonly RadiusKey[] = ['none', 'small', 'medium', 'large'];
@@ -799,7 +913,7 @@ export function assetIdsIn(def: SiteDefinition): number[] {
             if ((s.type === 'hero' || s.type === 'text' || s.type === 'signup') && s.props.image?.assetId) ids.add(s.props.image.assetId);
             if (s.type === 'products') for (const it of s.props.items) if (it.image?.assetId) ids.add(it.image.assetId);
             if (s.type === 'gallery') for (const im of s.props.images) if (im.assetId) ids.add(im.assetId);
-            if (s.type === 'features' || s.type === 'steps') for (const it of s.props.items) if (it.image?.assetId) ids.add(it.image.assetId);
+            if (s.type === 'features' || s.type === 'steps' || s.type === 'tap_cards') for (const it of s.props.items) if (it.image?.assetId) ids.add(it.image.assetId);
         }
     }
     return [...ids];
@@ -819,6 +933,7 @@ export function withoutAssets(def: SiteDefinition, drop: Set<number>): SiteDefin
             if (s.type === 'products') return { ...s, props: { ...s.props, items: s.props.items.map((it) => ({ ...it, image: keep(it.image) })) } };
             if (s.type === 'gallery') return { ...s, props: { ...s.props, images: s.props.images.filter((im) => keep(im)) } };
             if (s.type === 'features' || s.type === 'steps') return { ...s, props: { ...s.props, items: s.props.items.map((it) => withCardImage(it, keep(it.image ?? null))) } };
+            if (s.type === 'tap_cards') return { ...s, props: { ...s.props, items: s.props.items.map((it) => withCardImage(it, keep(it.image ?? null))) } };
             return s;
         }) }))
             // A gallery left with no pictures is no gallery.
@@ -853,6 +968,7 @@ export function markVideos(def: SiteDefinition, videos: Set<number>): { definiti
             if (sec.type === 'signup') return { ...sec, props: { ...sec.props, image: pictureOnly(sec.props.image) } };
             if (sec.type === 'products') return { ...sec, props: { ...sec.props, items: sec.props.items.map((it) => ({ ...it, image: pictureOnly(it.image) })) } };
             if (sec.type === 'features' || sec.type === 'steps') return { ...sec, props: { ...sec.props, items: sec.props.items.map((it) => (it.image ? withCardImage(it, pictureOnly(it.image)) : it)) } };
+            if (sec.type === 'tap_cards') return { ...sec, props: { ...sec.props, items: sec.props.items.map((it) => (it.image ? withCardImage(it, pictureOnly(it.image)) : it)) } };
             return sec;
         }) })),
     } as SiteDefinition;
@@ -985,15 +1101,22 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
     const pages: SitePageDef[] = [];
     let sectionCounter = 0;
     const usedSectionIds = new Set<string>();
+    const heldSectionIds = new Set<string>();
     const nextSectionId = (want: unknown) => {
         if (typeof want === 'string' && ID_RE.test(want) && !usedSectionIds.has(want)) { usedSectionIds.add(want); return want; }
         let id: string;
-        do { id = `s${++sectionCounter}`; } while (usedSectionIds.has(id));
+        do { id = `s${++sectionCounter}`; } while (usedSectionIds.has(id) || heldSectionIds.has(id));
         usedSectionIds.add(id);
         return id;
     };
 
     const rawPages = Array.isArray(r.pages) ? r.pages : [];
+    // A new section never takes the id of one further down: that one would be renamed, and every link to it
+    // (#s3), and the owner's place in the editor, would point at the wrong section (found on Nod, 2026-12-31).
+    for (const rp of rawPages) for (const rs of Array.isArray((rp as { sections?: unknown } | null)?.sections) ? (rp as { sections: unknown[] }).sections : []) {
+        const id = (rs as { id?: unknown } | null)?.id;
+        if (typeof id === 'string') heldSectionIds.add(id);
+    }
     for (const rp of rawPages) {
         const p = (rp && typeof rp === 'object' ? rp : {}) as Record<string, unknown>;
         const title = cleanText(p.title, LIMITS.pageTitle);
@@ -1017,6 +1140,17 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
             const s = (rs && typeof rs === 'object' ? rs : {}) as Record<string, unknown>;
             const cleaned = cleanSection(s.type, s.props, warn);
             if (cleaned) sections.push({ id: nextSectionId(s.id), ...cleaned, look: cleanLook(s.look, cleaned.type) } as Section);
+        }
+        // One switch per page, and a section may only be for a choice that switch still has: without one,
+        // or once its choices are gone, the section is for everyone again rather than for nobody.
+        const sw = switchOf({ sections });
+        if (sw) for (let i = sections.length - 1; i >= 0; i--) if (sections[i].type === 'switch' && sections[i] !== sw) { sections.splice(i, 1); warn('A page can have one switch, so the second was left out.'); }
+        const known = new Set(sw?.props.options.map((o) => o.id) ?? []);
+        for (const s of sections) {
+            if (!s.look?.audiences) continue;
+            const { audiences, ...rest } = s.look;
+            const kept = audiences.filter((a) => known.has(a));
+            s.look = kept.length ? { ...rest, audiences: kept } : rest;
         }
         const seo = (p.seo && typeof p.seo === 'object' ? p.seo : {}) as Record<string, unknown>;
         pages.push({
@@ -1054,7 +1188,7 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
     if (settings.blog?.enabled) pagePaths.add(BLOG_PATH);
     const checkLink = (l: Link | null): Link | null => {
         if (!l || !l.href.startsWith('/')) return l;
-        if (pagePaths.has(l.href)) return l;
+        if (pagePaths.has(l.href.split('?')[0])) return l;
         warn(`A button pointed at a page that doesn't exist (${l.href}), so it was removed.`);
         return null;
     };
@@ -1099,7 +1233,7 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
 /** The menu entry the blog adds (pageId is not a page's — no page has it). */
 export const BLOG_MENU_ID = '_blog';
 
-export interface MenuEntry { label: string; path: string; pageId: string; sectionId?: string; children?: Array<{ label: string; path: string; pageId: string }> }
+export interface MenuEntry { label: string; path: string; pageId: string; sectionId?: string; /** The switch choices this jump is for (SectionLook.audiences). */ audiences?: string[]; children?: Array<{ label: string; path: string; pageId: string }> }
 
 export function menuOf(def: SiteDefinition): MenuEntry[] {
     const toPage = (p: SitePageDef, label?: string) => ({ label: clampText(label || p.title, LIMITS.navLabel), path: p.slug ? `/${p.slug}` : '/', pageId: p.id });
@@ -1108,7 +1242,7 @@ export function menuOf(def: SiteDefinition): MenuEntry[] {
     const room = LIMITS.navItems - blog.length;
     if (def.structure === 'one_page') {
         const home = def.pages[0];
-        const jumps = home ? home.sections.filter((s) => s.look?.menuLabel).map((s) => ({ label: s.look!.menuLabel!, path: `#${s.id}`, pageId: home.id, sectionId: s.id })) : [];
+        const jumps = home ? home.sections.filter((s) => s.look?.menuLabel).map((s) => ({ label: s.look!.menuLabel!, path: `#${s.id}`, pageId: home.id, sectionId: s.id, ...(s.look?.audiences ? { audiences: s.look.audiences } : {}) })) : [];
         const others = def.pages.slice(1).filter((p) => !p.hideFromMenu).map((p) => toPage(p));
         return [...[...jumps, ...others].slice(0, room), ...blog];
     }
