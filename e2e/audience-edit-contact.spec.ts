@@ -21,7 +21,7 @@ test.beforeEach(async ({ page, api, signedIn }) => {
     const fields = [{ id: 1, key: 'city', label: 'City' }, { id: 2, key: 'plan', label: 'Plan' }];
     api.set('audience-segments', (_r, body) => {
         const b = body as any;
-        if (b?.action !== 'create') return { segments };
+        if (b?.action !== 'create') return { segments, sources: ['manual', 'Podcast'] };
         segments.push({ id: 5, name: b.name, kind: b.kind });
         return { segment: segments[segments.length - 1] };
     });
@@ -144,4 +144,34 @@ test('a new tag and a new field can be made from the form without losing what wa
         { action: 'update', id: 7, phone: '123', custom: { met: 'Expo' } },
         { action: 'segment', segmentId: 5, contactIds: [7], remove: false },
     ]);
+});
+
+test('where they came from can be picked or named, when editing and when adding', async ({ page, api, pageErrors }) => {
+    const source = page.locator('#aud-edit-form').getByLabel('Source');
+    await expect(source).toHaveValue('manual');
+    await expect(source.locator('option')).toContainText(['Added by hand', 'Web form', 'Instagram', 'Facebook', 'Podcast']);
+    // Backing out of "Something else…" keeps what was chosen before.
+    await source.selectOption('Instagram');
+    await source.selectOption('Something else…');
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    await expect(source).toHaveValue('Instagram');
+    await source.selectOption('Something else…');
+    await page.getByPlaceholder('Leeds Business Expo').fill('Trade show');
+    await page.getByRole('button', { name: 'Use this' }).click();
+    await expect(source).toHaveValue('Trade show');
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await page.locator('#aud-edit-save').click();
+    await expect(page.locator('#aud-edit')).toBeVisible();
+    await expect(page.locator('#aud-rows')).toContainText('Trade show');
+    expect(writes(api)).toEqual([{ action: 'update', id: 7, source: 'Trade show' }]);
+    await expect(page.locator('#aud-source')).toContainText('Podcast');
+
+    await page.keyboard.press('Escape');
+    await page.locator('#aud-add-btn').click();
+    await page.locator('#aud-add-email').fill('new@example.com');
+    await page.locator('#aud-add-source').selectOption('Facebook');
+    await page.locator('#aud-add-save').click();
+    await expect(page.locator('#aud-add-modal')).toBeHidden();
+    expect(writes(api)[1]).toMatchObject({ action: 'create', email: 'new@example.com', source: 'Facebook' });
+    expect(pageErrors).toEqual([]);
 });

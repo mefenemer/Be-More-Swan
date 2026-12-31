@@ -23,7 +23,7 @@
 // Same reasoning as src/config/audience-import-status.ts: never guess in the direction of emailing
 // more people.
 
-import { and, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
     audienceContacts, audienceContactSegments, audienceCustomFields, audienceSegments, newsletterSends,
 } from '../../db/schema';
@@ -51,7 +51,7 @@ export type RuleField = 'source' | 'form' | 'joined' | 'opened' | 'emailed' | 'e
 
 /** What a tenant may filter on, and how. Data-driven so validation and the UI cannot disagree. */
 export const RULE_FIELDS: Record<RuleField, { label: string; ops: string[]; needsValue: boolean }> = {
-    source:       { label: 'How they joined',   ops: ['is', 'is_not'],        needsValue: true },
+    source:       { label: 'Source',            ops: ['is', 'is_not'],        needsValue: true },
     form:         { label: 'Signed up through', ops: ['is'],                  needsValue: true },
     joined:       { label: 'Joined',            ops: ['within', 'not_within'], needsValue: true },
     opened:       { label: 'Opened an email',   ops: ['within', 'not_within'], needsValue: true },
@@ -83,13 +83,38 @@ export const CUSTOM_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
  */
 export const SOURCE_VALUES = ['web_form', 'csv_import', 'manual', 'api', 'lead_promotion'] as const;
 
+/** The names the Audience page shows (audience.js SOURCE_LABEL). A source can be set by hand, so never "joined through". */
 export const SOURCE_LABEL: Record<string, string> = {
-    web_form:       'a sign-up form',
-    csv_import:     'an import',
-    manual:         'being added by hand',
-    api:            'the API',
-    lead_promotion: 'becoming a customer',
+    web_form:       'Web form',
+    csv_import:     'Imported',
+    manual:         'Added by hand',
+    api:            'API',
+    lead_promotion: 'Became a customer',
 };
+
+/**
+ * Where a contact came from: what somebody set on the contact, else how they were added.
+ *
+ * ⚠️ Set by hand it lives in source_detail.cameFrom and never touches `source`, which stays the
+ * record of how the address got here (consent evidence). Either one of SOURCE_VALUES or a name the
+ * tenant chose ("Instagram"). Lists, filters, charts and rules all read THIS, so they always agree.
+ */
+export const contactSource = sql<string>`COALESCE(NULLIF(${audienceContacts.sourceDetail} ->> 'cameFrom', ''), ${audienceContacts.source})`;
+
+export const MAX_SOURCE = 60;
+
+/** A source somebody typed or picked. Null when blank, too long, or shaped like a built-in key we do not have. */
+export function cleanSource(raw: unknown): string | null {
+    const v = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!v || v.length > MAX_SOURCE) return null;
+    if ((SOURCE_VALUES as readonly string[]).includes(v)) return v;
+    return /^[a-z]+(_[a-z]+)+$/.test(v) ? null : v;
+}
+
+/** source_detail with a hand-set source merged in. Choosing how they were really added clears it. */
+export const withCameFrom = (cameFrom: string): SQL => sql`CASE WHEN ${audienceContacts.source} = ${cameFrom}
+    THEN COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) - 'cameFrom'
+    ELSE COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) || jsonb_build_object('cameFrom', ${cameFrom}::text) END`;
 
 /** A rule nobody can read is a rule nobody can check. Ten conditions is already a lot. */
 export const MAX_CONDITIONS = 10;
@@ -142,9 +167,9 @@ export function parseRules(raw: unknown): ParseResult {
             continue;
         }
         if (field === 'source') {
-            const v = String(rawValue ?? '');
-            if (!SOURCE_VALUES.includes(v as typeof SOURCE_VALUES[number])) {
-                return { ok: false, error: `${where} names a way of joining we do not recognise (${v || 'blank'}).` };
+            const v = cleanSource(rawValue);
+            if (!v) {
+                return { ok: false, error: `${where} names a source we do not recognise (${String(rawValue ?? '').slice(0, 60) || 'blank'}).` };
             }
             conditions.push({ field, op, value: v });
             continue;
@@ -195,8 +220,8 @@ function conditionSql(organisationId: number, c: SegmentCondition): SQL {
     switch (c.field) {
         case 'source':
             return c.op === 'is'
-                ? eq(audienceContacts.source, String(c.value))
-                : ne(audienceContacts.source, String(c.value));
+                ? sql`${contactSource} = ${String(c.value)}`
+                : sql`${contactSource} <> ${String(c.value)}`;
 
         case 'form':
             // Written by the capture form into source_detail. ->> so a missing key is NULL, not an
@@ -367,7 +392,7 @@ export function describeRules(
     const bits = parsed.rules.conditions.map((c) => {
         switch (c.field) {
             case 'source':
-                return `${c.op === 'is' ? 'joined through' : 'did not join through'} ${SOURCE_LABEL[String(c.value)] ?? String(c.value)}`;
+                return `${c.op === 'is' ? 'has' : 'does not have'} the source “${SOURCE_LABEL[String(c.value)] ?? c.value}”`;
             case 'form':
                 return `signed up through ${formNames?.get(Number(c.value)) ?? `form #${c.value}`}`;
             case 'joined':
