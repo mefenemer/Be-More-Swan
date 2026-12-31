@@ -244,7 +244,7 @@ await check('the consent event is written before anything is sent', () => {
 });
 
 await check('a rate-limiter outage does not take the customer\'s form down with it', () => {
-    const limiter = PUBLIC.slice(landmark(PUBLIC, "checkRateLimit(db, 'audience_subscribe'"), landmark(PUBLIC, 'const email = normaliseEmail'));
+    const limiter = PUBLIC.slice(landmark(PUBLIC, "checkRateLimit(db, 'audience_subscribe'"), landmark(PUBLIC, 'if (stepTwo) {'));
     assert.match(limiter, /catch/, 'the limiter must be wrapped');
     assert.ok(!/catch[\s\S]{0,200}return json\(5/.test(limiter),
         'a limiter failure must not 500 the sign-up — origin, honeypot, timing and double opt-in still stand');

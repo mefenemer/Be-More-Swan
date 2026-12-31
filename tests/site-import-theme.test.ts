@@ -81,14 +81,14 @@ async function main() {
 
     await check('a font we do not host becomes serif or sans by its kind; nothing known keeps theirs', () => {
         assert.strictEqual(fontKeyFor('Merriweather'), 'serif');
-        assert.strictEqual(fontKeyFor('Montserrat'), 'sans');
+        assert.strictEqual(fontKeyFor('Raleway'), 'sans');
         assert.strictEqual(fontKeyFor('Zapfino Extra', 'Roboto'), 'sans');
         assert.strictEqual(fontKeyFor(null, null), null);
         assert.strictEqual(fontKeyFor('Fraunces', 'Inter'), 'editorial');
     });
 
     await check('every pairing we map to exists in the renderer, under the heading face we matched', () => {
-        for (const [name, key] of [['Fraunces', 'editorial'], ['Playfair Display', 'classic'], ['Cormorant Garamond', 'elegant'], ['Manrope', 'modern'], ['Oswald', 'bold'], ['Nunito', 'friendly'], ['Space Grotesk', 'tech'], ['DM Serif Display', 'warm']] as const) {
+        for (const [name, key] of [['Fraunces', 'editorial'], ['Playfair Display', 'classic'], ['Cormorant Garamond', 'elegant'], ['Manrope', 'modern'], ['Oswald', 'bold'], ['Nunito', 'friendly'], ['Space Grotesk', 'tech'], ['DM Serif Display', 'warm'], ['Unbounded', 'expressive'], ['Bricolage Grotesque', 'characterful'], ['Outfit', 'geometric'], ['Plus Jakarta Sans', 'startup'], ['Syne', 'arty'], ['Montserrat', 'poster'], ['Sora', 'soft']] as const) {
             assert.strictEqual(fontKeyFor(name), key);
             assert.ok(FONT_PAIRS[key].heading.startsWith(`"${name}"`), `${key} heading is ${FONT_PAIRS[key].heading}`);
         }

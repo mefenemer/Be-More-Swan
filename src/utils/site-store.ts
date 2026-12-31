@@ -518,10 +518,13 @@ export async function buildSiteSnapshot(db: Db, orgId: number, assistantId: numb
             const pr = s.props as unknown as Record<string, unknown>;
             const items = Array.isArray(pr.items) ? ` · ${pr.items.length} item(s)${s.type === 'features' || s.type === 'steps' ? cardPicturesLine(pr.items) : ''}` : '';
             const main = pr.headline ?? pr.heading ?? '';
-            const lk = s.look && (s.look.background !== 'auto' || s.look.columns !== 'auto' || s.look.menuLabel)
-                ? ` · look: ${[s.look.background !== 'auto' ? `${s.look.background} background` : '', s.look.columns !== 'auto' ? `${s.look.columns} columns` : '', s.look.menuLabel ? `menu label "${s.look.menuLabel}"` : ''].filter(Boolean).join(', ')}` : '';
+            const lk = s.look && (s.look.background !== 'auto' || s.look.columns !== 'auto' || s.look.menuLabel || s.look.audiences)
+                ? ` · look: ${[s.look.background !== 'auto' ? `${s.look.background} background` : '', s.look.columns !== 'auto' ? `${s.look.columns} columns` : '', s.look.menuLabel ? `menu label "${s.look.menuLabel}"` : '', s.look.audiences ? `only for switch choice(s) ${s.look.audiences.join(', ')}` : ''].filter(Boolean).join(', ')}` : '';
             const feed = s.type === 'social_feed' ? ` · ${s.props.enabled ? 'ON' : 'SWITCHED OFF'}, ${s.props.count} newest from ${s.props.platforms.length ? s.props.platforms.join(', ') : 'every platform'}`
                 : s.type === 'blog_posts' ? ` · ${s.props.enabled ? 'ON' : 'SWITCHED OFF'}, ${s.props.count} newest blog posts`
+                : s.type === 'switch' ? ` · choices: ${s.props.options.map((o) => `"${clip(o.label, 30)}" (id ${o.id}${o.color ? `, colour ${o.color}` : ''})`).join('; ')}`
+                : s.type === 'tap_cards' ? ` · reasons: ${s.props.reasons.map((x) => `"${clip(x.label, 30)}"`).join(', ') || 'none'}${s.props.besideHero ? ' · beside the opening section' : ''}`
+                : s.type === 'tap_results' ? ` · ${s.props.count} → ${s.props.countAfter} "${clip(s.props.countLabel, 60)}"${s.props.besideHero ? ' · beside the opening section' : ''}`
                 : s.type === 'stays' ? ` · ${s.props.stayIds.length ? `stays ${s.props.stayIds.join(', ')}` : 'every active stay'} (Business Information ▸ Stays), button "${s.props.buttonLabel}"`
                 : s.type === 'listings' ? ` · ${s.props.kind === 'event' ? 'events' : 'entries'}${s.props.categories.length ? ` in ${s.props.categories.join(', ')}` : ''}, ${s.props.show === 'all' ? 'all' : 'upcoming only'}, up to ${s.props.count}, ${s.props.layout}${s.props.allowPosts ? `, visitors may send one in ("${s.props.postLabel}")` : ''}` : '';
             lines.push(`    · ${s.type} (sectionId ${s.id})${main ? `: "${clip(main, 90)}"` : ''}${items}${typeof pr.body === 'string' ? ` · "${clip(pr.body, 80)}"` : ''}${feed}${lk}`);

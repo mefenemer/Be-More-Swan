@@ -33,13 +33,17 @@ import { STAY_AMENITIES } from './stay-clean';
 import type { WeeklyHours } from './booking-availability';
 import { BOLD, BULLET, INLINE_LINK, ITALIC, NUMBERED, SUBHEADING } from './site-rich-text';
 import { contrastRatio, readableInkOn } from './brand-kit';
-import { BLOG_MENU_ID, BLOG_PATH, blogOn, buttonInk, cleanHref, menuOf, socialSiteOf, type Link, type Section, type SiteDefinition, type SitePageDef, type SiteTheme } from './site-definition';
+import { BLOG_MENU_ID, BLOG_PATH, blogOn, buttonInk, cleanHref, menuOf, socialSiteOf, switchOf, type SwitchProps, type TapCardsProps, type TapResultsProps, type Link, type Section, type SiteDefinition, type SitePageDef, type SiteTheme } from './site-definition';
 
 /** What a sign-up section needs to draw one Form Builder form (form-definition.ts publicDefinition). */
 export interface SiteSignupForm {
     content: { headline: string; intro: string; buttonLabel: string };
     fields: Array<{ id: string; type: string; label: string; placeholder: string; help: string; required: boolean; options: Array<{ value: string; label: string }> }>;
     consent: { text: string; requireCheckbox: boolean };
+    /** A two-step form (form-definition.ts secondStep): the page asks for the email; these come after. */
+    secondStep?: { heading: string; intro: string; buttonLabel: string };
+    /** Step two says to look for the confirmation email (double opt-in). */
+    confirmByEmail?: boolean;
 }
 
 /** Where forms post, on the site's own origin (sites-host forwards it to site-serve.ts). */
@@ -196,6 +200,13 @@ export const FONT_PAIRS: Record<SiteTheme['font'], FontPair> = {
     friendly: { label: 'Warm & friendly — Nunito', heading: face('Nunito', SYSTEM_SANS), body: face('Nunito', SYSTEM_SANS), weight: 800, faces: ['nunito'] },
     tech: { label: 'Crisp — Space Grotesk & Inter', heading: face('Space Grotesk', SYSTEM_SANS), body: face('Inter', SYSTEM_SANS), weight: 600, tracking: '-0.02em', faces: ['space-grotesk', 'inter'] },
     warm: { label: 'Boutique — DM Serif Display & Work Sans', heading: face('DM Serif Display', SYSTEM_SERIF), body: face('Work Sans', SYSTEM_SANS), weight: 400, faces: ['dm-serif-display', 'work-sans'] },
+    expressive: { label: 'Expressive — Unbounded & Onest', heading: face('Unbounded', SYSTEM_SANS), body: face('Onest', SYSTEM_SANS), weight: 800, tracking: '-0.02em', faces: ['unbounded', 'onest'] },
+    characterful: { label: 'Characterful — Bricolage Grotesque & Onest', heading: face('Bricolage Grotesque', SYSTEM_SANS), body: face('Onest', SYSTEM_SANS), weight: 700, tracking: '-0.02em', faces: ['bricolage-grotesque', 'onest'] },
+    geometric: { label: 'Geometric — Outfit', heading: face('Outfit', SYSTEM_SANS), body: face('Outfit', SYSTEM_SANS), weight: 700, tracking: '-0.01em', faces: ['outfit'] },
+    startup: { label: 'Fresh — Plus Jakarta Sans', heading: face('Plus Jakarta Sans', SYSTEM_SANS), body: face('Plus Jakarta Sans', SYSTEM_SANS), weight: 800, tracking: '-0.02em', faces: ['plus-jakarta-sans'] },
+    arty: { label: 'Arty — Syne & Inter', heading: face('Syne', SYSTEM_SANS), body: face('Inter', SYSTEM_SANS), weight: 800, faces: ['syne', 'inter'] },
+    poster: { label: 'Confident — Montserrat', heading: face('Montserrat', SYSTEM_SANS), body: face('Montserrat', SYSTEM_SANS), weight: 800, tracking: '-0.01em', faces: ['montserrat'] },
+    soft: { label: 'Soft modern — Sora & Inter', heading: face('Sora', SYSTEM_SANS), body: face('Inter', SYSTEM_SANS), weight: 700, tracking: '-0.02em', faces: ['sora', 'inter'] },
 };
 const FACE_NAMES: Record<string, { family: string; weights: string }> = {
     fraunces: { family: 'Fraunces', weights: '100 900' }, inter: { family: 'Inter', weights: '100 900' },
@@ -204,6 +215,10 @@ const FACE_NAMES: Record<string, { family: string; weights: string }> = {
     manrope: { family: 'Manrope', weights: '200 800' }, oswald: { family: 'Oswald', weights: '200 700' },
     nunito: { family: 'Nunito', weights: '200 1000' }, 'space-grotesk': { family: 'Space Grotesk', weights: '300 700' },
     'dm-serif-display': { family: 'DM Serif Display', weights: '400' },
+    unbounded: { family: 'Unbounded', weights: '200 900' }, onest: { family: 'Onest', weights: '100 900' },
+    'bricolage-grotesque': { family: 'Bricolage Grotesque', weights: '200 800' }, outfit: { family: 'Outfit', weights: '100 900' },
+    'plus-jakarta-sans': { family: 'Plus Jakarta Sans', weights: '200 800' }, syne: { family: 'Syne', weights: '400 800' },
+    montserrat: { family: 'Montserrat', weights: '100 900' }, sora: { family: 'Sora', weights: '100 800' },
 };
 /** Where the font files are: the same path on the app (preview) and on every site's own address. */
 export const SITE_FONTS_PATH = '/site-fonts';
@@ -419,7 +434,9 @@ function signupFieldHtml(f: SiteSignupForm['fields'][number]): string {
     const ph = f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : '';
     if (f.type === 'radio' || f.type === 'checkbox') {
         const kind = f.type === 'radio' ? 'radio' : 'checkbox';
-        if (!f.options.length) return `<label class="opt"><input type="checkbox" name="${esc(name)}" value="yes"${req}> ${esc(f.label)}</label>${help}`;
+        // One tick box whose choice repeats the question ("I'm 18 or over"): one line, and the browser asks for it when required.
+        const only = f.type === 'checkbox' && f.options.length <= 1 && (f.options[0]?.label ?? f.label) === f.label;
+        if (!f.options.length || only) return `<label class="opt"><input type="checkbox" name="${esc(name)}" value="${esc(f.options[0]?.value ?? 'yes')}"${req}> ${esc(f.label)}</label>${help}`;
         return `<fieldset><legend>${esc(f.label)}</legend>${help}${f.options.map((o) => `<label class="opt"><input type="${kind}" name="${esc(name)}" value="${esc(o.value)}"${f.type === 'radio' ? req : ''}> ${esc(o.label)}</label>`).join('')}</fieldset>`;
     }
     if (f.type === 'select') {
@@ -477,11 +494,102 @@ function stayCardHtml(x: SiteRenderStay, tag: 'h2' | 'h3', button: string): stri
     return `<article class="card bp">${src ? `<a href="${esc(link)}" tabindex="-1" aria-hidden="true"><img src="${esc(src)}" alt="" loading="lazy"></a>` : ''}<div class="bpb"><${tag}><a href="${esc(link)}">${esc(x.name)}</a></${tag}><p class="fine">${esc(stayFacts(x).slice(0, 3).join(' · '))}</p>${x.summary ? `<p>${esc(x.summary)}</p>` : ''}${x.fromPrice ? `<p><strong>${esc(x.fromPrice)}</strong></p>` : ''}<a class="btn s" href="${esc(link)}">${esc(button)}</a></div></article>`;
 }
 
+// ── The switch and the tappable examples (owner, 2026-12-31) — radio buttons, tick boxes and CSS only ──
+
+/** Which switch choice is picked when the page opens: ?for=<id>, else the first. Set per render call. */
+let audiencePicked: string | null = null;
+
+/** A choice in a tappable example: a real tick box (so a keyboard and a screen reader can use it), drawn as a button. */
+const tapTick = (input: string, label: string, cls: string) => `<label class="tb ${cls}"><input type="checkbox" class="${input}" autocomplete="off"><span>${esc(label)}</span></label>`;
+/** Its form never sends: the disabled default button stops Enter submitting it, and "reset" starts it again. */
+const tapForm = (label: string, inner: string, caption: string | null) => `<form class="tap" autocomplete="off" aria-label="${esc(label)}"><button type="submit" disabled hidden></button><div class="tp" aria-live="polite">${inner}</div>${caption ? `<p class="tcap">${esc(caption)}</p>` : ''}</form>`;
+
+function switchHtml(p: SwitchProps): string {
+    const picked = p.options.some((o) => o.id === audiencePicked) ? audiencePicked : p.options[0].id;
+    return `<fieldset class="swf"><legend>${esc(p.label)}</legend>${p.options.map((o) => `<label><input type="radio" name="for" value="${esc(o.id)}" id="for-${esc(o.id)}"${o.id === picked ? ' checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</fieldset>`;
+}
+
+function tapCardsHtml(p: TapCardsProps): string {
+    const say = (title: string, body: string | null, rest: string) => `<p class="th">${esc(title)}</p>${body ? `<p>${esc(body)}</p>` : ''}${rest}`;
+    const cards = p.items.map((it, i) => {
+        // The last card's button starts the examples again; the others go on to the next card.
+        const next = i === p.items.length - 1 ? `<button type="reset" class="tb go">${esc(p.nextLabel)}</button>` : tapTick('ix', p.nextLabel, 'go');
+        const src = imageSrc(it.image);
+        const pic = it.image && src ? mediaHtml({ alt: it.image.alt }, src, 'eager', 'ti') : '';
+        const why = p.reasons.length ? `<div class="tw">${p.reasons.map((r, j) => tapTick(`ir ir${j}`, r.label, 'n')).join('')}</div>` : next;
+        return `<div class="tc"><div class="ta">${pic}${say(it.title, it.body || null, `<div class="tk">${tapTick('in', p.noLabel, 'n')}${tapTick('iy', p.yesLabel, 'y')}</div>`)}</div>
+<div class="ty">${say(p.yesTitle, p.yesBody, next)}</div><div class="tn">${say(p.noTitle, p.noBody, why)}</div>${p.reasons.map((r, j) => `<div class="tr r${j}">${say(p.replyTitle, r.reply || null, next)}</div>`).join('')}</div>`;
+    }).join('\n');
+    return tapForm(p.heading || 'Examples to try', cards, p.caption);
+}
+
+function tapResultsHtml(p: TapResultsProps): string {
+    const max = Math.max(1, ...p.items.flatMap((b) => [b.before, b.after]));
+    const view = (cls: string, count: number, value: (b: TapResultsProps['items'][number]) => number, tip: string, action: string) => `<div class="${cls}"><p class="tcount"><strong>${count}</strong> <span>${esc(p.countLabel)}</span></p>
+${p.items.length ? `<ul class="tbars">${p.items.map((b, i) => `<li><span>${esc(b.label)}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect${i === 0 ? ' class="f"' : ''} width="${Math.max(1, Math.round((value(b) / max) * 100))}" height="10"/></svg><b>${value(b)}</b></li>`).join('')}</ul>` : ''}
+${tip || action ? `<div class="ttip">${tip ? `<p>${esc(tip)}</p>` : ''}${action}</div>` : ''}</div>`;
+    const before = view('v0', p.count, (b) => b.before, p.tip, p.buttonLabel ? tapTick('iv', p.buttonLabel, 'y') : '');
+    const after = p.buttonLabel ? view('v1', p.countAfter, (b) => b.after, p.tipAfter, `<button type="reset" class="tb y">${esc(p.buttonAfterLabel)}</button>`) : '';
+    return tapForm(p.heading || 'Example results', `<div class="tc tres">${before}${after}</div>`, p.caption);
+}
+
+const isTap = (s: Section): s is Extract<Section, { type: 'tap_cards' | 'tap_results' }> => s.type === 'tap_cards' || s.type === 'tap_results';
+const tapHtml = (s: Extract<Section, { type: 'tap_cards' | 'tap_results' }>) => (s.type === 'tap_cards' ? tapCardsHtml(s.props) : tapResultsHtml(s.props));
+const dataFor = (ids: string[] | undefined | null) => (ids?.length ? ` data-for="${esc(ids.join(' '))}"` : '');
+
+/** Repaint the main colour for one switch choice; `on` is the selector it applies under. */
+function choiceColours(t: SiteTheme, color: string, on: string): string {
+    const ink = readableInkOn(color);
+    const second = t.secondaryColor && contrastRatio(t.secondaryColor, color) >= 1.6 ? t.secondaryColor : ink;
+    // A header in the site's main colour follows the choice's colour with the rest of the page.
+    const header = t.headerColor && t.headerColor === t.primaryColor
+        ? `${on} .hd{background:${color};color:${ink}}${on} :is(.hd .brand,.hd .nav>li>a,.hd .nav a[aria-current=page]){color:${ink}}` : '';
+    return `${on}{--p:${color};--ink:${ink};--tp:${t.secondaryColor && t.secondaryColor !== color ? t.secondaryColor : t.primaryColor}}${on} .cta .btn{background:${second};color:${second === ink ? color : readableInkOn(second)}}${header}`;
+}
+
+/**
+ * The rules a page with a switch or a tappable example needs — added to that page only, so every other
+ * page's stylesheet stays as it was. A browser too old for :has() shows every audience's sections, and
+ * the first example card without its answers: nothing is lost, only the switching.
+ */
+function widgetCss(def: SiteDefinition, page: SitePageDef): string {
+    const t = def.theme;
+    const sw = switchOf(page);
+    const taps = page.sections.some(isTap);
+    const out: string[] = [];
+    if (page.sections.some((s) => s.type === 'hero' && s.look?.background === 'brand')) {
+        out.push('.hero.band .eb{color:inherit}.hero.band h1,.hero.band h2{color:inherit}.hero.band a.btn.s{background:transparent;color:var(--ink);border-color:var(--ink)}');
+    }
+    if (sw) {
+        out.push(`.sw{padding:24px 0}.swf{display:inline-flex;flex-wrap:wrap;gap:4px;max-width:100%;margin:0;padding:5px;border:0;border-radius:32px;background:${t.textColor}}.swf legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.swf label{position:relative;display:block;cursor:pointer}.swf input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.swf span{display:block;padding:10px 20px;border-radius:99px;font-weight:700;color:${t.backgroundColor}}.swf input:checked+span{background:${t.backgroundColor};color:${t.textColor}}.swf input:focus-visible+span{outline:3px solid ${t.backgroundColor};outline-offset:-5px}.swf input:checked:focus-visible+span{outline-color:${t.textColor}}@media(max-width:480px){.swf{display:flex}.swf label{flex:1 1 auto;text-align:center}.swf span{padding:10px 12px;font-size:.95rem}}`);
+        for (const o of sw.props.options) {
+            const on = `body:has(#for-${o.id}:checked)`;
+            out.push(`${on} [data-for]:not([data-for~="${o.id}"]){display:none}`);
+            if (!o.color) continue;
+            out.push(choiceColours(t, o.color, on));
+        }
+    }
+    if (taps) {
+        const soft = t.accentColor ?? mixHex(t.backgroundColor, t.primaryColor, 0.22);
+        const strong = t.secondaryColor ?? t.primaryColor;
+        const reasons = Math.max(0, ...page.sections.map((s) => (s.type === 'tap_cards' ? s.props.reasons.length : 0)));
+        out.push(`.tap{--ts:${soft};max-width:440px;width:100%;margin:28px auto 0;color:var(--t)}.hero .tap{margin:16px auto}.tp{position:relative;z-index:0}.tp::before,.tp::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:28px;background:var(--ts);transform:rotate(5deg)}.tp::before{background:var(--tp,${strong});transform:rotate(-5deg)}
+.tc{background:var(--b);color:var(--t);border-radius:28px;padding:16px;text-align:left}.tc p{margin:0 6px .5em}.tc .th{font-family:var(--hf);font-weight:var(--hw);font-size:1.7rem;line-height:1.15;margin:14px 6px 6px}.tc .ti{width:100%;height:auto;aspect-ratio:8/5;object-fit:cover;border-radius:18px;margin:0}
+.tb{position:relative;display:flex;align-items:center;justify-content:center;min-height:52px;padding:10px 18px;border:0;border-radius:18px;font:inherit;font-weight:700;text-align:center;cursor:pointer}.tb input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.tb:has(:focus-visible),button.tb:focus-visible{outline:3px solid var(--t);outline-offset:3px}.tb.n{background:var(--ts);color:${readableInkOn(soft)}}.tb.y{background:${strong};color:${readableInkOn(strong)}}.tb.go{width:100%;margin-top:16px;background:var(--t);color:var(--b)}
+.tk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.tk .tb{min-height:64px;font-size:1.25rem}.tw{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}.tw .tb{min-height:44px;border-radius:99px}.tcap{text-align:center;font-size:.85rem;margin:34px 0 0;color:var(--t)}:is(.band,.hero.banner) .tcap{color:var(--ink)}
+:is(.ty,.tn,.tr,.v1),.tc+.tc,.tc:has(:is(.iy,.in):checked)>.ta,.tc.tc:has(.ir:checked)>.tn,.tres:has(.iv:checked)>.v0,.tc.tc.tc:has(.ix:checked){display:none}
+.tc:has(.iy:checked)>.ty,.tc:has(.in:checked)>.tn,.tres:has(.iv:checked)>.v1,.tc:has(.ix:checked)+.tc{display:block}${Array.from({ length: reasons }, (_, j) => `.tc:has(.ir${j}:checked)>.r${j}{display:block}`).join('')}
+.tcount{display:flex;align-items:flex-end;gap:14px}.tcount strong{font-family:var(--hf);font-weight:var(--hw);font-size:5rem;line-height:.9;color:${contrastRatio(strong, t.backgroundColor) >= 3 ? strong : t.textColor}}.tcount span{font-weight:700;font-size:1.15rem;line-height:1.2}.tbars{list-style:none;margin:16px 6px;padding:0}.tbars li{display:grid;grid-template-columns:7.5em 1fr 2em;gap:10px;align-items:center;padding:5px 0;font-size:.95rem}.tbars svg{display:block;width:100%;height:20px}.tbars rect{fill:var(--t);opacity:.75}.tbars .f{fill:var(--p);opacity:1}.ttip{background:var(--ts);color:${readableInkOn(soft)};border-radius:18px;padding:16px}.ttip .tb{margin-top:10px}
+@media(prefers-reduced-motion:no-preference){.ty,.tn,.tr,.tc+.tc,.v1{animation:tin .25s ease-out}@keyframes tin{from{opacity:0;transform:translateY(8px)}}}`);
+    }
+    return out.join('\n');
+}
+
 /** One section. `h1` is true for the single section that carries the page's main heading. */
 /** The background a section is drawn on: none, the soft tint, or the brand colour (look.background). */
 type SectionBg = '' | 'alt' | 'band' | 'grad';
 
-function sectionHtml(s: Section, h1: boolean, bg: SectionBg): string {
+function sectionHtml(s: Section, h1: boolean, bg: SectionBg, beside = ''): string {
     const H = h1 ? 'h1' : 'h2';
     const cls = bg ? ` class="${bg}"` : '';
     switch (s.type) {
@@ -495,8 +603,9 @@ function sectionHtml(s: Section, h1: boolean, bg: SectionBg): string {
                 if (!(p.image && src)) return `<section class="hero banner" id="${esc(s.id)}"><div class="w">${copy}</div></section>`;
                 return `<section class="hero cover" id="${esc(s.id)}">${mediaHtml(p.image, src, 'eager', 'bg')}<div class="w">${copy}</div></section>`;
             }
-            const img = p.image && src ? mediaHtml(p.image, src, 'eager') : '';
-            return `<section class="hero ${p.layout}" id="${esc(s.id)}"><div class="w">${p.layout === 'split' ? `<div>${copy}</div>${img}` : `${copy}${img}`}</div></section>`;
+            // `beside`: a tappable example standing where the picture would (besideHero).
+            const img = p.image && src ? mediaHtml(p.image, src, 'eager') : beside;
+            return `<section class="hero ${p.layout}${bg === 'band' && p.layout !== 'banner' ? ' band' : ''}" id="${esc(s.id)}"><div class="w">${p.layout === 'split' ? `<div>${copy}</div>${img}` : `${copy}${img}`}</div></section>`;
         }
         case 'features':
         case 'steps': {
@@ -735,6 +844,13 @@ ${closed.length ? `<p class="fine">${closed.map((c) => `Closed ${esc(formatDate(
             return `<section${cls} id="${esc(s.id)}"><div class="w n">${p.heading ? `<${H}>${esc(p.heading)}</${H}>` : ''}${p.intro ? paragraphs(p.intro) : ''}
 <form class="fm" method="get" action="${BOOK_PATH}"><input type="hidden" name="s" value="${esc(s.id)}">${choose}${button}</form></div></section>`;
         }
+        case 'switch':
+            return `<section class="sw${bg ? ` ${bg}` : ''}" id="${esc(s.id)}"><div class="w">${switchHtml(s.props)}</div></section>`;
+        case 'tap_cards':
+        case 'tap_results': {
+            const p = s.props;
+            return `<section${cls} id="${esc(s.id)}"><div class="w">${p.heading ? `<${H}>${esc(p.heading)}</${H}>` : ''}${p.intro ? `<div class="intro">${paragraphs(p.intro)}</div>` : ''}${tapHtml(s)}</div></section>`;
+        }
         case 'signup': {
             const p = s.props;
             const form = p.formId ? formState.forms[p.formId] : undefined;
@@ -751,7 +867,7 @@ ${closed.length ? `<p class="fine">${closed.map((c) => `Closed ${esc(formatDate(
                 : `<p class="fine">${esc(form.consent.text)}</p>`;
             const inner = `${heading ? `<${H}>${esc(heading)}</${H}>` : ''}${intro ? paragraphs(intro) : ''}
 ${formOpen(s.id, 'signup')}
-${form.fields.map(signupFieldHtml).join('\n')}
+${form.fields.filter((f) => !form.secondStep || f.type === 'email').map(signupFieldHtml).join('\n')}
 ${consent}
 ${formButton(form.content.buttonLabel || 'Sign up')}
 </form>`;
@@ -764,9 +880,51 @@ ${formButton(form.content.buttonLabel || 'Sign up')}
     }
 }
 
-/** The section that carries the page's one <h1>: the first hero, or none (the page title is used). */
-function h1SectionIndex(page: SitePageDef): number {
-    return page.sections.findIndex((s) => s.type === 'hero');
+/**
+ * The sections that carry the page's <h1>: the first hero, or none (the page title is used). On a page
+ * with a switch, each choice's first hero — one shows at a time, so a visitor always meets exactly one.
+ */
+function h1Sections(page: SitePageDef): Set<number> {
+    const heroes = page.sections.map((s, i) => ({ s, i })).filter((x) => x.s.type === 'hero');
+    const sw = switchOf(page);
+    if (!sw) return new Set(heroes.slice(0, 1).map((x) => x.i));
+    const out = new Set<number>();
+    for (const o of sw.props.options) {
+        const first = heroes.find(({ s }) => !s.look?.audiences || s.look.audiences.includes(o.id));
+        if (first) out.add(first.i);
+    }
+    return out;
+}
+
+/**
+ * Tappable examples placed beside the opening section (besideHero): what each hero draws in place of its
+ * picture, and who still needs the example as a section of its own (null = nobody; [] = everyone). It goes
+ * beside every split hero above it that has no picture and shares an audience with it.
+ */
+function placeTaps(page: SitePageDef): { beside: Map<number, string>; own: Map<number, string[] | null> } {
+    const beside = new Map<number, string>();
+    const own = new Map<number, string[] | null>();
+    const everyone = switchOf(page)?.props.options.map((o) => o.id) ?? [];
+    page.sections.forEach((s, i) => {
+        if (!isTap(s) || !s.props.besideHero) return;
+        const mine = s.look?.audiences ?? everyone;
+        const seen = new Set<string>();
+        let placed = false;
+        page.sections.slice(0, i).forEach((h, j) => {
+            if (h.type !== 'hero' || h.props.layout !== 'split' || imageSrc(h.props.image)) return;
+            const theirs = h.look?.audiences ?? everyone;
+            const shared = mine.filter((a) => theirs.includes(a) && !seen.has(a));
+            if (everyone.length ? !shared.length : placed) return;
+            shared.forEach((a) => seen.add(a));
+            const only = shared.length < theirs.length ? dataFor(shared) : '';
+            beside.set(j, `${beside.get(j) ?? ''}<div class="tbeside"${placed ? '' : ` id="${esc(s.id)}"`}${only}>${tapHtml(s)}</div>`);
+            placed = true;
+        });
+        if (!placed) return;
+        const left = mine.filter((a) => !seen.has(a));
+        own.set(i, left.length ? left : null);
+    });
+    return { beside: new Map([...beside].map(([j, h]) => [j, `<div>${h}</div>`])), own };
 }
 
 function findPage(def: SiteDefinition, path: string): SitePageDef | null {
@@ -822,7 +980,7 @@ function structuredData(def: SiteDefinition, page: SitePageDef, origin: string):
 /** A page that is not one of the site's own pages (the blog) but is indexed like one. */
 interface DocHead { title: string; description: string | null; canonical: string; pageUrl: string; robots: string | null; ogType: 'website' | 'article'; image: string | null; ld: unknown[]; menuId: string; }
 
-function documentHtml(def: SiteDefinition, page: SitePageDef | null, ctx: RenderContext, body: string, head?: DocHead): string {
+function documentHtml(def: SiteDefinition, page: SitePageDef | null, ctx: RenderContext, body: string, head?: DocHead, css = ''): string {
     const s = def.settings;
     const path = page ? (page.slug ? `/${page.slug}` : '/') : null;
     const title = head ? head.title : page ? (page.seo.title || (page.slug === '' ? s.siteName : `${page.title} | ${s.siteName}`)) : `Page not found | ${s.siteName}`;
@@ -851,14 +1009,14 @@ ${description ? `<meta property="og:description" content="${esc(description)}">`
 ${pageUrl ? `<meta property="og:url" content="${esc(pageUrl)}">` : ''}
 ${head?.image ? `<meta property="og:image" content="${esc(head.image)}">` : ''}
 <meta name="theme-color" content="${esc(def.theme.primaryColor)}">
-<style>${themeCss(def.theme)}</style>
+<style>${themeCss(def.theme)}${css}</style>
 ${ld.map((x) => `<script type="application/ld+json">${jsonLd(x)}</script>`).join('\n')}
 </head>
 <body>
 ${ctx.preview ? '<div class="pv">Preview — this version is not live yet.</div>' : ''}
 <header class="hd${def.theme.header === 'centered' ? ' ctr' : ''}"><div class="w">
 <a class="brand" href="${esc(href('/'))}">${logoSrc(def.theme) ? `<img src="${esc(logoSrc(def.theme))}" alt="${esc(s.siteName)}">` : esc(s.siteName)}</a>
-${menu.length > (def.structure === 'one_page' ? 0 : 1) ? `<nav aria-label="Main"><ul class="nav">${menu.map((m) => `<li${m.children ? ' class="has-sub"' : ''}><a href="${esc(m.sectionId && page && page.slug !== '' ? `${href('/')}${m.path}` : href(m.path))}"${current && m.pageId === current && !m.sectionId ? ' aria-current="page"' : ''}>${esc(m.label)}</a>${m.children ? `<ul class="sub">${m.children.map((c) => `<li><a href="${esc(href(c.path))}"${current && c.pageId === current ? ' aria-current="page"' : ''}>${esc(c.label)}</a></li>`).join('')}</ul>` : ''}</li>`).join('')}</ul></nav>` : ''}
+${menu.length > (def.structure === 'one_page' ? 0 : 1) ? `<nav aria-label="Main"><ul class="nav">${menu.map((m) => `<li${m.children ? ' class="has-sub"' : ''}${page && page.slug === '' ? dataFor(m.audiences) : ''}><a href="${esc(m.sectionId && page && page.slug !== '' ? `${href(m.audiences ? `/?for=${m.audiences[0]}` : '/')}${m.path}` : href(m.path))}"${current && m.pageId === current && !m.sectionId ? ' aria-current="page"' : ''}>${esc(m.label)}</a>${m.children ? `<ul class="sub">${m.children.map((c) => `<li><a href="${esc(href(c.path))}"${current && c.pageId === current ? ' aria-current="page"' : ''}>${esc(c.label)}</a></li>`).join('')}</ul>` : ''}</li>`).join('')}</ul></nav>` : ''}
 </div></header>
 <main>
 ${body}
@@ -882,30 +1040,36 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
     blogData = { latest: ctx.blog ?? null, on: blogOn(def) };
     listingsData = ctx.listings ?? null;
     staysData = ctx.stays ?? null;
-    // ?category= reaches here inside the path (the preview) or as the live site's query string.
-    try { listingPicked = new URLSearchParams(path.includes('?') ? path.split('?')[1].split('#')[0] : (ctx.query || '')).get('category')?.slice(0, 40) || null; } catch { listingPicked = null; }
+    // ?category= and ?for= reach here inside the path (the preview) or as the live site's query string.
+    const query = new URLSearchParams(path.includes('?') ? path.split('?')[1].split('#')[0] : (ctx.query || ''));
+    listingPicked = query.get('category')?.slice(0, 40) || null;
+    audiencePicked = query.get('for');
     business = { info: ctx.business ?? null, now: ctx.now ?? new Date(), settings: def.settings };
     setBasketState(ctx);
     formState = { preview: ctx.preview, forms: ctx.forms ?? {}, renderedAt: ctx.renderedAt ?? Date.now(), path: page ? (page.slug ? `/${page.slug}` : '/') : '/', canSell: ctx.canSell === true, products: ctx.products ?? {}, booking: ctx.booking ?? null };
     if (!page) {
         return { status: 404, html: documentHtml(def, null, ctx, `<section><div class="w n"><h1>Page not found</h1><p>That page isn't here. <a href="${esc(href('/'))}">Go to the home page</a>.</p></div></section>`) };
     }
-    const h1At = h1SectionIndex(page);
-    let body = h1At < 0 ? `<section><div class="w n"><h1>${esc(page.title)}</h1></div></section>` : '';
+    const h1At = h1Sections(page);
+    const { beside, own } = placeTaps(page);
+    let body = !h1At.size ? `<section><div class="w n"><h1>${esc(page.title)}</h1></div></section>` : '';
     let shade = false;
     body += page.sections.map((s, i) => {
         // Background: 'auto' keeps the gentle alternation pages have always had; the owner can choose
         // plain, the soft tint, or a band of their brand colour (look.background).
         const look = s.look;
-        const auto: SectionBg = shade && s.type !== 'hero' && s.type !== 'cta' ? 'alt' : '';
+        if (own.get(i) === null) return '';
+        const plain = s.type === 'hero' || s.type === 'cta' || s.type === 'switch';
+        const auto: SectionBg = shade && !plain ? 'alt' : '';
         const bg: SectionBg = !look || look.background === 'auto' ? auto : look.background === 'soft' ? 'alt' : look.background === 'brand' ? 'band' : look.background === 'gradient' ? 'grad' : '';
-        if (s.type !== 'hero' && s.type !== 'cta') shade = !shade;
-        let html = sectionHtml(s, i === h1At, bg);
+        if (!plain) shade = !shade;
+        let html = sectionHtml(s, h1At.has(i), bg, beside.get(i));
         // Columns for grid sections (look.columns) — a class on the section's one grid.
         if (look && look.columns !== 'auto') html = html.replace(/class="grid(?=[ "])/, `class="grid c${look.columns}`);
-        return html;
+        const audiences = own.get(i) ?? look?.audiences;
+        return audiences?.length ? html.replace('<section', `<section${dataFor(audiences)}`) : html;
     }).join('\n');
-    return { status: 200, html: documentHtml(def, page, ctx, body) };
+    return { status: 200, html: documentHtml(def, page, ctx, body, undefined, widgetCss(def, page)) };
 }
 
 /** A plain page in the site's own look — what a visitor sees after sending a form, or when it fails. */
@@ -920,6 +1084,31 @@ export function renderSiteNotice(def: SiteDefinition, ctx: RenderContext, title:
     const onward = link && /^https?:\/\//i.test(link.url) ? `<a class="btn" href="${esc(link.url)}">${esc(link.label)}</a> ` : '';
     const body = `<section><div class="w n"><h1>${esc(title)}</h1>${paragraphs(message)}<p>${onward}<a class="btn${onward ? ' s' : ''}" href="${esc(href(back.path))}">${esc(back.label)}</a></p></div></section>`;
     return documentHtml(def, null, { ...ctx }, body).replace('<title>Page not found |', `<title>${esc(title)} |`);
+}
+
+/** The colours of the switch choice a section belongs to, for a page drawn after its form was sent. */
+function audienceCss(def: SiteDefinition, sectionId: string): string {
+    const page = def.pages.find((p) => p.sections.some((s) => s.id === sectionId));
+    const who = page?.sections.find((s) => s.id === sectionId)?.look?.audiences?.[0];
+    const o = page && who ? switchOf(page)?.props.options.find((x) => x.id === who) : undefined;
+    return o?.color ? choiceColours(def.theme, o.color, 'body') : '';
+}
+
+/**
+ * Step two of a two-step sign-up form: the email address is saved, these are the other questions. Drawn
+ * as the answer to step one's post (site-serve.ts), so the token never appears in an address.
+ */
+export function renderSiteSecondStep(def: SiteDefinition, ctx: RenderContext, v: { sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string }): string {
+    startRender(def, ctx);
+    formState = { ...formState, preview: ctx.preview, renderedAt: ctx.renderedAt ?? Date.now(), path: v.backPath.split('?')[0] };
+    const step = v.form.secondStep ?? { heading: 'A few quick questions', intro: '', buttonLabel: 'Finish' };
+    const body = `<section><div class="w n"><p class="saved" role="status">✓ Your email address is saved.${v.form.confirmByEmail ? ' Check your inbox for a link to confirm it.' : ''}</p>
+<h1>${esc(step.heading)}</h1>${step.intro ? paragraphs(step.intro) : ''}${v.error ? `<p role="alert"><strong>${esc(v.error)}</strong></p>` : ''}
+${formOpen(v.sectionId, 'signup')}<input type="hidden" name="_c" value="${esc(v.token)}">
+${v.form.fields.filter((f) => f.type !== 'email').map(signupFieldHtml).join('\n')}
+${formButton(step.buttonLabel)}
+</form></div></section>`;
+    return documentHtml(def, null, { ...ctx }, body, undefined, `${audienceCss(def, v.sectionId)}.saved{font-weight:700}`).replace('<title>Page not found |', `<title>${esc(step.heading)} |`);
 }
 
 /** A page of the site's own, with any body — the booking steps (booking-render.ts). Never indexed. */
