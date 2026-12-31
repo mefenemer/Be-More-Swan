@@ -22,6 +22,7 @@
 
 import { createHash, randomBytes } from 'crypto';
 import { CALC_CURRENCIES, CALC_FORMATS, MAX_CALC_SPREAD, MAX_FORMULA_LENGTH, evaluateFormula, formatCalc, parseFormula, roundCalc, type CalcDisplay } from './form-calculator';
+import { currencySymbolFor, moneyOf, swapSymbols } from './form-currency';
 import { DEFAULT_CONSENT_TEXT, DEFAULT_SUCCESS_MESSAGE, SINGLE_OPT_IN_SUCCESS_MESSAGE, validateRedirectUrl } from './audience-forms';
 
 export const FORM_DEFINITION_VERSION = 1;
@@ -69,6 +70,11 @@ export interface FormField {
     target: FieldTarget;
     /** A number question's limits (either may be null). Only on type 'number'. */
     range?: { min: number | null; max: number | null };
+    /**
+     * The id of a country question (dropdown or multiple choice) in this form: the £ in this question's words
+     * becomes the symbol of the country picked there (form-currency.ts). Only when set.
+     */
+    currencyFrom?: string;
 }
 
 /**
@@ -421,6 +427,7 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
             if (min !== null && max !== null && min > max) [min, max] = [max, min];
             field.range = { min, max };
         }
+        if (type !== 'email' && typeof f.currencyFrom === 'string' && f.currencyFrom) field.currencyFrom = f.currencyFrom;
         fields.push(field);
         if (fields.length >= MAX_FIELDS) break;
     }
@@ -430,6 +437,15 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
         if (fields.length >= MAX_FIELDS) { const dropped = fields.pop()!; warnings.push(`"${dropped.label}" was removed to make room for the email address.`); }
         fields.unshift({ id: 'f_email', type: 'email', label: 'Email', placeholder: '', help: '', required: true, options: [], target: { kind: 'contact', column: 'email' } });
         if (Array.isArray(r.fields) && r.fields.length) warnings.push('Every form needs an email address, so one was added.');
+    }
+
+    // ── Amounts that follow a country question ───────────────────────────────────────────────────
+    for (const f of fields) {
+        if (!f.currencyFrom) continue;
+        const from = fields.find((x) => x.id === f.currencyFrom && x !== f && (x.type === 'select' || x.type === 'radio'));
+        if (from && !from.currencyFrom && from.options.some((o) => currencySymbolFor(o.label))) continue;
+        delete f.currencyFrom;
+        warnings.push(`"${f.label}" can only follow a dropdown or multiple choice question that lists countries, so its amounts stay as typed.`);
     }
 
     // ── Two steps ────────────────────────────────────────────────────────────────────────────────
@@ -580,7 +596,7 @@ export function publicDefinition(def: FormDefinition, extra: { logoUrl: string |
         content: def.content,
         // A quiz's points stay on the server: the visitor gets the choices, never what each one scores.
         // So do a calculator's formula and amounts; a number question's limits are shown.
-        fields: def.fields.map(({ id, type, label, placeholder, help, required, options, range }) => ({ id, type, label, placeholder, help, required, options: options.map(({ value, label: l }) => ({ value, label: l })), ...(range ? { range } : {}) })),
+        fields: def.fields.map(({ id, type, label, placeholder, help, required, options, range, currencyFrom }) => ({ id, type, label, placeholder, help, required, options: options.map(({ value, label: l }) => ({ value, label: l })), ...(range ? { range } : {}), ...(currencyFrom ? { money: moneyOf(def.fields.find((x) => x.id === currencyFrom)!) } : {}) })),
         quiz: !!def.quiz,
         calculator: !!def.calculator,
         ...(hasSecondStep(def) ? { secondStep: def.secondStep! } : {}),
@@ -646,16 +662,20 @@ export function validateAnswers(def: FormDefinition, raw: unknown, opts: { price
             numbers[f.target.key] = values.reduce((sum, x) => sum + (f.options.find((o) => o.value === x)?.amount ?? 0), 0);
         }
 
+        // The words are saved with the currency they were shown in, not always the one the owner typed.
+        const country = f.currencyFrom ? def.fields.find((x) => x.id === f.currencyFrom)?.options.find((o) => o.value === input[f.currencyFrom!])?.label : undefined;
+        const labelOf = (x: string) => swapSymbols(f.options.find((o) => o.value === x)?.label ?? x, country && f.options.length ? currencySymbolFor(country) : null);
+
         const t = f.target;
         if (t.kind === 'contact') {
             if (t.column === 'email') out.email = values[0];
             else out.contact[t.column] = values[0];
         } else if (t.kind === 'custom') {
-            const labels = values.map((x) => f.options.find((o) => o.value === x)?.label ?? x);
+            const labels = values.map(labelOf);
             out.custom[t.key] = labels.join(', ');
             out.stored[f.id] = f.type === 'checkbox' ? values : values[0];
         } else {
-            out.tags.push(...values.map((x) => f.options.find((o) => o.value === x)?.label ?? x));
+            out.tags.push(...values.map(labelOf));
             out.stored[f.id] = values;
         }
     }

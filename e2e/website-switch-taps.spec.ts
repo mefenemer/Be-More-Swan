@@ -11,6 +11,8 @@ const definition = normaliseSiteDefinition({
         { id: 'hero', type: 'hero', props: { layout: 'split', headline: 'For makers' }, look: { background: 'brand', audiences: ['maker'] } },
         { id: 'cards', type: 'tap_cards', props: { heading: '', besideHero: true, items: [{ title: '£150', body: 'One Reel' }], noLabel: 'No', yesLabel: 'Yes', yesTitle: 'Yes!', yesBody: 'Told them.', noTitle: 'Why?', noBody: 'One tap.', reasons: [{ label: 'Too low', reply: 'Noted low' }], replyTitle: 'Noted.', nextLabel: 'Next', caption: 'Examples' }, look: { audiences: ['maker'] } },
         { id: 'results', type: 'tap_results', props: { count: 7, countAfter: 10, countLabel: 'said yes', items: [{ label: 'Low', before: 5, after: 2 }, { label: 'None', before: 0, after: 0 }], tip: 'Ask again?', buttonLabel: 'Raise it', tipAfter: 'Better.', buttonAfterLabel: 'Again', caption: 'Example' }, look: { audiences: ['shop'] } },
+        { id: 'cmp', type: 'comparison', props: { heading: 'Straight offers.', headingAccent: 'Straight answers.', intro: null, leftLabel: 'Before', rightLabel: 'With us', items: [{ left: 'Silence', right: 'A reason' }] }, look: { background: 'dark' } },
+        { id: 'pick', type: 'choice_buttons', props: { heading: 'Niche', items: [{ label: 'Beauty' }, { label: 'Pets' }] } },
     ] }],
 }).definition;
 const siteView = {
@@ -31,7 +33,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><link rel="styles
   <script>AssistantSiteEditor.init({ assistantId: 7, assistantName: 'Wren' }); AssistantSiteEditor.activate('website');</script>
 </body></html>`;
 
-for (const id of ['sw', 'hero', 'cards', 'results']) {
+for (const id of ['sw', 'hero', 'cards', 'results', 'cmp', 'pick']) {
     test(`the "${id}" section opens in the editor and saves what was there`, async ({ page, api, pageErrors }) => {
         await page.setViewportSize({ width: 1400, height: 1000 });
         await page.route('**/e2e-switch-taps.html', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: PAGE }));

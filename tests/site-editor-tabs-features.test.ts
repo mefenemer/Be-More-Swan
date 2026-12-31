@@ -214,7 +214,7 @@ check('owner 2026-11-10: What your website does is questions in order, follow-up
 check('owner 2026-11-10: Add a section shows the kinds in groups; every kind has a group', () => {
     const ed = read('src/components/assistant-site-editor.js');
     const g = ed.slice(ed.indexOf('const SECTION_GROUPS'), ed.indexOf('function addPickerHtml('));
-    const types = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays', 'switch', 'tap_cards', 'tap_results'];
+    const types = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays', 'switch', 'tap_cards', 'tap_results', 'comparison', 'choice_buttons'];
     for (const t of types) assert.ok(g.includes(`'${t}'`), `${t} is grouped`);
     assert.ok(ed.includes("['More', types.filter((t) => !grouped.has(t))]"), 'a new kind still shows');
 });
