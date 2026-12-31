@@ -7168,7 +7168,7 @@ export const mentorJobs = pgTable("mentor_jobs", {
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
   aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "set null" }),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
-  // 'research' | 'strategy_draft'
+  // 'research' | 'strategy_draft' | 'client_advice'
   kind: text("kind").notNull(),
   // 'queued' | 'running' | 'done' | 'failed'
   status: text("status").notNull().default("queued"),

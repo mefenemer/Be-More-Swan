@@ -83,6 +83,7 @@ INSERT INTO task_cost_change_items (change_id, cost_key, new_units) VALUES
     (1, 'x_link_post', 10),
     (1, 'mentor_research', 1),
     (1, 'mentor_strategy', 1),
+    (1, 'client_advice', 1),         -- added 2026-12-31 (the Clients page's Advice tab); db/z-client-advice.sql adds it where this has already run
     (1, 'mentor_review', 1),
     (1, 'flyer_words', 1),
     (1, 'background_removal', 1),

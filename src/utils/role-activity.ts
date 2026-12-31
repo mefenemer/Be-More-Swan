@@ -218,7 +218,7 @@ async function mentorItems(db: Db, args: { orgId: number; assistantId: number; s
     for (const j of jobs) {
         if (j.status !== 'done' && j.status !== 'failed') continue;
         const failed = j.status === 'failed';
-        const what = j.kind === 'research' ? 'a question you asked it to look up' : 'a plan you asked it to draft';
+        const what = j.kind === 'research' ? 'a question you asked it to look up' : j.kind === 'client_advice' ? 'its advice on your clients and projects' : 'a plan you asked it to draft';
         items.push({ id: `mentor-job-${j.id}`, type: 'mentor_job', icon: failed ? 'alert' : 'sparkles', description: failed ? `Could not finish ${what}.` : `Finished ${what}.`, createdAt: j.finishedAt ?? j.createdAt, status: failed ? 'failed' : 'success' });
     }
     return items;

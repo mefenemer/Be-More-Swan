@@ -48,6 +48,8 @@ export const DEFAULT_TASK_WEIGHTS = {
     mentor_research: 1,
     mentor_strategy: 1,
     mentor_review: 1,
+    // The Clients page's Advice tab (src/utils/client-advice.ts): suggestions for each project and the business.
+    client_advice: 1,
     // "Draft the words" for a printed flyer (docs/brand-designer-flyers-plan.md §3.7). Drawing the pages is free.
     flyer_words: 1,
     // Taking the background out of a picture in the design editor (owner, 2026-11-06): a paid AI call per picture.
@@ -162,6 +164,7 @@ export const WORK_KIND_LABELS: Record<WorkKind, string> = {
     mentor_research: 'Business Mentor research',
     mentor_strategy: 'Business Mentor plan drafts',
     mentor_review: 'Business Mentor weekly reviews',
+    client_advice: 'Advice on clients and projects',
     flyer_words: 'Flyer words',
     background_removal: 'Background removals',
     footage_review: 'Footage reviews',

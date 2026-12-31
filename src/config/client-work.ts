@@ -238,7 +238,7 @@ export function renderClientWorkForMentor(w: ClientWork | null | undefined, date
     if (active.length > MENTOR_MAX_CLIENTS) out.push(`- …and ${active.length - MENTOR_MAX_CLIENTS} more active clients not listed here.`);
     out.push(
         'Look across the clients as one business: which work pays best for its hours, where money is waiting, what is stuck, and what depends too much on one client.',
-        'Compare hourly figures only between projects with both a fee and hours, and call an unfinished project\'s figure "so far": it falls as more hours are added. "Not recorded" is unknown, never zero. You can\'t change anything on the Clients page; say what to change there.',
+        'Compare hourly figures only between projects with both a fee and hours, and call an unfinished project\'s figure "so far": it falls as more hours are added. "Not recorded" is unknown, never zero. You can\'t change anything on the Clients page; say what to change there. Its Advice tab writes suggestions for each project and the whole business.',
     );
     return out;
 }

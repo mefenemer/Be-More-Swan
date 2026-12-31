@@ -8,6 +8,8 @@
 //   POST { action: 'task_done', id, done }                 → { ok }
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
+//   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
+//   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //
 // Nothing here emails a client, raises an invoice or takes a payment.
 
@@ -15,7 +17,10 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { getDb } from '../../db/client';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
-import { buildToday, ClientWorkError, ukToday } from '../../src/config/client-work';
+import { adviceFigures } from '../../src/config/client-advice';
+import { buildToday, ClientWorkError, hasClientWork, ukToday } from '../../src/config/client-work';
+import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
+import { loadMentorJobs, queueMentorJob, type MentorJobView } from '../../src/utils/mentor-jobs';
 import {
     deleteItem, isClientWorkEnabled, loadClientWork, loadEmailToday, loadFeedbackToday, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone,
 } from '../../src/utils/client-work';
@@ -29,6 +34,16 @@ const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unkn
     task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem,
 };
 
+/** The newest advice, whether more is being written, and why the last try failed (only if nothing newer worked). */
+function adviceState(jobs: MentorJobView[]) {
+    const done = jobs.find((j) => j.status === 'done');
+    return {
+        latest: done ? { ...done.result, date: done.finishedAt } : null,
+        running: jobs.some((j) => j.status === 'queued' || j.status === 'running'),
+        failed: jobs[0]?.status === 'failed' ? jobs[0].error : null,
+    };
+}
+
 export default withLambda(async (event) => {
     if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
     const db = getDb();
@@ -40,6 +55,10 @@ export default withLambda(async (event) => {
     try {
         if (event.httpMethod === 'GET') {
             if (event.queryStringParameters?.check) return json(200, { on: true });
+            if (event.queryStringParameters?.advice) {
+                const [work, jobs] = await Promise.all([loadClientWork(db, orgId, ctx.assistantAccess), loadMentorJobs(db, orgId, 'client_advice', 5)]);
+                return json(200, { figures: adviceFigures(work), ...adviceState(jobs ?? []) });
+            }
             const [work, email, feedback] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
@@ -56,6 +75,14 @@ export default withLambda(async (event) => {
         let body: Record<string, unknown>;
         try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
         if (!body || typeof body !== 'object') return json(400, { error: 'Invalid JSON' });
+        if (body.action === 'get_advice') {
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            if (!hasClientWork(await loadClientWork(db, orgId, []))) return json(422, { error: NOTHING_TO_ADVISE_ON });
+            const running = adviceState(await loadMentorJobs(db, orgId, 'client_advice', 5) ?? []).running;
+            if (running) return json(200, { ok: true });
+            const r = await queueMentorJob(db, { orgId, userId: ctx.userId, kind: 'client_advice' });
+            return r.ok ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
+        }
         const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
         if (!run) return json(400, { error: 'Unknown action.' });
         const id = await run(db, orgId, body, ctx.assistantAccess);
