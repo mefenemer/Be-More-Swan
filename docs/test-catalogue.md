@@ -112,6 +112,7 @@ A test existing does **not** mean the feature is offered to customers. Some cove
 | `audience-consent.test.ts` | "May this organisation email this address?" — asked once, answered for every assistant. | test:all |
 | `audience-custom-fields.test.ts` | The tenant's own columns — "City", "Plan", "Where we met". | test:all |
 | `audience-dynamic-segments.test.ts` | A segment that is a saved RULE rather than a hand-kept list. | test:all |
+| `audience-edit-contact-db.test.ts` | Changing a contact's email address (Audience ▸ a contact ▸ Edit) — on REAL Postgres. | CI Postgres |
 | `audience-hosted-page.test.ts` | A sign-up page we host, for the customers who have no website to embed a form in. | test:all |
 | `audience-import-status.test.ts` | Importing somebody else's list without re-subscribing the people who left it. | test:all |
 | `audience-objection.test.ts` | An unsubscribe, or a 90-day pause, must stop COLD OUTREACH too. | test:all |
