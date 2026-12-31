@@ -111,7 +111,7 @@ await check('a source we do not have is refused', () => {
     // A name the tenant chose for where people came from is a source too.
     const named = { match: 'all', conditions: [{ field: 'source', op: 'is', value: 'Instagram' }] };
     assert.ok(parseRules(named).ok);
-    assert.strictEqual(describeRules(named), 'Everyone subscribed who came from Instagram.');
+    assert.strictEqual(describeRules(named), 'Everyone subscribed who has the source “Instagram”.');
 });
 
 await check('a domain has to look like a domain, and is lower-cased', () => {
@@ -170,7 +170,7 @@ await check('a rule reads back as English', () => {
         { field: 'source', op: 'is', value: 'web_form' },
         { field: 'opened', op: 'within', value: 90 },
     ] });
-    assert.match(text, /joined through a sign-up form/);
+    assert.match(text, /has the source “Web form”/);
     assert.match(text, /opened an email in the last 90 days/);
     assert.match(text, / and /);
 });

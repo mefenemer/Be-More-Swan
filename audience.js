@@ -85,7 +85,7 @@
     select.value = select.dataset.last;
     const name = ((await window.promptModal('Where did they come from?', {
       title: 'New source', placeholder: 'Leeds Business Expo', confirmLabel: 'Use this',
-    })) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    })) || '').replace(/[\s_]+/g, ' ').trim().slice(0, 60);
     if (!name) return;
     const known = [...select.options].find((o) => o.value !== NEW_SOURCE && o.textContent.toLowerCase() === name.toLowerCase());
     if (!known) select.insertBefore(new Option(name, name), select.lastElementChild);

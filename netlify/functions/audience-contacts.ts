@@ -36,7 +36,7 @@ import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import { resolveImportStatus } from '../../src/config/audience-import-status';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
 import { SKIP_REASON_LABEL, type AudienceSkipReason } from '../../src/utils/audience-consent';
-import { buildSegmentCondition, cleanSource, contactSource } from '../../src/utils/audience-segment-rules';
+import { buildSegmentCondition, cleanSource, contactSource, withCameFrom } from '../../src/utils/audience-segment-rules';
 import { audienceCustomFields } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -631,6 +631,13 @@ export default withLambda(async (event: HandlerEvent) => {
             },
         });
 
+        // Somebody already here keeps their source_detail on an upsert, so a source that was picked
+        // ("Added by hand" is only the dialog's default) is set on its own.
+        if (!res.created && cameFrom && cameFrom !== 'manual') {
+            await db.update(audienceContacts).set({ sourceDetail: withCameFrom(cameFrom) })
+                .where(and(eq(audienceContacts.id, res.id), eq(audienceContacts.organisationId, orgId)));
+        }
+
         await recordConsentEvent(db, {
             organisationId: orgId,
             contactId: res.id,
@@ -686,11 +693,7 @@ export default withLambda(async (event: HandlerEvent) => {
         if ('phone' in body) patch.phone = cleanName(body.phone);
         if ('timezone' in body) patch.timezone = timezone || null;
         // Beside how they were added, never over it (contactSource). Choosing that again clears it.
-        if (cameFrom) {
-            patch.sourceDetail = sql`CASE WHEN ${audienceContacts.source} = ${cameFrom}
-                THEN COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) - 'cameFrom'
-                ELSE COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) || jsonb_build_object('cameFrom', ${cameFrom}::text) END`;
-        }
+        if (cameFrom) patch.sourceDetail = withCameFrom(cameFrom);
 
         // The tenant's own columns. MERGED into what is already there, through the same allow-list
         // the import uses — sending one field must not erase the others, and a key nobody defined

@@ -189,6 +189,13 @@ async function main() {
             assert.strictEqual(await setSource('web_form'), 200);
             assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3 } });
             assert.deepStrictEqual(await found('web_form'), ['web_form']);
+
+            // Adding somebody who is already here keeps their record but takes the source that was picked.
+            const again = await (handler as any)(new Request(base, {
+                method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create', email: 'from@example.com', source: 'Instagram' }),
+            }), {});
+            assert.strictEqual(again.status, 200);
+            assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3, cameFrom: 'Instagram' } });
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

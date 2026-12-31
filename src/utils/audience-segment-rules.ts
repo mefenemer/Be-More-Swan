@@ -83,12 +83,13 @@ export const CUSTOM_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
  */
 export const SOURCE_VALUES = ['web_form', 'csv_import', 'manual', 'api', 'lead_promotion'] as const;
 
+/** The names the Audience page shows (audience.js SOURCE_LABEL). A source can be set by hand, so never "joined through". */
 export const SOURCE_LABEL: Record<string, string> = {
-    web_form:       'a sign-up form',
-    csv_import:     'an import',
-    manual:         'being added by hand',
-    api:            'the API',
-    lead_promotion: 'becoming a customer',
+    web_form:       'Web form',
+    csv_import:     'Imported',
+    manual:         'Added by hand',
+    api:            'API',
+    lead_promotion: 'Became a customer',
 };
 
 /**
@@ -109,6 +110,11 @@ export function cleanSource(raw: unknown): string | null {
     if ((SOURCE_VALUES as readonly string[]).includes(v)) return v;
     return /^[a-z]+(_[a-z]+)+$/.test(v) ? null : v;
 }
+
+/** source_detail with a hand-set source merged in. Choosing how they were really added clears it. */
+export const withCameFrom = (cameFrom: string): SQL => sql`CASE WHEN ${audienceContacts.source} = ${cameFrom}
+    THEN COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) - 'cameFrom'
+    ELSE COALESCE(${audienceContacts.sourceDetail}, '{}'::jsonb) || jsonb_build_object('cameFrom', ${cameFrom}::text) END`;
 
 /** A rule nobody can read is a rule nobody can check. Ten conditions is already a lot. */
 export const MAX_CONDITIONS = 10;
@@ -386,9 +392,7 @@ export function describeRules(
     const bits = parsed.rules.conditions.map((c) => {
         switch (c.field) {
             case 'source':
-                // A name the tenant chose reads better as "came from Instagram" than "joined through".
-                if (!SOURCE_LABEL[String(c.value)]) return `${c.op === 'is' ? 'came from' : 'did not come from'} ${c.value}`;
-                return `${c.op === 'is' ? 'joined through' : 'did not join through'} ${SOURCE_LABEL[String(c.value)] ?? String(c.value)}`;
+                return `${c.op === 'is' ? 'has' : 'does not have'} the source “${SOURCE_LABEL[String(c.value)] ?? c.value}”`;
             case 'form':
                 return `signed up through ${formNames?.get(Number(c.value)) ?? `form #${c.value}`}`;
             case 'joined':
