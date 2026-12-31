@@ -675,7 +675,8 @@ export function validateAnswers(def: FormDefinition, raw: unknown, opts: { price
             out.custom[t.key] = labels.join(', ');
             out.stored[f.id] = f.type === 'checkbox' ? values : values[0];
         } else {
-            out.tags.push(...values.map(labelOf));
+            // Tags stay as typed: a tag is one group of people, not one per currency.
+            out.tags.push(...values.map((x) => f.options.find((o) => o.value === x)?.label ?? x));
             out.stored[f.id] = values;
         }
     }
