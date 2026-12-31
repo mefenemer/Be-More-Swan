@@ -2383,6 +2383,8 @@ window.showComplianceModals = function showComplianceModals(force) {
       <h2 class="text-2xl font-bold text-gray-900 mb-1">Choose a plan to activate your workspace</h2>
       <p class="text-gray-500 text-sm">You're almost there — pick a plan to unlock your assistant.</p>
     </div>
+    <!-- Why checkout did not start. In the picker itself: the page's toast sits underneath it. -->
+    <p id="plan-gate-error" role="alert" class="hidden mx-6 mt-4 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm font-medium text-red-700"></p>
     <!-- AC8-9: plan cards injected from get-plans (live) -->
     <div id="plan-gate-cards" class="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <div class="col-span-full text-center py-8 text-gray-400 text-sm animate-pulse">Loading plans…</div>
@@ -4405,8 +4407,12 @@ function formatCurrency(amount, currency) {
           }).join('');
 
           // Attach click handlers to choose-plan buttons (AC11)
+          const errorEl = document.getElementById('plan-gate-error');
           cardsEl.querySelectorAll('.choose-plan-btn').forEach(btn => {
+            // The whole card looks clickable, so it is: a click anywhere on it presses its button.
+            btn.closest('.plan-card').addEventListener('click', (e) => { if (!btn.contains(e.target)) btn.click(); });
             btn.addEventListener('click', async () => {
+              errorEl?.classList.add('hidden');
               btn.disabled = true;
               btn.textContent = 'Redirecting…';
               try {
@@ -4419,13 +4425,16 @@ function formatCurrency(amount, currency) {
                 });
                 const data = await r.json();
                 if (data.url) window.location.href = data.url;
-                else throw new Error(data.error || 'Checkout failed');
+                else throw Object.assign(new Error(data.error || 'Checkout failed'), { refusal: r.status < 500 ? data.error : null });
               } catch (err) {
                 btn.disabled = false;
                 btn.textContent = `Choose ${btn.dataset.planName} →`;
-                const t = document.getElementById('oauth-error-toast');
-                const tm = document.getElementById('oauth-error-toast-msg');
-                if (t && tm) { tm.textContent = 'Could not start checkout — please try again.'; t.classList.remove('hidden','opacity-0'); t.classList.add('flex'); setTimeout(() => { t.classList.add('opacity-0'); setTimeout(() => t.classList.add('hidden'), 500); }, 4000); }
+                if (errorEl) {
+                  // A refusal (4xx) says why; anything else is ours, and trying again may work.
+                  errorEl.textContent = err.refusal || 'Could not start checkout. Please try again.';
+                  errorEl.classList.remove('hidden');
+                  errorEl.scrollIntoView({ block: 'nearest' });
+                }
               }
             });
           });
@@ -4539,7 +4548,9 @@ function formatCurrency(amount, currency) {
       }
       // 'ended' too: they keep their earnings + payout page (Terms 7.3), so no plan must not lock them out of it.
       const partnerNeverGated = partnerStatus === 'approved' || partnerStatus === 'suspended' || partnerStatus === 'ended';
-      if (!planActivated && cap?.noPlan && partnerNeverGated) {
+      if (!planActivated && cap?.noPlan && cap?.planGateExempt) {
+        // Our own admin accounts: checkout refuses them, so the gate would be a dead end.
+      } else if (!planActivated && cap?.noPlan && partnerNeverGated) {
         if (!viewParam || viewParam === 'dashboard') await loadView('partner');
       } else if (!planActivated && cap?.noPlan && (selectPlanRequested || (cap?.assistantCount ?? 0) === 0 || cap?.trialEnded)) {
         // A workspace whose free trial ran out keeps its assistants (paused) but is asked to choose

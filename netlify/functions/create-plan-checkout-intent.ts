@@ -11,6 +11,7 @@ import { eq, and } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { users, masterPlans, planPrices } from '../../db/schema';
 import { resolveBaseUrl } from '../../src/utils/base-url';
+import { isPlanGateExempt } from '../../src/utils/rbac';
 import { requireTenant } from '../../src/utils/tenant';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { checkImpersonationBlock } from '../../src/utils/impersonation';
@@ -68,8 +69,8 @@ export default withLambda(async (event) => {
     if (!user || !user.email) return { statusCode: 403, body: JSON.stringify({ error: 'User not found' }) };
 
     // AC18: gate does not apply to admins
-    if (user.role === 'admin' || user.role === 'super_admin') {
-        return { statusCode: 403, body: JSON.stringify({ error: 'Plan gate does not apply to admin accounts' }) };
+    if (isPlanGateExempt(user.role)) {
+        return { statusCode: 403, body: JSON.stringify({ error: 'This is an admin account, so it cannot buy a plan. Log in with a customer account to choose one.' }) };
     }
 
     // Load master plan
