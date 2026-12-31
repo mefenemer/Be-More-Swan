@@ -1,5 +1,5 @@
 // tests/audience-edit-contact-db.test.ts
-// Changing a contact's email address (Audience ▸ a contact ▸ Edit) — on REAL Postgres.
+// Editing a contact's email address, timezone and email frequency (Audience ▸ a contact ▸ Edit) — on REAL Postgres.
 // src/utils/audience-store.ts changeContactEmail.
 //
 // The address is what consent, campaigns and queued emails are all looked up by, so a careless change could lift an
@@ -12,6 +12,7 @@
 // Run:  npx tsx tests/audience-edit-contact-db.test.ts
 
 import assert from 'node:assert';
+import jwt from 'jsonwebtoken';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
@@ -33,12 +34,14 @@ async function main() {
     const url = process.env.NETLIFY_DATABASE_URL;
     if (!isLocal(url)) { console.log('  ⊘ skipped — no LOCAL database (CI rls job only; never staging/prod)'); return; }
 
+    process.env.JWT_SECRET ||= 'test-only-secret';
     const schema = `audience_edit_test_${Date.now()}`;
     const sql = postgres(url, { max: 1 });
     try {
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
         for (const t of ['audience_contacts', 'audience_consent_events', 'audience_confirmations', 'lead_opt_outs',
-            'newsletter_sends', 'newsletter_sequence_enrolments', 'webhook_endpoints', 'webhook_deliveries', 'newsletter_issues', 'organisations']) {
+            'newsletter_sends', 'newsletter_sequence_enrolments', 'webhook_endpoints', 'webhook_deliveries', 'newsletter_issues', 'organisations',
+            'user_organisations', 'audience_custom_fields']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}`);
@@ -140,6 +143,30 @@ async function main() {
             assert.deepStrictEqual({ ...await row(id) }, { email: 'leaver@new.com', status: 'unsubscribed', consent_basis: 'manual_entry' });
             const [e] = await sql.unsafe(`SELECT state FROM newsletter_sequence_enrolments WHERE contact_id = ${id}`);
             assert.strictEqual(e.state, 'halted');
+        });
+
+        await check('timezone and email frequency save on the record, on the business\'s word; a bad value saves nothing', async () => {
+            const id = await seed('edit@old.com');
+            await sql.unsafe(`INSERT INTO user_organisations (user_id, organisation_id, role) VALUES (9, 5, 'owner')`);
+            const { default: handler } = await import('../netlify/functions/audience-contacts');
+            const cookie = `aura_session=${jwt.sign({ userId: 9, activeOrganisationId: 5 }, process.env.JWT_SECRET!)}`;
+            const update = async (body: object): Promise<number> => (await (handler as any)(new Request('https://example.com/.netlify/functions/audience-contacts', {
+                method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'update', id, ...body }),
+            }), {})).status;
+            const saved = async () => ({ ...(await sql.unsafe(`SELECT email, timezone, email_frequency, paused_until > now() + interval '29 days' AS paused FROM audience_contacts WHERE id = ${id}`))[0] });
+
+            for (const bad of [{ timezone: 'Mars/Base' }, { emails: 'unsubscribe' }, { emails: 'sometimes' }]) {
+                assert.strictEqual(await update({ email: 'edit@new.com', ...bad }), 400);
+            }
+            assert.deepStrictEqual(await saved(), { email: 'edit@old.com', timezone: null, email_frequency: 'all', paused: null });
+
+            // With a new address in the same save: the frequency must reach the contact under it.
+            assert.strictEqual(await update({ email: 'edit@new.com', timezone: 'Europe/London', emails: 'pause_30' }), 200);
+            assert.deepStrictEqual(await saved(), { email: 'edit@new.com', timezone: 'Europe/London', email_frequency: 'all', paused: true });
+            assert.strictEqual(await update({ timezone: '', emails: 'monthly' }), 200);
+            assert.deepStrictEqual(await saved(), { email: 'edit@new.com', timezone: null, email_frequency: 'monthly', paused: null });
+            const [ev] = await sql.unsafe(`SELECT evidence FROM audience_consent_events WHERE contact_id = ${id} AND event = 'frequency_changed'`);
+            assert.match(ev.evidence, /at most one a month by user 9/);
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

@@ -147,6 +147,15 @@ await check('asking for everything again clears both', async () => {
     assert.strictEqual(calls.event!.event, 'resumed');
 });
 
+await check('a change made by the business says so, and never claims the reader asked', async () => {
+    for (const choice of ['pause_30', 'monthly', 'all'] as const) {
+        const { db, calls } = fakeDb();
+        await applyPreference(db, { ...base, choice, channel: 'admin', byUserId: 9 });
+        assert.match(String(calls.event!.evidence), /by user 9 from the Audience page/);
+        assert.strictEqual(calls.event!.channel, 'admin');
+    }
+});
+
 await check('an erased contact is not an error', async () => {
     const { db } = fakeDb({ contact: false });
     assert.strictEqual(await applyPreference(db, { ...base, choice: 'pause_30' }), null);

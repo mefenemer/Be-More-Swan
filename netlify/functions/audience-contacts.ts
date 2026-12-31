@@ -5,7 +5,7 @@
 //   GET    ?id=<n>                → one contact + its segments + its consent timeline + its issues
 //   GET    [?status=&segmentId=&q=]  → the list, plus per-status counts for the header
 //   POST   { action: 'create' }   → add one contact by hand
-//   POST   { action: 'update' }   → edit email/name/company/phone/custom fields
+//   POST   { action: 'update' }   → edit email/name/company/phone/timezone/custom fields, and how often they are emailed
 //   POST   { action: 'status' }   → unsubscribe / resubscribe (writes the consent event too)
 //   POST   { action: 'segment' }  → add/remove contacts to a segment (bulk)
 //   POST   { action: 'import' }   → one chunk of a CSV import
@@ -31,6 +31,8 @@ import {
     addToSegment, bulkUpsertContacts, changeContactEmail, recordConsentEvent, recordConsentEvents, removeFromSegment,
     setContactStatus, upsertContact, type BulkUpsertRow, type ContactStatus,
 } from '../../src/utils/audience-store';
+import { applyPreference, parseChoice } from '../../src/utils/audience-preferences';
+import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import { resolveImportStatus } from '../../src/config/audience-import-status';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
 import { SKIP_REASON_LABEL, type AudienceSkipReason } from '../../src/utils/audience-consent';
@@ -644,8 +646,15 @@ export default withLambda(async (event: HandlerEvent) => {
         const id = Number(body.id || '');
         if (!Number.isFinite(id) || !id) return json(400, { error: 'Invalid contact id.' });
 
-        // The address first, on its own: it is the one field that can be refused, and nothing else
-        // should have been saved when it is.
+        // Everything that can be refused is checked before anything is saved.
+        const timezone = String(body.timezone ?? '').trim();
+        if (timezone && !isValidTimezone(timezone)) return json(400, { error: 'Choose a valid timezone.' });
+        const emails = 'emails' in body ? parseChoice(body.emails) : null;
+        // Unsubscribing has its own action, which also stops their campaigns.
+        if ('emails' in body && (!emails || emails === 'unsubscribe')) return json(400, { error: 'Choose how often to email them.' });
+
+        // The address first, on its own: it can still be refused, and nothing else should have been
+        // saved when it is.
         if ('email' in body) {
             if (!looksLikeEmail(body.email)) return json(400, { error: 'Enter a valid email address.' });
             const moved = await changeContactEmail(db, { organisationId: orgId, contactId: id, email: body.email, userId: ctx.userId });
@@ -660,6 +669,7 @@ export default withLambda(async (event: HandlerEvent) => {
         if ('lastName' in body) patch.lastName = cleanName(body.lastName);
         if ('company' in body) patch.company = cleanName(body.company);
         if ('phone' in body) patch.phone = cleanName(body.phone);
+        if ('timezone' in body) patch.timezone = timezone || null;
 
         // The tenant's own columns. MERGED into what is already there, through the same allow-list
         // the import uses — sending one field must not erase the others, and a key nobody defined
@@ -687,8 +697,13 @@ export default withLambda(async (event: HandlerEvent) => {
 
         const [updated] = await db.update(audienceContacts).set(patch)
             .where(and(eq(audienceContacts.id, id), eq(audienceContacts.organisationId, orgId)))
-            .returning({ id: audienceContacts.id });
+            .returning({ id: audienceContacts.id, email: audienceContacts.email });
         if (!updated) return json(404, { error: 'Contact not found.' });
+        if (emails) {
+            await applyPreference(db, {
+                organisationId: orgId, email: updated.email, contactId: id, choice: emails, channel: 'admin', byUserId: ctx.userId,
+            });
+        }
         return json(200, { updated: true });
     }
 
