@@ -1,0 +1,45 @@
+<!-- clients.html — the Clients page: Today, Tasks, Clients and Invoices (view fragment, loaded by
+     workspace.html's router). Controller: clients.js (window.initClients). In the side menu only where the
+     client_work feature flag is on. Nothing here emails a client, raises an invoice or takes a payment. -->
+<style>
+  .cw-tabs { display:flex; gap:.25rem; border-bottom:1px solid #e5e7eb; margin-bottom:1.5rem; overflow-x:auto; }
+  .cw-tab { padding:.625rem 1rem; min-height:44px; font-size:.875rem; font-weight:700; color:#5c564b; border-bottom:2px solid transparent; white-space:nowrap; cursor:pointer; }
+  .cw-tab[aria-selected="true"] { color:#1f1e1b; border-bottom-color:#d6006b; }
+  .cw-tab:focus-visible, .cw-link:focus-visible { outline:2px solid #047857; outline-offset:-2px; }
+  .cw-grid { display:grid; gap:1rem; grid-template-columns:minmax(0,1fr); }
+  @media (min-width:1024px) { .cw-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; } }
+  .cw-card { background:#fff; border:1px solid #e5e7eb; border-radius:.75rem; padding:1rem 1.25rem; min-width:0; }
+  .cw-head { display:flex; justify-content:space-between; align-items:center; gap:.75rem; margin-bottom:.5rem; }
+  .cw-h { font-size:1rem; font-weight:800; color:#111827; }
+  .cw-sub { font-size:.75rem; font-weight:700; color:#5c564b; margin:.75rem 0 .125rem; }
+  .cw-late { color:#b91c1c; }
+  .cw-row { display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-top:1px solid #f3f4f6; }
+  .cw-main { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .cw-title { font-size:.875rem; font-weight:600; color:#111827; text-align:left; }
+  .cw-link { cursor:pointer; }
+  .cw-link:hover { text-decoration:underline; }
+  .cw-done .cw-title { text-decoration:line-through; color:#6b7280; }
+  .cw-meta { font-size:.75rem; color:#5c564b; }
+  .cw-empty { font-size:.875rem; color:#5c564b; padding:.5rem 0; }
+  .cw-check { width:1.25rem; height:1.25rem; accent-color:#d6006b; flex:none; cursor:pointer; }
+  .cw-btn { padding:.375rem .75rem; min-height:36px; font-size:.75rem; font-weight:700; border-radius:.5rem; border-width:1px; flex:none; }
+  .cw-client { margin-bottom:1rem; }
+  .cw-back { position:fixed; inset:0; z-index:10500; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:1rem; }
+  .cw-dialog { background:#fff; border-radius:1rem; padding:1.5rem; width:100%; max-width:30rem; max-height:calc(100vh - 2rem); overflow-y:auto; }
+  .cw-field { display:block; margin-top:.875rem; font-size:.8125rem; font-weight:700; color:#374151; }
+  .cw-field input, .cw-field select, .cw-field textarea { display:block; width:100%; margin-top:.25rem; padding:.5rem .75rem; min-height:44px; font-size:1rem; font-weight:400; color:#111827; background:#fff; border:1px solid #9ca3af; border-radius:.5rem; }
+  .cw-actions { display:flex; gap:.5rem; margin-top:1.25rem; align-items:center; }
+  .cw-actions .cw-btn { min-height:44px; padding:.5rem 1rem; font-size:.875rem; }
+  @media (pointer:coarse) { .cw-btn { min-height:44px; } }
+</style>
+<div class="page-wide py-10 pb-20">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-3xl font-extrabold text-gray-900">Clients</h1>
+      <p class="text-gray-500 mt-1">Your clients, their projects, and what needs doing next.</p>
+    </div>
+    <div id="cw-add" class="flex flex-wrap gap-2"></div>
+  </div>
+  <div id="cw-tabs" class="cw-tabs" role="tablist" aria-label="Clients page"></div>
+  <div id="cw-root" role="tabpanel" aria-labelledby="cw-tab-today"><p class="cw-empty">Loading…</p></div>
+</div>

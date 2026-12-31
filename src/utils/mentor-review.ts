@@ -31,6 +31,7 @@ import { and, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { aiAssistants, chatMessages, chatSessions, mentorReviews, organisations, scheduledPosts, userOrganisations, userProfiles, users } from '../../db/schema';
 import { AWAITING_REVIEW_STATUSES } from '../config/post-status';
 import { adaptForModel, replyText } from '../config/model-options';
+import { hasClientWork } from '../config/client-work';
 import { MENTOR_HONESTY_RULES, MENTOR_REVIEW_CRAFT } from '../constants/mentor-craft';
 import { SPECIAL_CATEGORY_RULE } from '../constants/special-category-rule';
 import { recordPlatformIncident } from './platform-incident';
@@ -138,6 +139,7 @@ export interface ReviewInputs {
 export function hasEnoughData(i: Pick<ReviewInputs, 'data' | 'figures' | 'commitments' | 'record' | 'customers'>, now = new Date()): boolean {
     if (i.figures.some((f) => f.enough)) return true;
     if (i.data.goals.some((g) => g.latest !== null)) return true;
+    if (hasClientWork(i.data.clientWork)) return true;
     if (i.customers?.deals?.enough || (i.customers?.reviews?.count ?? 0) >= 3 || (i.customers?.quiet?.length ?? 0) > 0) return true;
     const last = weeksBefore(weekStartUk(now), 1);
     if ((i.commitments ?? []).some((c) => c.weekStart === last)) return true;
@@ -264,6 +266,7 @@ export const REVIEW_CONSISTENCY_RULES = `CONSISTENCY — the owner reads this be
 - Anything under ALREADY ACCEPTED is done: never list it as waiting or suggest it again. If a CONTENT CHECK still finds the same gap, say what the accepted change did and what is still missing.
 - "Still waiting for your answer" lists only what is under STILL WAITING FOR THEIR ANSWER, by its own title.
 - Drafts to approve: give a number only from "waiting for your review now". Without one, don't say how many are waiting.
+- When CLIENTS AND PROJECTS lists clients, say in one section what the owner could improve, streamline or earn more from ACROSS them, using only its figures.
 - Customer reviews come only from THEIR CUSTOMERS. Deals are said the way it says them: won, lost and disqualified.`;
 
 // ── Cards the review may draw ─────────────────────────────────────────────────────────────────────

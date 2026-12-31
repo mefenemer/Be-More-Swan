@@ -35,6 +35,8 @@ for (let i = 1; i < parts.length; i += 3) {
 // The code behind each `always`: the Mentor's own snapshot and the blocks every chat route gets.
 const ALWAYS_READERS = [
     'src/utils/mentor-snapshot.ts',
+    // The Clients page's rows, which the snapshot loads through loadClientWorkForMentor.
+    'src/utils/client-work.ts',
     'src/utils/business-knowledge.ts',
     'src/utils/team-activity.ts',
     'src/utils/chat-plan-snapshot.ts',

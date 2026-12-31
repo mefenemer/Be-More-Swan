@@ -93,6 +93,11 @@ export const WORKSPACE_TABLES: Record<string, any> = {
     campaigns: s.campaigns,
     campaignAssets: s.campaignAssets,
     products: s.orgProducts,
+    // The Clients page: their own clients, projects, tasks and invoices to send or chase.
+    clients: s.workClients,
+    clientProjects: s.workProjects,
+    clientTasks: s.workTasks,
+    clientInvoices: s.workInvoices,
     goals: s.goals,
     knowledgeBase: s.kbArticles,
     inspiration: s.inspoItems,

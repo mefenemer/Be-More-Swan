@@ -59,6 +59,7 @@ import {
 import { crmDescription, crmHeaders, crmRow, isCrmTarget, splitName, websiteUrl } from '../../src/config/crm-export';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { actionItemRowsFromMeeting, summariseActionItemSync } from '../../src/utils/meeting-action-items';
+import { addMeetingTasks } from '../../src/utils/client-work';
 import { DATED_RECORD_TYPES, recordCalendarDate } from '../../src/utils/record-calendar-dates';
 
 const RECORD_TYPES = new Set(['lead', 'enrichment', 'meeting', 'invoice', 'ticket']);
@@ -125,6 +126,8 @@ async function materialiseActionItems(
     if (record.recordType !== 'meeting') return;
     try {
         const rows = actionItemRowsFromMeeting(orgId, record);
+        // The workspace's own task list on the Clients page (off unless switched on; never throws).
+        await addMeetingTasks(db, orgId, record.id, rows);
         for (const row of rows) {
             await db.insert(actionItems).values(row).onConflictDoUpdate({
                 target: [actionItems.meetingRecordId, actionItems.description],
