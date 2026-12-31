@@ -33,6 +33,7 @@ import { pseudonymiseIp } from './ip-pseudonymise';
 import { CALC_RESULT_ID, hasSecondStep, legacyToDefinition, normaliseFormDefinition, publicDefinition, type FormDefinition } from './form-definition';
 import { formatCalc, roundCalc } from './form-calculator';
 import { createHmac, timingSafeEqual } from 'crypto';
+import { moneyVariants, type FieldMoney } from './form-currency';
 import { cleanText, type Section, type SiteDefinition } from './site-definition';
 import { esc, FORM_SENT_PATH, type SiteSignupForm } from './site-render';
 import type { SiteRow } from './site-store';
@@ -49,7 +50,9 @@ export const ENQUIRY_MAX = { name: 120, email: 254, phone: 30, message: 4000 };
 export type FormOutcome =
     | { kind: 'sent'; location: string }
     /** Step one of a two-step form is saved: draw its questions, with this token for the address. */
-    | { kind: 'more'; sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string }
+    | { kind: 'more'; sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string;
+        /** The choice button they pressed (`_pick`), and, after an answer that couldn't be taken, what they had answered. */
+        pick: string | null; posted: URLSearchParams | null }
     | { kind: 'error'; status: 400 | 404 | 429; title: string; message: string; backPath: string };
 
 /** The form's definition, resolved the way audience-public.ts does it. */
@@ -134,10 +137,19 @@ export function sentLocation(kind: 'contact' | 'signup', sectionId: string, back
 }
 
 /** `a_<fieldId>` inputs → the answers object audience-public validates (checkboxes may repeat). */
-export function answersFromForm(form: URLSearchParams, fields: Array<{ id: string; type: string }>): Record<string, string | string[]> {
+export function answersFromForm(form: URLSearchParams, fields: Array<{ id: string; type: string; label?: string; placeholder?: string; help?: string; options?: { value: string; label: string }[]; money?: FieldMoney }>): Record<string, string | string[]> {
     const out: Record<string, string | string[]> = {};
     for (const f of fields) {
-        const all = form.getAll(`a_${f.id}`);
+        let all = form.getAll(`a_${f.id}`);
+        if (f.money) {
+            // Drawn once per currency (moneyVariants): the one their country showed counts. The others are
+            // read only when it is empty — an old browser shows them all, and either may have been filled in.
+            const sets = moneyVariants({ label: '', placeholder: '', help: '', options: [], ...f });
+            const country = form.get(`a_${f.money.from}`) ?? '';
+            const shown = sets.find((v) => v.values.includes(country));
+            const names = [shown?.name ?? `a_${f.id}`, `a_${f.id}`, ...sets.map((v) => v.name)];
+            all = names.map((n) => form.getAll(n)).find((v) => v.some((x) => x.trim())) ?? [];
+        }
         if (!all.length) continue;
         out[f.id] = f.type === 'checkbox' ? all : all[0];
     }
@@ -188,6 +200,7 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
     if (!token && form.def.consent.requireCheckbox && body.get('_consent') !== 'yes') {
         return { kind: 'error', status: 400, title: 'Please tick the box', message: 'Tick the box to agree before signing up.', backPath };
     }
+    const pick = body.get('_pick')?.slice(0, 80) || null;
     const result = await req.subscribe({
         key: form.publicKey,
         answers: answersFromForm(body, form.fields),
@@ -196,7 +209,7 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
         url: `${req.origin}${back}`,
     }, { origin: req.origin, ip: req.ip, userAgent: req.userAgent });
     if (result.status === 200) {
-        if (!token && typeof result.body?.continue === 'string') return { kind: 'more', sectionId, form, token: result.body.continue, error: null, backPath };
+        if (!token && typeof result.body?.continue === 'string') return { kind: 'more', sectionId, form, token: result.body.continue, error: null, backPath, pick, posted: null };
         const rid = typeof result.body?.result?.id === 'string' ? result.body.result.id : null;
         const amount = result.body?.result?.amount;
         if (rid === CALC_RESULT_ID && typeof amount === 'number' && Number.isFinite(amount)) {
@@ -208,7 +221,7 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
     }
     const message = typeof result.body?.error === 'string' && result.body.error ? result.body.error : 'Something went wrong. Please try again in a minute.';
     // An answer it couldn't take: the questions again, with the reason, still tied to the saved address.
-    if (token && result.status === 400 && result.body?.code !== 'continue_expired') return { kind: 'more', sectionId, form, token, error: message, backPath };
+    if (token && result.status === 400 && result.body?.code !== 'continue_expired') return { kind: 'more', sectionId, form, token, error: message, backPath, pick, posted: body };
     const status = result.status === 429 ? 429 : result.status === 404 ? 404 : 400;
     return { kind: 'error', status, title: token ? 'Those answers weren\'t saved' : 'You\'re not signed up yet', message, backPath };
 }

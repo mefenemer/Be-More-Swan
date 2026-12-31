@@ -33,12 +33,13 @@ import { STAY_AMENITIES } from './stay-clean';
 import type { WeeklyHours } from './booking-availability';
 import { BOLD, BULLET, INLINE_LINK, ITALIC, NUMBERED, SUBHEADING } from './site-rich-text';
 import { contrastRatio, readableInkOn } from './brand-kit';
-import { BLOG_MENU_ID, BLOG_PATH, blogOn, buttonInk, cleanHref, menuOf, socialSiteOf, switchOf, type SwitchProps, type TapCardsProps, type TapResultsProps, type Link, type Section, type SiteDefinition, type SitePageDef, type SiteTheme } from './site-definition';
+import { moneyVariants, type FieldMoney } from './form-currency';
+import { BLOG_MENU_ID, BLOG_PATH, blogOn, buttonInk, inkOnMain, cleanHref, menuOf, socialSiteOf, switchOf, type SwitchProps, type TapCardsProps, type TapResultsProps, type Link, type Section, type SiteDefinition, type SitePageDef, type SiteTheme } from './site-definition';
 
 /** What a sign-up section needs to draw one Form Builder form (form-definition.ts publicDefinition). */
 export interface SiteSignupForm {
     content: { headline: string; intro: string; buttonLabel: string };
-    fields: Array<{ id: string; type: string; label: string; placeholder: string; help: string; required: boolean; options: Array<{ value: string; label: string }> }>;
+    fields: Array<{ id: string; type: string; label: string; placeholder: string; help: string; required: boolean; options: Array<{ value: string; label: string }>; money?: FieldMoney }>;
     consent: { text: string; requireCheckbox: boolean };
     /** A two-step form (form-definition.ts secondStep): the page asks for the email; these come after. */
     secondStep?: { heading: string; intro: string; buttonLabel: string };
@@ -241,18 +242,19 @@ export function themeCss(theme: SiteTheme): string {
     const second = theme.secondaryColor && contrastRatio(theme.secondaryColor, theme.primaryColor) >= 1.6 ? theme.secondaryColor : null;
     const secondCss = second ? `.cta .btn{background:${second};color:${readableInkOn(second)}}` : '';
     // The 2026-11-08 design settings — each only when set, so older sites draw exactly as before.
+    const headInk = !theme.headerColor ? '' : theme.headerColor === theme.primaryColor ? ink : readableInkOn(theme.headerColor);
     const extra = [
         // A soft wash from the main colour into the second (or the tint), always light enough for the text.
         `.grad{background:linear-gradient(135deg,${mixHex(theme.backgroundColor, theme.primaryColor, 0.16)},${mixHex(theme.backgroundColor, theme.secondaryColor || theme.accentColor || theme.primaryColor, 0.22)})}`,
         `.card>.ci{display:block;width:calc(100% + 2*var(--cp));max-width:none;margin:calc(-1*var(--cp)) calc(-1*var(--cp)) 16px;aspect-ratio:3/2;object-fit:cover;border-radius:var(--r) var(--r) 0 0}`,
         // Outlined on the page's own background only: on a coloured band (CTA, brand band, banner or
         // cover hero) the outline would be the band's colour, so the solid button stays there.
-        theme.buttonStyle === 'outline' ? ':where(section:not(.band):not(.cta):not(.banner):not(.cover)) .btn:not(.s){background:transparent;color:var(--p);border:2px solid var(--p)}' : '',
+        theme.buttonStyle === 'outline' ? ':where(section:not(.band):not(.inv):not(.cta):not(.banner):not(.cover)) .btn:not(.s){background:transparent;color:var(--p);border:2px solid var(--p)}' : '',
         theme.buttonStyle === 'pill' ? '.btn{border-radius:999px}' : '',
         theme.cardStyle === 'shadow' ? '.card{border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.06),0 10px 28px rgba(0,0,0,.09)}' : '',
         theme.cardStyle === 'flat' ? '.card{border:0;background:transparent;--cp:0px}.card>.ci{border-radius:var(--r)}' : '',
         theme.headingColor ? `h1,h2,h3{color:${theme.headingColor}}.band h1,.band h2,.band h3,.hero.banner h1,.hero.cover h1,.cta h2{color:inherit}` : '',
-        theme.headerColor ? `.hd{background:${theme.headerColor};color:${readableInkOn(theme.headerColor)};border-bottom-color:transparent}.hd .brand,.hd .nav>li>a,.hd .nav a[aria-current=page]{color:${readableInkOn(theme.headerColor)}}.hd .nav .sub a{color:var(--t)}@media(max-width:720px){.hd .nav .sub a{color:${readableInkOn(theme.headerColor)}}}` : '',
+        theme.headerColor ? `.hd{background:${theme.headerColor};color:${headInk};border-bottom-color:transparent}.hd .brand,.hd .nav>li>a,.hd .nav a[aria-current=page]{color:${headInk}}.hd .nav .sub a{color:var(--t)}@media(max-width:720px){.hd .nav .sub a{color:${headInk}}}` : '',
         theme.footerColor ? `.ft{background:${theme.footerColor};color:${readableInkOn(theme.footerColor)};opacity:1;border-top-color:transparent}` : '',
     ].join('');
     return `${faces}:root{--p:${theme.primaryColor};--t:${theme.textColor};--b:${theme.backgroundColor};--ink:${ink};--r:${RADIUS[theme.radius]};--f:${pair.body};--hf:${pair.heading};--hw:${pair.weight};--sp:${SPACING[theme.spacing ?? 'regular']}}
@@ -427,8 +429,53 @@ function formButton(label: string): string {
         : `<button class="btn" type="submit">${esc(label)}</button>`;
 }
 
-function signupFieldHtml(f: SiteSignupForm['fields'][number]): string {
-    const name = `a_${f.id}`;
+type SignupField = SiteSignupForm['fields'][number];
+/** What a question already has for an answer, by input name: a choice button's pick, or what they sent before. */
+type Given = (name: string, f: SignupField) => string[];
+const nothingGiven: Given = () => [];
+
+/**
+ * The form's question that a choice button answers: the first choice question offering the same words. Matched
+ * against the form's own options, so whatever an address says, only an answer the form offers is ever used.
+ */
+export function pickedAnswer(fields: SignupField[], pick: string | null): { id: string; value: string; question: string; label: string } | null {
+    const want = (pick ?? '').trim().toLowerCase();
+    if (!want) return null;
+    for (const f of fields) {
+        if ((f.type !== 'select' && f.type !== 'radio' && f.type !== 'checkbox') || f.options.length < 2) continue;
+        const o = f.options.find((x) => x.label.toLowerCase() === want || x.value.toLowerCase() === want);
+        if (o) return { id: f.id, value: o.value, question: f.label, label: o.label };
+    }
+    return null;
+}
+
+/** The questions of one step. One that follows a country (form-currency.ts) is drawn once per currency; currencyCss shows one. */
+function questionsHtml(fields: SignupField[], given: Given = nothingGiven): string {
+    return fields.map((f) => {
+        const sets = f.money ? moneyVariants(f) : [];
+        if (!sets.length) return signupFieldHtml(f, given);
+        // Never `required` here: a browser won't send a form whose hidden twin is required and empty. The server asks.
+        const one = (x: SignupField, name: string) => signupFieldHtml({ ...x, required: false }, given, name);
+        return `<div class="m0-${f.id}">${one(f, `a_${f.id}`)}</div>${sets.map((v, i) => `<div class="m m-${f.id}-${i + 1}">${one(v.field, v.name)}</div>`).join('')}`;
+    }).join('\n');
+}
+/** Which currency shows, by the country picked. By position, so no answer's words ever reach the stylesheet. */
+function currencyCss(fields: SignupField[]): string {
+    const out: string[] = [];
+    for (const f of fields) {
+        const from = f.money && fields.find((x) => x.id === f.money!.from);
+        if (!from) continue;
+        moneyVariants(f).forEach((v, i) => {
+            const at = v.values.map((x) => from.options.findIndex((o) => o.value === x) + 1).filter((n) => n > 0);
+            const on = `.fm:has(${at.map((n) => (from.type === 'select' ? `.q-${from.id} option:nth-of-type(${n + 1}):checked` : `.q-${from.id} label:nth-of-type(${n}) input:checked`)).join(',')})`;
+            out.push(`${on} .m0-${f.id}{display:none}${on} .m-${f.id}-${i + 1}{display:block}`);
+        });
+    }
+    return out.length ? `.m{display:none}@supports not selector(:has(a)){.m{display:block}}${out.join('')}` : '';
+}
+
+function signupFieldHtml(f: SignupField, given: Given = nothingGiven, name = `a_${f.id}`): string {
+    const has = given(name, f);
     const req = f.required ? ' required' : '';
     const help = f.help ? `<span class="help">${esc(f.help)}</span>` : '';
     const ph = f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : '';
@@ -436,22 +483,23 @@ function signupFieldHtml(f: SiteSignupForm['fields'][number]): string {
         const kind = f.type === 'radio' ? 'radio' : 'checkbox';
         // One tick box whose choice repeats the question ("I'm 18 or over"): one line, and the browser asks for it when required.
         const only = f.type === 'checkbox' && f.options.length <= 1 && (f.options[0]?.label ?? f.label) === f.label;
-        if (!f.options.length || only) return `<label class="opt"><input type="checkbox" name="${esc(name)}" value="${esc(f.options[0]?.value ?? 'yes')}"${req}> ${esc(f.label)}</label>${help}`;
-        return `<fieldset><legend>${esc(f.label)}</legend>${help}${f.options.map((o) => `<label class="opt"><input type="${kind}" name="${esc(name)}" value="${esc(o.value)}"${f.type === 'radio' ? req : ''}> ${esc(o.label)}</label>`).join('')}</fieldset>`;
+        if (!f.options.length || only) return `<label class="opt"><input type="checkbox" name="${esc(name)}" value="${esc(f.options[0]?.value ?? 'yes')}"${req}${has.length ? ' checked' : ''}> ${esc(f.label)}</label>${help}`;
+        return `<fieldset class="q-${esc(f.id)}"><legend>${esc(f.label)}</legend>${help}${f.options.map((o) => `<label class="opt"><input type="${kind}" name="${esc(name)}" value="${esc(o.value)}"${f.type === 'radio' ? req : ''}${has.includes(o.value) ? ' checked' : ''}> ${esc(o.label)}</label>`).join('')}</fieldset>`;
     }
     if (f.type === 'select') {
-        return `<label>${esc(f.label)}${help}<select name="${esc(name)}"${req}><option value="">Choose…</option>${f.options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select></label>`;
+        return `<label>${esc(f.label)}${help}<select class="q-${esc(f.id)}" name="${esc(name)}"${req}><option value="">Choose…</option>${f.options.map((o) => `<option value="${esc(o.value)}"${has.includes(o.value) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
     }
-    if (f.type === 'textarea') return `<label>${esc(f.label)}${help}<textarea name="${esc(name)}" rows="4" maxlength="2000"${ph}${req}></textarea></label>`;
+    if (f.type === 'textarea') return `<label>${esc(f.label)}${help}<textarea name="${esc(name)}" rows="4" maxlength="2000"${ph}${req}>${esc(has[0] ?? '')}</textarea></label>`;
+    const val = has[0] ? ` value="${esc(has[0])}"` : '';
     if (f.type === 'number') {
         // A calculator's number question (FR#43 Phase 2). The limits are a hint here; the server enforces them.
         const r = (f as { range?: { min: number | null; max: number | null } }).range;
         const lim = `${r?.min != null && Number.isFinite(r.min) ? ` min="${r.min}"` : ''}${r?.max != null && Number.isFinite(r.max) ? ` max="${r.max}"` : ''}`;
-        return `<label>${esc(f.label)}${help}<input type="number" name="${esc(name)}" step="any" inputmode="decimal"${lim}${ph}${req}></label>`;
+        return `<label>${esc(f.label)}${help}<input type="number" name="${esc(name)}" step="any" inputmode="decimal"${lim}${ph}${req}${val}></label>`;
     }
     const type = f.type === 'email' ? 'email' : f.type === 'phone' ? 'tel' : 'text';
     const auto = f.type === 'email' ? ' autocomplete="email"' : f.type === 'phone' ? ' autocomplete="tel"' : '';
-    return `<label>${esc(f.label)}${help}<input type="${type}" name="${esc(name)}" maxlength="300"${auto}${ph}${req}></label>`;
+    return `<label>${esc(f.label)}${help}<input type="${type}" name="${esc(name)}" maxlength="300"${auto}${ph}${req}${val}></label>`;
 }
 const href = (h: string) => (h.startsWith('/') ? mapPath(h) : h);
 
@@ -498,6 +546,18 @@ function stayCardHtml(x: SiteRenderStay, tag: 'h2' | 'h3', button: string): stri
 
 /** Which switch choice is picked when the page opens: ?for=<id>, else the first. Set per render call. */
 let audiencePicked: string | null = null;
+/** The choice button the address says was pressed (?pick=): one of this page's own, else null. */
+let choicePicked: string | null = null;
+let pickPage: SitePageDef | null = null;
+
+/** Where a set of choice buttons leads: the page's first sign-up form each visitor is shown. */
+function pickTargets(s: Section): Array<{ who: string | null; sectionId: string }> {
+    const page = pickPage;
+    if (!page) return [];
+    const first = (who: string | null) => page.sections.find((x) => x.type === 'signup' && x.props.formId && formState.forms[x.props.formId] && (!who || !x.look?.audiences || x.look.audiences.includes(who)))?.id;
+    const whos = switchOf(page)?.props.options.map((o) => o.id).filter((o) => !s.look?.audiences || s.look.audiences.includes(o)) ?? [null];
+    return whos.flatMap((who) => { const sectionId = first(who); return sectionId ? [{ who, sectionId }] : []; });
+}
 
 /** A choice in a tappable example: a real tick box (so a keyboard and a screen reader can use it), drawn as a button. */
 const tapTick = (input: string, label: string, cls: string) => `<label class="tb ${cls}"><input type="checkbox" class="${input}" autocomplete="off"><span>${esc(label)}</span></label>`;
@@ -539,7 +599,7 @@ const dataFor = (ids: string[] | undefined | null) => (ids?.length ? ` data-for=
 
 /** Repaint the main colour for one switch choice; `on` is the selector it applies under. */
 function choiceColours(t: SiteTheme, color: string, on: string): string {
-    const ink = readableInkOn(color);
+    const ink = inkOnMain(t, color);
     const second = t.secondaryColor && contrastRatio(t.secondaryColor, color) >= 1.6 ? t.secondaryColor : ink;
     // A header in the site's main colour follows the choice's colour with the rest of the page.
     const header = t.headerColor && t.headerColor === t.primaryColor
@@ -560,6 +620,19 @@ function widgetCss(def: SiteDefinition, page: SitePageDef): string {
     if (page.sections.some((s) => s.type === 'hero' && s.look?.background === 'brand')) {
         out.push('.hero.band .eb{color:inherit}.hero.band h1,.hero.band h2{color:inherit}.hero.band a.btn.s{background:transparent;color:var(--ink);border-color:var(--ink)}');
     }
+    const soft = t.accentColor ?? mixHex(t.backgroundColor, t.primaryColor, 0.22);
+    if (page.sections.some((s) => s.look?.background === 'dark')) {
+        out.push('.inv{background:var(--t);color:var(--b)}.inv a:not(.btn),.inv h1,.inv h2,.inv h3,.hero.inv .eb{color:inherit}.inv .card,.inv details{color:var(--t)}.inv:not(.cta) .btn{background:var(--b);color:var(--t)}.inv:not(.cta) a.btn.s{background:transparent;color:var(--b);border-color:var(--b)}');
+    }
+    if (page.sections.some((s) => s.type === 'comparison')) {
+        const softOnDark = contrastRatio(soft, t.textColor) >= 3 ? `.inv .hx{color:${soft}}` : '';
+        const mainOnPage = contrastRatio(t.primaryColor, t.backgroundColor) >= 3 ? 'section:not(.inv):not(.band) .hx{color:var(--p)}' : '';
+        out.push(`${mainOnPage}${softOnDark}.cmp{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;margin-top:28px;text-align:left}.cmp :is(th,td){padding:18px 20px;vertical-align:top;border-top:1px solid rgba(128,128,128,.4);overflow-wrap:break-word}.cmp th{font-size:1.05rem;border-top:0}.cmp :is(th,td):last-child{background:${soft};color:${readableInkOn(soft, t.textColor)};font-weight:600}.cmp td:last-child{border-top-color:rgba(0,0,0,.14)}.cmp th:last-child{font-weight:800;border-radius:18px 18px 0 0}.cmp tr:last-child td:last-child{border-radius:0 0 18px 18px}@media(max-width:560px){.cmp :is(th,td){padding:12px;font-size:.95rem}}`);
+    }
+    if (page.sections.some((s) => s.type === 'choice_buttons')) {
+        const line = contrastRatio(soft, t.textColor) >= 4.5 ? `.inv .cbs :is(a,span){border-color:${soft};color:${soft}}.inv .cbs a:is(:hover,[aria-current]){background:${soft};color:${readableInkOn(soft, t.textColor)}}` : '';
+        out.push(`.cbs{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}.cbs :is(a,span){display:inline-flex;align-items:center;min-height:48px;padding:8px 22px;border:2px solid currentColor;border-radius:99px;color:inherit;font-weight:700;text-decoration:none}.cbs a:is(:hover,[aria-current]){background:var(--t);color:var(--b)}.band .cbs a:is(:hover,[aria-current]){background:var(--ink);color:var(--p)}${line ? '' : '.inv .cbs a:is(:hover,[aria-current]){background:var(--b);color:var(--t)}'}${line}`);
+    }
     if (sw) {
         out.push(`.sw{padding:24px 0}.swf{display:inline-flex;flex-wrap:wrap;gap:4px;max-width:100%;margin:0;padding:5px;border:0;border-radius:32px;background:${t.textColor}}.swf legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.swf label{position:relative;display:block;cursor:pointer}.swf input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.swf span{display:block;padding:10px 20px;border-radius:99px;font-weight:700;color:${t.backgroundColor}}.swf input:checked+span{background:${t.backgroundColor};color:${t.textColor}}.swf input:focus-visible+span{outline:3px solid ${t.backgroundColor};outline-offset:-5px}.swf input:checked:focus-visible+span{outline-color:${t.textColor}}@media(max-width:480px){.swf{display:flex}.swf label{flex:1 1 auto;text-align:center}.swf span{padding:10px 12px;font-size:.95rem}}`);
         for (const o of sw.props.options) {
@@ -570,13 +643,12 @@ function widgetCss(def: SiteDefinition, page: SitePageDef): string {
         }
     }
     if (taps) {
-        const soft = t.accentColor ?? mixHex(t.backgroundColor, t.primaryColor, 0.22);
         const strong = t.secondaryColor ?? t.primaryColor;
         const reasons = Math.max(0, ...page.sections.map((s) => (s.type === 'tap_cards' ? s.props.reasons.length : 0)));
         out.push(`.tap{--ts:${soft};max-width:440px;width:100%;margin:28px auto 0;color:var(--t)}.hero .tap{margin:16px auto}.tp{position:relative;z-index:0}.tp::before,.tp::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:28px;background:var(--ts);transform:rotate(5deg)}.tp::before{background:var(--tp,${strong});transform:rotate(-5deg)}
 .tc{background:var(--b);color:var(--t);border-radius:28px;padding:16px;text-align:left}.tc p{margin:0 6px .5em}.tc .th{font-family:var(--hf);font-weight:var(--hw);font-size:1.7rem;line-height:1.15;margin:14px 6px 6px}.tc .ti{width:100%;height:auto;aspect-ratio:8/5;object-fit:cover;border-radius:18px;margin:0}
 .tb{position:relative;display:flex;align-items:center;justify-content:center;min-height:52px;padding:10px 18px;border:0;border-radius:18px;font:inherit;font-weight:700;text-align:center;cursor:pointer}.tb input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.tb:has(:focus-visible),button.tb:focus-visible{outline:3px solid var(--t);outline-offset:3px}.tb.n{background:var(--ts);color:${readableInkOn(soft)}}.tb.y{background:${strong};color:${readableInkOn(strong)}}.tb.go{width:100%;margin-top:16px;background:var(--t);color:var(--b)}
-.tk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.tk .tb{min-height:64px;font-size:1.25rem}.tw{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}.tw .tb{min-height:44px;border-radius:99px}.tcap{text-align:center;font-size:.85rem;margin:34px 0 0;color:var(--t)}:is(.band,.hero.banner) .tcap{color:var(--ink)}
+.tk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.tk .tb{min-height:64px;font-size:1.25rem}.tw{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}.tw .tb{min-height:44px;border-radius:99px}.tcap{text-align:center;font-size:.85rem;margin:34px 0 0;color:var(--t)}:is(.band,.hero.banner) .tcap{color:var(--ink)}.inv .tcap{color:inherit}
 :is(.ty,.tn,.tr,.v1),.tc+.tc,.tc:has(:is(.iy,.in):checked)>.ta,.tc.tc:has(.ir:checked)>.tn,.tres:has(.iv:checked)>.v0,.tc.tc.tc:has(.ix:checked){display:none}
 .tc:has(.iy:checked)>.ty,.tc:has(.in:checked)>.tn,.tres:has(.iv:checked)>.v1,.tc:has(.ix:checked)+.tc{display:block}${Array.from({ length: reasons }, (_, j) => `.tc:has(.ir${j}:checked)>.r${j}{display:block}`).join('')}
 .tcount{display:flex;align-items:flex-end;gap:14px}.tcount strong{font-family:var(--hf);font-weight:var(--hw);font-size:5rem;line-height:.9;color:${contrastRatio(strong, t.backgroundColor) >= 3 ? strong : t.textColor}}.tcount span{font-weight:700;font-size:1.15rem;line-height:1.2}.tbars{list-style:none;margin:16px 6px;padding:0}.tbars li{display:grid;grid-template-columns:7.5em 1fr 2em;gap:10px;align-items:center;padding:5px 0;font-size:.95rem}.tbars svg{display:block;width:100%;height:20px}.tbars rect{fill:var(--t);opacity:.75}.tbars .f{fill:var(--p);opacity:1}.ttip{background:var(--ts);color:${readableInkOn(soft)};border-radius:18px;padding:16px}.ttip .tb{margin-top:10px}
@@ -587,7 +659,7 @@ function widgetCss(def: SiteDefinition, page: SitePageDef): string {
 
 /** One section. `h1` is true for the single section that carries the page's main heading. */
 /** The background a section is drawn on: none, the soft tint, or the brand colour (look.background). */
-type SectionBg = '' | 'alt' | 'band' | 'grad';
+type SectionBg = '' | 'alt' | 'band' | 'grad' | 'inv';
 
 function sectionHtml(s: Section, h1: boolean, bg: SectionBg, beside = ''): string {
     const H = h1 ? 'h1' : 'h2';
@@ -605,7 +677,7 @@ function sectionHtml(s: Section, h1: boolean, bg: SectionBg, beside = ''): strin
             }
             // `beside`: a tappable example standing where the picture would (besideHero).
             const img = p.image && src ? mediaHtml(p.image, src, 'eager') : beside;
-            return `<section class="hero ${p.layout}${bg === 'band' && p.layout !== 'banner' ? ' band' : ''}" id="${esc(s.id)}"><div class="w">${p.layout === 'split' ? `<div>${copy}</div>${img}` : `${copy}${img}`}</div></section>`;
+            return `<section class="hero ${p.layout}${(bg === 'band' || bg === 'inv') && p.layout !== 'banner' ? ` ${bg}` : ''}" id="${esc(s.id)}"><div class="w">${p.layout === 'split' ? `<div>${copy}</div>${img}` : `${copy}${img}`}</div></section>`;
         }
         case 'features':
         case 'steps': {
@@ -851,6 +923,22 @@ ${closed.length ? `<p class="fine">${closed.map((c) => `Closed ${esc(formatDate(
             const p = s.props;
             return `<section${cls} id="${esc(s.id)}"><div class="w">${p.heading ? `<${H}>${esc(p.heading)}</${H}>` : ''}${p.intro ? `<div class="intro">${paragraphs(p.intro)}</div>` : ''}${tapHtml(s)}</div></section>`;
         }
+        case 'comparison': {
+            const p = s.props;
+            const title = [p.heading ? esc(p.heading) : '', p.headingAccent ? `<span class="hx">${esc(p.headingAccent)}</span>` : ''].filter(Boolean).join(' ');
+            return `<section${cls} id="${esc(s.id)}"><div class="w">${title ? `<${H}>${title}</${H}>` : ''}${p.intro ? `<div class="intro">${paragraphs(p.intro)}</div>` : ''}<table class="cmp"><thead><tr><th scope="col">${esc(p.leftLabel)}</th><th scope="col">${esc(p.rightLabel)}</th></tr></thead><tbody>${p.items.map((r) => `<tr><td>${esc(r.left)}</td><td>${esc(r.right)}</td></tr>`).join('')}</tbody></table></div></section>`;
+        }
+        case 'choice_buttons': {
+            const p = s.props;
+            const name = esc(p.heading || 'Choose one');
+            const to = pickTargets(s);
+            const link = (label: string, who: string | null, at: string) => `<a href="${esc(`${href(`${formState.path}?${who ? `for=${encodeURIComponent(who)}&` : ''}pick=${encodeURIComponent(label)}`)}#${at}`)}" rel="nofollow"${label === choicePicked ? ' aria-current="true"' : ''}>${esc(label)}</a>`;
+            // No form on the page to lead to: the choices are still words worth reading, just not links.
+            const lists = to.length
+                ? to.map((x) => `<nav class="cbs" aria-label="${name}"${x.who ? dataFor([x.who]) : ''}>${p.items.map((it) => link(it.label, x.who, x.sectionId)).join('')}</nav>`).join('')
+                : `<div class="cbs">${p.items.map((it) => `<span>${esc(it.label)}</span>`).join('')}</div>${formState.preview ? '<p class="fine">These become buttons once this page has a sign-up form for them to fill in.</p>' : ''}`;
+            return `<section${cls} id="${esc(s.id)}"><div class="w">${p.heading ? `<${H}>${esc(p.heading)}</${H}>` : ''}${p.intro ? `<div class="intro">${paragraphs(p.intro)}</div>` : ''}${lists}</div></section>`;
+        }
         case 'signup': {
             const p = s.props;
             const form = p.formId ? formState.forms[p.formId] : undefined;
@@ -865,9 +953,12 @@ ${closed.length ? `<p class="fine">${closed.map((c) => `Closed ${esc(formatDate(
             const consent = form.consent.requireCheckbox
                 ? `<label class="opt"><input type="checkbox" name="_consent" value="yes" required> ${esc(form.consent.text)}</label>`
                 : `<p class="fine">${esc(form.consent.text)}</p>`;
+            // A choice button's answer: chosen already in a one-step form, carried to step two otherwise.
+            const picked = pickedAnswer(form.fields, choicePicked);
+            const carried = picked ? `<input type="hidden" name="_pick" value="${esc(picked.value)}">${form.secondStep ? `<p class="picked">${esc(picked.question)}: <strong>${esc(picked.label)}</strong></p>` : ''}` : '';
             const inner = `${heading ? `<${H}>${esc(heading)}</${H}>` : ''}${intro ? paragraphs(intro) : ''}
-${formOpen(s.id, 'signup')}
-${form.fields.filter((f) => !form.secondStep || f.type === 'email').map(signupFieldHtml).join('\n')}
+${formOpen(s.id, 'signup')}${carried}
+${questionsHtml(form.secondStep ? form.fields.filter((f) => f.type === 'email') : form.fields, (_n, f) => (picked?.id === f.id ? [picked.value] : []))}
 ${consent}
 ${formButton(form.content.buttonLabel || 'Sign up')}
 </form>`;
@@ -1050,6 +1141,9 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
     if (!page) {
         return { status: 404, html: documentHtml(def, null, ctx, `<section><div class="w n"><h1>Page not found</h1><p>That page isn't here. <a href="${esc(href('/'))}">Go to the home page</a>.</p></div></section>`) };
     }
+    pickPage = page;
+    const asked = query.get('pick')?.trim().toLowerCase();
+    choicePicked = asked ? page.sections.flatMap((s) => (s.type === 'choice_buttons' ? s.props.items : [])).find((x) => x.label.toLowerCase() === asked)?.label ?? null : null;
     const h1At = h1Sections(page);
     const { beside, own } = placeTaps(page);
     let body = !h1At.size ? `<section><div class="w n"><h1>${esc(page.title)}</h1></div></section>` : '';
@@ -1061,7 +1155,7 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
         if (own.get(i) === null) return '';
         const plain = s.type === 'hero' || s.type === 'cta' || s.type === 'switch';
         const auto: SectionBg = shade && !plain ? 'alt' : '';
-        const bg: SectionBg = !look || look.background === 'auto' ? auto : look.background === 'soft' ? 'alt' : look.background === 'brand' ? 'band' : look.background === 'gradient' ? 'grad' : '';
+        const bg: SectionBg = !look || look.background === 'auto' ? auto : look.background === 'soft' ? 'alt' : look.background === 'brand' ? 'band' : look.background === 'gradient' ? 'grad' : look.background === 'dark' ? 'inv' : '';
         if (!plain) shade = !shade;
         let html = sectionHtml(s, h1At.has(i), bg, beside.get(i));
         // Columns for grid sections (look.columns) — a class on the section's one grid.
@@ -1069,7 +1163,7 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
         const audiences = own.get(i) ?? look?.audiences;
         return audiences?.length ? html.replace('<section', `<section${dataFor(audiences)}`) : html;
     }).join('\n');
-    return { status: 200, html: documentHtml(def, page, ctx, body, undefined, widgetCss(def, page)) };
+    return { status: 200, html: documentHtml(def, page, ctx, body, undefined, widgetCss(def, page) + page.sections.map((s) => { const f = s.type === 'signup' && s.props.formId ? formState.forms[s.props.formId] : undefined; return f && !f.secondStep ? currencyCss(f.fields) : ''; }).join('')) };
 }
 
 /** A plain page in the site's own look — what a visitor sees after sending a form, or when it fails. */
@@ -1098,17 +1192,19 @@ function audienceCss(def: SiteDefinition, sectionId: string): string {
  * Step two of a two-step sign-up form: the email address is saved, these are the other questions. Drawn
  * as the answer to step one's post (site-serve.ts), so the token never appears in an address.
  */
-export function renderSiteSecondStep(def: SiteDefinition, ctx: RenderContext, v: { sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string }): string {
+export function renderSiteSecondStep(def: SiteDefinition, ctx: RenderContext, v: { sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string; pick?: string | null; posted?: URLSearchParams | null }): string {
     startRender(def, ctx);
     formState = { ...formState, preview: ctx.preview, renderedAt: ctx.renderedAt ?? Date.now(), path: v.backPath.split('?')[0] };
     const step = v.form.secondStep ?? { heading: 'A few quick questions', intro: '', buttonLabel: 'Finish' };
+    const picked = pickedAnswer(v.form.fields, v.pick ?? null);
+    const given: Given = (name, f) => (v.posted ? v.posted.getAll(name) : picked?.id === f.id ? [picked.value] : []);
     const body = `<section><div class="w n"><p class="saved" role="status">✓ Your email address is saved.${v.form.confirmByEmail ? ' Check your inbox for a link to confirm it.' : ''}</p>
 <h1>${esc(step.heading)}</h1>${step.intro ? paragraphs(step.intro) : ''}${v.error ? `<p role="alert"><strong>${esc(v.error)}</strong></p>` : ''}
 ${formOpen(v.sectionId, 'signup')}<input type="hidden" name="_c" value="${esc(v.token)}">
-${v.form.fields.filter((f) => f.type !== 'email').map(signupFieldHtml).join('\n')}
+${questionsHtml(v.form.fields.filter((f) => f.type !== 'email'), given)}
 ${formButton(step.buttonLabel)}
 </form></div></section>`;
-    return documentHtml(def, null, { ...ctx }, body, undefined, `${audienceCss(def, v.sectionId)}.saved{font-weight:700}`).replace('<title>Page not found |', `<title>${esc(step.heading)} |`);
+    return documentHtml(def, null, { ...ctx }, body, undefined, `${audienceCss(def, v.sectionId)}.saved{font-weight:700}${currencyCss(v.form.fields)}`).replace('<title>Page not found |', `<title>${esc(step.heading)} |`);
 }
 
 /** A page of the site's own, with any body — the booking steps (booking-render.ts). Never indexed. */

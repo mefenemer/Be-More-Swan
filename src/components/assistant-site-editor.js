@@ -33,7 +33,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   const API = '/.netlify/functions/sites';
   const POLL_MS = 5000;
 
-  const TYPE_LABEL = { switch: 'Visitor switch', tap_cards: 'Yes or no cards', tap_results: 'Example results', hero: 'Hero', features: 'Features', steps: 'Steps', text: 'Text', faq: 'Questions', testimonials: 'Testimonials', cta: 'Call to action', contact: 'Contact form', signup: 'Sign-up form', products: 'Products for sale', booking: 'Bookings', hours: 'Opening hours & contact', menu: 'Menu / price list', gallery: 'Gallery', reviews: 'Reviews', social_feed: 'Latest social posts', blog_posts: 'Latest blog posts', listings: 'Listings', stays: 'Stays (holiday lets, rooms)' };
+  const TYPE_LABEL = { switch: 'Visitor switch', tap_cards: 'Yes or no cards', tap_results: 'Example results', comparison: 'Comparison table', choice_buttons: 'Choice buttons', hero: 'Hero', features: 'Features', steps: 'Steps', text: 'Text', faq: 'Questions', testimonials: 'Testimonials', cta: 'Call to action', contact: 'Contact form', signup: 'Sign-up form', products: 'Products for sale', booking: 'Bookings', hours: 'Opening hours & contact', menu: 'Menu / price list', gallery: 'Gallery', reviews: 'Reviews', social_feed: 'Latest social posts', blog_posts: 'Latest blog posts', listings: 'Listings', stays: 'Stays (holiday lets, rooms)' };
   /** The edit form for each section type — the props the gate accepts (site-definition.ts cleanSection). */
   const FORMS = {
     hero: [
@@ -158,7 +158,16 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     { k: 'countAfter', kind: 'number', label: 'Big number after the button' }, { k: 'tipAfter', kind: 'text', label: 'Tip after the button' },
     { k: 'buttonAfterLabel', kind: 'text', label: 'Button to go back to the start' },
     { k: 'caption', kind: 'text', label: 'Small line underneath — say these are examples' }];
+  FORMS.comparison = [{ k: 'heading', kind: 'text', label: 'Heading (optional)' }, { k: 'headingAccent', kind: 'text', label: 'Second part of the heading, in your tint (optional)' },
+    { k: 'intro', kind: 'textarea', label: 'Introduction (optional)' },
+    { k: 'leftLabel', kind: 'text', label: 'Left column — e.g. What you\'re used to' }, { k: 'rightLabel', kind: 'text', label: 'Right column, highlighted — e.g. With us' },
+    { k: 'items', kind: 'items', label: 'Rows', fields: [['left', 'text', 'Left'], ['right', 'text', 'Right']] }];
+  FORMS.choice_buttons = [{ k: 'heading', kind: 'text', label: 'Heading (optional)' }, { k: 'intro', kind: 'textarea', label: 'Introduction (optional)' },
+    { k: 'items', kind: 'items', label: 'Buttons', fields: [['label', 'text', 'e.g. Beauty']] },
+    { k: '_choiceInfo', kind: 'info', text: 'Each button takes visitors to the sign-up form on this page with that answer filled in. Word the buttons exactly like the choices of a dropdown or multiple choice question in the form.' }];
   const BLANK = {
+    comparison: { leftLabel: 'Without us', rightLabel: 'With us', items: [{ left: '', right: '' }, { left: '', right: '' }] },
+    choice_buttons: { items: [{ label: '' }, { label: '' }, { label: '' }] },
     switch: { label: 'Choose who you are', options: [{ label: '' }, { label: '' }] },
     tap_cards: { besideHero: false, items: [{ title: '', body: '' }], noLabel: 'No', yesLabel: 'Yes', yesTitle: 'That\'s a yes.', yesBody: '', noTitle: 'What put you off?', noBody: '', reasons: [{ label: '', reply: '' }], replyTitle: 'Noted.', nextLabel: 'Show another', caption: 'Just examples. Try one.' },
     tap_results: { besideHero: false, count: 0, countLabel: '', items: [{ label: '', before: 0, after: 0 }], tip: '', buttonLabel: '', countAfter: 0, tipAfter: '', buttonAfterLabel: 'Start again', caption: 'Example figures.' },
@@ -465,7 +474,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     if (s.type === 'social_feed') return `${p.enabled === false ? 'Switched off · ' : ''}${p.heading || 'Latest posts'} · ${p.count} post${p.count === 1 ? '' : 's'}`;
     if (s.type === 'switch') return p.options.map((o) => o.label).join(' / ');
     if (s.type === 'tap_results') return p.heading || `${p.count} ${p.countLabel}`;
-    return p.headline || p.heading || (p.items && p.items[0] && (p.items[0].title || p.items[0].q || p.items[0].name)) || (p.body || '').slice(0, 60) || '';
+    return p.headline || p.heading || (p.items && p.items[0] && (p.items[0].title || p.items[0].q || p.items[0].name || p.items[0].label || p.items[0].left)) || (p.body || '').slice(0, 60) || '';
   }
 
   /** Bold / italics / list / link buttons for the text box that follows (text-format-bar.js); none if it didn't load. */
@@ -779,7 +788,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const l = e.look || LOOK_DEFAULT;
     const onePage = def().structure === 'one_page';
     const sel = (name, options, value) => `<select name="${name}" class="${inputCls}">${options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    const bg = e.type === 'hero' ? (e.props.layout === 'banner' || e.props.layout === 'cover' ? '' : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Plain'], ['brand', 'Your main colour']], l.background)}</div>`) : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Automatic'], ['plain', 'Plain'], ['soft', 'Soft tint'], ['brand', 'Your main colour'], ['gradient', 'Soft gradient of your colours']], l.background)}</div>`;
+    const bg = e.type === 'hero' ? (e.props.layout === 'banner' || e.props.layout === 'cover' ? '' : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Plain'], ['brand', 'Your main colour'], ['dark', 'Your text colour, with light words']], l.background)}</div>`) : `<div><label class="block text-xs font-bold text-gray-700">Background</label>${sel('look-background', [['auto', 'Automatic'], ['plain', 'Plain'], ['soft', 'Soft tint'], ['brand', 'Your main colour'], ['gradient', 'Soft gradient of your colours'], ['dark', 'Your text colour, with light words']], l.background)}</div>`;
     const cols = GRID_TYPES.includes(e.type) ? `<div><label class="block text-xs font-bold text-gray-700">Columns on a wide screen</label>${sel('look-columns', [['auto', 'Automatic'], ['2', 'Two'], ['3', 'Three']], l.columns)}</div>` : '';
     const menu = onePage || l.menuLabel ? `<div><label class="block text-xs font-bold text-gray-700">Menu label${onePage ? '' : ' (one-page sites)'}</label><input name="look-menu" class="${inputCls}" maxlength="30" value="${esc(l.menuLabel || '')}" placeholder="e.g. Prices — leave empty to keep it out of the menu"></div>` : '';
     // The page's switch: which of its choices this section is for (none or all ticked = everyone).
@@ -900,16 +909,18 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     listings: ['📅', 'An events calendar or a directory, from your Listings tab'],
     switch: ['🔀', 'A switch at the top — visitors say who they are and the page changes to suit'],
     tap_cards: ['👆', 'Example cards visitors can answer Yes or No to, to see how you work'],
+    comparison: ['⚖️', 'Two columns side by side — how things are now, and how they are with you'],
+    choice_buttons: ['🔘', 'Buttons that take visitors to your sign-up form with their answer filled in'],
     tap_results: ['📊', 'Example results with a button that changes the numbers'],
     stays: ['🏡', 'Your holiday lets or B&B rooms, each with dates and prices'],
   };
   // The kinds of section in groups by what they are for (owner, 2026-11-10: one long list was hard to choose
   // from). A kind in no group is listed under "More"; a group with nothing this site offers is left out.
   const SECTION_GROUPS = [
-    ['Introduce your business', ['hero', 'switch', 'text', 'features', 'steps', 'tap_cards', 'tap_results']],
+    ['Introduce your business', ['hero', 'switch', 'text', 'features', 'steps', 'comparison', 'tap_cards', 'tap_results']],
     ['Sell, book and show what you offer', ['products', 'booking', 'stays', 'menu', 'listings']],
     ['Build trust', ['testimonials', 'reviews', 'gallery', 'faq']],
-    ['Get people to act or get in touch', ['cta', 'contact', 'signup', 'hours']],
+    ['Get people to act or get in touch', ['cta', 'contact', 'signup', 'choice_buttons', 'hours']],
     ['Keep it fresh', ['blog_posts', 'social_feed']],
   ];
   function addPickerHtml(here) {
@@ -1245,6 +1256,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         <div><label class="block text-xs font-bold text-gray-700">Second colour (call-to-action buttons)</label><div class="flex items-center gap-2"><input type="color" data-theme="secondaryColor" value="${esc(t.secondaryColor || '#e5e7eb')}" class="h-10 border border-gray-300 rounded-lg" style="width:64px">
           <label class="flex items-center gap-1 text-xs text-gray-600"><input type="checkbox" data-theme-second-off ${t.secondaryColor ? '' : 'checked'}> None</label></div></div>
         <div><label class="block text-xs font-bold text-gray-700">Buttons</label><select data-theme="buttonStyle" class="${inputCls}">${[['solid', 'Filled'], ['outline', 'Outlined'], ['pill', 'Filled, fully rounded']].map(([v, l]) => `<option value="${v}" ${(t.buttonStyle || 'solid') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div><label class="block text-xs font-bold text-gray-700">Words on your main colour</label><select data-theme="primaryInk" class="${inputCls}">${[['auto', 'Automatic (white where it reads)'], ['text', 'Your text colour, where it reads']].map(([v, l]) => `<option value="${v}" ${(t.primaryInk || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div><label class="block text-xs font-bold text-gray-700">Cards</label><select data-theme="cardStyle" class="${inputCls}">${[['bordered', 'Thin border'], ['shadow', 'Soft shadow'], ['flat', 'Flat, no border']].map(([v, l]) => `<option value="${v}" ${(t.cardStyle || 'bordered') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         ${[['headingColor', 'Heading colour', 'Same as text'], ['headerColor', 'Header colour', 'Same as background'], ['footerColor', 'Footer colour', 'Same as background']].map(([k, label, off]) => `<div><label class="block text-xs font-bold text-gray-700">${label}</label><div class="flex items-center gap-2"><input type="color" data-theme="${k}" value="${esc(t[k] || t.textColor || '#111827')}" class="h-10 border border-gray-300 rounded-lg" style="width:64px">
           <label class="flex items-center gap-1 text-xs text-gray-600"><input type="checkbox" data-theme-off="${k}" ${t[k] ? '' : 'checked'}> ${off}</label></div></div>`).join('')}

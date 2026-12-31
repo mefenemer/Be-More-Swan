@@ -509,7 +509,7 @@ export async function buildSiteSnapshot(db: Db, orgId: number, assistantId: numb
         d.settings.features
             ? `What this website does (their choice): ${d.settings.features.map((f) => FEATURE_LABELS[f]).join('; ') || 'only the basics'}. Switched OFF — never propose these kinds of section: ${SITE_FEATURES.filter((f) => !d.settings.features!.includes(f)).map((f) => FEATURE_LABELS[f]).join('; ') || 'nothing'}. To switch one on or off, propose set_settings with the full "features" list (${SITE_FEATURES.join(', ')}).`
             : `What this website does: not chosen yet — every kind of section is offered. When you discuss the site, help them choose and propose set_settings {"features":[…]} from ${SITE_FEATURES.join(', ')}, so what they don't need is hidden.`,
-        `Theme: main colour ${d.theme.primaryColor}, text ${d.theme.textColor}, background ${d.theme.backgroundColor}, lettering ${d.theme.font}, corners ${d.theme.radius}${d.theme.logoUrl ? ', has a logo' : ', no logo'}.`,
+        `Theme: main colour ${d.theme.primaryColor}, text ${d.theme.textColor}, background ${d.theme.backgroundColor}, lettering ${d.theme.font}, corners ${d.theme.radius}${d.theme.primaryInk ? ', the text colour on the main colour' : ''}${d.theme.logoUrl ? ', has a logo' : ', no logo'}.`,
     ];
     for (const p of d.pages) {
         lines.push(`- Page "${p.title}" (pageId ${p.id}, address ${p.slug ? `/${p.slug}` : '/'}${p.hideFromMenu ? ', HIDDEN from the menu' : ''}${p.menuParent ? `, in the menu UNDER "${clip(d.pages.find((x) => x.id === p.menuParent)?.title ?? p.menuParent, 40)}"` : ''}${p.seo.title ? `, search title "${clip(p.seo.title, 70)}"` : ', no search title'}):`);
@@ -525,6 +525,8 @@ export async function buildSiteSnapshot(db: Db, orgId: number, assistantId: numb
                 : s.type === 'switch' ? ` · choices: ${s.props.options.map((o) => `"${clip(o.label, 30)}" (id ${o.id}${o.color ? `, colour ${o.color}` : ''})`).join('; ')}`
                 : s.type === 'tap_cards' ? ` · reasons: ${s.props.reasons.map((x) => `"${clip(x.label, 30)}"`).join(', ') || 'none'}${s.props.besideHero ? ' · beside the opening section' : ''}`
                 : s.type === 'tap_results' ? ` · ${s.props.count} → ${s.props.countAfter} "${clip(s.props.countLabel, 60)}"${s.props.besideHero ? ' · beside the opening section' : ''}`
+                : s.type === 'comparison' ? ` · "${clip(s.props.leftLabel, 30)}" beside "${clip(s.props.rightLabel, 30)}"`
+                : s.type === 'choice_buttons' ? ` · buttons: ${s.props.items.map((x) => clip(x.label, 30)).join(', ')}`
                 : s.type === 'stays' ? ` · ${s.props.stayIds.length ? `stays ${s.props.stayIds.join(', ')}` : 'every active stay'} (Business Information ▸ Stays), button "${s.props.buttonLabel}"`
                 : s.type === 'listings' ? ` · ${s.props.kind === 'event' ? 'events' : 'entries'}${s.props.categories.length ? ` in ${s.props.categories.join(', ')}` : ''}, ${s.props.show === 'all' ? 'all' : 'upcoming only'}, up to ${s.props.count}, ${s.props.layout}${s.props.allowPosts ? `, visitors may send one in ("${s.props.postLabel}")` : ''}` : '';
             lines.push(`    · ${s.type} (sectionId ${s.id})${main ? `: "${clip(main, 90)}"` : ''}${items}${typeof pr.body === 'string' ? ` · "${clip(pr.body, 80)}"` : ''}${feed}${lk}`);
