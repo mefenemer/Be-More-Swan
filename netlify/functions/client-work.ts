@@ -14,6 +14,7 @@
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { getDb } from '../../db/client';
 import { requireTenant } from '../../src/utils/tenant';
+import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { buildToday, ClientWorkError, ukToday } from '../../src/config/client-work';
 import {
     deleteItem, isClientWorkEnabled, loadClientWork, loadEmailToday, loadFeedbackToday, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone,
@@ -23,7 +24,7 @@ const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'C
 
 const WRITE_ROLES = ['owner', 'admin', 'member'];
 
-const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>) => Promise<number | void>> = {
+const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number | void>> = {
     save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
     task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem,
 };
@@ -57,7 +58,7 @@ export default withLambda(async (event) => {
         if (!body || typeof body !== 'object') return json(400, { error: 'Invalid JSON' });
         const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
         if (!run) return json(400, { error: 'Unknown action.' });
-        const id = await run(db, orgId, body);
+        const id = await run(db, orgId, body, ctx.assistantAccess);
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });

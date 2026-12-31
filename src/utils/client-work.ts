@@ -132,6 +132,14 @@ async function upsert(db: Db, table: any, orgId: number, id: number | null, valu
 
 type Body = Record<string, unknown>;
 
+/** Refuse a task this person can't see: deleted, another workspace's, or from a meeting of an assistant they can't use. */
+async function reachableTask(db: Db, orgId: number, id: number, access: AssistantAccess): Promise<void> {
+    const [t] = await db.select({ assistantId: assistantRecords.aiAssistantId }).from(workTasks)
+        .leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
+        .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), ne(workTasks.status, 'dropped'))).limit(1);
+    if (!t || (t.assistantId !== null && access !== null && !access.includes(t.assistantId))) throw new ClientWorkError(GONE, 404);
+}
+
 export async function saveClient(db: Db, orgId: number, b: Body): Promise<number> {
     return upsert(db, workClients, orgId, cleanId(b.id), readClient(b));
 }
@@ -152,22 +160,19 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
     });
 }
 
-export async function saveTask(db: Db, orgId: number, b: Body): Promise<number> {
+export async function saveTask(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<number> {
     const id = cleanId(b.id);
+    if (id) await reachableTask(db, orgId, id, access);
     const v = readTask(b);
     const owner = await resolveOwner(db, orgId, v.clientId, v.projectId);
     // A date the user sets replaces the meeting's own words ("by Friday").
-    try {
-        return await upsert(db, workTasks, orgId, id, { ...v, ...owner, ...(v.dueDate ? { dueNote: null } : {}) });
-    } catch (err: any) {
-        if ((err?.code ?? err?.cause?.code) === '23505') throw new ClientWorkError('That meeting already has a task with those words.', 409);
-        throw err;
-    }
+    return upsert(db, workTasks, orgId, id, { ...v, ...owner, ...(v.dueDate ? { dueNote: null } : {}) });
 }
 
-export async function setTaskDone(db: Db, orgId: number, b: Body): Promise<void> {
+export async function setTaskDone(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const id = cleanId(b.id);
     if (!id) throw new ClientWorkError(GONE, 404);
+    await reachableTask(db, orgId, id, access);
     const [row] = await db.update(workTasks).set({ status: b.done ? 'done' : 'open', completedAt: b.done ? new Date() : null, updatedAt: new Date() })
         .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), ne(workTasks.status, 'dropped'))).returning({ id: workTasks.id });
     if (!row) throw new ClientWorkError(GONE, 404);
@@ -195,11 +200,12 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
 const TABLES: Record<string, any> = { client: workClients, project: workProjects, task: workTasks, invoice: workInvoices };
 
 /** Delete one item. Deleting a client deletes its projects, tasks and invoices; a project's tasks and invoices stay with the client. */
-export async function deleteItem(db: Db, orgId: number, b: Body): Promise<void> {
+export async function deleteItem(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const table = Object.hasOwn(TABLES, String(b.kind)) ? TABLES[String(b.kind)] : null;
     const id = cleanId(b.id);
     if (!table || !id) throw new ClientWorkError(GONE, 404);
     if (b.kind === 'task') {
+        await reachableTask(db, orgId, id, access);
         // A meeting's task is kept as 'dropped', or sending the meeting again would bring it back.
         const [kept] = await db.update(workTasks).set({ status: 'dropped', updatedAt: new Date() })
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), sql`${workTasks.meetingRecordId} IS NOT NULL`)).returning({ id: workTasks.id });
@@ -219,7 +225,7 @@ export async function addMeetingTasks(db: Db, orgId: number, meetingRecordId: nu
             .innerJoin(users, eq(users.id, userOrganisations.userId)).where(eq(userOrganisations.organisationId, orgId));
         const names: string[] = team.flatMap((u: any) => [u.first ?? '', `${u.first ?? ''} ${u.last ?? ''}`]);
         const added = await db.insert(workTasks).values(items.map((i) => ({
-            organisationId: orgId, title: [...i.description].slice(0, 500).join(''), source: 'meeting', meetingRecordId,
+            organisationId: orgId, title: [...i.description].slice(0, 500).join(''), source: 'meeting', meetingRecordId, meetingText: i.description,
             ...meetingTaskOwner(i.assignee ?? null, names), ...meetingTaskDue(i.dueDate ?? null),
         }))).onConflictDoNothing().returning({ id: workTasks.id });
         return added.length;

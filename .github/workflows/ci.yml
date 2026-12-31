@@ -287,6 +287,9 @@ jobs:
       # The Brand Designer's settle-once credit SQL (src/utils/visual-briefs.ts endRound), same schema.
       - name: Brand Designer credit settlement
         run: npx tsx tests/visual-briefs-db.test.ts
+      # The Clients page's saves: workspaces kept apart, a meeting's tasks added once. Same schema.
+      - name: Clients page saves
+        run: npx tsx tests/client-work-db.test.ts
       # Facebook/Instagram messages (src/utils/meta-messaging.ts storeMessagingEvent): Meta retries and
       # reorders deliveries; a retry must change nothing and the 24h reply window must only move forward.
       - name: Meta messages filing

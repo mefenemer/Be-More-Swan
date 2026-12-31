@@ -81,6 +81,8 @@ check('the Mentor is told nothing when the page is off, and "can\'t be read" whe
     assert.deepStrictEqual(renderClientWorkForMentor(undefined, TODAY), []);
     assert.match(renderClientWorkForMentor(null, TODAY).join(' '), /Can't be read/);
     assert.ok(hasClientWork(work) && !hasClientWork(null) && !hasClientWork({ clients: work.clients, projects: [], tasks: [], invoices: [] }));
+    // A meeting's task with no client, or a past client's invoice, must not start a paid weekly review.
+    assert.ok(!hasClientWork({ clients: work.clients, projects: [], tasks: [task(9, { clientId: null })], invoices: [inv(9, { clientId: 2 })] }));
 });
 
 check('off by default, checked on the server, and the menu item starts hidden', () => {

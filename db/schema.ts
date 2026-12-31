@@ -7956,12 +7956,13 @@ export const workTasks = pgTable("work_tasks", {
   status: text("status").notNull().default("open"),          // 'open' | 'done' | 'dropped'
   source: text("source").notNull().default("manual"),        // 'manual' | 'meeting'
   meetingRecordId: integer("meeting_record_id").references(() => assistantRecords.id, { onDelete: "set null" }),
+  meetingText: text("meeting_text"),                         // the meeting's own wording; title may be edited
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
   index("work_tasks_org_idx").on(t.organisationId, t.status, t.dueDate),
-  uniqueIndex("work_tasks_meeting_title_uq").on(t.meetingRecordId, t.title),
+  uniqueIndex("work_tasks_meeting_text_uq").on(t.meetingRecordId, t.meetingText),
   check("work_tasks_owed_by_check", sql`${t.owedBy} IN ('me','them')`),
   check("work_tasks_priority_check", sql`${t.priority} IN ('high','normal','low')`),
   check("work_tasks_status_check", sql`${t.status} IN ('open','done','dropped')`),

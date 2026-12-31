@@ -12,7 +12,8 @@
 --
 -- work_tasks.owed_by: 'me' = the business owes it, 'them' = the business is waiting for it (waiting_on says
 -- who). source 'meeting' = an action item from an approved Note Taker meeting; `status` 'dropped' keeps a
--- deleted one from coming back when the meeting is sent again.
+-- deleted one from coming back when the meeting is sent again. meeting_text is the meeting's own wording,
+-- kept apart from title so a renamed task isn't added a second time.
 -- Money is in pence, pounds only.
 
 BEGIN;
@@ -59,12 +60,13 @@ CREATE TABLE IF NOT EXISTS work_tasks (
     status             TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dropped')),
     source             TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'meeting')),
     meeting_record_id  INTEGER REFERENCES assistant_records(id) ON DELETE SET NULL,
+    meeting_text       TEXT,
     completed_at       TIMESTAMP,
     created_at         TIMESTAMP NOT NULL DEFAULT now(),
     updated_at         TIMESTAMP NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS work_tasks_org_idx ON work_tasks (organisation_id, status, due_date);
-CREATE UNIQUE INDEX IF NOT EXISTS work_tasks_meeting_title_uq ON work_tasks (meeting_record_id, title);
+CREATE UNIQUE INDEX IF NOT EXISTS work_tasks_meeting_text_uq ON work_tasks (meeting_record_id, meeting_text);
 
 CREATE TABLE IF NOT EXISTS work_invoices (
     id               SERIAL PRIMARY KEY,

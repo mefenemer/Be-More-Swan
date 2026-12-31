@@ -197,9 +197,14 @@ export const pounds = (pence: number): string => `£${(pence / 100).toLocaleStri
 /** Most clients listed to the Mentor; the rest are counted. */
 export const MENTOR_MAX_CLIENTS = 25;
 
-/** Is there enough recorded for the weekly review to say something about clients? */
-export const hasClientWork = (w: ClientWork | null | undefined): boolean =>
-    !!w && (w.projects.some((p) => p.feePence !== null || p.hoursSpent !== null) || w.invoices.length > 0 || w.tasks.some((t) => t.status === 'open'));
+/** Is there enough recorded about an ACTIVE client for the weekly review to say something? */
+export function hasClientWork(w: ClientWork | null | undefined): boolean {
+    if (!w) return false;
+    const active = new Set(w.clients.filter((c) => c.status === 'active').map((c) => c.id));
+    const theirs = (x: { clientId: number | null }) => x.clientId !== null && active.has(x.clientId);
+    return w.projects.some((p) => theirs(p) && (p.feePence !== null || p.hoursSpent !== null)) || w.invoices.some(theirs)
+        || w.tasks.some((t) => theirs(t) && t.status === 'open');
+}
 
 /**
  * The Mentor's lines: one per active client, with names, figures and counts. Never a contact's name, an
