@@ -13,6 +13,10 @@ BEGIN;
 ALTER TABLE mentor_jobs DROP CONSTRAINT IF EXISTS mentor_jobs_kind_check;
 ALTER TABLE mentor_jobs ADD CONSTRAINT mentor_jobs_kind_check CHECK (kind IN ('research', 'strategy_draft', 'client_advice'));
 
+-- One at a time for each workspace, so two presses at the same moment are never charged twice.
+CREATE UNIQUE INDEX IF NOT EXISTS mentor_jobs_one_client_advice ON mentor_jobs (organisation_id)
+    WHERE kind = 'client_advice' AND status IN ('queued', 'running');
+
 INSERT INTO task_cost_change_items (change_id, cost_key, new_units)
 SELECT 1, 'client_advice', 1 WHERE EXISTS (SELECT 1 FROM task_cost_changes WHERE id = 1)
 ON CONFLICT DO NOTHING;

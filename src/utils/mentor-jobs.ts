@@ -240,7 +240,7 @@ export async function queueMentorJob(db: Db, args: {
 
     try {
         const usage = await getTaskUsage(db, args.orgId);
-        if (!usage.hasPlan) return { ok: false, status: 403, code: 'UPGRADE_REQUIRED', error: 'Research and drafting need a paid plan. You can still ask your Mentor questions about Be More Swan.' };
+        if (!usage.hasPlan) return { ok: false, status: 403, code: 'UPGRADE_REQUIRED', error: args.kind === 'client_advice' ? 'Advice from your Business Mentor needs a paid plan.' : 'Research and drafting need a paid plan. You can still ask your Mentor questions about Be More Swan.' };
         if (usage.remaining !== null && usage.remaining < 1) return { ok: false, status: 403, code: 'TASK_LIMIT', error: TASK_LIMIT_MESSAGE };
     } catch (err) {
         // Fail open, like every other background work (work-metering.ts).
@@ -266,8 +266,10 @@ export async function queueMentorJob(db: Db, args: {
             organisationId: args.orgId, aiAssistantId: mentor.id, userId: args.userId, kind: args.kind, input, chatSessionId,
         }).returning();
     } catch (err) {
+        // 23505: two presses at once. One client_advice job runs at a time (mentor_jobs_one_client_advice), so one is charged.
+        if (args.kind === 'client_advice' && ((err as any)?.code ?? (err as any)?.cause?.code) === '23505') return { ok: false, status: 409, code: 'RUNNING', error: 'Your Business Mentor is already writing this.' };
         // 23514: this kind of job isn't allowed yet (db/z-client-advice.sql hasn't been applied here).
-        if (missing(err) || ((err as any)?.code ?? (err as any)?.cause?.code) === '23514') return { ok: false, status: 503, error: NOT_READY };
+        if (missing(err) || ((err as any)?.code ?? (err as any)?.cause?.code) === '23514') return { ok: false, status: 503, error: args.kind === 'client_advice' ? 'Advice isn’t switched on for this workspace yet. Please try again later.' : NOT_READY };
         throw err;
     }
 

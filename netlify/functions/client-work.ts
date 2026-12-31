@@ -81,7 +81,7 @@ export default withLambda(async (event) => {
             const running = adviceState(await loadMentorJobs(db, orgId, 'client_advice', 5) ?? []).running;
             if (running) return json(200, { ok: true });
             const r = await queueMentorJob(db, { orgId, userId: ctx.userId, kind: 'client_advice' });
-            return r.ok ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
+            return r.ok || r.code === 'RUNNING' ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
         }
         const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
         if (!run) return json(400, { error: 'Unknown action.' });

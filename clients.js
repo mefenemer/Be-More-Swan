@@ -154,7 +154,7 @@
     const ask = running ? '' : btn(`${latest ? 'Get fresh advice' : 'Get advice'} · ${cost}`, 'data-cw-advice-get', 'btn-primary');
     const status = running ? '<p class="cw-empty" role="status">Your Business Mentor is looking across your clients. This takes about a minute, and you can leave this page.</p>'
       : failed ? `<p class="cw-empty cw-late">${esc(failed)}</p>` : '';
-    const intro = latest ? `${latest.summary ? `<p class="cw-text">${esc(latest.summary)}</p>` : ''}<p class="cw-meta">Written ${esc(day(latest.date.slice(0, 10)))}, from the figures on this page at the time.</p>`
+    const intro = latest ? `${latest.summary ? `<p class="cw-text">${esc(latest.summary)}</p>` : ''}<p class="cw-meta">Written ${esc(new Date(latest.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }))}, from the figures on this page at the time.</p>`
       : running ? '' : empty('Your Business Mentor looks at every client and project together, and suggests how to earn more, save time and get paid sooner.');
     const rates = f.projects.length ? `${f.projects.map((p) => `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc(`${p.client} · ${money(p.feePence)} for ${p.hours} hours`)}</p></div><span class="cw-title">${esc(`${money(p.pencePerHour)} an hour${p.status === 'done' ? '' : ' so far'}`)}</span></div>`).join('')}
       ${f.projects.length > 1 ? `<p class="cw-meta" style="margin-top:.5rem">Average: ${money(f.averagePencePerHour)} an hour.</p>` : ''}` : empty('Add a fee and hours to a project to see what it earns an hour.');
