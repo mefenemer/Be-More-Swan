@@ -121,7 +121,7 @@ export type SiteFeature = typeof SITE_FEATURES[number];
 /** The kinds of section each feature brings. Everything not listed is always offered. */
 export const FEATURE_SECTIONS: Record<SiteFeature, SectionType[]> = {
     shop: ['products'], bookings: ['booking'], menu: ['menu'], hours: ['hours'],
-    gallery: ['gallery'], reviews: ['reviews'], signup: ['signup'], faq: ['faq'], listings: ['listings'], stays: ['stays'],
+    gallery: ['gallery'], reviews: ['reviews'], signup: ['signup', 'choice_buttons'], faq: ['faq'], listings: ['listings'], stays: ['stays'],
 };
 export const FEATURE_LABELS: Record<SiteFeature, string> = {
     shop: 'Sell things (shop and Buy buttons)', bookings: 'Take bookings (appointments, tables, classes)', menu: 'A food or drinks menu',

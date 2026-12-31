@@ -52,6 +52,13 @@ check('the answer is saved in the currency they saw', () => {
     assert.deepStrictEqual(['United States', 'United Kingdom', 'Another country', undefined].map(ans), ['$100 to $500', '£100 to £500', '£100 to £500', '£100 to £500']);
 });
 
+check('a tag keeps the words the owner typed, so one segment holds everyone', () => {
+    const fields = raw().fields.map((f) => (f.id === 'f_budget' ? { ...f, target: { kind: 'tag' } } : f));
+    const r = validateAnswers(normaliseFormDefinition({ fields }).definition, { f_email: 'a@b.co', f_budget: 'Under £100', f_country: 'United States' });
+    assert.ok(r.ok);
+    assert.deepStrictEqual(r.answers.tags, ['Under £100']);
+});
+
 check('step two draws a twin per currency, neither natively required, and shows one by country', () => {
     const html = renderSiteSecondStep(site(), ctx, { sectionId: 's1', form, token: 't', error: null, backPath: '/' });
     assert.ok(html.includes('name="a_f_budget"') && html.includes('name="a_f_budget-1"') && html.includes('$100 to $500') && html.includes('Lowest fee ($)'));
