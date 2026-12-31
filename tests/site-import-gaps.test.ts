@@ -86,14 +86,14 @@ async function main() {
     console.log('\n2. Long pages');
 
     await check('a page with too many sections folds neighbouring text under subheadings — no words lost', () => {
-        const paras = Array.from({ length: 30 }, (_, i) => `<h2>Part ${i + 1}</h2><p>Paragraph number ${i + 1} of the long page, with enough words to read as content.</p>`).join('');
+        const paras = Array.from({ length: 60 }, (_, i) => `<h2>Part ${i + 1}</h2><p>Paragraph number ${i + 1} of the long page, with enough words to read as content.</p>`).join('');
         const pages: ReadPage[] = [{ url: `${SITE}/`, menuLabel: 'Home', page: readImportPage(shell(`<h1>Long page</h1>${paras}`), `${SITE}/`) }];
         const { blocks } = numberBlocks(pages);
         const built = assembleImport({ current: current(), pages, blocks, plan: null, assets: new Map(), maxPages: 5 });
         assert.ok(built.definition.pages[0].sections.length <= LIMITS.sectionsPerPage);
         assert.deepStrictEqual(built.notCarried, []);
         const all = JSON.stringify(built.definition.pages);
-        for (let i = 1; i <= 30; i++) assert.ok(all.includes(`Paragraph number ${i} of the long page`), `paragraph ${i}`);
+        for (let i = 1; i <= 60; i++) assert.ok(all.includes(`Paragraph number ${i} of the long page`), `paragraph ${i}`);
         assert.ok(all.includes('### Part '), 'folded headings become subheadings');
     });
 

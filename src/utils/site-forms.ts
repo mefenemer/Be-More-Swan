@@ -30,7 +30,7 @@ import { normaliseEmail, looksLikeEmail } from './audience-contacts';
 import { DEFAULT_SUCCESS_MESSAGE, SINGLE_OPT_IN_SUCCESS_MESSAGE } from './audience-forms';
 import { addEnquirerToAudience } from './enquiry-audience';
 import { pseudonymiseIp } from './ip-pseudonymise';
-import { CALC_RESULT_ID, legacyToDefinition, normaliseFormDefinition, publicDefinition, type FormDefinition } from './form-definition';
+import { CALC_RESULT_ID, hasSecondStep, legacyToDefinition, normaliseFormDefinition, publicDefinition, type FormDefinition } from './form-definition';
 import { formatCalc, roundCalc } from './form-calculator';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { cleanText, type Section, type SiteDefinition } from './site-definition';
@@ -48,6 +48,8 @@ export const ENQUIRY_MAX = { name: 120, email: 254, phone: 30, message: 4000 };
 
 export type FormOutcome =
     | { kind: 'sent'; location: string }
+    /** Step one of a two-step form is saved: draw its questions, with this token for the address. */
+    | { kind: 'more'; sectionId: string; form: SiteSignupForm; token: string; error: string | null; backPath: string }
     | { kind: 'error'; status: 400 | 404 | 429; title: string; message: string; backPath: string };
 
 /** The form's definition, resolved the way audience-public.ts does it. */
@@ -68,7 +70,7 @@ export async function loadSiteForms(db: Db, orgId: number, def: SiteDefinition):
     for (const r of rows) {
         const fd = resolveFormDefinition(r as Parameters<typeof legacyToDefinition>[0] & { definition?: unknown });
         const pub = publicDefinition(fd, { logoUrl: null, senderName: '' });
-        out[r.id] = { content: pub.content, fields: pub.fields, consent: pub.consent, publicKey: r.publicKey, def: fd };
+        out[r.id] = { content: pub.content, fields: pub.fields, consent: pub.consent, ...(pub.secondStep ? { secondStep: pub.secondStep, confirmByEmail: fd.audience.doubleOptIn } : {}), publicKey: r.publicKey, def: fd };
     }
     return out;
 }
@@ -97,6 +99,13 @@ export function safeBackPath(def: SiteDefinition, raw: unknown): string {
     // A product's own page (site-product-page.ts), while a products section offers that product.
     const pr = productRoute(p);
     return pr && productSections(def).has(pr.id) ? p : '/';
+}
+
+/** The page a visitor goes back to, at the switch choice its form belongs to (look.audiences). */
+export function backAt(def: SiteDefinition, back: string, sectionId: string): string {
+    const page = def.pages.find((p) => (p.slug ? `/${p.slug}` : '/') === back);
+    const who = page?.sections.find((s) => s.id === sectionId)?.look?.audiences?.[0];
+    return who ? `${back}?for=${who}` : back;
 }
 
 /**
@@ -144,7 +153,7 @@ export interface SiteFormRequest {
     userAgent: string | null;
     now?: number;
     /** audience-public's subscribe, called in-process (site-serve.ts). */
-    subscribe: (payload: Record<string, unknown>, meta: { origin: string; ip: string; userAgent: string | null }) => Promise<{ status: number; body: { error?: string; result?: { id?: unknown; amount?: unknown } } }>;
+    subscribe: (payload: Record<string, unknown>, meta: { origin: string; ip: string; userAgent: string | null }) => Promise<{ status: number; body: { error?: string; code?: string; continue?: unknown; result?: { id?: unknown; amount?: unknown } } }>;
 }
 
 export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<FormOutcome> {
@@ -157,6 +166,7 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
     if (!section || section.type !== kind) {
         return { kind: 'error', status: 404, title: 'That form isn\'t here any more', message: 'The page may have changed since you opened it. Go back and try again.', backPath: back };
     }
+    const backPath = backAt(def, back, sectionId);
 
     // A bot: same thank-you as a person, nothing stored.
     const startedAt = Number(body.get('_t'));
@@ -171,18 +181,22 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
     const formId = (section as Extract<Section, { type: 'signup' }>).props.formId;
     const forms = formId ? await loadSiteForms(db, req.site.organisationId, def) : {};
     const form = formId ? forms[formId] : undefined;
-    if (!form) return { kind: 'error', status: 404, title: 'Sign-ups are closed', message: 'This sign-up form isn\'t taking sign-ups right now.', backPath: back };
+    if (!form) return { kind: 'error', status: 404, title: 'Sign-ups are closed', message: 'This sign-up form isn\'t taking sign-ups right now.', backPath };
     // The renderer marks the box required; the browser is not trusted to have enforced it.
-    if (form.def.consent.requireCheckbox && body.get('_consent') !== 'yes') {
-        return { kind: 'error', status: 400, title: 'Please tick the box', message: 'Tick the box to agree before signing up.', backPath: back };
+    // Step two of a two-step form: consent was given, and the address saved, at step one.
+    const token = hasSecondStep(form.def) ? String(body.get('_c') || '') : '';
+    if (!token && form.def.consent.requireCheckbox && body.get('_consent') !== 'yes') {
+        return { kind: 'error', status: 400, title: 'Please tick the box', message: 'Tick the box to agree before signing up.', backPath };
     }
     const result = await req.subscribe({
         key: form.publicKey,
         answers: answersFromForm(body, form.fields),
+        ...(token ? { continue: token } : hasSecondStep(form.def) ? { partial: true } : {}),
         hp: '', ms: elapsed, surface: 'embed',
         url: `${req.origin}${back}`,
     }, { origin: req.origin, ip: req.ip, userAgent: req.userAgent });
     if (result.status === 200) {
+        if (!token && typeof result.body?.continue === 'string') return { kind: 'more', sectionId, form, token: result.body.continue, error: null, backPath };
         const rid = typeof result.body?.result?.id === 'string' ? result.body.result.id : null;
         const amount = result.body?.result?.amount;
         if (rid === CALC_RESULT_ID && typeof amount === 'number' && Number.isFinite(amount)) {
@@ -193,8 +207,10 @@ export async function handleSiteForm(db: Db, req: SiteFormRequest): Promise<Form
         return { kind: 'sent', location: sentLocation('signup', sectionId, back, rid) };
     }
     const message = typeof result.body?.error === 'string' && result.body.error ? result.body.error : 'Something went wrong. Please try again in a minute.';
+    // An answer it couldn't take: the questions again, with the reason, still tied to the saved address.
+    if (token && result.status === 400 && result.body?.code !== 'continue_expired') return { kind: 'more', sectionId, form, token, error: message, backPath };
     const status = result.status === 429 ? 429 : result.status === 404 ? 404 : 400;
-    return { kind: 'error', status, title: 'You\'re not signed up yet', message, backPath: back };
+    return { kind: 'error', status, title: token ? 'Those answers weren\'t saved' : 'You\'re not signed up yet', message, backPath };
 }
 
 async function handleEnquiry(db: Db, req: SiteFormRequest, section: Extract<Section, { type: 'contact' }>, back: string, sectionId: string): Promise<FormOutcome> {
@@ -203,7 +219,7 @@ async function handleEnquiry(db: Db, req: SiteFormRequest, section: Extract<Sect
     const email = normaliseEmail(String(b.get('email') || '').slice(0, ENQUIRY_MAX.email));
     const phone = section.props.askPhone ? cleanText(b.get('phone'), ENQUIRY_MAX.phone) || null : null;
     const message = cleanText(b.get('message'), ENQUIRY_MAX.message, true);
-    const fail = (m: string): FormOutcome => ({ kind: 'error', status: 400, title: 'Your message wasn\'t sent', message: m, backPath: back });
+    const fail = (m: string): FormOutcome => ({ kind: 'error', status: 400, title: 'Your message wasn\'t sent', message: m, backPath: backAt(req.definition, back, sectionId) });
     if (!name) return fail('Please add your name.');
     if (!looksLikeEmail(email)) return fail('Please check your email address — it doesn\'t look right.');
     if (phone && !/^[+()\d\s.-]{5,30}$/.test(phone)) return fail('Please check your phone number, or leave it empty.');
@@ -269,7 +285,7 @@ ${joined ? '<p>They asked to receive your news and offers, so they are now in yo
 
 /** What /_sent says, read from the published site (never from the query string). */
 export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q: URLSearchParams): Promise<{ title: string; message: string; back: string; link?: { label: string; url: string } | null }> {
-    const back = safeBackPath(def, q.get('b'));
+    const back = backAt(def, safeBackPath(def, q.get('b')), String(q.get('s') || ''));
     if (q.get('k') === 'booking') {
         if (q.get('st') === 'cancelled') return { title: 'Your booking is cancelled', message: 'We\'ve emailed you to confirm. Thanks for letting us know.', back };
         if (q.get('st') === 'balance') return { title: 'Thank you — your balance is paid', message: 'You\'re all paid up. You\'ll get a receipt by email. We look forward to seeing you.', back };

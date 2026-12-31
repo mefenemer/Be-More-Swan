@@ -22,7 +22,7 @@
 
 import { signupConfirmBlocked } from '../../src/utils/business-email';
 import { HandlerEvent } from '@netlify/functions';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import {
     audienceConfirmations, audienceContacts, audienceFormSubmissions, audienceForms, organisations,
@@ -46,9 +46,10 @@ import { pseudonymiseIp } from '../../src/utils/ip-pseudonymise';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import {
-    calculatorProductIds, definitionHash, legacyToDefinition, normaliseFormDefinition, publicCalcResult, publicDefinition, publicQuizResult, validateAnswers, SLUG_RE,
-    type FormDefinition,
+    calculatorProductIds, definitionHash, firstStepOf, hasSecondStep, legacyToDefinition, normaliseFormDefinition, publicCalcResult, publicDefinition, publicQuizResult, validateAnswers, SLUG_RE,
+    type FormDefinition, type ValidatedAnswers,
 } from '../../src/utils/form-definition';
+import { mintContinueToken, readContinueToken } from '../../src/utils/form-continue';
 import { loadCalculatorPrices } from '../../src/utils/calculator-prices';
 import { signAssetId } from '../../src/utils/newsletter-media-url';
 import { isOwnPublishedSite } from '../../src/utils/site-store';
@@ -216,6 +217,42 @@ button{cursor:pointer;background:#059669;color:#fff;border:none;font-size:.95rem
   ${bodyHtml}
 </div></body></html>`,
     };
+}
+
+/**
+ * Step two of a two-step form: the rest of the answers, for the address step one saved. It adds to that
+ * sign-up and never makes another: no second consent record, submission, welcome email or download, and
+ * the contact's status is left as it is. An address that has since left, bounced or never been stored
+ * gets nothing written to its contact, and the visitor sees the same thank-you as anyone.
+ */
+export async function saveSecondStep(db: ReturnType<typeof getDb>, x: { organisationId: number; formId: number; email: string; answers: ValidatedAnswers }): Promise<void> {
+    const [contact] = await db.select({ id: audienceContacts.id, status: audienceContacts.status }).from(audienceContacts)
+        .where(and(eq(audienceContacts.organisationId, x.organisationId), eq(audienceContacts.email, x.email))).limit(1);
+    if (!contact) return;
+    const [submission] = await db.select({ id: audienceFormSubmissions.id, answers: audienceFormSubmissions.answers, tags: audienceFormSubmissions.tags })
+        .from(audienceFormSubmissions)
+        .where(and(eq(audienceFormSubmissions.organisationId, x.organisationId), eq(audienceFormSubmissions.contactId, contact.id), eq(audienceFormSubmissions.formId, x.formId)))
+        .orderBy(desc(audienceFormSubmissions.id)).limit(1);
+    // No submission = step one was answered but not kept (a suppressed address, say): nothing to add to.
+    if (!submission) return;
+    const c = x.answers.contact;
+    const fill = (col: typeof audienceContacts.firstName | typeof audienceContacts.lastName | typeof audienceContacts.company | typeof audienceContacts.phone, v: string | undefined) => sql`COALESCE(${col}, ${cleanName(v) ?? null}::text)`;
+    // Gaps filled, never overwritten, as at sign-up (upsertContact). An update of its own because status is
+    // not touched here: a confirmation landing between the two must not be set back to pending.
+    await db.update(audienceContacts).set({
+        firstName: fill(audienceContacts.firstName, c.first_name), lastName: fill(audienceContacts.lastName, c.last_name),
+        company: fill(audienceContacts.company, c.company), phone: fill(audienceContacts.phone, c.phone),
+        customFields: sql`${audienceContacts.customFields} || ${JSON.stringify(x.answers.custom)}::jsonb`,
+        updatedAt: new Date(),
+    }).where(and(eq(audienceContacts.id, contact.id), inArray(audienceContacts.status, ['subscribed', 'pending'])));
+    const tags = [...new Set([...(Array.isArray(submission.tags) ? submission.tags as string[] : []), ...x.answers.tags])];
+    // Subscribed already: tag them now. Pending (double opt-in): the confirmation applies the row's tags.
+    const tagNow = contact.status === 'subscribed';
+    if (tagNow && tags.length) await applyTagsByName(db, x.organisationId, contact.id, tags);
+    await db.update(audienceFormSubmissions).set({
+        answers: { ...(submission.answers as Record<string, unknown> ?? {}), ...x.answers.stored }, tags,
+        ...(tagNow ? { tagsAppliedAt: new Date() } : {}),
+    }).where(eq(audienceFormSubmissions.id, submission.id));
 }
 
 export default withLambda(async (event: HandlerEvent) => {
@@ -478,7 +515,22 @@ export default withLambda(async (event: HandlerEvent) => {
         message: form.successMessage
             || (form.doubleOptIn ? DEFAULT_SUCCESS_MESSAGE : SINGLE_OPT_IN_SUCCESS_MESSAGE),
         redirectUrl: form.redirectUrl || null,
-    } as { ok: true; message: string; redirectUrl: string | null; result?: ReturnType<typeof publicQuizResult> | ReturnType<typeof publicCalcResult> };
+    } as { ok: true; message: string; redirectUrl: string | null; continue?: string; result?: ReturnType<typeof publicQuizResult> | ReturnType<typeof publicCalcResult> };
+
+    // A two-step form (form-definition.ts secondStep). Step one is an ordinary sign-up with the email
+    // address alone, asked for by `partial`; step two carries the token step one answered with.
+    // ⚠️ The token goes out on EVERY step-one success, caught bots and suppressed addresses included —
+    // an answer without one would tell a stranger something about that address.
+    const twoSteps = hasSecondStep(def);
+    const stepTwo = twoSteps && !!body.continue;
+    const stepOne = twoSteps && !stepTwo && body.partial === true;
+    const emailField = def.fields.find((f) => f.type === 'email');
+    if (stepOne) {
+        const typed = normaliseEmail(String((body.answers && emailField && body.answers[emailField.id]) || '').slice(0, 300));
+        const token = mintContinueToken(form.id, typed);
+        // No signing secret here: the visitor simply finishes at step one.
+        if (token) Object.assign(successBody, { continue: token, redirectUrl: null });
+    }
 
     // Honeypot and timing. Both answer with the SAME success body — a bot that learns it was
     // caught is a bot that comes back without the tell.
@@ -493,7 +545,7 @@ export default withLambda(async (event: HandlerEvent) => {
             return json(429, { error: 'Too many sign-ups from this connection. Please try again shortly.' }, origin,
                 { 'Retry-After': String(perIp.retryAfterSecs) });
         }
-        const perKey = await checkRateLimit(db, 'audience_subscribe_key', form.publicKey, KEY_LIMIT);
+        const perKey = await checkRateLimit(db, stepTwo ? 'audience_subscribe_more' : 'audience_subscribe_key', form.publicKey, KEY_LIMIT);
         if (!perKey.allowed) {
             return json(429, { error: 'This form is temporarily busy. Please try again shortly.' }, origin,
                 { 'Retry-After': String(perKey.retryAfterSecs) });
@@ -522,7 +574,19 @@ export default withLambda(async (event: HandlerEvent) => {
         try { prices = await loadCalculatorPrices(db, form.organisationId, productIds); }
         catch (err) { console.error('[audience-public] calculator prices unavailable', err); }
     }
-    const checked = validateAnswers(def, rawAnswers, { prices });
+    if (stepTwo) {
+        const email = readContinueToken(form.id, body.continue);
+        if (!email) return json(400, { error: 'This page has been open too long. Your email address is saved — sign up again to answer the questions.', code: 'continue_expired' }, origin);
+        const rest = validateAnswers(def, { ...rawAnswers, [emailField!.id]: email });
+        if (!rest.ok) return json(400, { error: rest.error }, origin);
+        try { await saveSecondStep(db, { organisationId: form.organisationId, formId: form.id, email, answers: rest.answers }); }
+        catch (err) {
+            console.error('[audience-public] second step failed', { formId: form.id }, err);
+            return json(500, { error: 'Something went wrong. Please try again in a moment.' }, origin);
+        }
+        return json(200, successBody, origin);
+    }
+    const checked = validateAnswers(stepOne ? firstStepOf(def) : def, rawAnswers, { prices });
     if (!checked.ok) return json(400, { error: checked.error }, origin);
     const answers = checked.answers;
     // A quiz answers with the visitor's result (its words only — never its tag), and every success

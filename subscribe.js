@@ -188,6 +188,15 @@
     var st = def.style || {};
     var fields = (def.fields && def.fields.length) ? def.fields : [{ id: 'f_email', type: 'email', label: 'Email', required: true, options: [] }];
     var consent = def.consent || {};
+    // Two steps (form-definition.ts secondStep): the email first — saved by an ordinary sign-up — then the
+    // other questions, sent with the token step one answered with. `fields` is what the current step asks.
+    var allFields = fields;
+    var step2 = def.secondStep && fields.length > 1 ? def.secondStep : null;
+    var token = '';
+    if (step2) {
+      fields = [];
+      for (var e1 = 0; e1 < allFields.length; e1++) if (allFields[e1].type === 'email') fields.push(allFields[e1]);
+    }
     var inline = st.layout === 'inline' && fields.length === 1;
     // What the form LOOKS like it is on. A preview is drawn as whichever surface the builder is
     // previewing — otherwise "On your website" and "Sign-up page" previewed identically, because every
@@ -225,6 +234,27 @@
       '</div>';
 
     applyPreselect(shadow, fields, opts.preselect);
+
+    /** Step one is saved: put the other questions in its place. */
+    function goToStepTwo() {
+      var rest = [], html = '', n;
+      for (n = 0; n < allFields.length; n++) if (allFields[n].type !== 'email') { rest.push(allFields[n]); html += fieldHtml(allFields[n]); }
+      fields = rest;
+      form.className = 'bms-f';
+      var old = form.querySelectorAll('.bms-q');
+      for (n = 0; n < old.length; n++) old[n].parentNode.removeChild(old[n]);
+      var box = document.createElement('div');
+      box.innerHTML = '<p class="bms-ok bms-m" style="margin:0 0 .75rem">✓ Your email address is saved.</p>' +
+        '<p class="bms-h" tabindex="-1">' + esc(step2.heading || 'A few quick questions') + '</p>' +
+        (step2.intro ? '<p class="bms-intro">' + esc(step2.intro) + '</p>' : '') + html;
+      form.insertBefore(box, form.firstChild);
+      var gone = shadow.querySelectorAll('.bms-w > .bms-h, .bms-w > .bms-intro, .bms-w > .bms-c');
+      for (n = 0; n < gone.length; n++) gone[n].style.display = 'none';
+      button.textContent = step2.buttonLabel || 'Finish';
+      applyPreselect(shadow, fields, opts.preselect);
+      shownAt = Date.now();
+      box.querySelector('.bms-h').focus();
+    }
 
     var shownAt = Date.now();
     var form = shadow.querySelector('form');
@@ -266,6 +296,7 @@
       if (consentBox && !consentBox.checked) { say('Please tick the box to agree before signing up.', false); return; }
 
       if (opts.preview) {
+        if (step2 && !token) { token = 'preview'; goToStepTwo(); return; }
         // The builder passes a quiz's first result as a stand-in: no answers are scored in a preview.
         if (opts.previewResult && showResult(opts.previewResult)) form.style.display = 'none';
         say(content.successMessage || 'Thanks — you are subscribed.', true);
@@ -284,6 +315,8 @@
         timezone: tz,
         surface: surface === 'hosted' ? 'hosted' : 'embed'
       };
+      if (token) payload['continue'] = token;
+      else if (step2) payload.partial = true;
 
       button.disabled = true;
       var previous = button.textContent;
@@ -305,6 +338,7 @@
             : (out.data.error || 'Something went wrong. Please try again.'), false);
           return;
         }
+        if (step2 && !token && out.data['continue']) { token = out.data['continue']; goToStepTwo(); return; }
         form.style.display = 'none';
         showResult(out.data.result);
         say(out.data.message || 'Thanks — please check your inbox.', true);

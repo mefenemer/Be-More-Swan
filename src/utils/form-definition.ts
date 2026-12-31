@@ -37,7 +37,8 @@ export const FONTS = ['inherit', 'system', 'serif', 'rounded', 'mono'] as const;
 export const RADII = ['none', 'small', 'large'] as const;
 export const LAYOUTS = ['stacked', 'inline'] as const;
 
-export const MAX_FIELDS = 12;
+/** Was 12 until 2026-12-31: a two-step form (secondStep) asks the long part after the email is saved. */
+export const MAX_FIELDS = 25;
 export const MAX_OPTIONS = 20;
 export const MAX_TAGS = 10;
 /** A quiz (FR#43, docs/claude-artifacts-review.md): 2–5 results; each choice adds points to results. */
@@ -141,6 +142,22 @@ export interface FormDefinition {
     quiz?: { results: QuizResult[] } | null;
     /** A calculator (FR#43 Phase 2). Never together with a quiz — a quiz wins. */
     calculator?: CalculatorConfig | null;
+    /**
+     * Two steps (owner, 2026-12-31): the first asks only for the email address and consent, and SAVES
+     * them (the ordinary sign-up); the second asks the other questions, so someone who stops half way is
+     * still on the list. Never with a quiz or a calculator, whose result needs every answer at once.
+     * Absent/null = one step. Use hasSecondStep(): with no other questions there is nothing to split.
+     */
+    secondStep?: SecondStep | null;
+}
+export interface SecondStep { heading: string; intro: string; buttonLabel: string; }
+/** Whether this form really asks its questions in two steps. */
+export function hasSecondStep(def: Pick<FormDefinition, 'secondStep' | 'fields'>): boolean {
+    return !!def.secondStep && def.fields.length > 1;
+}
+/** The form as its first step asks it: the email address alone. The tags everyone gets still apply. */
+export function firstStepOf(def: FormDefinition): FormDefinition {
+    return { ...def, fields: def.fields.filter((f) => f.type === 'email') };
 }
 
 export const DEFAULT_STYLE: FormStyle = {
@@ -409,11 +426,17 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
     }
     if (!hasEmail) {
         // Email is not optional — a sign-up form without it collects nothing we can send to. It takes
-        // the LAST question's place when the form is already full, never a thirteenth slot.
+        // the LAST question's place when the form is already full, never one over the limit.
         if (fields.length >= MAX_FIELDS) { const dropped = fields.pop()!; warnings.push(`"${dropped.label}" was removed to make room for the email address.`); }
         fields.unshift({ id: 'f_email', type: 'email', label: 'Email', placeholder: '', help: '', required: true, options: [], target: { kind: 'contact', column: 'email' } });
         if (Array.isArray(r.fields) && r.fields.length) warnings.push('Every form needs an email address, so one was added.');
     }
+
+    // ── Two steps ────────────────────────────────────────────────────────────────────────────────
+    const ss = (r.secondStep && typeof r.secondStep === 'object' ? r.secondStep : null) as Record<string, unknown> | null;
+    if (ss && (quiz || calcOn)) warnings.push(`A ${quiz ? 'quiz' : 'calculator'} needs every answer at once, so it was kept as one step.`);
+    const secondStep: SecondStep | null = ss && !quiz && !calcOn
+        ? { heading: str(ss.heading, 120) || 'A few quick questions', intro: str(ss.intro, 600), buttonLabel: str(ss.buttonLabel, 40) || 'Finish' } : null;
 
     // ── Style — tokens only ──────────────────────────────────────────────────────────────────────
     const s = (r.style && typeof r.style === 'object' ? r.style : {}) as Record<string, any>;
@@ -431,7 +454,7 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
         useBrandKit,
     };
     // An inline layout only makes sense for email + a button; anything more stacks.
-    if (style.layout === 'inline' && fields.length > 1) style.layout = 'stacked';
+    if (style.layout === 'inline' && fields.length > 1 && !secondStep) style.layout = 'stacked';
 
     // ── Content, consent, delivery, audience, campaign ───────────────────────────────────────────
     const c = (r.content && typeof r.content === 'object' ? r.content : {}) as Record<string, any>;
@@ -494,6 +517,8 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
         })(),
         quiz,
         calculator: calcOn ? normaliseCalculator(r.calculator, fields, warnings) : null,
+        // Only when set, so a one-step form keeps the shape (and the definitionHash) it had.
+        ...(secondStep ? { secondStep } : {}),
     };
     if (quiz && !fields.some((f) => f.options.some((o) => o.scores && Object.keys(o.scores).length))) {
         warnings.push('No answer adds points to a result yet, so everyone will see the first result. Choose which result each answer points to.');
@@ -558,6 +583,7 @@ export function publicDefinition(def: FormDefinition, extra: { logoUrl: string |
         fields: def.fields.map(({ id, type, label, placeholder, help, required, options, range }) => ({ id, type, label, placeholder, help, required, options: options.map(({ value, label: l }) => ({ value, label: l })), ...(range ? { range } : {}) })),
         quiz: !!def.quiz,
         calculator: !!def.calculator,
+        ...(hasSecondStep(def) ? { secondStep: def.secondStep! } : {}),
         consent: def.consent,
         style: { ...def.style, logo: undefined, logoUrl: extra.logoUrl },
         senderName: extra.senderName,
@@ -565,7 +591,7 @@ export function publicDefinition(def: FormDefinition, extra: { logoUrl: string |
 }
 
 export function definitionHash(def: FormDefinition): string {
-    return createHash('sha256').update(JSON.stringify({ c: def.content, f: def.fields, k: def.consent, ...(def.quiz ? { q: def.quiz } : {}), ...(def.calculator ? { x: def.calculator } : {}) })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ c: def.content, f: def.fields, k: def.consent, ...(def.quiz ? { q: def.quiz } : {}), ...(def.calculator ? { x: def.calculator } : {}), ...(def.secondStep ? { s: def.secondStep } : {}) })).digest('hex');
 }
 
 export interface ValidatedAnswers {
