@@ -35,6 +35,7 @@ import { withLambda } from '@netlify/aws-lambda-compat';
 import { BETA_TIER_KEY, featureTierKey } from '../../src/config/beta-plan';
 import { readTaskUsage, tasksRemaining as remainingTasks } from '../../src/utils/task-balance';
 import { isUnifiedTaskMetering } from '../../src/utils/task-metering-flag';
+import { isPlanGateExempt } from '../../src/utils/rbac';
 import { getTrial } from '../../src/utils/trial';
 import { resolveImpersonation } from '../../src/utils/impersonation';
 import { checkRoleSwap, takesASeat } from '../../src/utils/assistant-capacity';
@@ -145,6 +146,17 @@ export default withLambda(async (event) => {
         const noPlan = plan === null;
         // A workspace on the plan picker because its free trial ran out (vs one that never had a plan).
         const trialEnded = noPlan && orgId ? !!(await getTrial(db, orgId))?.endedAt : false;
+        // Only asked when it matters. userId is the customer during impersonation, so an admin viewing
+        // a customer still sees the customer's gate. A failed lookup leaves the gate as it was.
+        let planGateExempt = false;
+        if (noPlan) {
+            try {
+                const [who] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+                planGateExempt = isPlanGateExempt(who?.role);
+            } catch (err) {
+                console.error('[check-capacity] role lookup failed (treated as not an admin):', err);
+            }
+        }
         // Affiliate partners (docs/affiliate-partner-programme-plan.md §4.6, owner decision 2026-10-18):
         // a partner needs no paid plan, so the workspace never hard-gates them — it opens their
         // Partner page instead. Best-effort: a failure here must never break the capacity check.
@@ -387,6 +399,7 @@ export default withLambda(async (event) => {
                 // Free trial removed: no active/past_due plan → hard-gate. The workspace reads
                 // this to show the non-dismissible plan picker for a brand-new (no-assistant) user.
                 noPlan,
+                planGateExempt,              // one of our own admin accounts: never hard-gated
                 // 'applied' | 'approved' | 'suspended' | 'rejected' | null — the workspace shows the
                 // Partner page to the first three, and never hard-gates approved/suspended partners.
                 partnerStatus,
