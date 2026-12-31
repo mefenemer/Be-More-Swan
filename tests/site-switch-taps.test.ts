@@ -80,7 +80,7 @@ check('every lettering style has its files on both hosts', () => {
 
 check('the editor and the chat can make them; an AI draft never invents one', () => {
     const ed = read('src/components/assistant-site-editor.js'), chat = read('netlify/functions/chat-orchestrator.ts');
-    for (const t of ['switch', 'tap_cards', 'tap_results']) {
+    for (const t of ['switch', 'tap_cards', 'tap_results', 'comparison', 'choice_buttons']) {
         assert.ok(ed.includes(`${t}:`) && chat.includes(`${t} {`), t);
         assert.ok(new RegExp(`DRAFT_NEVER[\\s\\S]{0,400}'${t}'`).test(read('src/utils/site-draft.ts')), t);
     }
