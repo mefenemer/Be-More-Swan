@@ -36,6 +36,8 @@ import { loadSiteDirectoryGaps } from './site-directory-store';
 import { listedSitesFilter } from './discussions';
 import { isFeatureEnabled } from './feature-flags';
 import { ENGAGE_FLAG } from '../config/engage';
+import { renderClientWorkForMentor, ukToday, type ClientWork } from '../config/client-work';
+import { loadClientWorkForMentor } from './client-work';
 import { normalizeBrandKit } from './brand-kit';
 import { guidelinesPromptLines, hasGuidelines, normaliseGuidelines } from './brand-guidelines';
 
@@ -89,6 +91,8 @@ export interface MentorSnapshotData {
     websiteGaps?: string[];
     /** The shop, as facts (shop-mentor.ts, online shop slice 8): null = no shop; undefined = not read (older fixtures). */
     shop?: ShopWatch | null;
+    /** The Clients page: undefined = switched off here (the Mentor is told nothing); null = couldn't be read. */
+    clientWork?: ClientWork | null;
 }
 
 export type TeamState = 'active' | 'paused_by_user' | 'paused_task_cap' | 'paused_payment' | 'paused_plan_limit' | 'setting_up' | 'archived';
@@ -288,6 +292,7 @@ export function renderMentorSnapshot(d: MentorSnapshotData): string {
     }));
 
     lines.push(...shopSnapshotForMentor(d.shop));
+    lines.push(...renderClientWorkForMentor(d.clientWork, ukToday()));
 
     if (d.websiteGaps?.length) {
         lines.push('', 'WEBSITE GAPS (from the pages read off their website — Business Information ▸ Website Pages; suggest the page, never write it yourself):');
@@ -532,6 +537,7 @@ export async function loadMentorSnapshotData(db: Db, orgId: number, userId: numb
     const websiteGaps = await loadSiteDirectoryGaps(db, orgId);
     // The shop's facts (shop-mentor.ts). Never throws; null = no shop.
     const shop = await loadShopWatch(db, orgId);
+    const clientWork = await loadClientWorkForMentor(db, orgId);
 
     return {
         strategyDocs,
@@ -541,6 +547,7 @@ export async function loadMentorSnapshotData(db: Db, orgId: number, userId: numb
         costs: await getTaskCosts(),
         websiteGaps,
         shop,
+        clientWork,
         plan: { status: (planRow?.status as 'active' | 'past_due' | undefined) ?? null, freeSlots, nextPlanName: nextPlan?.name ?? null, canMakeVideo: tierCanGenerateVideo(planRow?.tierKey ?? null) },
         catalogue: catalogue.filter((c: any) => c.roleKey).map((c: any) => ({
             roleKey: c.roleKey, name: c.name, description: c.description ?? null,

@@ -3176,6 +3176,8 @@ function formatCurrency(amount, currency) {
       // and is read by every assistant that can send (docs/newsletter-assistant-plan.md).
       'audience': { file: 'audience.html', title: '| Audience' },
       'orders': { file: 'orders.html', title: '| Orders' },
+      // Behind the client_work feature flag; the page says so when it is off.
+      'clients': { file: 'clients.html', title: '| Clients' },
       // Email Studio. No sidebar link yet — it gets its entry point from the Newsletter
       // Assistant's detail page when that role goes live (Phase 5). Reachable at ?view=newsletter.
       'newsletter': { file: 'newsletter.html', title: '| Email Studio' },
@@ -3199,6 +3201,7 @@ function formatCurrency(amount, currency) {
       'my-content': document.getElementById('nav-my-content'),
       'audience': document.getElementById('nav-audience'),
       'orders': document.getElementById('nav-orders'),
+      'clients': document.getElementById('nav-clients'),
       'calendar': document.getElementById('nav-calendar'),
       'referral': document.getElementById('nav-referral'),
       'partner': document.getElementById('nav-partner'),
@@ -3263,6 +3266,9 @@ function formatCurrency(amount, currency) {
         if (el) el.style.display = sells ? '' : 'none';
       } catch { /* the item simply stays hidden */ }
     })();
+
+    // Clients appears only where the client_work feature flag is on (clients.js asks the server).
+    window.bmsClientsNav?.();
 
     Object.entries(navLinks).forEach(([key, el]) => {
       if (!el) return;
@@ -3491,6 +3497,10 @@ function formatCurrency(amount, currency) {
 
         if (routeKey === 'orders' && typeof window.initOrders === 'function') {
           await window.initOrders();
+        }
+
+        if (routeKey === 'clients' && typeof window.initClients === 'function') {
+          await window.initClients();
         }
 
         if (routeKey === 'newsletter' && typeof window.initNewsletter === 'function') {
@@ -6336,6 +6346,7 @@ function formatCurrency(amount, currency) {
 <script src="/src/components/xlsx-writer.js"></script>
 <script src="/audience.js"></script>
 <script src="/orders.js"></script>
+<script src="/clients.js"></script>
 <script src="/src/components/team-feed.js"></script>
 <!-- The sign-up form renderer (library mode — no data-bms-form, so it only defines window.BmsForm)
      and the visual form builder that previews with it. The SAME subscribe.js customers paste on

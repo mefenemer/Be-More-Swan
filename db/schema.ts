@@ -7906,3 +7906,82 @@ export const fxRates = pgTable("fx_rates", {
   source: text().notNull().default("ECB"),
   fetchedAt: timestamp("fetched_at").notNull().defaultNow(),
 });
+
+// ── The Clients page (db/z-client-work.sql) — behind the `client_work` feature flag ─────────────
+// The business's OWN clients, projects, tasks and invoices to send or chase. src/utils/client-work.ts.
+// ⚠️ NOT `leads` / `contactTasks` (Be More Swan's sales CRM), NOT `invoices` (Be More Swan's billing).
+export const workClients = pgTable("work_clients", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  contactName: text("contact_name"),
+  email: text("email"),
+  notes: text("notes"),
+  status: text("status").notNull().default("active"),        // 'active' | 'past'
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_clients_org_idx").on(t.organisationId, t.status),
+  check("work_clients_status_check", sql`${t.status} IN ('active','past')`),
+]);
+
+export const workProjects = pgTable("work_projects", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").notNull().references(() => workClients.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  status: text("status").notNull().default("active"),        // 'active' | 'on_hold' | 'done'
+  dueDate: date("due_date"),
+  feePence: integer("fee_pence"),
+  hoursSpent: numeric("hours_spent", { precision: 8, scale: 2 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_projects_org_idx").on(t.organisationId, t.status),
+  index("work_projects_client_idx").on(t.clientId),
+  check("work_projects_status_check", sql`${t.status} IN ('active','on_hold','done')`),
+]);
+
+export const workTasks = pgTable("work_tasks", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").references(() => workClients.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => workProjects.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+  owedBy: text("owed_by").notNull().default("me"),           // 'me' | 'them' (waiting_on says who)
+  waitingOn: text("waiting_on"),
+  priority: text("priority").notNull().default("normal"),    // 'high' | 'normal' | 'low'
+  dueDate: date("due_date"),
+  dueNote: text("due_note"),                                 // a meeting's own words ("by Friday") when not a date
+  status: text("status").notNull().default("open"),          // 'open' | 'done' | 'dropped'
+  source: text("source").notNull().default("manual"),        // 'manual' | 'meeting'
+  meetingRecordId: integer("meeting_record_id").references(() => assistantRecords.id, { onDelete: "set null" }),
+  completedAt: timestamp("completed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_tasks_org_idx").on(t.organisationId, t.status, t.dueDate),
+  uniqueIndex("work_tasks_meeting_title_uq").on(t.meetingRecordId, t.title),
+  check("work_tasks_owed_by_check", sql`${t.owedBy} IN ('me','them')`),
+  check("work_tasks_priority_check", sql`${t.priority} IN ('high','normal','low')`),
+  check("work_tasks_status_check", sql`${t.status} IN ('open','done','dropped')`),
+  check("work_tasks_source_check", sql`${t.source} IN ('manual','meeting')`),
+]);
+
+export const workInvoices = pgTable("work_invoices", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").notNull().references(() => workClients.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => workProjects.id, { onDelete: "set null" }),
+  reference: text("reference"),
+  amountPence: integer("amount_pence").notNull(),
+  status: text("status").notNull().default("to_send"),       // 'to_send' | 'sent' | 'paid'
+  sendOn: date("send_on"),
+  dueDate: date("due_date"),
+  paidAt: timestamp("paid_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_invoices_org_idx").on(t.organisationId, t.status, t.dueDate),
+  check("work_invoices_status_check", sql`${t.status} IN ('to_send','sent','paid')`),
+]);

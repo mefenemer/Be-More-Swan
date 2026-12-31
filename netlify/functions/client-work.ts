@@ -1,0 +1,69 @@
+// netlify/functions/client-work.ts
+// The Clients page's API (src/utils/client-work.ts does the work). Behind the `client_work` feature flag:
+// off for the workspace → 404 { code: 'off' }, so the side-menu item stays hidden.
+//
+//   GET  ?check=1                       → { on: true }
+//   GET                                 → { clients, projects, tasks, invoices, today, email, feedback, canEdit }
+//   POST { action: 'save_client' | 'save_project' | 'save_task' | 'save_invoice', id?, … } → { id }
+//   POST { action: 'task_done', id, done }                 → { ok }
+//   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
+//   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
+//
+// Nothing here emails a client, raises an invoice or takes a payment.
+
+import { withLambda } from '@netlify/aws-lambda-compat';
+import { getDb } from '../../db/client';
+import { requireTenant } from '../../src/utils/tenant';
+import { buildToday, ClientWorkError, ukToday } from '../../src/config/client-work';
+import {
+    deleteItem, isClientWorkEnabled, loadClientWork, loadEmailToday, loadFeedbackToday, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone,
+} from '../../src/utils/client-work';
+
+const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
+
+const WRITE_ROLES = ['owner', 'admin', 'member'];
+
+const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>) => Promise<number | void>> = {
+    save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
+    task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem,
+};
+
+export default withLambda(async (event) => {
+    if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
+    const db = getDb();
+    const ctx = await requireTenant(event, db);
+    if ('error' in ctx) return ctx.error;
+    const orgId = ctx.organisationId;
+    if (!(await isClientWorkEnabled(orgId))) return json(404, { error: 'The Clients page isn’t switched on for this workspace.', code: 'off' });
+
+    try {
+        if (event.httpMethod === 'GET') {
+            if (event.queryStringParameters?.check) return json(200, { on: true });
+            const [work, email, feedback] = await Promise.all([
+                loadClientWork(db, orgId, ctx.assistantAccess),
+                // Email is an extra on this page: a mailbox problem must not hide the tasks.
+                loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
+                // The weekly review goes to owners and admins only (mentor-review.ts REVIEW_ROLES), so it does here too.
+                ['owner', 'admin'].includes(ctx.role)
+                    ? loadFeedbackToday(db, orgId).catch((err) => { console.error('[client-work] review unreadable (non-fatal)', err); return null; })
+                    : null,
+            ]);
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+        }
+
+        if (!WRITE_ROLES.includes(ctx.role)) return json(403, { error: 'You can view this page but not change it.' });
+        let body: Record<string, unknown>;
+        try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
+        if (!body || typeof body !== 'object') return json(400, { error: 'Invalid JSON' });
+        const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
+        if (!run) return json(400, { error: 'Unknown action.' });
+        const id = await run(db, orgId, body);
+        return json(200, typeof id === 'number' ? { id } : { ok: true });
+    } catch (err: any) {
+        if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
+        // db/z-client-work.sql hasn't been applied here yet.
+        if ((err?.code ?? err?.cause?.code) === '42P01') return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
+        console.error('[client-work] failed', err);
+        return json(500, { error: 'Something went wrong. Please try again.' });
+    }
+});
