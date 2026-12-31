@@ -361,6 +361,10 @@ jobs:
       # recorded when they end up subscribed (pending → single opt-in / manual entry), refusals never lifted — on Postgres.
       - name: Website enquirers to Audience
         run: npx tsx tests/enquiry-audience-db.test.ts
+      # Editing a contact's email address (src/utils/audience-store.ts changeContactEmail): refusals carry over, the old
+      # address stays blocked, and queued emails and campaigns follow the person — only Postgres proves it.
+      - name: Editing an Audience contact
+        run: npx tsx tests/audience-edit-contact-db.test.ts
       - name: Shop first-order email flows
         run: npx tsx tests/shop-first-order-flow-db.test.ts
       # Email flows for one segment or tag (src/utils/newsletter-segment-flow.ts): who starts, who never does (already there,

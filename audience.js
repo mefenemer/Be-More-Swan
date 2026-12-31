@@ -959,8 +959,10 @@
 
     try {
       const { contact, segments, timeline, newsletters, newslettersUnavailable } = await api(`${CONTACTS_API}?id=${encodeURIComponent(id)}`);
-      // Held for the custom-field save, which is bound on the panel rather than on each input.
+      // Held for the edit form, which is opened and saved by the panel's one delegated listener.
       state.detailId = contact.id;
+      state.detail = { contact, segmentIds: (segments || []).map((s) => s.id) };
+      state.editing = false;
       const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ') || contact.email;
       if (title) title.textContent = name;
       const st = STATUS[contact.status] || { label: contact.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' };
@@ -977,7 +979,10 @@
 
       body.innerHTML = `
         <div>
-          <span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border ${st.cls}">${esc(st.label)}</span>${paused}${capped}
+          <div class="flex items-start justify-between gap-3">
+            <div><span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border ${st.cls}">${esc(st.label)}</span>${paused}${capped}</div>
+            <button type="button" id="aud-edit" class="btn-secondary shrink-0 px-3 py-2 text-xs font-bold border rounded-lg cursor-pointer">Edit</button>
+          </div>
           <p class="text-sm text-gray-900 font-bold mt-3">${esc(contact.email)}</p>
           ${contact.company ? `<p class="text-sm text-gray-500">${esc(contact.company)}</p>` : ''}
           ${contact.phone ? `<p class="text-sm text-gray-500">${esc(contact.phone)}</p>` : ''}
@@ -993,24 +998,21 @@
         ${state.customFields.length ? `
         <div>
           <p class="text-xs font-bold text-gray-500 uppercase mb-2">Your fields</p>
-          <div class="space-y-2">
-            ${state.customFields.map((f) => `
-              <div class="flex items-center gap-2">
-                <label class="text-xs text-gray-500 w-28 shrink-0 truncate" title="${esc(f.label)}">${esc(f.label)}</label>
-                <input type="text" data-custom-key="${esc(f.key)}" value="${esc((contact.customFields || {})[f.key] || '')}"
-                  class="flex-1 px-2 py-1.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-700 outline-none text-sm">
-              </div>`).join('')}
-          </div>
-          <button type="button" id="aud-save-custom"
-            class="mt-2 text-xs font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer">Save fields</button>
+          <dl class="space-y-1.5 text-sm">
+            ${state.customFields.map((f) => {
+              const v = (contact.customFields || {})[f.key];
+              return `<div class="flex gap-2"><dt class="text-gray-500 w-28 shrink-0 truncate" title="${esc(f.label)}">${esc(f.label)}</dt>
+                <dd class="min-w-0 break-words ${v ? 'text-gray-800' : 'text-gray-400'}">${esc(v || '—')}</dd></div>`;
+            }).join('')}
+          </dl>
         </div>` : ''}
 
         <div>
-          <p class="text-xs font-bold text-gray-500 uppercase mb-2">Segments</p>
+          <p class="text-xs font-bold text-gray-500 uppercase mb-2">Segments and tags</p>
           <div class="flex flex-wrap gap-1.5">
             ${(segments || []).length
               ? segments.map((s) => `<span class="px-2.5 py-1 text-xs font-bold rounded-full bg-gray-100 text-gray-700">${esc(s.name)}</span>`).join('')
-              : '<p class="text-sm text-gray-400">Not in any segment.</p>'}
+              : '<p class="text-sm text-gray-400">No segments or tags.</p>'}
           </div>
         </div>
 
@@ -1029,8 +1031,8 @@
           <ol class="space-y-3">
             ${(timeline || []).map((t) => `
               <li class="text-sm">
-                <p class="font-bold text-gray-800">${esc(EVENT_LABEL[t.event] || t.event)}</p>
-                <p class="text-xs text-gray-500">${esc(fmtDateTime(t.createdAt))}${t.channel ? ` · ${esc(t.channel)}` : ''}</p>
+                <p class="font-bold text-gray-800">${esc(t.channel === 'email_change' ? 'Email address changed' : EVENT_LABEL[t.event] || t.event)}</p>
+                <p class="text-xs text-gray-500">${esc(fmtDateTime(t.createdAt))}${t.channel && t.channel !== 'email_change' ? ` · ${esc(t.channel)}` : ''}</p>
                 ${t.sourceUrl ? `<p class="text-xs text-gray-400 truncate">${esc(t.sourceUrl)}</p>` : ''}
                 ${t.evidence ? `<p class="text-xs text-gray-500 mt-0.5">${esc(t.evidence)}</p>` : ''}
               </li>`).join('') || '<li class="text-sm text-gray-400">No recorded events.</li>'}
@@ -1049,6 +1051,123 @@
     } catch (err) {
       body.innerHTML = `<p class="text-sm text-red-600">${esc(err.message)}</p>`;
     }
+  }
+
+  // ── Edit a contact ─────────────────────────────────────────────────────────
+  // Replaces the panel's contents until saved or cancelled. Status is not here on purpose: it is
+  // changed by Unsubscribe / Mark as subscribed, which record why.
+
+  const EDIT_FIELDS = [
+    { key: 'firstName', label: 'First name', half: true },
+    { key: 'lastName', label: 'Last name', half: true },
+    { key: 'email', label: 'Email', type: 'email' },
+    { key: 'company', label: 'Company' },
+    { key: 'phone', label: 'Phone', type: 'tel' },
+  ];
+
+  function renderEditForm() {
+    const body = $('aud-detail-body');
+    if (!body || !state.detail) return;
+    const { contact, segmentIds } = state.detail;
+    state.editing = true;
+    const cls = 'w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-700 outline-none text-sm';
+    const input = (id, attr, label, value, type = 'text') => `
+      <label for="${id}" class="block text-xs font-bold text-gray-700 mb-1">${esc(label)}</label>
+      <input type="${type}" id="${id}" ${attr} value="${esc(value || '')}" autocomplete="off" class="${cls}">`;
+    // Rule-based segments choose their own members, so they are never offered here.
+    const ticks = (heading, list) => (list.length ? `
+      <fieldset>
+        <legend class="text-xs font-bold text-gray-700 mb-1">${heading}</legend>
+        <div class="space-y-1">${list.map((s) => `
+          <label class="flex items-center gap-2 py-1 text-sm text-gray-700 cursor-pointer">
+            <input type="checkbox" data-edit-segment="${s.id}" ${segmentIds.includes(s.id) ? 'checked' : ''}
+              class="rounded border-gray-300 text-emerald-700 focus:ring-emerald-700">${esc(s.name)}</label>`).join('')}</div>
+      </fieldset>` : '');
+
+    body.innerHTML = `
+      <form id="aud-edit-form" class="space-y-4" novalidate>
+        <div class="grid grid-cols-2 gap-3">
+          ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${input(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
+            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, use “Mark as subscribed” afterwards.' : ''}</p>` : ''}</div>`).join('')}
+        </div>
+        ${state.customFields.map((f) => `<div>${input(`aud-edit-custom-${f.id}`, `data-custom-key="${esc(f.key)}"`, f.label, (contact.customFields || {})[f.key])}</div>`).join('')}
+        ${ticks('Segments', state.segments.filter((s) => s.kind === 'manual'))}
+        ${ticks('Tags', state.segments.filter((s) => s.kind === 'tag'))}
+        <p id="aud-edit-error" role="alert" class="text-sm text-red-600"></p>
+        <div class="flex justify-end gap-2 pt-4 border-t border-gray-100">
+          <button type="button" id="aud-edit-cancel" class="btn-secondary px-4 py-2 text-sm font-bold border rounded-lg cursor-pointer">Cancel</button>
+          <button type="submit" id="aud-edit-save" class="btn-primary px-4 py-2 text-sm font-bold rounded-lg cursor-pointer">Save changes</button>
+        </div>
+      </form>`;
+    body.scrollTop = 0;
+    $('aud-edit-firstName')?.focus();
+  }
+
+  /** What the form changes, and nothing else: an untouched field is never sent. */
+  function editChanges() {
+    const { contact, segmentIds } = state.detail;
+    const body = $('aud-detail-body');
+    const patch = {};
+    body.querySelectorAll('[data-edit-field]').forEach((el) => {
+      const key = el.getAttribute('data-edit-field');
+      if (el.value.trim() !== (contact[key] || '')) patch[key] = el.value.trim();
+    });
+    // Blank IS a value here: it means "clear this field", which the server handles as a removal.
+    const custom = {};
+    body.querySelectorAll('[data-custom-key]').forEach((el) => {
+      const key = el.getAttribute('data-custom-key');
+      if (el.value.trim() !== ((contact.customFields || {})[key] || '')) custom[key] = el.value.trim();
+    });
+    if (Object.keys(custom).length) patch.custom = custom;
+    const segments = [...body.querySelectorAll('[data-edit-segment]')]
+      .map((el) => ({ id: Number(el.getAttribute('data-edit-segment')), on: el.checked }))
+      .filter((s) => s.on !== segmentIds.includes(s.id));
+    return { patch, segments, any: Object.keys(patch).length > 0 || segments.length > 0 };
+  }
+
+  /** True when it is fine to leave the form: nothing changed, or they said to discard it. */
+  async function canLeaveEdit() {
+    if (!state.editing || !$('aud-edit-form') || !editChanges().any) return true;
+    return window.confirmModal('Your changes to this contact have not been saved.',
+      { title: 'Discard changes?', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing' });
+  }
+
+  async function saveEdit() {
+    const id = state.detailId;
+    const { patch, segments, any } = editChanges();
+    if (!any) { await openDetail(id); return; }
+    const error = $('aud-edit-error');
+    const save = $('aud-edit-save');
+    if (save.disabled) return;
+    if (error) error.textContent = '';
+    if (patch.email === '') { error.textContent = 'Enter an email address.'; $('aud-edit-email')?.focus(); return; }
+    const post = (payload) => api(CONTACTS_API, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    try {
+      if (Object.keys(patch).length) {
+        await post({ action: 'update', id, ...patch });
+        // Kept in step, so if a tag below fails, trying again sends only what is left.
+        const { custom, ...fields } = patch;
+        Object.assign(state.detail.contact, fields);
+        state.detail.contact.customFields = { ...state.detail.contact.customFields, ...custom };
+      }
+      for (const s of segments) {
+        await post({ action: 'segment', segmentId: s.id, contactIds: [id], remove: !s.on });
+        state.detail.segmentIds = s.on ? [...state.detail.segmentIds, s.id] : state.detail.segmentIds.filter((x) => x !== s.id);
+      }
+    } catch (err) {
+      if (error) error.textContent = err.message;
+      save.disabled = false;
+      save.textContent = 'Save changes';
+      return;
+    }
+    window.showToast('Contact saved.');
+    await openDetail(id);
+    await loadContacts();
+    await loadSegments();
   }
 
   /**
@@ -2133,22 +2252,20 @@
     // Detail panel — delegated so the buttons rendered into it need no re-binding.
     const detail = $('aud-detail');
     if (detail) {
+      // Submit, not a click, so Enter in any box saves.
+      detail.addEventListener('submit', (e) => {
+        if (e.target.id !== 'aud-edit-form') return;
+        e.preventDefault();
+        saveEdit();
+      });
       detail.addEventListener('click', async (e) => {
-        if (e.target.closest('[data-aud-close]')) { hide(detail); return; }
-        if (e.target.closest('#aud-save-custom')) {
-          const custom = {};
-          // Blank IS a value here: it means "clear this field", which the server handles as a
-          // removal. Sending only the filled ones would make clearing a field impossible.
-          detail.querySelectorAll('[data-custom-key]').forEach((el) => {
-            custom[el.getAttribute('data-custom-key')] = el.value.trim();
-          });
-          try {
-            await api(CONTACTS_API, {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'update', id: state.detailId, custom }),
-            });
-            window.showToast('Saved.');
-          } catch (err) { window.showToast(err.message); }
+        if (e.target.closest('[data-aud-close]')) {
+          if (await canLeaveEdit()) { state.editing = false; hide(detail); }
+          return;
+        }
+        if (e.target.closest('#aud-edit')) { renderEditForm(); return; }
+        if (e.target.closest('#aud-edit-cancel')) {
+          if (await canLeaveEdit()) await openDetail(state.detailId);
           return;
         }
         const unsub = e.target.closest('[data-aud-unsub]');

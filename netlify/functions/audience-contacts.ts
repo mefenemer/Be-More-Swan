@@ -5,7 +5,7 @@
 //   GET    ?id=<n>                → one contact + its segments + its consent timeline + its issues
 //   GET    [?status=&segmentId=&q=]  → the list, plus per-status counts for the header
 //   POST   { action: 'create' }   → add one contact by hand
-//   POST   { action: 'update' }   → edit name/company/phone
+//   POST   { action: 'update' }   → edit email/name/company/phone/custom fields
 //   POST   { action: 'status' }   → unsubscribe / resubscribe (writes the consent event too)
 //   POST   { action: 'segment' }  → add/remove contacts to a segment (bulk)
 //   POST   { action: 'import' }   → one chunk of a CSV import
@@ -28,7 +28,7 @@ import {
 } from '../../db/schema';
 import { cleanName, looksLikeEmail, normaliseEmail } from '../../src/utils/audience-contacts';
 import {
-    addToSegment, bulkUpsertContacts, recordConsentEvent, recordConsentEvents, removeFromSegment,
+    addToSegment, bulkUpsertContacts, changeContactEmail, recordConsentEvent, recordConsentEvents, removeFromSegment,
     setContactStatus, upsertContact, type BulkUpsertRow, type ContactStatus,
 } from '../../src/utils/audience-store';
 import { resolveImportStatus } from '../../src/config/audience-import-status';
@@ -644,7 +644,16 @@ export default withLambda(async (event: HandlerEvent) => {
         const id = Number(body.id || '');
         if (!Number.isFinite(id) || !id) return json(400, { error: 'Invalid contact id.' });
 
-        // Only the descriptive fields. Status changes go through 'status' so they can never happen
+        // The address first, on its own: it is the one field that can be refused, and nothing else
+        // should have been saved when it is.
+        if ('email' in body) {
+            if (!looksLikeEmail(body.email)) return json(400, { error: 'Enter a valid email address.' });
+            const moved = await changeContactEmail(db, { organisationId: orgId, contactId: id, email: body.email, userId: ctx.userId });
+            if (moved === 'not_found') return json(404, { error: 'Contact not found.' });
+            if (moved === 'taken') return json(409, { error: 'Someone else in your audience already has that email address. Nothing was saved.' });
+        }
+
+        // The descriptive fields. Status changes go through 'status' so they can never happen
         // without a consent event beside them.
         const patch: Record<string, unknown> = { updatedAt: new Date() };
         if ('firstName' in body) patch.firstName = cleanName(body.firstName);
