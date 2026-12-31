@@ -308,6 +308,10 @@ jobs:
       # by cancelling, and held when several start at once — the lock and the SQL need real Postgres.
       - name: Trial lead search limit
         run: npx tsx tests/trial-lead-searches-db.test.ts
+
+      # The set-up guide must not count the automatic Business Mentor as a hired assistant.
+      - name: Set-up guide ignores the Business Mentor
+        run: npx tsx tests/onboarding-mentor-not-hired-db.test.ts
       # The Affiliate Partner Programme's commission ledger (src/utils/partner-ledger.ts): rate lock at
       # first payment, one row per Stripe payment, refunds/disputes, the nightly release — money owed
       # to people outside the company, so it is proven on Postgres, not mocks.
