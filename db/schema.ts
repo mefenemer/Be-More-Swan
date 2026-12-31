@@ -7168,7 +7168,7 @@ export const mentorJobs = pgTable("mentor_jobs", {
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
   aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "set null" }),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
-  // 'research' | 'strategy_draft'
+  // 'research' | 'strategy_draft' | 'client_advice'
   kind: text("kind").notNull(),
   // 'queued' | 'running' | 'done' | 'failed'
   status: text("status").notNull().default("queued"),
@@ -7181,6 +7181,7 @@ export const mentorJobs = pgTable("mentor_jobs", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 }, (t) => [
   index("mentor_jobs_org_created_idx").on(t.organisationId, t.kind, t.createdAt),
+  uniqueIndex("mentor_jobs_one_client_advice").on(t.organisationId).where(sql`kind = 'client_advice' AND status IN ('queued', 'running')`),
 ]);
 
 // ── Business Mentor, Phase 3: the weekly review (db/z-business-mentor-phase-3.sql) ──────────────

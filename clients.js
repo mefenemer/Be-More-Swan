@@ -1,4 +1,4 @@
-// clients.js — the Clients page (clients.html): Today, Tasks, Clients and Invoices.
+// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices and Advice.
 // Reads and saves through netlify/functions/client-work.ts, which decides what belongs in Today
 // (src/config/client-work.ts buildToday). Behind the client_work feature flag: bmsClientsNav shows the
 // side-menu item only where the server says it is on.
@@ -7,7 +7,7 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (p) => '£' + (p / 100).toLocaleString('en-GB', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices']];
+  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['advice', 'Advice']];
   /** The pink Add button is the one that belongs to the open tab. */
   const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
@@ -15,6 +15,8 @@
   const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid' };
   let data = null;
   let tab = 'today';
+  let advice = null;
+  let poll = null;
 
   async function call(body) {
     const r = await fetch(API, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' });
@@ -132,6 +134,66 @@
     },
   };
 
+  // ── Advice: the Business Mentor's suggestions, with the hourly figures they rest on ─────────
+  const KIND = { earn: 'Earn more', waiting: 'Money waiting', streamline: 'Save time', improve: 'Improve' };
+  const about = (s) => (s.clientId === null ? '' : where(s));
+
+  views.advice = () => {
+    if (!advice) return empty('Loading…');
+    if (advice.error) return `<p class="cw-empty cw-late">${esc(advice.error)}</p>`;
+    const { figures: f, latest, running, failed } = advice;
+    const row = (s) => {
+      const i = latest.suggestions.indexOf(s);
+      return `<div class="cw-row cw-advice"><div class="cw-main"><p class="cw-meta">${esc([KIND[s.kind], about(s)].filter(Boolean).join(' · '))}</p><h3 class="cw-title">${esc(s.title)}</h3>
+        <p class="cw-text">${esc(s.why)}</p><p class="cw-text"><strong>Next step:</strong> ${esc(s.step)}</p></div>${btn('Add to tasks', `data-cw-advice-task="${i}" aria-label="${esc(`Add to tasks: ${s.title}`)}"`)}</div>`;
+    };
+    // A client or project deleted since the advice was written: its suggestions go too.
+    const list = latest ? latest.suggestions.filter((s) => (s.clientId === null || client(s.clientId)) && (s.projectId === null || project(s.projectId))) : [];
+    const whole = list.filter((s) => s.clientId === null); const each = list.filter((s) => s.clientId !== null);
+    const cost = window.taskCost ? window.taskCost('client_advice') : '1 task';
+    const ask = running ? '' : btn(`${latest ? 'Get fresh advice' : 'Get advice'} · ${cost}`, 'data-cw-advice-get', 'btn-primary');
+    const status = running ? '<p class="cw-empty" role="status">Your Business Mentor is looking across your clients. This takes about a minute, and you can leave this page.</p>'
+      : failed ? `<p class="cw-empty cw-late">${esc(failed)}</p>` : '';
+    const intro = latest ? `${latest.summary ? `<p class="cw-text">${esc(latest.summary)}</p>` : ''}<p class="cw-meta">Written ${esc(new Date(latest.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }))}, from the figures on this page at the time.</p>`
+      : running ? '' : empty('Your Business Mentor looks at every client and project together, and suggests how to earn more, save time and get paid sooner.');
+    const rates = f.projects.length ? `${f.projects.map((p) => `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc(`${p.client} · ${money(p.feePence)} for ${p.hours} hours`)}</p></div><span class="cw-title">${esc(`${money(p.pencePerHour)} an hour${p.status === 'done' ? '' : ' so far'}`)}</span></div>`).join('')}
+      ${f.projects.length > 1 ? `<p class="cw-meta" style="margin-top:.5rem">Average: ${money(f.averagePencePerHour)} an hour.</p>` : ''}` : empty('Add a fee and hours to a project to see what it earns an hour.');
+    const need = { fee: 'needs a fee', hours: 'needs hours', both: 'needs a fee and hours' };
+    const gaps = f.missing.length ? `<h3 class="cw-sub">Not compared yet</h3>${f.missing.map((p) => `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc(`${p.client} · ${need[p.needs]}`)}</p></div></div>`).join('')}` : '';
+    const share = f.clients.length > 1 ? card('Where your fees come from', f.clients.map((c) => `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(c.name)}</span></div><span class="cw-meta">${esc(`${money(c.feePence)} · ${c.sharePercent}%`)}</span></div>`).join('')) : '';
+    return `${card('Advice from your Business Mentor', status + intro, ask)}
+      ${whole.length ? `<div style="margin-top:1rem">${card('Your business as a whole', whole.map(row).join(''))}</div>` : ''}
+      ${each.length ? `<div style="margin-top:1rem">${card('Clients and projects', each.map(row).join(''))}</div>` : ''}
+      <div class="cw-grid" style="margin-top:1rem">${card('What each project earns', rates + gaps)}${share}</div>`;
+  };
+
+  async function loadAdvice() {
+    clearTimeout(poll);
+    const before = JSON.stringify(advice);
+    try {
+      const r = await fetch(`${API}?advice=1`, { credentials: 'same-origin' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'The advice couldn’t be loaded. Please try again.');
+      advice = j;
+    } catch (err) { advice = { error: err.message }; }
+    if (tab !== 'advice' || !document.getElementById('cw-root')) return;
+    // Redraw only on news, so waiting never takes the focus away from what someone is using.
+    if (JSON.stringify(advice) !== before) render();
+    if (advice.running) poll = setTimeout(loadAdvice, 5000);
+  }
+
+  async function askAdvice(el) {
+    el.disabled = true;
+    try { await call({ action: 'get_advice' }); } catch (err) { window.alertModal?.(err.message); }
+    advice = null; // always redraw: the button was disabled above
+    await loadAdvice();
+  }
+
+  function openTab(next) {
+    tab = next; render(); document.getElementById(`cw-tab-${tab}`)?.focus();
+    if (tab === 'advice') loadAdvice(); else clearTimeout(poll);
+  }
+
   function render() {
     const root = document.getElementById('cw-root');
     if (!root || !data) return;
@@ -197,7 +259,7 @@
   }
 
   async function refresh() {
-    try { data = await call(); render(); }
+    try { data = await call(); render(); if (tab === 'advice') await loadAdvice(); }
     catch (err) {
       const root = document.getElementById('cw-root');
       if (root) root.innerHTML = `<p class="cw-empty cw-late">${esc(err.message)}</p>`;
@@ -213,10 +275,12 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-advice-get],[data-cw-advice-task]');
     if (!el || !data) return;
     const d = el.dataset;
-    if (d.cwTab) { tab = d.cwTab; render(); document.getElementById(`cw-tab-${tab}`)?.focus(); }
+    if (d.cwTab) openTab(d.cwTab);
+    else if ('cwAdviceGet' in d) askAdvice(el);
+    else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
     else if (d.cwEdit) { const x = FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
@@ -226,15 +290,14 @@
     const t = e.target.closest?.('[data-cw-tab]');
     if (!t || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
     const i = TABS.findIndex(([k]) => k === tab);
-    tab = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
-    render(); document.getElementById(`cw-tab-${tab}`)?.focus();
+    openTab(TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0]);
   });
   document.addEventListener('change', (e) => {
     const box = e.target.closest?.('[data-cw-done]');
     if (box) act(box, { action: 'task_done', id: Number(box.dataset.cwDone), done: box.checked }, box.checked ? 'Done' : 'Back on the list');
   });
 
-  window.initClients = async function initClients() { tab = 'today'; await refresh(); };
+  window.initClients = async function initClients() { tab = 'today'; advice = null; await refresh(); };
 
   window.bmsClientsNav = async function bmsClientsNav() {
     try {

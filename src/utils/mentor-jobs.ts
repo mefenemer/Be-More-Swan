@@ -8,6 +8,7 @@
 //                     never fills the gap from memory.
 //   strategy_draft  — "Draft it for me": the Mentor drafts one strategy document from the workspace. The
 //                     result is a PROPOSAL: nothing is saved until the user presses "Use this draft".
+//   client_advice   — the Clients page's Advice tab (src/utils/client-advice.ts), queued by client-work.ts.
 //
 // Why a background job: a grounded search was measured at ~124 s and a chat turn is cut at 26 s (§1.1
 // point 5). Queued from mentor.ts (the Plan tab's buttons AND the chat cards — one server action), run by
@@ -29,6 +30,7 @@ import { SPECIAL_CATEGORY_RULE } from '../constants/special-category-rule';
 import { playbookFor, renderPlaybookForMentor } from '../config/mentor-playbooks';
 import { loadRoleModel, withRoleModel } from './assistant-model';
 import { matchesSearchedUrl } from './compliance-verification';
+import { runClientAdvice } from './client-advice';
 import { findMentor, MENTOR_ROLE_KEY } from './mentor-provision';
 import { buildMentorSnapshotParts } from './mentor-snapshot';
 import { parseModelJson, salvageArrayElements, salvageStringField } from './model-json';
@@ -46,7 +48,7 @@ import { OUTSIDE_PRODUCTS_RULE } from '../constants/assistant-shared-prompts';
 
 type Db = any;
 
-export const MENTOR_JOB_KINDS = ['research', 'strategy_draft'] as const;
+export const MENTOR_JOB_KINDS = ['research', 'strategy_draft', 'client_advice'] as const;
 export type MentorJobKind = typeof MENTOR_JOB_KINDS[number];
 /** The code default for the Mentor's background jobs (§2.4, §3.11) — the same as its chat's row. */
 export const MENTOR_JOB_DEFAULT_MODEL = 'claude-opus-5-5';
@@ -226,6 +228,8 @@ export async function queueMentorJob(db: Db, args: {
         const q = cleanQuestion(args.question);
         if (!q.ok) return { ok: false, status: 400, error: q.error };
         input = { question: q.text };
+    } else if (args.kind === 'client_advice') {
+        input = {};
     } else {
         if (!isStrategyKind(args.strategyKind)) return { ok: false, status: 400, error: 'Which document?' };
         input = { kind: args.strategyKind };
@@ -236,7 +240,7 @@ export async function queueMentorJob(db: Db, args: {
 
     try {
         const usage = await getTaskUsage(db, args.orgId);
-        if (!usage.hasPlan) return { ok: false, status: 403, code: 'UPGRADE_REQUIRED', error: 'Research and drafting need a paid plan. You can still ask your Mentor questions about Be More Swan.' };
+        if (!usage.hasPlan) return { ok: false, status: 403, code: 'UPGRADE_REQUIRED', error: args.kind === 'client_advice' ? 'Advice from your Business Mentor needs a paid plan.' : 'Research and drafting need a paid plan. You can still ask your Mentor questions about Be More Swan.' };
         if (usage.remaining !== null && usage.remaining < 1) return { ok: false, status: 403, code: 'TASK_LIMIT', error: TASK_LIMIT_MESSAGE };
     } catch (err) {
         // Fail open, like every other background work (work-metering.ts).
@@ -262,7 +266,10 @@ export async function queueMentorJob(db: Db, args: {
             organisationId: args.orgId, aiAssistantId: mentor.id, userId: args.userId, kind: args.kind, input, chatSessionId,
         }).returning();
     } catch (err) {
-        if (missing(err)) return { ok: false, status: 503, error: NOT_READY };
+        // 23505: two presses at once. One client_advice job runs at a time (mentor_jobs_one_client_advice), so one is charged.
+        if (args.kind === 'client_advice' && ((err as any)?.code ?? (err as any)?.cause?.code) === '23505') return { ok: false, status: 409, code: 'RUNNING', error: 'Your Business Mentor is already writing this.' };
+        // 23514: this kind of job isn't allowed yet (db/z-client-advice.sql hasn't been applied here).
+        if (missing(err) || ((err as any)?.code ?? (err as any)?.cause?.code) === '23514') return { ok: false, status: 503, error: args.kind === 'client_advice' ? 'Advice isn’t switched on for this workspace yet. Please try again later.' : NOT_READY };
         throw err;
     }
 
@@ -442,6 +449,10 @@ export async function runMentorJob(db: Db, jobId: number): Promise<void> {
                     metadata: { assistantId: job.aiAssistantId, mentorJobId: job.id },
                 });
             }
+        } else if (job.kind === 'client_advice') {
+            const result = await runClientAdvice(db, job);
+            await db.update(mentorJobs).set({ status: 'done', result, finishedAt: new Date() }).where(eq(mentorJobs.id, job.id));
+            await recordCompletedWork(db, job.organisationId, 'client_advice', { assistantId: job.aiAssistantId, ref: `mentor_job:${job.id}` });
         } else {
             const { result, charge } = await runStrategyDraft(db, job);
             await db.update(mentorJobs).set({ status: 'done', result, finishedAt: new Date() }).where(eq(mentorJobs.id, job.id));

@@ -24,7 +24,7 @@ import { EMAIL_SUBJECT_STYLES, LONG_FORM_OPENINGS, OUTREACH_OPENINGS, SOCIAL_HOO
 import { CTA_BINDING_RULE } from './call-to-action';
 import { OUTREACH_FIRST_EMAIL_RULES } from './outreach-offer';
 import { ACTIVE_TEAMMATES_RULE, NO_TEAMMATES_BLOCK } from '../utils/team-activity';
-import { MENTOR_CRAFT, MENTOR_HONESTY_RULES, MENTOR_IDEA_CHECK_CRAFT, MENTOR_RESEARCH_CRAFT, MENTOR_REVIEW_CRAFT, MENTOR_STRATEGY_CRAFT } from '../constants/mentor-craft';
+import { MENTOR_CRAFT, MENTOR_HONESTY_RULES, MENTOR_IDEA_CHECK_CRAFT, MENTOR_RESEARCH_CRAFT, MENTOR_REVIEW_CRAFT, MENTOR_STRATEGY_CRAFT, MENTOR_CLIENT_ADVICE_CRAFT } from '../constants/mentor-craft';
 
 export interface PromptLayer {
     key: string;
@@ -131,6 +131,7 @@ const MENTOR: PromptLayer[] = [
     { key: 'mentor_honesty', title: 'Honesty rules', kind: 'rule', usedBy: 'Chat', source: 'src/constants/mentor-craft.ts', text: MENTOR_HONESTY_RULES },
     { key: 'mentor_strategy', title: 'Drafting a plan', kind: 'craft', usedBy: 'Strategy documents', source: 'src/constants/mentor-craft.ts', text: MENTOR_STRATEGY_CRAFT },
     { key: 'mentor_research', title: 'Research with sources', kind: 'rule', usedBy: 'Research with sources', source: 'src/constants/mentor-craft.ts', text: MENTOR_RESEARCH_CRAFT },
+    { key: 'mentor_client_advice', title: 'Advice on clients and projects', kind: 'craft', usedBy: 'Clients page advice', source: 'src/constants/mentor-craft.ts', text: MENTOR_CLIENT_ADVICE_CRAFT },
     { key: 'mentor_review', title: 'The weekly review', kind: 'craft', usedBy: 'Weekly review', source: 'src/constants/mentor-craft.ts', text: MENTOR_REVIEW_CRAFT },
     { key: 'workspace_mentor_review', title: 'Filled in per workspace (weekly review)', kind: 'workspace', usedBy: 'Weekly review', source: 'src/utils/mentor-review.ts',
       text: 'The workspace overview the chat reads, plus each ACTIVE assistant\'s work this week against last (Results), goals with a measured value, last week\'s commitments and why any were missed, its track record (what changed since each accepted suggestion), their customers from active assistants only (names and dates, never contact details), and how many of its 3 suggestions a week are left. Below the minimum sample no model is called: it says "not enough data yet" and asks one question. Every proposal is checked and rebuilt in code as in chat.' },
