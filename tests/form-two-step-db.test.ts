@@ -107,7 +107,7 @@ async function main() {
             const { saveSecondStep } = await import('../netlify/functions/audience-public');
             const { getDb } = await import('../db/client');
             const [c] = await contacts('sam@example.com');
-            const [s] = await sql`INSERT INTO audience_form_submissions (organisation_id, form_id, contact_id, definition_hash, consent_text, answers, tags) VALUES (${org.id}, ${f.id}, ${c.id}, 'x', '', '{}', '[]') RETURNING id`;
+            const [s] = await sql`INSERT INTO audience_form_submissions (organisation_id, form_id, contact_id, definition_hash, consent_text, surface, answers, tags) VALUES (${org.id}, ${f.id}, ${c.id}, 'x', '', 'embed', '{}', '[]') RETURNING id`;
             await saveSecondStep(getDb(), { organisationId: org.id, formId: f.id, doubleOptIn: true, email: 'sam@example.com', submissionId: s.id, answers: { contact: {}, custom: {}, stored: {}, tags: ['Art'] } as never });
             assert.deepStrictEqual(await tagsOf(c.id), ['Food', 'Waiting list']);
         });
