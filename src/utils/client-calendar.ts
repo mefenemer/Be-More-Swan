@@ -16,6 +16,8 @@ import { getFreshAccessToken, IntegrationError } from './workspace-integrations'
 
 type Db = any;
 const PAGES = 4;
+/** A slow Google or Microsoft shows as "couldn't be read", well inside the function's own time limit. */
+const READ_MS = 9_000;
 
 /**
  * none = no calendar connected; ok = event names shown; busy = only busy times are known (a pasted
@@ -73,8 +75,11 @@ async function ownEvents(db: Db, orgId: number, userId: number, impersonating: b
     if (impersonating || conn.connectedBy !== userId) return busy('private');
     if (conn.status !== 'active') return { state: 'reconnect', entries: [] };
     try {
-        const { accessToken } = await getFreshAccessToken(db, orgId, conn.provider);
-        return { state: 'ok', entries: await (conn.provider === 'google_calendar' ? readGoogleEvents : readOutlookEvents)(accessToken, from, to) };
+        const read = getFreshAccessToken(db, orgId, conn.provider)
+            .then(({ accessToken }) => (conn.provider === 'google_calendar' ? readGoogleEvents : readOutlookEvents)(accessToken, from, to));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_ok, fail) => { timer = setTimeout(() => fail(new Error('too slow')), READ_MS); });
+        return { state: 'ok', entries: await Promise.race([read, late]).finally(() => clearTimeout(timer)) };
     } catch (err) {
         const lost = err instanceof IntegrationError && (err.code === 'not_connected' || err.code === 'refresh_failed');
         // The status only: a provider's error can quote an event.

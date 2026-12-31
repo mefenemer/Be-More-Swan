@@ -94,6 +94,7 @@ test('the privacy policy says what is read, and the events reach no model or tab
     const p = readFileSync('privacy.html', 'utf8');
     assert.match(p, /If you open the Clients page, we also read the title, location, video call link/);
     assert.match(p, /We do not store event titles/);
+    assert.match(p, /id="outlook-calendar"/);
     assert.doesNotMatch(p, /never read event titles/);
     assert.doesNotMatch(readFileSync('src/utils/client-calendar.ts', 'utf8'), /\.insert\(|\.update\(|anthropic/i);
 });

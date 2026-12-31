@@ -469,7 +469,7 @@
            <div class="flex flex-wrap gap-2 mt-2">${c.busy.error || ms.needsReconnect ? '<a class="btn-primary text-xs font-bold px-3 py-1.5 rounded-md" href="/api/oauth/outlook_calendar/connect?returnTo=bookings">Connect again</a>' : ''}
              <button type="button" id="cal-ms-disconnect" class="btn-utility text-xs font-bold px-3 py-1.5 rounded-md">Disconnect</button></div>`
         : `<p class="text-sm font-bold text-gray-900">Use Outlook or Microsoft 365?</p>
-           <p class="text-xs text-gray-600 mt-1">Sign in once and bookings appear in your Outlook calendar straight away — no waiting for it to refresh — and your busy times are read for you.</p>
+           <p class="text-xs text-gray-600 mt-1">Sign in once and bookings appear in your Outlook calendar straight away — no waiting for it to refresh — and your busy times are read for you. Where your workspace has the Clients page, your events also show there, to you only.</p>
            <a class="btn-primary inline-block text-xs font-bold px-3 py-1.5 rounded-md mt-2" href="/api/oauth/outlook_calendar/connect?returnTo=bookings">Connect Outlook calendar</a>
            ${(c.google || {}).available ? '' : '<p class="text-xs text-gray-500 mt-2">Google Calendar sign-in is coming; until then, use the links below.</p>'}`;
       // Signed-in Google calendar (calendar-google.ts): the same, offered only where it is set up.
