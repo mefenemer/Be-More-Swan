@@ -16,6 +16,7 @@ import type { getDb } from '../../db/client';
 import {
     organisations, userProfiles, plans, aiAssistants, onboardingDrafts, users, orgProducts,
 } from '../../db/schema';
+import { takesASeat } from './assistant-capacity';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -114,9 +115,11 @@ export async function computeOnboardingProgress(
         exists(db.select({ id: plans.id }).from(plans).where(and(
             eq(plans.organisationId, orgId), inArray(plans.status, ['active', 'past_due']),
         )).limit(1)),
-        // Org assistants — few per org, so fetch the columns we need and reason in JS.
+        // Assistants the customer hired — few per org, so fetch the columns we need and reason in JS.
+        // takesASeat() leaves out the Business Mentor: every workspace gets one automatically, already
+        // live, so counting it ticked "Choose your assistant" to "goes live" before anyone was hired.
         db.select({ id: aiAssistants.id, provisioningStatus: aiAssistants.provisioningStatus, isActive: aiAssistants.isActive })
-            .from(aiAssistants).where(eq(aiAssistants.organisationId, orgId)),
+            .from(aiAssistants).where(and(eq(aiAssistants.organisationId, orgId), takesASeat())),
         // Open onboarding drafts (one exists only while an assistant wizard is in progress).
         db.select({
             id: onboardingDrafts.id,
