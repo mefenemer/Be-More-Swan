@@ -9,7 +9,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assetIdsIn, FONTS, normaliseSiteDefinition } from '../src/utils/site-definition';
+import { applySiteOperation, assetIdsIn, FONTS, normaliseSiteDefinition } from '../src/utils/site-definition';
 import { FONT_PAIRS, renderSitePage } from '../src/utils/site-render';
 
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
@@ -37,6 +37,17 @@ check('sections belong to choices; a choice that does not exist, and a second sw
 check('an id too long to aim a section at is replaced by one that works (review of #1180)', () => {
     const d = make([{ type: 'switch', props: { options: [{ id: 'a'.repeat(30), label: 'Long one' }, { id: 'b', label: 'B' }] } }]);
     assert.strictEqual((d.pages[0].sections[0].props as { options: { id: string }[] }).options[0].id, 'long-one');
+});
+
+check('a section added above others leaves their ids, and the links to them, alone', () => {
+    const d = make([{ type: 'hero', props: { headline: 'A', primaryCta: { label: 'Go', href: '#s4' } } }, { type: 'text', props: { body: 'b' } }, { type: 'text', props: { body: 'c' } }, { type: 'text', props: { body: 'last' } }]);
+    d.pages[0].sections.splice(1, 1);   // s2 is free again, s3 and s4 are not
+    for (const n of [1, 2]) {
+        const r = applySiteOperation(d, { op: 'add_section', pageId: d.pages[0].id, index: 0, section: { type: 'text', props: { body: `new ${n}` } } }, { maxPages: 5 });
+        assert.ok(r.ok);
+        Object.assign(d, r.definition);
+    }
+    assert.deepStrictEqual(d.pages[0].sections.slice(2).map((s) => s.id), ['s1', 's3', 's4']);
 });
 
 check('no script, and nothing an example can send', () => {

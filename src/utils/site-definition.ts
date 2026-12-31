@@ -1101,15 +1101,22 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
     const pages: SitePageDef[] = [];
     let sectionCounter = 0;
     const usedSectionIds = new Set<string>();
+    const heldSectionIds = new Set<string>();
     const nextSectionId = (want: unknown) => {
         if (typeof want === 'string' && ID_RE.test(want) && !usedSectionIds.has(want)) { usedSectionIds.add(want); return want; }
         let id: string;
-        do { id = `s${++sectionCounter}`; } while (usedSectionIds.has(id));
+        do { id = `s${++sectionCounter}`; } while (usedSectionIds.has(id) || heldSectionIds.has(id));
         usedSectionIds.add(id);
         return id;
     };
 
     const rawPages = Array.isArray(r.pages) ? r.pages : [];
+    // A new section never takes the id of one further down: that one would be renamed, and every link to it
+    // (#s3), and the owner's place in the editor, would point at the wrong section (found on Nod, 2026-12-31).
+    for (const rp of rawPages) for (const rs of Array.isArray((rp as { sections?: unknown } | null)?.sections) ? (rp as { sections: unknown[] }).sections : []) {
+        const id = (rs as { id?: unknown } | null)?.id;
+        if (typeof id === 'string') heldSectionIds.add(id);
+    }
     for (const rp of rawPages) {
         const p = (rp && typeof rp === 'object' ? rp : {}) as Record<string, unknown>;
         const title = cleanText(p.title, LIMITS.pageTitle);
