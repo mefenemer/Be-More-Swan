@@ -108,6 +108,10 @@ await check('a day count outside its range is refused', () => {
 await check('a source we do not have is refused', () => {
     assert.strictEqual(parseRules({ match: 'all', conditions: [{ field: 'source', op: 'is', value: 'carrier_pigeon' }] }).ok, false);
     assert.ok(parseRules({ match: 'all', conditions: [{ field: 'source', op: 'is', value: 'web_form' }] }).ok);
+    // A name the tenant chose for where people came from is a source too.
+    const named = { match: 'all', conditions: [{ field: 'source', op: 'is', value: 'Instagram' }] };
+    assert.ok(parseRules(named).ok);
+    assert.strictEqual(describeRules(named), 'Everyone subscribed who came from Instagram.');
 });
 
 await check('a domain has to look like a domain, and is lower-cased', () => {

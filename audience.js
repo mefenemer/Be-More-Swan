@@ -33,6 +33,8 @@
     groupBy: '',
     sort: { key: 'added', dir: 'desc' },
     customFields: [],
+    // Every source in use, their own names included.
+    sources: [],
     apiKeys: [],
     searchTimer: null,
     columns: [],
@@ -57,13 +59,39 @@
   // see the ContactSource note in src/utils/audience-store.ts). Both readers fall back to the raw
   // value, so a source this map does not know still renders.
   const SOURCE_LABEL = {
-    web_form: 'Sign-up form',
+    web_form: 'Web form',
     csv_import: 'Imported',
     manual: 'Added by hand',
     api: 'API',
     // A won lead whose owner chose to add them (src/utils/won-customer-audience.ts). Customers only.
     lead_promotion: 'Became a customer',
   };
+  // Offered when somebody says where a contact came from. They can also name their own.
+  const CHANNELS = ['Instagram', 'Facebook', 'LinkedIn', 'TikTok', 'YouTube', 'Google', 'Referral', 'Event', 'Phone call', 'In person'];
+  const sourceLabel = (v) => SOURCE_LABEL[v] || v || '—';
+
+  /** [value, label] for a source picker: the ones asked for, the usual channels, and any already in use. */
+  function sourceOptions(keys, current) {
+    return [...new Set([...keys, ...CHANNELS, ...state.sources.filter((v) => !SOURCE_LABEL[v]).sort(), ...(current ? [current] : [])])]
+      .map((v) => [v, sourceLabel(v)]);
+  }
+  const optionsHtml = (options, value) => options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('');
+
+  const NEW_SOURCE = '__new';
+  const NEW_SOURCE_OPTION = [NEW_SOURCE, 'Something else…'];
+  /** "Something else…" asks for a name and picks it, or goes back to what was chosen before. */
+  async function pickSource(select) {
+    if (select.value !== NEW_SOURCE) { select.dataset.last = select.value; return; }
+    select.value = select.dataset.last;
+    const name = ((await window.promptModal('Where did they come from?', {
+      title: 'New source', placeholder: 'Leeds Business Expo', confirmLabel: 'Use this',
+    })) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!name) return;
+    const known = [...select.options].find((o) => o.value !== NEW_SOURCE && o.textContent.toLowerCase() === name.toLowerCase());
+    if (!known) select.insertBefore(new Option(name, name), select.lastElementChild);
+    select.value = known ? known.value : name;
+    select.dataset.last = select.value;
+  }
 
   // Mirrors newsletter_sends.status. ⚠️ 'sent' means it left here and 'delivered' means the
   // recipient's server took it — kept apart because the gap between them is where a deliverability
@@ -131,14 +159,16 @@
 
   async function loadSegments() {
     try {
-      const { segments } = await api(SEGMENTS_API);
+      const { segments, sources } = await api(SEGMENTS_API);
       state.segments = segments || [];
+      state.sources = sources || [];
     } catch (err) {
       console.error('[audience] segments failed to load', err);
       state.segments = [];
     }
     renderSegments();
     fillSegmentSelects();
+    fillSourceSelect();
   }
 
   // The query string for the current filters. Shared by the list and the export, so "what I'm
@@ -231,7 +261,7 @@
   // authority — it validates every rule and refuses ones it cannot read — so a mismatch here shows
   // up as a refusal with a reason rather than as a segment that quietly means something else.
   const RULE_FIELDS = {
-    source:       { label: 'How they joined',    ops: { is: 'is', is_not: 'is not' }, value: 'source' },
+    source:       { label: 'Source',             ops: { is: 'is', is_not: 'is not' }, value: 'source' },
     joined:       { label: 'Joined',             ops: { within: 'in the last', not_within: 'more than' }, value: 'days' },
     opened:       { label: 'Opened an email',    ops: { within: 'in the last', not_within: 'not in the last' }, value: 'days' },
     emailed:      { label: 'Has been emailed',   ops: { never: 'never', ever: 'at least once' }, value: null },
@@ -240,13 +270,6 @@
     custom:       { label: 'Custom field',       ops: { is: 'is', is_not: 'is not', contains: 'contains', is_set: 'has any value', is_not_set: 'is empty' }, value: 'custom' },
     email_domain: { label: 'Email domain',       ops: { is: 'is', is_not: 'is not' }, value: 'domain' },
   };
-  // Mirrors SOURCE_LABEL in src/utils/audience-segment-rules.ts — the server validates against
-  // SOURCE_VALUES there, so offering an option it would reject builds a segment nobody can save.
-  const SOURCE_OPTS = {
-    web_form: 'a sign-up form', csv_import: 'an import', manual: 'being added by hand',
-    api: 'the API', lead_promotion: 'becoming a customer',
-  };
-
   let ruleState = { id: null, name: '', match: 'all', conditions: [{ field: 'opened', op: 'within', value: 90 }] };
   // Loaded when the builder opens: without the form list there is nothing to choose between, so
   // the "signed up through" condition is only offered once a tenant actually has a form.
@@ -316,7 +339,7 @@
       let valueInput = '';
       if (spec.value === 'source') {
         valueInput = `<select data-rule-value="${i}" aria-label="Condition ${i + 1}: source" class="px-2 py-2 rounded-lg border border-gray-300 text-sm">
-          ${Object.entries(SOURCE_OPTS).map(([k, lbl]) => `<option value="${k}" ${c.value === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+          ${optionsHtml(sourceOptions(Object.keys(SOURCE_LABEL), c.value), c.value)}
         </select>`;
       } else if (spec.value === 'days') {
         valueInput = `<input type="number" min="1" max="3650" data-rule-value="${i}" aria-label="Condition ${i + 1}: number of days" value="${Number(c.value) || 30}"
@@ -789,7 +812,7 @@
   const SORTERS = {
     name: (c) => contactName(c).toLowerCase(),
     status: (c) => STATUS_ORDER.indexOf(c.status),
-    source: (c) => (SOURCE_LABEL[c.source] || c.source || '').toLowerCase(),
+    source: (c) => sourceLabel(c.source).toLowerCase(),
     company: (c) => (c.company || '\uffff').toLowerCase(),
     lastSent: (c) => (c.lastSentAt ? new Date(c.lastSentAt).getTime() : 0),
     lastOpened: (c) => (c.lastOpenedAt ? new Date(c.lastOpenedAt).getTime() : 0),
@@ -815,7 +838,7 @@
         const st = STATUS[c.status] || { label: c.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' };
         return `<span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border whitespace-nowrap ${st.cls}">${esc(st.label)}</span>`;
       } },
-      { key: 'source', label: 'Source', sort: 'source', cls: 'text-gray-600 whitespace-nowrap', cell: (c) => esc(SOURCE_LABEL[c.source] || c.source || '—') },
+      { key: 'source', label: 'Source', sort: 'source', cls: 'text-gray-600 whitespace-nowrap', cell: (c) => esc(sourceLabel(c.source)) },
       { key: 'tags', label: 'Tags', cell: (c) => {
         const tags = contactTags(c);
         if (!tags.length) return muted('—');
@@ -887,7 +910,7 @@
   function groupKeysFor(c) {
     switch (state.groupBy) {
       case 'status': return [[String(STATUS_ORDER.indexOf(c.status)).padStart(2, '0'), (STATUS[c.status] || { label: c.status }).label]];
-      case 'source': return [[SOURCE_LABEL[c.source] || c.source || '—', SOURCE_LABEL[c.source] || c.source || 'Unknown']];
+      case 'source': return [[sourceLabel(c.source), c.source ? sourceLabel(c.source) : 'Unknown']];
       case 'company': {
         const v = (c.company || '').trim();
         return [[v ? `0${v.toLowerCase()}` : '1', v || 'No company']];
@@ -960,9 +983,9 @@
   function fillSourceSelect() {
     const sel = $('aud-source');
     if (!sel) return;
-    sel.innerHTML = '<option value="">Any source</option>' + Object.entries(SOURCE_LABEL)
-      .map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
-    sel.value = state.filters.source;
+    const inUse = [...Object.keys(SOURCE_LABEL), ...state.sources.filter((v) => !SOURCE_LABEL[v]).sort()];
+    if (state.filters.source && !inUse.includes(state.filters.source)) inUse.push(state.filters.source);
+    sel.innerHTML = optionsHtml([['', 'Any source'], ...inUse.map((v) => [v, sourceLabel(v)])], state.filters.source);
   }
 
   function fillFieldSelect() {
@@ -1027,7 +1050,7 @@
         </div>
 
         <div class="grid grid-cols-2 gap-3 text-sm">
-          <div><p class="text-xs font-bold text-gray-500 uppercase">Source</p><p class="text-gray-800">${esc(SOURCE_LABEL[contact.source] || contact.source || '—')}</p></div>
+          <div><p class="text-xs font-bold text-gray-500 uppercase">Source</p><p class="text-gray-800">${esc(sourceLabel(contact.source))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Added</p><p class="text-gray-800">${esc(fmtDate(contact.createdAt))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Confirmed</p><p class="text-gray-800">${esc(fmtDate(contact.confirmedAt))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Last emailed</p><p class="text-gray-800">${esc(fmtDate(contact.lastSentAt))}</p></div>
@@ -1113,7 +1136,7 @@
       <input type="${type}" id="${id}" ${attr} value="${esc(value || '')}" autocomplete="off" class="${EDIT_INPUT_CLS}">`;
   const editSelect = (id, label, options, value, hint) => `
       <div><label for="${id}" class="block text-xs font-bold text-gray-700 mb-1">${esc(label)}</label>
-      <select id="${id}" class="${EDIT_INPUT_CLS} bg-white cursor-pointer">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <select id="${id}" data-last="${esc(value)}" class="${EDIT_INPUT_CLS} bg-white cursor-pointer">${optionsHtml(options, value)}</select>
       ${hint ? `<p class="text-xs text-gray-500 mt-1">${esc(hint)}</p>` : ''}</div>`;
   const editCustom = (f, value) => `<div>${editInput(`aud-edit-custom-${f.id}`, `data-custom-key="${esc(f.key)}"`, f.label, value)}</div>`;
   const editTick = (s, on) => `
@@ -1124,6 +1147,12 @@
   /** How often they are emailed now. A pause outranks the frequency underneath it. */
   function emailChoice(c) {
     return c.emailChoice || (c.pausedUntil && new Date(c.pausedUntil) > new Date() ? 'paused' : c.emailFrequency || 'all');
+  }
+
+  function sourceField(c) {
+    const added = c.addedVia || c.source;
+    return editSelect('aud-edit-source', 'Source', [...sourceOptions([...new Set([added, 'manual', 'web_form'])], c.source), NEW_SOURCE_OPTION], c.source,
+      c.source !== added ? `Originally recorded as: ${sourceLabel(added)}.` : '');
   }
 
   function statusField(c) {
@@ -1169,6 +1198,7 @@
           ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${editInput(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
             ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, set Status to Subscribed below.' : ''}</p>` : ''}</div>`).join('')}
         </div>
+        ${sourceField(contact)}
         ${statusField(contact)}
         ${frequencyField(contact)}
         ${timezoneField(contact)}
@@ -1206,6 +1236,8 @@
       if (el.value.trim() !== ((contact.customFields || {})[key] || '')) custom[key] = el.value.trim();
     });
     if (Object.keys(custom).length) patch.custom = custom;
+    const source = $('aud-edit-source').value;
+    if (source !== contact.source) patch.source = source;
     const timezone = $('aud-edit-timezone').value;
     if (timezone !== (contact.timezone || '')) patch.timezone = timezone;
     const emails = $('aud-edit-emails').value;
@@ -1609,7 +1641,7 @@
       { key: 'company', label: 'Company', on: true, get: (c) => c.company },
       { key: 'phone', label: 'Phone', get: (c) => c.phone },
       { key: 'status', label: 'Status', on: true, get: (c) => (STATUS[c.status] || { label: c.status }).label },
-      { key: 'source', label: 'How they joined', on: true, get: (c) => SOURCE_LABEL[c.source] || c.source },
+      { key: 'source', label: 'Source', on: true, get: (c) => SOURCE_LABEL[c.source] || c.source },
       { key: 'tags', label: 'Tags', on: true, get: (c) => contactTags(c).map((t) => t.name).join(', ') },
       { key: 'segments', label: 'Manual segments', get: (c) => contactSegments(c).map((t) => t.name).join(', ') },
       { key: 'consentBasis', label: 'How they gave permission', get: (c) => CONSENT_LABEL[c.consentBasis] || c.consentBasis },
@@ -2328,6 +2360,7 @@
     // Detail panel — delegated so the buttons rendered into it need no re-binding.
     const detail = $('aud-detail');
     if (detail) {
+      detail.addEventListener('change', (e) => { if (e.target.id === 'aud-edit-source') pickSource(e.target); });
       // Submit, not a click, so Enter in any box saves.
       detail.addEventListener('submit', (e) => {
         if (e.target.id !== 'aud-edit-form') return;
@@ -2386,9 +2419,15 @@
     // Add-contact modal
     $('aud-add-btn')?.addEventListener('click', () => {
       ['aud-add-email', 'aud-add-first', 'aud-add-last', 'aud-add-company'].forEach((id) => { const el = $(id); if (el) el.value = ''; });
+      const from = $('aud-add-source');
+      if (from) {
+        from.innerHTML = optionsHtml([...sourceOptions(['manual', 'web_form']), NEW_SOURCE_OPTION], 'manual');
+        from.dataset.last = 'manual';
+      }
       show($('aud-add-modal'), 'flex');
     });
     document.querySelectorAll('[data-aud-add-close]').forEach((el) => el.addEventListener('click', () => hide($('aud-add-modal'))));
+    $('aud-add-source')?.addEventListener('change', (e) => pickSource(e.target));
     $('aud-add-save')?.addEventListener('click', async () => {
       const email = ($('aud-add-email')?.value || '').trim();
       if (!email) { window.showToast('Enter an email address.'); return; }
@@ -2402,6 +2441,7 @@
             firstName: $('aud-add-first')?.value,
             lastName: $('aud-add-last')?.value,
             company: $('aud-add-company')?.value,
+            source: $('aud-add-source')?.value || undefined,
             segmentId: Number($('aud-add-segment')?.value || '') || undefined,
           }),
         });
