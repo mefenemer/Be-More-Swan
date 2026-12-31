@@ -38,7 +38,7 @@ export async function microsoftConnected(db: Db, orgId: number): Promise<{ conne
     return { connected: row?.status === 'active', account: row?.account ?? null, status: row?.status ?? null };
 }
 
-async function graph(token: string, path: string, init: RequestInit = {}): Promise<Response> {
+export async function graph(token: string, path: string, init: RequestInit = {}): Promise<Response> {
     const url = path.startsWith('https://') ? path : `${GRAPH}${path}`;
     for (let attempt = 0; attempt < 3; attempt++) {
         const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'outlook.timezone="UTC"', ...(init.headers || {}) }, signal: AbortSignal.timeout(10_000) });

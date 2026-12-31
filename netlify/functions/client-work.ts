@@ -9,6 +9,7 @@
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
+//   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //
 // Nothing here emails a client, raises an invoice or takes a payment.
@@ -19,6 +20,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, hasClientWork, ukToday } from '../../src/config/client-work';
+import { loadClientCalendar } from '../../src/utils/client-calendar';
 import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
 import { loadMentorJobs, queueMentorJob, type MentorJobView } from '../../src/utils/mentor-jobs';
 import {
@@ -58,6 +60,9 @@ export default withLambda(async (event) => {
             if (event.queryStringParameters?.advice) {
                 const [work, jobs] = await Promise.all([loadClientWork(db, orgId, ctx.assistantAccess), loadMentorJobs(db, orgId, 'client_advice', 5)]);
                 return json(200, { figures: adviceFigures(work), ...adviceState(jobs ?? []) });
+            }
+            if (event.queryStringParameters?.calendar) {
+                return json(200, await loadClientCalendar(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess }, ukToday()));
             }
             const [work, email, feedback] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
