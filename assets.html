@@ -485,7 +485,7 @@
         : ms.connected
           ? '<p class="text-sm font-bold text-gray-900">Use Google Calendar instead?</p><p class="text-xs text-gray-600 mt-1">One calendar can be signed in at a time. Disconnect Outlook above first.</p>'
           : `<p class="text-sm font-bold text-gray-900">Use Google Calendar?</p>
-           <p class="text-xs text-gray-600 mt-1">Sign in once and bookings appear in your Google calendar straight away, your busy times are read for you, and video bookings can get their own Google Meet link.</p>
+           <p class="text-xs text-gray-600 mt-1">Sign in once and bookings appear in your Google calendar straight away, your busy times are read for you, and video bookings can get their own Google Meet link. Where your workspace has the Clients page, your events also show there, to you only.</p>
            <a class="btn-primary inline-block text-xs font-bold px-3 py-1.5 rounded-md mt-2" href="/api/oauth/google_calendar/connect?returnTo=bookings">Connect Google calendar</a>`;
       if (gg.connected && !ms.connected) msBox.innerHTML = '<p class="text-sm font-bold text-gray-900">Use Outlook instead?</p><p class="text-xs text-gray-600 mt-1">One calendar can be signed in at a time. Disconnect Google below first.</p>';
       // Signed in, that calendar is the business's busy times — the address box steps aside.

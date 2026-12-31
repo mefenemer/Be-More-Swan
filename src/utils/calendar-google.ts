@@ -10,7 +10,7 @@
 //   https://www.googleapis.com/auth/calendar.events — read event times, write our events, make Meet links (sensitive, no CASA)
 //
 //   IN  — busy times: events.list on the primary calendar, start/end/transparency/status only
-//         (fields= keeps titles and guests out) → calendar_busy for the business, replacing the iCal
+//         (fields= keeps titles and guests out; the Clients page reads names live — client-calendar.ts) → calendar_busy for the business, replacing the iCal
 //         address (booking_settings.busy_source = 'google'). Free ("transparent"), cancelled and OUR
 //         events (extendedProperties.private.bms) are skipped.
 //   OUT — bookings and class dates become events, created / changed / deleted only where they differ,
@@ -45,7 +45,7 @@ export async function googleConnected(db: Db, orgId: number): Promise<{ connecte
     return { connected: row?.status === 'active', account: row?.account ?? null, status: row?.status ?? null };
 }
 
-async function gapi(token: string, path: string, init: RequestInit = {}): Promise<Response> {
+export async function gapi(token: string, path: string, init: RequestInit = {}): Promise<Response> {
     const url = path.startsWith('https://') ? path : `${API}${path}`;
     for (let attempt = 0; attempt < 3; attempt++) {
         const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers || {}) }, signal: AbortSignal.timeout(10_000) });

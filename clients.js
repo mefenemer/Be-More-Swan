@@ -17,6 +17,7 @@
   let tab = 'today';
   let advice = null;
   let poll = null;
+  let calendar = null;
 
   async function call(body) {
     const r = await fetch(API, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' });
@@ -77,6 +78,41 @@
     return `${e.needsReconnect ? empty('A mailbox needs reconnecting, so this may be out of date. Reconnect it on the Email Assistant’s Emails tab.') : ''}${rows || empty('No emails need you right now.')}${e.total > (e.items || []).length ? `<p class="cw-meta">${e.total - e.items.length} more in your Email Assistant.</p>` : ''}`;
   }
 
+  const clock = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+  const FROM = { booking: 'Booking', class: 'Class or event', notes: '', calendar: '', busy: '' };
+  function eventRow(e, withDay) {
+    const when = [withDay ? day(e.date) : '', !e.start ? 'All day' : e.source === 'notes' ? clock(e.start) : `${clock(e.start)} to ${clock(e.end)}`].filter(Boolean).join(', ');
+    const link = /^https:\/\//i.test(e.joinUrl || '') ? `<a class="btn-secondary cw-btn" href="${esc(e.joinUrl)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(`Join: ${e.title}`)}">Join</a>` : '';
+    return `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(e.title)}</span><p class="cw-meta">${esc([when, FROM[e.source], e.place, e.noteTaker ? 'Note Taker is joining' : ''].filter(Boolean).join(' · '))}</p></div>${link}</div>`;
+  }
+
+  function calendarBody() {
+    const c = calendar;
+    if (!c) return empty('Loading…');
+    if (c.state === 'failed') return empty('Your calendar couldn’t be read just now. Try again in a few minutes.');
+    const connect = '<a class="cw-link" style="text-decoration:underline" href="/workspace.html?view=assets&tab=bookings">Business Information ▸ Bookings</a>';
+    const note = {
+      none: `Connect your Google or Outlook calendar on ${connect} to see your events here.`,
+      busy: `Only busy times can be read from a pasted calendar address. Connect Google or Outlook on ${connect} to see event names.`,
+      private: 'Only the person who connected the calendar sees its event names.',
+      reconnect: `Your calendar needs connecting again on ${connect}.`,
+      error: 'Your calendar couldn’t be read just now, so its events are missing. Try again in a few minutes.',
+    }[c.state];
+    const rows = group('Today', c.today, (e) => eventRow(e)) + group('Next 7 days', c.week, (e) => eventRow(e, true));
+    return (rows || (note ? '' : empty('Nothing in the next 7 days.'))) + (note ? `<p class="cw-empty">${note}</p>` : '');
+  }
+
+  /** On its own, after the page: it waits on Google or Microsoft, and the tasks shouldn't. */
+  async function loadCalendar() {
+    try {
+      const r = await fetch(`${API}?calendar=1`, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error();
+      calendar = await r.json();
+    } catch { calendar = { state: 'failed' }; }
+    const el = document.getElementById('cw-calendar');
+    if (el) el.innerHTML = calendarBody();
+  }
+
   function feedbackCard() {
     const f = data.feedback;
     if (!f) return card('Feedback from your assistants', empty('Your Business Mentor’s weekly review will appear here, looking across all your clients.'));
@@ -95,6 +131,7 @@
       const inv = group('To chase', t.toChase, invoiceRow, true) + group('To send', t.toSend, invoiceRow);
       const undated = data.tasks.filter((x) => x.status === 'open' && x.owedBy === 'me' && !x.dueDate).length;
       return `<div class="cw-grid">${[
+        card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`),
         card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : '')),
         card('Invoices', inv || empty('Nothing to send or chase.')),
         card('Emails', emailBody()),
@@ -297,7 +334,7 @@
     if (box) act(box, { action: 'task_done', id: Number(box.dataset.cwDone), done: box.checked }, box.checked ? 'Done' : 'Back on the list');
   });
 
-  window.initClients = async function initClients() { tab = 'today'; advice = null; await refresh(); };
+  window.initClients = async function initClients() { tab = 'today'; advice = null; calendar = null; loadCalendar(); await refresh(); };
 
   window.bmsClientsNav = async function bmsClientsNav() {
     try {
