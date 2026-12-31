@@ -8343,10 +8343,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // waitlist welcome sequence, and the user had no way to say "no, this is for a form". The card
     // now asks (data-ncd-who), and everything below reads the current answer.
     // 'first_order' (online shop slice 4b): a shop buyer who ticked "Send me news" paying for their first order.
-    let event = trigger.event === 'subscribed' || trigger.event === 'form' || trigger.event === 'first_order' ? trigger.event : 'custom';
+    let event = trigger.event === 'subscribed' || trigger.event === 'form' || trigger.event === 'first_order' || trigger.event === 'segment' ? trigger.event : 'custom';
     const automatic = event !== 'custom';
     let isForm = event === 'form';
     let isFirstOrder = event === 'first_order';
+    // 'segment': joining one of their segments or tags starts it. The card asks which, from their real list.
+    let isSegment = event === 'segment';
+    let segmentId = isSegment ? Number(trigger.segmentId) || null : null;
     const whoName = `ncd-who-${Math.random().toString(36).slice(2, 9)}`;
     const name = typeof ui.name === 'string' && ui.name.trim() ? ui.name.trim() : 'Email sequence';
     const goal = typeof ui.goal === 'string' ? ui.goal.trim() : '';
@@ -8354,12 +8357,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     const lastDay = Number(emails[emails.length - 1].sendDay) || 1;
     const typeLabel = CAMPAIGN_TYPE_LABELS[ui.campaignType] || 'Custom';
     const n = emails.length;
-    const saveLabelFor = () => isForm ? 'Save as form email flow' : isFirstOrder ? 'Save as first-order email flow' : automatic ? 'Save as email flow' : `Save as ${n} draft ${n === 1 ? 'email' : 'emails'}`;
-    const startsLabelFor = () => isForm ? 'Starts when someone fills in a form' : isFirstOrder ? 'Starts after a shop buyer’s first order' : 'Starts when someone subscribes';
+    const saveLabelFor = () => isForm ? 'Save as form email flow' : isFirstOrder ? 'Save as first-order email flow' : isSegment ? 'Save as segment email flow' : automatic ? 'Save as email flow' : `Save as ${n} draft ${n === 1 ? 'email' : 'emails'}`;
+    const startsLabelFor = () => isForm ? 'Starts when someone fills in a form' : isFirstOrder ? 'Starts after a shop buyer’s first order' : isSegment ? 'Starts when someone joins a segment or tag' : 'Starts when someone subscribes';
     const statusFor = () => isForm
       ? 'Saving creates this email flow under Email Flows in the Email Studio, switched off. Link it to a sign-up form in Audience → Sign-up forms, then turn it on — nobody is emailed by saving.'
       : isFirstOrder
         ? 'Saving creates this email flow under Email Flows in the Email Studio, switched off. Once on, it goes to shop buyers who tick “Send me news” at checkout, after their first order — nobody is emailed by saving.'
+      : isSegment
+        ? 'Saving creates this email flow under Email Flows in the Email Studio, switched off. Once on, it goes to people who join the segment or get the tag you chose — nobody is emailed by saving.'
       : automatic
         ? 'Saving makes this a new email flow for everyone who subscribes, under Email Flows in the Email Studio. It stays switched off until you turn it on there — nobody is emailed by saving.'
         : 'Saving puts each email in your Emails tab as a draft. Nothing is sent to anyone: you send each one to the right people on the right day from the Email Studio.';
@@ -8392,9 +8397,14 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <span>Only people who fill in a particular sign-up form <span class="text-gray-500">— e.g. beta testers. You link the form afterwards.</span></span>
         </label>
         <label class="flex items-start gap-2 text-sm text-gray-800 cursor-pointer mb-1.5">
-          <input type="radio" name="${whoName}" value="subscribed" class="mt-1" ${isForm || isFirstOrder ? '' : 'checked'}>
+          <input type="radio" name="${whoName}" value="subscribed" class="mt-1" ${isForm || isFirstOrder || isSegment ? '' : 'checked'}>
           <span>Everyone who joins your list <span class="text-gray-500">— saved as a new email flow; your current one is not touched.</span></span>
         </label>
+        <label class="flex items-start gap-2 text-sm text-gray-800 cursor-pointer mb-1.5">
+          <input type="radio" name="${whoName}" value="segment" class="mt-1" ${isSegment ? 'checked' : ''}>
+          <span>People in a segment or tag <span class="text-gray-500">— starts when they join it, as they sign up or later.</span></span>
+        </label>
+        <select data-ncd-segment aria-label="Segment or tag" class="w-full px-2 py-1.5 mb-1.5 rounded-lg border border-gray-300 text-sm bg-white" ${isSegment ? '' : 'style="display:none"'}><option value="">Loading…</option></select>
         <label class="flex items-start gap-2 text-sm text-gray-800 cursor-pointer">
           <input type="radio" name="${whoName}" value="first_order" class="mt-1" ${isFirstOrder ? 'checked' : ''}>
           <span>Shop buyers, after their first order <span class="text-gray-500">— only those who tick “Send me news” at checkout.</span></span>
@@ -8453,14 +8463,37 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       if (node) node.textContent = eyebrow(text);
     }
 
+    const segSel = el.querySelector('[data-ncd-segment]');
+    let segmentsAsked = false;
+    async function loadSegments() {
+      if (segmentsAsked || !segSel) return;
+      segmentsAsked = true;
+      try {
+        const res = await fetch('/.netlify/functions/audience-segments', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error();
+        const list = (await res.json()).segments || [];
+        const group = (label, items) => items.length ? `<optgroup label="${label}">${items.map((s) => `<option value="${Number(s.id)}">${esc(s.name)}</option>`).join('')}</optgroup>` : '';
+        segSel.innerHTML = `<option value="">${list.length ? 'Choose a segment or tag…' : 'No segments or tags yet — make one on the Audience page'}</option>`
+          + group('Segments', list.filter((s) => s.kind !== 'tag')) + group('Tags', list.filter((s) => s.kind === 'tag'));
+        // The assistant's suggestion counts only when it is really one of theirs.
+        segSel.value = list.some((s) => s.id === segmentId) ? String(segmentId) : '';
+      } catch {
+        segmentsAsked = false;
+        segSel.innerHTML = '<option value="">Could not load your segments — choose this option again to retry</option>';
+      }
+      segmentId = Number(segSel.value) || null;
+    }
+    if (isSegment) loadSegments();
+
     function dispatchSave() {
+      if (isSegment && !segmentId) { say('Choose the segment or tag that receives these emails.', 'error'); return; }
       setBusy(true);
       say('Saving…');
       el.dispatchEvent(new CustomEvent('newsletter:createCampaign', {
         bubbles: true,
         detail: {
           name,
-          trigger: { event },
+          trigger: isSegment ? { event, segmentId } : { event },
           newsletters: emails.map((e) => ({
             subject: e.subject, preheader: e.preheader || '', bodyMarkdown: e.bodyMarkdown,
             delayDaysAfterPrevious: Number(e.delayDaysAfterPrevious) || 0,
@@ -8473,6 +8506,10 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
                 say(deduped
                   ? 'Already saved — it is under Email Flows in the Email Studio.'
                   : `Saved as an email flow — ${stepCount || n} emails, switched off. Link it to a sign-up form in Audience → Sign-up forms, then turn it on under Email Flows.`);
+              } else if (isSegment) {
+                say(deduped
+                  ? 'Already saved — it is under Email Flows in the Email Studio.'
+                  : `Saved as an email flow for that segment or tag — ${stepCount || n} emails, switched off. Turn it on under Email Flows in the Email Studio when you are ready.`);
               } else if (isFirstOrder) {
                 say(deduped
                   ? 'Already saved — it is under Email Flows in the Email Studio.'
@@ -8498,11 +8535,15 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
 
     // The "who gets these emails?" answer re-points everything that describes where Save goes.
     el.addEventListener('change', (e) => {
+      if (e.target === segSel) { segmentId = Number(segSel.value) || null; say(statusFor()); return; }
       const pick = e.target.closest && e.target.closest(`input[name="${whoName}"]`);
       if (!pick) return;
-      event = pick.value === 'form' ? 'form' : pick.value === 'first_order' ? 'first_order' : 'subscribed';
+      event = pick.value === 'form' ? 'form' : pick.value === 'first_order' ? 'first_order' : pick.value === 'segment' ? 'segment' : 'subscribed';
       isForm = event === 'form';
       isFirstOrder = event === 'first_order';
+      isSegment = event === 'segment';
+      if (segSel) segSel.style.display = isSegment ? '' : 'none';
+      if (isSegment) loadSegments();
       const btn = el.querySelector('[data-ncd-save]');
       if (btn) btn.textContent = saveLabelFor();
       const starts = el.querySelector('[data-ncd-starts]');

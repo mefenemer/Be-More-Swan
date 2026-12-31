@@ -176,7 +176,7 @@ await check('a manual "mark as subscribed" does NOT enrol', () => {
 
 await check('enrolment happens on CONFIRMATION — the moment they raised their hand', () => {
     const confirm = PUBLIC.slice(landmark(PUBLIC, "if (path.includes('/api/audience/confirm')"));
-    assert.match(confirm, /enrolInWelcomeSequence/);
+    assert.match(confirm, /await enrolAfterSignup\(db/);
 });
 
 // ── 5. It never breaks what triggered it ────────────────────────────────────

@@ -2876,11 +2876,12 @@
       const emails = Array.isArray(d.newsletters) ? d.newsletters : [];
       // Everyone-who-subscribes ('subscribed'), form-started ('form') and shop first-order ('first_order')
       // email flows are automatic series; anything else becomes draft emails.
-      const trigger = d.trigger && (d.trigger.event === 'subscribed' || d.trigger.event === 'form' || d.trigger.event === 'first_order') ? d.trigger.event : null;
+      const trigger = d.trigger && (d.trigger.event === 'subscribed' || d.trigger.event === 'form' || d.trigger.event === 'segment' || d.trigger.event === 'first_order') ? d.trigger.event : null;
       const toSequence = !!trigger;
       const request = toSequence
         ? { url: '/.netlify/functions/newsletter-sequences', body: {
             action: 'importCampaign', assistantId, name: d.name, trigger,
+            ...(trigger === 'segment' ? { segmentId: d.trigger.segmentId } : {}),
             steps: emails.map((m) => ({
               subject: m.subject, preheader: m.preheader, bodyMarkdown: m.bodyMarkdown,
               // Days since the PREVIOUS email — what delay_days stores. The normaliser recomputed it.
