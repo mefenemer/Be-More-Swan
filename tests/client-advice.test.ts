@@ -31,6 +31,9 @@ test('hourly figures: lowest first, past clients left out, gaps named, average o
 
 test('the model is given figures and names, never contacts, notes, task wording or past clients', () => {
     for (const s of ['[C1] Harbour Bakery', '[P10] Menu', '£20 an hour so far', '£60 an hour', '£900 invoiced and unpaid', '£900 of it past its due date', '1 overdue task', 'fee not recorded']) assert.ok(facts.includes(s), s);
+    const dated = adviceFacts({ ...work, projects: [{ ...project(10, 1, 'Menu', 1, 1), dueDate: '2027-01-04' }] }, '2026-12-31');
+    assert.ok(dated.includes('Today is 31 December 2026') && dated.includes('due 4 January 2027'), 'dates read as a person would write them');
+    assert.doesNotMatch(dated, /\d{4}-\d{2}-\d{2}/);
     assert.doesNotMatch(facts, /Secret|secret@|private note|Hidden wording|Old Mill/);
 });
 

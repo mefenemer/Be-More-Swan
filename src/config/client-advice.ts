@@ -57,11 +57,12 @@ export function adviceFigures(w: Pick<ClientWork, 'clients' | 'projects'>): Advi
  */
 export function adviceFacts(w: ClientWork, date: string): string {
     const f = adviceFigures(w);
+    const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
     const clean = (s: string) => s.replace(/[\r\n<>[\]]+/g, ' ').trim();
     const active = w.clients.filter((c) => c.status === 'active');
     const shown = active.slice(0, ADVICE_MAX_CLIENTS);
     const sum = (rows: Array<{ amountPence: number }>) => pounds(rows.reduce((s, i) => s + i.amountPence, 0));
-    const out: string[] = [`Today is ${date}. Active clients: ${active.length}.`];
+    const out: string[] = [`Today is ${day(date)}. Active clients: ${active.length}.`];
     if (f.averagePencePerHour !== null) out.push(`Average across projects with both a fee and hours: ${pounds(f.averagePencePerHour)} an hour.`);
     let left = ADVICE_MAX_PROJECTS;
     for (const c of shown) {
@@ -83,7 +84,7 @@ export function adviceFacts(w: ClientWork, date: string): string {
             const r = rate(p);
             const open = w.tasks.filter((x) => x.projectId === p.id && x.status === 'open').length;
             out.push(`  [P${p.id}] ${clean(p.name)}: ${p.status.replace('_', ' ')}; fee ${p.feePence === null ? 'not recorded' : pounds(p.feePence)}; hours ${p.hoursSpent === null ? 'not recorded' : p.hoursSpent}`
-                + `${r !== null ? `; ${pounds(r)} an hour${p.status === 'done' ? '' : ' so far'}` : ''}${p.dueDate ? `; due ${p.dueDate}${p.dueDate < date && p.status === 'active' ? ' (past)' : ''}` : ''}${open ? `; ${open} open task${open === 1 ? '' : 's'}` : ''}`);
+                + `${r !== null ? `; ${pounds(r)} an hour${p.status === 'done' ? '' : ' so far'}` : ''}${p.dueDate ? `; due ${day(p.dueDate)}${p.dueDate < date && p.status === 'active' ? ' (past)' : ''}` : ''}${open ? `; ${open} open task${open === 1 ? '' : 's'}` : ''}`);
         }
     }
     if (active.length > shown.length) out.push('', `…and ${active.length - shown.length} more active clients not listed.`);
