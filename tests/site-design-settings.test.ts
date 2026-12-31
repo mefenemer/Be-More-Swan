@@ -73,7 +73,7 @@ check('buttons, cards, headings, header and footer: only what is set is drawn, s
 
 check('outlined buttons never vanish on a coloured band; a heading colour that can\'t be read is refused', () => {
     const t = normaliseSiteDefinition({ ...base(), theme: { ...base().theme, buttonStyle: 'outline' } }).definition.theme;
-    assert.ok(themeCss(t).includes(':where(section:not(.band):not(.cta):not(.banner):not(.cover)) .btn:not(.s){background:transparent'));
+    assert.ok(themeCss(t).includes(':where(section:not(.band):not(.inv):not(.cta):not(.banner):not(.cover)) .btn:not(.s){background:transparent'));
     const warnings: string[] = [];
     const r = normaliseSiteDefinition({ ...base(), theme: { ...base().theme, backgroundColor: '#ffffff', headingColor: '#fefefe' } });
     warnings.push(...r.warnings);
@@ -117,7 +117,7 @@ check('Design offers every setting; cards take a picture in the editor; the chat
     const js = read('src/components/assistant-site-editor.js');
     for (const k of ['data-theme="buttonStyle"', 'data-theme="cardStyle"', "['headingColor', 'Heading colour'", "['headerColor', 'Header colour'", "['footerColor', 'Footer colour'", "['gradient', 'Soft gradient of your colours']", "['image', 'image', 'Picture (optional)']", 'data-site-item-pick', 'data-theme-off']) assert.ok(js.includes(k), k);
     const chat = read('netlify/functions/chat-orchestrator.ts');
-    for (const k of ['"buttonStyle":"solid|outline|pill"', '"cardStyle":"bordered|shadow|flat"', '"headingColor":"#rrggbb"|null', '"background":"auto|plain|soft|brand|gradient"', 'image:{assetId,alt}|null}]} — "link" is the card']) assert.ok(chat.includes(k), k);
+    for (const k of ['"buttonStyle":"solid|outline|pill"', '"cardStyle":"bordered|shadow|flat"', '"headingColor":"#rrggbb"|null', '"background":"auto|plain|soft|brand|gradient|dark"', 'image:{assetId,alt}|null}]} — "link" is the card']) assert.ok(chat.includes(k), k);
 });
 
 console.log(`\n${passed}/${total} passed`);

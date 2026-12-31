@@ -131,6 +131,32 @@
     return h + help + '</div>';
   }
 
+  /**
+   * A question that follows a country question (form-currency.ts): the symbol in its words becomes the one
+   * for the country picked. Words only — the answers sent are the same.
+   */
+  function followCountry(shadow, fields) {
+    function wire(f) {
+      var box = shadow.querySelector('.bms-q[data-q="' + f.id + '"]');
+      var from = shadow.querySelectorAll('[name="' + f.money.from + '"]');
+      if (!box || !from.length) return;
+      var parts = [], walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), node;
+      while ((node = walk.nextNode())) parts.push([node, node.nodeValue]);
+      var input = box.querySelector('[placeholder]'), ph = input ? input.getAttribute('placeholder') : '';
+      function draw() {
+        var v = '';
+        for (var i = 0; i < from.length; i++) if (from[i].tagName === 'SELECT' || from[i].checked) v = from[i].value;
+        var sym = Object.prototype.hasOwnProperty.call(f.money.by, v) ? f.money.by[v] : '';
+        var say = function (t) { return sym ? t.replace(/(?:NZ|A|C)\$|[£$€]/g, function () { return sym; }) : t; };
+        for (var p = 0; p < parts.length; p++) parts[p][0].nodeValue = say(parts[p][1]);
+        if (input) input.setAttribute('placeholder', say(ph));
+      }
+      for (var n = 0; n < from.length; n++) from[n].addEventListener('change', draw);
+      draw();
+    }
+    for (var m = 0; m < fields.length; m++) if (fields[m].money) wire(fields[m]);
+  }
+
   function collect(shadow, fields) {
     var answers = {};
     for (var i = 0; i < fields.length; i++) {
@@ -234,6 +260,7 @@
       '</div>';
 
     applyPreselect(shadow, fields, opts.preselect);
+    followCountry(shadow, fields);
 
     /** Step one is saved: put the other questions in its place. */
     function goToStepTwo() {
@@ -252,6 +279,7 @@
       for (n = 0; n < gone.length; n++) gone[n].style.display = 'none';
       button.textContent = step2.buttonLabel || 'Finish';
       applyPreselect(shadow, fields, opts.preselect);
+      followCountry(shadow, fields);
       shownAt = Date.now();
       box.querySelector('.bms-h').focus();
     }

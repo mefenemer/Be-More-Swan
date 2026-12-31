@@ -61,6 +61,11 @@ export interface SiteTheme {
     headerColor?: string | null;
     /** The footer band's colour; null/absent = the page background. */
     footerColor?: string | null;
+    /**
+     * The words on the main colour (2026-12-31): 'text' = the site's own text colour wherever it reads well
+     * there (dark words on a bright red), instead of the white that is chosen first. Absent = automatic.
+     */
+    primaryInk?: 'text';
     /** The logo and menu side by side ('standard'), or the logo centred above the menu. */
     header?: HeaderKey;
     /** https URL of the logo; null = the site name in text. */
@@ -298,6 +303,18 @@ export interface TapResultsProps {
     items: Array<{ label: string; before: number; after: number }>;
     tip: string; buttonLabel: string; tipAfter: string; buttonAfterLabel: string; caption: string | null;
 }
+/**
+ * A two-column table: "What you're used to" beside "With us" (owner, 2026-12-31). `headingAccent` is a second
+ * part of the heading in the site's tint. The right-hand column is the owner's side, on the tint.
+ */
+export interface ComparisonProps { heading: string | null; headingAccent: string | null; intro: string | null; leftLabel: string; rightLabel: string; items: Array<{ left: string; right: string }>; }
+/**
+ * Buttons a visitor picks from ("Beauty", "Fitness"), each leading to the page's sign-up form with that answer
+ * filled in (owner, 2026-12-31). A button matches any choice question in the form that offers the same words, so
+ * nothing links the two but the wording. Plain links (?pick=), no script; on a page with a switch each visitor
+ * goes to the form their choice shows.
+ */
+export interface ChoiceButtonsProps { heading: string | null; intro: string | null; items: Array<{ label: string }>; }
 export interface HoursProps { heading: string | null; intro: string | null; showHours: boolean; showContact: boolean; showAddress: boolean; }
 /** 'class': classes and events — dated sessions with places (class-sessions.ts), not times from opening hours. */
 export type BookingSectionKind = 'appointment' | 'consultation' | 'table' | 'class';
@@ -311,7 +328,8 @@ export interface ProductsProps { heading: string | null; intro: string | null; p
  * applies to grid sections (features, steps, testimonials, products); `menuLabel` makes the section
  * a menu entry on a one-page site (the menu links down the page to it).
  */
-export interface SectionLook { background: 'auto' | 'plain' | 'soft' | 'brand' | 'gradient'; columns: 'auto' | 2 | 3; menuLabel: string | null;
+/** 'dark' = a band in the site's text colour, with words in its background colour. */
+export interface SectionLook { background: 'auto' | 'plain' | 'soft' | 'brand' | 'gradient' | 'dark'; columns: 'auto' | 2 | 3; menuLabel: string | null;
     /** Only for these options of the page's switch (SwitchOption ids). Absent = everyone. */
     audiences?: string[]; }
 export const DEFAULT_LOOK: SectionLook = { background: 'auto', columns: 'auto', menuLabel: null };
@@ -339,9 +357,11 @@ export type SectionBody =
     | { id: string; type: 'stays'; props: StaysProps }
     | { id: string; type: 'switch'; props: SwitchProps }
     | { id: string; type: 'tap_cards'; props: TapCardsProps }
-    | { id: string; type: 'tap_results'; props: TapResultsProps };
+    | { id: string; type: 'tap_results'; props: TapResultsProps }
+    | { id: string; type: 'comparison'; props: ComparisonProps }
+    | { id: string; type: 'choice_buttons'; props: ChoiceButtonsProps };
 export type SectionType = SectionBody['type'];
-export const SECTION_TYPES: readonly SectionType[] = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays', 'switch', 'tap_cards', 'tap_results'];
+export const SECTION_TYPES: readonly SectionType[] = ['hero', 'features', 'steps', 'text', 'faq', 'testimonials', 'cta', 'contact', 'signup', 'products', 'booking', 'hours', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays', 'switch', 'tap_cards', 'tap_results', 'comparison', 'choice_buttons'];
 
 export interface SitePageDef {
     id: string;
@@ -395,7 +415,7 @@ export const LIMITS = {
     features: 9, stepsMin: 2, steps: 6, testimonials: 9, quote: 500, personName: 80, personDetail: 80,
     buttonLabel: 40, products: 12, productName: 80, productDescription: 400,
     menuGroups: 12, menuItems: 100, menuNote: 300, galleryImages: 24, caption: 150, reviewsShown: 12, socialPosts: 12, blogPosts: 12, listingsShown: 60, listingCategories: 20, listingCategory: 40,
-    switchOptionsMin: 2, switchOptions: 4, tapCards: 6, tapReasons: 6, tapLabel: 30, tapText: 200, tapBars: 6, tapFigure: 9999,
+    switchOptionsMin: 2, switchOptions: 4, tapCards: 6, tapReasons: 6, tapLabel: 30, tapText: 200, tapBars: 6, tapFigure: 9999, compareRows: 12, compareCell: 160, choiceButtons: 20,
     /** Pence. Stripe's GBP minimum is 30p; the ceiling is a sanity bound for a small-business shop. */
     minPrice: 30, maxPrice: 1_000_000,
 } as const;
@@ -409,7 +429,7 @@ export const LIMITS = {
 export const EDITOR_LIMITS = {
     fields: { eyebrow: LIMITS.eyebrow, headline: LIMITS.headline, subheadline: LIMITS.subheadline, heading: LIMITS.headline, intro: LIMITS.intro, buttonLabel: LIMITS.buttonLabel, buyLabel: LIMITS.buttonLabel, note: LIMITS.menuNote },
     sectionFields: { text: { body: LIMITS.textBody }, cta: { body: LIMITS.subheadline } } as Partial<Record<SectionType, Record<string, number>>>,
-    itemFields: { title: LIMITS.itemTitle, body: LIMITS.itemBody, q: LIMITS.q, a: LIMITS.a, quote: LIMITS.quote, name: LIMITS.personName, detail: LIMITS.personDetail },
+    itemFields: { title: LIMITS.itemTitle, body: LIMITS.itemBody, q: LIMITS.q, a: LIMITS.a, quote: LIMITS.quote, name: LIMITS.personName, detail: LIMITS.personDetail, left: LIMITS.compareCell, right: LIMITS.compareCell },
     linkLabel: LIMITS.ctaLabel,
 } as const;
 
@@ -806,6 +826,27 @@ export function cleanSection(type: unknown, rawProps: unknown, warn: (m: string)
                 caption: textOrNull(p.caption, LIMITS.caption),
             } };
         }
+        case 'comparison': {
+            const rows = (Array.isArray(p.items) ? p.items : []).map((x) => {
+                const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+                return { left: cleanText(o.left, LIMITS.compareCell), right: cleanText(o.right, LIMITS.compareCell) };
+            }).filter((x) => x.left || x.right);
+            if (!rows.length) { warn('A comparison table was left out: it needs at least one row.'); return null; }
+            if (rows.length > LIMITS.compareRows) warn(`A comparison table shows up to ${LIMITS.compareRows} rows; the rest were left out.`);
+            return { type: 'comparison', props: {
+                heading: textOrNull(p.heading, LIMITS.headline), headingAccent: textOrNull(p.headingAccent, LIMITS.itemTitle), intro: textOrNull(p.intro, LIMITS.intro, true),
+                leftLabel: cleanText(p.leftLabel, LIMITS.buttonLabel) || 'Without us', rightLabel: cleanText(p.rightLabel, LIMITS.buttonLabel) || 'With us',
+                items: rows.slice(0, LIMITS.compareRows),
+            } };
+        }
+        case 'choice_buttons': {
+            const seen = new Set<string>();
+            const labels = (Array.isArray(p.items) ? p.items : []).map((x) => cleanText(typeof x === 'string' ? x : (x as { label?: unknown } | null)?.label, LIMITS.itemTitle))
+                .filter((l) => l && !seen.has(l.toLowerCase()) && !!seen.add(l.toLowerCase()));
+            if (!labels.length) { warn('A set of choice buttons was left out: it needs at least one button.'); return null; }
+            if (labels.length > LIMITS.choiceButtons) warn(`Only the first ${LIMITS.choiceButtons} buttons were kept.`);
+            return { type: 'choice_buttons', props: { heading: textOrNull(p.heading, LIMITS.headline), intro: textOrNull(p.intro, LIMITS.intro, true), items: labels.slice(0, LIMITS.choiceButtons).map((label) => ({ label })) } };
+        }
         default:
             warn(`A section of an unknown kind was left out.`);
             return null;
@@ -823,14 +864,14 @@ export function switchOf(page: Pick<SitePageDef, 'sections'>): Extract<Section, 
 export const GRID_TYPES: readonly SectionType[] = ['features', 'steps', 'testimonials', 'products', 'menu', 'gallery', 'reviews', 'social_feed', 'blog_posts', 'listings', 'stays'];
 export function cleanLook(raw: unknown, type: SectionType): SectionLook {
     const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-    const background = o.background === 'plain' || o.background === 'soft' || o.background === 'brand' || o.background === 'gradient' ? o.background : 'auto';
+    const background = o.background === 'plain' || o.background === 'soft' || o.background === 'brand' || o.background === 'gradient' || o.background === 'dark' ? o.background : 'auto';
     const cols = Number(o.columns);
     const audiences = type === 'switch' || !Array.isArray(o.audiences) ? []
         : [...new Set(o.audiences.filter((a): a is string => typeof a === 'string' && a.length <= 24 && AUDIENCE_RE.test(a)))].slice(0, LIMITS.switchOptions);
     return {
         // The opening section already has its own layouts (centred / beside a picture / banner); it can
-        // also sit on the brand colour, for a picture or a widget beside the words on a coloured page.
-        background: type === 'hero' && background !== 'brand' ? 'auto' : background,
+        // also sit on the brand or the dark colour, for a picture or a widget beside the words on a coloured page.
+        background: type === 'hero' && background !== 'brand' && background !== 'dark' ? 'auto' : background,
         columns: GRID_TYPES.includes(type) && (cols === 2 || cols === 3) ? cols : 'auto',
         menuLabel: textOrNull(o.menuLabel, LIMITS.navLabel),
         // Only when set, so a stored definition only grows when used.
@@ -899,6 +940,7 @@ function optionalLook(t: Record<string, unknown>, base: SiteTheme, background: s
     if (header) out.headerColor = header;
     const footer = col('footerColor');
     if (footer) out.footerColor = footer;
+    if (t.primaryInk === 'text' || (t.primaryInk === undefined && base.primaryInk === 'text')) out.primaryInk = 'text';
     return out;
 }
 /** Large text (headings) needs 3:1 (WCAG AA for large text). */
@@ -977,7 +1019,11 @@ export function markVideos(def: SiteDefinition, videos: Set<number>): { definiti
 
 /** The colour a button's label must be on the primary colour — dark or light, whichever reads. */
 export function buttonInk(theme: SiteTheme): string {
-    return readableInkOn(theme.primaryColor);
+    return inkOnMain(theme, theme.primaryColor);
+}
+/** The words on a main colour — the site's own, or a switch choice's: the owner's preference where it reads. */
+export function inkOnMain(theme: SiteTheme, colour: string): string {
+    return theme.primaryInk === 'text' && contrastRatio(theme.textColor, colour) >= MIN_TEXT_CONTRAST ? theme.textColor : readableInkOn(colour);
 }
 
 /** An address as a redirect compares it: path only, lower case, no trailing slash or ".html". */

@@ -272,6 +272,9 @@
     </div>`;
   }
 
+  /** Questions an amount's currency can follow (form-currency.ts checks that they list countries when it is saved). */
+  const countryQuestions = (f) => S.def.fields.filter((x) => x !== f && (x.type === 'select' || x.type === 'radio') && !x.currencyFrom);
+
   function inspector(f, i) {
     const isChoice = f.type === 'select' || f.type === 'radio' || f.type === 'checkbox';
     const t = f.target || {};
@@ -287,6 +290,12 @@
           <div>${label('Highest allowed', 'form-q-number-max')}${input(`type="number" step="any" data-fb-range="${i}" data-k="max" placeholder="No limit"`, f.range && f.range.max != null ? f.range.max : '')}</div>
         </div>` : ''}
         ${isChoice ? `${label('Choices — one per line', 'form-q-choices')}<textarea data-fb-f="${i}" data-k="options" rows="4" class="w-full px-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-600 outline-none text-sm mb-4">${esc((f.options || []).map((o) => o.label).join('\n'))}</textarea>` : ''}
+        ${f.type === 'email' || (!f.currencyFrom && !/[£$€]/.test([f.label, f.help, f.placeholder].concat((f.options || []).map((o) => o.label)).join(' '))) || !countryQuestions(f).length ? '' : `
+          ${label('Currency symbol', 'form-q-currency')}
+          <select data-fb-f="${i}" data-k="currencyFrom" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm mb-4">
+            <option value="">Always as I typed it</option>
+            ${countryQuestions(f).map((x) => `<option value="${esc(x.id)}" ${f.currencyFrom === x.id ? 'selected' : ''}>Follow the country picked in “${esc(x.label)}”</option>`).join('')}
+          </select>`}
         ${f.type === 'email' || where === 'contact' ? '' : `
           ${label('Save the answer as', 'form-q-saves-to')}
           <select data-fb-f="${i}" data-k="where" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm mb-2">
@@ -759,6 +768,7 @@
           });
       }
       else if (k === 'where') { f.target = t.value === 'tag' ? { kind: 'tag' } : { kind: 'custom', key: keyFrom(f.label) }; touched(); renderPanel(); renderPreview(); return; }
+      else if (k === 'currencyFrom') { if (t.value) f.currencyFrom = t.value; else delete f.currencyFrom; }
       else f[k] = t.value;
       // A custom field's key follows the label until the form is saved once — renaming the
       // question should not leave it saving to "your_question".
