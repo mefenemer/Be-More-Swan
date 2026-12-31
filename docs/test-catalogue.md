@@ -116,6 +116,7 @@ A test existing does **not** mean the feature is offered to customers. Some cove
 | `audience-hosted-page.test.ts` | A sign-up page we host, for the customers who have no website to embed a form in. | test:all |
 | `audience-import-status.test.ts` | Importing somebody else's list without re-subscribing the people who left it. | test:all |
 | `audience-objection.test.ts` | An unsubscribe, or a 90-day pause, must stop COLD OUTREACH too. | test:all |
+| `audience-segments-column.test.ts` | The Audience list's Segments column: on by default, before Tags, rule-based segments included. | test:all |
 | `audience-send-history.test.ts` | "What have we actually sent this person?" — the contact drawer's Newsletters section. | test:all |
 | `audience-tags.test.ts` | Tags: labels a tenant attaches to people, and then composes into an audience. | test:all |
 

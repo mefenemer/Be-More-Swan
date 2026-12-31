@@ -39,6 +39,8 @@
     searchTimer: null,
     columns: [],
     engagementUnavailable: false,
+    segmentsUnavailable: false,
+    segmentsFailed: false,
     needsSetup: false,
   };
 
@@ -162,13 +164,18 @@
       const { segments, sources } = await api(SEGMENTS_API);
       state.segments = segments || [];
       state.sources = sources || [];
+      state.segmentsFailed = false;
     } catch (err) {
       console.error('[audience] segments failed to load', err);
       state.segments = [];
+      state.segmentsFailed = true;
     }
     renderSegments();
     fillSegmentSelects();
     fillSourceSelect();
+    // The Segments and Tags columns look their names up here, and on first load the contacts can
+    // arrive first — without this they would sit at "—" until something else redrew the list.
+    if (state.contacts.length) renderRows();
   }
 
   // The query string for the current filters. Shared by the list and the export, so "what I'm
@@ -205,6 +212,7 @@
       state.total = data.total || 0;
       state.truncated = !!data.truncated;
       state.engagementUnavailable = !!data.engagementUnavailable;
+      state.segmentsUnavailable = !!data.segmentsUnavailable;
       state.selected.clear();
       // The environment has the code but not the tables (db/audience.sql not applied here). Say
       // that, rather than rendering a confident empty audience — "you have no contacts" and "this
@@ -809,6 +817,12 @@
     return (c.segmentIds || []).map((id) => byId.get(id)).filter((s) => s && s.kind !== 'tag');
   }
 
+  /** Every segment a contact is in, rule-based ones included — what the Segments column shows. */
+  function contactAllSegments(c) {
+    const ids = new Set([...(c.segmentIds || []), ...(c.ruleSegmentIds || [])]);
+    return state.segments.filter((s) => s.kind !== 'tag' && ids.has(s.id));
+  }
+
   const SORTERS = {
     name: (c) => contactName(c).toLowerCase(),
     status: (c) => STATUS_ORDER.indexOf(c.status),
@@ -828,9 +842,22 @@
   // ── Columns ────────────────────────────────────────────────────────────────
   // Which columns show is a per-browser choice (Columns ▾), remembered in localStorage — a viewing
   // preference, so losing it just means the defaults come back.
-  const COLUMNS_PREF_KEY = 'bms.audience.columns';
-  const DEFAULT_COLUMNS = ['status', 'source', 'tags', 'lastSent', 'added'];
+  const COLUMNS_PREF_KEY = 'bms.audience.columns.v2';
+  // Choices saved before the Segments column existed, when Tags was on by default. Carried over once
+  // by loadColumnPref with Segments on and Tags off; everything else stays as it was chosen.
+  const OLD_COLUMNS_PREF_KEY = 'bms.audience.columns';
+  const DEFAULT_COLUMNS = ['status', 'source', 'segments', 'lastSent', 'added'];
   const muted = (t) => `<span class="text-gray-300">${t}</span>`;
+
+  // Up to three names, then "+2" with the rest on hover. ◆ marks a rule-based segment, as in the sidebar.
+  function labelChips(list, cls) {
+    if (!list.length) {
+      return state.segmentsFailed || state.segmentsUnavailable
+        ? '<span class="text-xs text-gray-400 whitespace-nowrap">Couldn\'t load</span>' : muted('—');
+    }
+    const rest = list.slice(3);
+    return `<div class="flex flex-wrap gap-1">${list.slice(0, 3).map((s) => `<span class="inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full ${cls} whitespace-nowrap">${s.kind === 'dynamic' ? '◆ ' : ''}${esc(s.name)}</span>`).join('')}${rest.length ? `<span class="text-[11px] text-gray-400" title="${esc(rest.map((s) => s.name).join(', '))}">+${rest.length}</span>` : ''}</div>`;
+  }
 
   function columnDefs() {
     return [
@@ -839,11 +866,8 @@
         return `<span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border whitespace-nowrap ${st.cls}">${esc(st.label)}</span>`;
       } },
       { key: 'source', label: 'Source', sort: 'source', cls: 'text-gray-600 whitespace-nowrap', cell: (c) => esc(sourceLabel(c.source)) },
-      { key: 'tags', label: 'Tags', cell: (c) => {
-        const tags = contactTags(c);
-        if (!tags.length) return muted('—');
-        return `<div class="flex flex-wrap gap-1">${tags.slice(0, 3).map((t) => `<span class="inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full bg-gray-100 text-gray-600 whitespace-nowrap">${esc(t.name)}</span>`).join('')}${tags.length > 3 ? `<span class="text-[11px] text-gray-400" title="${esc(tags.slice(3).map((t) => t.name).join(', '))}">+${tags.length - 3}</span>` : ''}</div>`;
-      } },
+      { key: 'segments', label: 'Segments', cell: (c) => labelChips(contactAllSegments(c), 'bg-emerald-50 text-emerald-700') },
+      { key: 'tags', label: 'Tags', cell: (c) => labelChips(contactTags(c), 'bg-gray-100 text-gray-600') },
       { key: 'company', label: 'Company', sort: 'company', cls: 'text-gray-600', cell: (c) => (c.company ? esc(c.company) : muted('—')) },
       { key: 'phone', label: 'Phone', cls: 'text-gray-600 whitespace-nowrap', cell: (c) => (c.phone ? esc(c.phone) : muted('—')) },
       { key: 'lastSent', label: 'Last emailed', sort: 'lastSent', cls: 'text-gray-500 whitespace-nowrap', cell: (c) => (c.lastSentAt ? esc(fmtDate(c.lastSentAt)) : muted('Never')) },
@@ -862,6 +886,8 @@
     try {
       const list = JSON.parse(localStorage.getItem(COLUMNS_PREF_KEY) || 'null');
       if (Array.isArray(list)) return list;
+      const old = JSON.parse(localStorage.getItem(OLD_COLUMNS_PREF_KEY) || 'null');
+      if (Array.isArray(old)) return [...old.filter((k) => k !== 'tags' && k !== 'segments'), 'segments'];
     } catch { /* fall through to the defaults */ }
     return DEFAULT_COLUMNS.slice();
   }
