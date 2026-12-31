@@ -62,6 +62,15 @@
       <p class="text-xs text-gray-500 mt-4">Want to create a separate account? <a href="/logout.html" class="text-emerald-700 font-bold underline">Log out</a> first.</p>
     </div>
 
+    <!-- The same, for someone who opened a free workspace invite (?free=1) while signed in: often the
+         admin who sent it. The workspace link would open the signed-in account, not the invited one. -->
+    <div id="signedInFreePanel" class="hidden text-center bg-emerald-50 border border-emerald-100 rounded-xl p-6" style="display:none">
+      <p class="font-bold text-gray-900 mb-1">This browser is signed in to <span id="signedInFreeEmail" class="break-words">another account</span>.</p>
+      <p class="text-sm text-gray-600 mb-4">This invite sets up a new free workspace, for the email address it was sent to. Log out to carry on, or open the invite link in a private window to stay signed in here.</p>
+      <button type="button" id="signedInFreeLogout" class="btn-primary inline-block px-6 py-2.5 rounded-lg font-bold cursor-pointer">Log out and set up the free workspace</button>
+      <p class="text-xs text-gray-500 mt-4">Already set up your workspace? <a href="/workspace.html" class="text-emerald-700 font-bold underline">Go to your workspace</a></p>
+    </div>
+
     <form id="registrationForm" onsubmit="handleRegistration(event)" class="space-y-5">
 
       <!-- Name Fields -->
@@ -191,7 +200,21 @@
     if (signedIn) {
       const form = document.getElementById('registrationForm');
       form.classList.add('hidden'); form.style.display = 'none';
-      const panel = document.getElementById('signedInPanel');
+      const isFreeInvite = new URLSearchParams(window.location.search).get('free') === '1';
+      if (isFreeInvite) {
+        try {
+          const claims = document.cookie.match(/aura_session=([^;]+)/)[1].split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+          const email = JSON.parse(atob(claims)).email;
+          if (email) document.getElementById('signedInFreeEmail').textContent = email;
+        } catch (e) {}
+        // Only on their click: then this page reloads signed out and shows the form.
+        document.getElementById('signedInFreeLogout').addEventListener('click', () => {
+          document.cookie = 'aura_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; Secure';
+          document.cookie = 'aura_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
+          window.location.reload();
+        });
+      }
+      const panel = document.getElementById(isFreeInvite ? 'signedInFreePanel' : 'signedInPanel');
       panel.classList.remove('hidden'); panel.style.display = 'block';
       return;
     }
