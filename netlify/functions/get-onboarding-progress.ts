@@ -10,6 +10,7 @@ import { getDb } from '../../db/client';
 import { createNotification } from '../../src/utils/notify';
 import { organisations, systemConnections, aiAssistants, notifications, onboardingDrafts } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
+import { takesASeat } from '../../src/utils/assistant-capacity';
 import { resolveLiveSocialPlatforms } from '../../src/utils/live-social-connections';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
@@ -59,7 +60,8 @@ export default withLambda(async (event) => {
         // Threads/YouTube land in workspace_integrations instead, so connecting one of those left
         // this step showing "not done" with an account already connected.
         resolveLiveSocialPlatforms(db, orgId),
-        exists(db.select({ id: aiAssistants.id }).from(aiAssistants).where(eq(aiAssistants.organisationId, orgId)).limit(1)),
+        // takesASeat() = hired by the customer: the automatic Business Mentor must not tick these steps.
+        exists(db.select({ id: aiAssistants.id }).from(aiAssistants).where(and(eq(aiAssistants.organisationId, orgId), takesASeat())).limit(1)),
         // An onboarding draft only exists while the wizard is still in progress — it is
         // removed once the assistant is provisioned, so "no draft" = the form is finished.
         exists(db.select({ id: onboardingDrafts.id }).from(onboardingDrafts).where(eq(onboardingDrafts.organisationId, orgId)).limit(1)),
@@ -68,6 +70,7 @@ export default withLambda(async (event) => {
             eq(aiAssistants.organisationId, orgId),
             eq(aiAssistants.provisioningStatus, 'complete'),
             eq(aiAssistants.isActive, true),
+            takesASeat(),
         )).limit(1)),
     ]);
     const connection = systemConnection || liveSocial.length > 0;
