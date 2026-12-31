@@ -225,15 +225,16 @@ button{cursor:pointer;background:#059669;color:#fff;border:none;font-size:.95rem
  * the contact's status is left as it is. An address that has since left, bounced or never been stored
  * gets nothing written to its contact, and the visitor sees the same thank-you as anyone.
  */
-export async function saveSecondStep(db: ReturnType<typeof getDb>, x: { organisationId: number; formId: number; email: string; answers: ValidatedAnswers }): Promise<void> {
+export async function saveSecondStep(db: ReturnType<typeof getDb>, x: { organisationId: number; formId: number; doubleOptIn: boolean; email: string; submissionId: number | null; answers: ValidatedAnswers }): Promise<void> {
+    // Nothing was stored at step one (a caught bot, a suppressed address): nothing to add to.
+    if (!x.submissionId) return;
     const [contact] = await db.select({ id: audienceContacts.id, status: audienceContacts.status }).from(audienceContacts)
         .where(and(eq(audienceContacts.organisationId, x.organisationId), eq(audienceContacts.email, x.email))).limit(1);
     if (!contact) return;
-    const [submission] = await db.select({ id: audienceFormSubmissions.id, answers: audienceFormSubmissions.answers, tags: audienceFormSubmissions.tags })
+    const [submission] = await db.select({ id: audienceFormSubmissions.id, answers: audienceFormSubmissions.answers, tags: audienceFormSubmissions.tags, tagsAppliedAt: audienceFormSubmissions.tagsAppliedAt })
         .from(audienceFormSubmissions)
-        .where(and(eq(audienceFormSubmissions.organisationId, x.organisationId), eq(audienceFormSubmissions.contactId, contact.id), eq(audienceFormSubmissions.formId, x.formId)))
-        .orderBy(desc(audienceFormSubmissions.id)).limit(1);
-    // No submission = step one was answered but not kept (a suppressed address, say): nothing to add to.
+        .where(and(eq(audienceFormSubmissions.organisationId, x.organisationId), eq(audienceFormSubmissions.contactId, contact.id), eq(audienceFormSubmissions.formId, x.formId), eq(audienceFormSubmissions.id, x.submissionId)))
+        .limit(1);
     if (!submission) return;
     const c = x.answers.contact;
     const fill = (col: typeof audienceContacts.firstName | typeof audienceContacts.lastName | typeof audienceContacts.company | typeof audienceContacts.phone, v: string | undefined) => sql`COALESCE(${col}, ${cleanName(v) ?? null}::text)`;
@@ -246,8 +247,9 @@ export async function saveSecondStep(db: ReturnType<typeof getDb>, x: { organisa
         updatedAt: new Date(),
     }).where(and(eq(audienceContacts.id, contact.id), inArray(audienceContacts.status, ['subscribed', 'pending'])));
     const tags = [...new Set([...(Array.isArray(submission.tags) ? submission.tags as string[] : []), ...x.answers.tags])];
-    // Subscribed already: tag them now. Pending (double opt-in): the confirmation applies the row's tags.
-    const tagNow = contact.status === 'subscribed';
+    // Double opt-in: the confirmation applies the row's tags, even for someone already subscribed — only the
+    // inbox's owner may. Already confirmed between the two steps: apply them now.
+    const tagNow = contact.status === 'subscribed' && (!x.doubleOptIn || !!submission.tagsAppliedAt);
     if (tagNow && tags.length) await applyTagsByName(db, x.organisationId, contact.id, tags);
     await db.update(audienceFormSubmissions).set({
         answers: { ...(submission.answers as Record<string, unknown> ?? {}), ...x.answers.stored }, tags,
@@ -520,14 +522,15 @@ export default withLambda(async (event: HandlerEvent) => {
     // A two-step form (form-definition.ts secondStep). Step one is an ordinary sign-up with the email
     // address alone, asked for by `partial`; step two carries the token step one answered with.
     // ⚠️ The token goes out on EVERY step-one success, caught bots and suppressed addresses included —
-    // an answer without one would tell a stranger something about that address.
+    // an answer without one would tell a stranger something about that address. This first one names no
+    // stored sign-up, so it can write nothing; the real one replaces it once step one's row is in.
     const twoSteps = hasSecondStep(def);
     const stepTwo = twoSteps && !!body.continue;
     const stepOne = twoSteps && !stepTwo && body.partial === true;
     const emailField = def.fields.find((f) => f.type === 'email');
     if (stepOne) {
         const typed = normaliseEmail(String((body.answers && emailField && body.answers[emailField.id]) || '').slice(0, 300));
-        const token = mintContinueToken(form.id, typed);
+        const token = mintContinueToken(form.id, typed, null);
         // No signing secret here: the visitor simply finishes at step one.
         if (token) Object.assign(successBody, { continue: token, redirectUrl: null });
     }
@@ -575,11 +578,11 @@ export default withLambda(async (event: HandlerEvent) => {
         catch (err) { console.error('[audience-public] calculator prices unavailable', err); }
     }
     if (stepTwo) {
-        const email = readContinueToken(form.id, body.continue);
-        if (!email) return json(400, { error: 'This page has been open too long. Your email address is saved — sign up again to answer the questions.', code: 'continue_expired' }, origin);
-        const rest = validateAnswers(def, { ...rawAnswers, [emailField!.id]: email });
+        const opened = readContinueToken(form.id, body.continue);
+        if (!opened) return json(400, { error: 'This page has been open too long. Your email address is saved — sign up again to answer the questions.', code: 'continue_expired' }, origin);
+        const rest = validateAnswers(def, { ...rawAnswers, [emailField!.id]: opened.email });
         if (!rest.ok) return json(400, { error: rest.error }, origin);
-        try { await saveSecondStep(db, { organisationId: form.organisationId, formId: form.id, email, answers: rest.answers }); }
+        try { await saveSecondStep(db, { organisationId: form.organisationId, formId: form.id, doubleOptIn: form.doubleOptIn, ...opened, answers: rest.answers }); }
         catch (err) {
             console.error('[audience-public] second step failed', { formId: form.id }, err);
             return json(500, { error: 'Something went wrong. Please try again in a moment.' }, origin);
@@ -696,7 +699,7 @@ export default withLambda(async (event: HandlerEvent) => {
         // their confirmation will apply. Best effort: a missing table must not stop a sign-up.
         let submissionTags: string[] = answers.tags;
         try {
-            await db.insert(audienceFormSubmissions).values({
+            const [stored] = await db.insert(audienceFormSubmissions).values({
                 organisationId: orgId,
                 formId: form.id,
                 contactId,
@@ -706,7 +709,8 @@ export default withLambda(async (event: HandlerEvent) => {
                 tags: answers.tags,
                 pageUrl: sourceUrl,
                 surface,
-            });
+            }).returning({ id: audienceFormSubmissions.id });
+            if (stepOne && successBody.continue) successBody.continue = mintContinueToken(form.id, email, stored.id) ?? undefined;
         } catch (err) {
             console.error('[audience-public] submission record failed — has db/form-builder.sql been applied?', { formId: form.id }, err);
         }

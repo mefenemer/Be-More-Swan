@@ -33,8 +33,11 @@ const step = { heading: 'Nearly there', intro: 'Two minutes.', buttonLabel: 'Fin
 const pub = { logoUrl: null, senderName: 'Nod' };
 
 check('the token opens only for its form, its secret and its week, and hides the address', () => {
-    const now = 1_000_000, t = mintContinueToken(7, 'sam@example.com', now, 's')!;
-    assert.strictEqual(readContinueToken(7, t, now, 's'), 'sam@example.com');
+    const now = 1_000_000, t = mintContinueToken(7, 'sam@example.com', 42, now, 's')!;
+    assert.deepStrictEqual(readContinueToken(7, t, now, 's'), { email: 'sam@example.com', submissionId: 42 });
+    const none = mintContinueToken(7, 'sam@example.com', null, now, 's')!;
+    assert.strictEqual(readContinueToken(7, none, now, 's')!.submissionId, null);
+    assert.strictEqual(none.length, t.length, 'its length must not say whether anything was stored');
     assert.strictEqual(readContinueToken(8, t, now, 's'), null, 'another form');
     assert.strictEqual(readContinueToken(7, t, now, 'other'), null, 'another secret');
     assert.strictEqual(readContinueToken(7, t, now + CONTINUE_TTL_MS + 1, 's'), null, 'too old');
@@ -42,7 +45,7 @@ check('the token opens only for its form, its secret and its week, and hides the
     assert.strictEqual(readContinueToken(7, t.slice(0, 20) + flipped + t.slice(21), now, 's'), null, 'altered');
     for (const bad of [null, '', 'x', {}, 'a'.repeat(3000)]) assert.strictEqual(readContinueToken(7, bad, now, 's'), null);
     assert.ok(!Buffer.from(t, 'base64url').toString('latin1').includes('sam@'));
-    assert.strictEqual(mintContinueToken(7, 'sam@example.com', now, ''), null, 'no secret, no token');
+    assert.strictEqual(mintContinueToken(7, 'sam@example.com', 42, now, ''), null, 'no secret, no token');
 });
 
 check('a one-step form keeps its public view and its hash', () => {

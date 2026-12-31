@@ -34,6 +34,11 @@ check('sections belong to choices; a choice that does not exist, and a second sw
     assert.ok(!make([hero('A', 'maker')]).pages[0].sections[0].look?.audiences, 'no switch, no choices');
 });
 
+check('an id too long to aim a section at is replaced by one that works (review of #1180)', () => {
+    const d = make([{ type: 'switch', props: { options: [{ id: 'a'.repeat(30), label: 'Long one' }, { id: 'b', label: 'B' }] } }]);
+    assert.strictEqual((d.pages[0].sections[0].props as { options: { id: string }[] }).options[0].id, 'long-one');
+});
+
 check('no script, and nothing an example can send', () => {
     const html = renderSitePage(page, '/', ctx).html;
     assert.ok(!/<script(?! type="application\/ld\+json")|onclick=/i.test(html));

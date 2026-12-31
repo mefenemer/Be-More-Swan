@@ -93,12 +93,29 @@ async function main() {
             const r = await post({ continue: 'AAAA', answers: { f_name: 'X' } });
             assert.deepStrictEqual([r.status, r.body.code], [400, 'continue_expired']);
         });
+        await check('a token got without signing up writes nothing to an existing contact or its records', async () => {
+            const bot = await post({ partial: true, hp: 'x', answers: { f_email: 'sam@example.com' } });
+            const [c0] = await contacts('sam@example.com');
+            const rec = () => sql`SELECT id, answers, tags FROM audience_form_submissions WHERE contact_id = ${c0.id} ORDER BY id`;
+            const before = await rec();
+            assert.strictEqual((await post({ continue: bot.body.continue, answers: { f_name: 'Mallory', f_many: '1', f_kind: 'art' } })).status, 200);
+            assert.deepStrictEqual((await contacts('sam@example.com'))[0], c0);
+            assert.deepStrictEqual([...await rec()], [...before]);
+            assert.deepStrictEqual(await tagsOf(c0.id), ['Food', 'Waiting list']);
+        });
+        await check('double opt-in: step two never tags someone already subscribed without their click', async () => {
+            const { saveSecondStep } = await import('../netlify/functions/audience-public');
+            const { getDb } = await import('../db/client');
+            const [c] = await contacts('sam@example.com');
+            const [s] = await sql`INSERT INTO audience_form_submissions (organisation_id, form_id, contact_id, definition_hash, consent_text, answers, tags) VALUES (${org.id}, ${f.id}, ${c.id}, 'x', '', '{}', '[]') RETURNING id`;
+            await saveSecondStep(getDb(), { organisationId: org.id, formId: f.id, doubleOptIn: true, email: 'sam@example.com', submissionId: s.id, answers: { contact: {}, custom: {}, stored: {}, tags: ['Art'] } as never });
+            assert.deepStrictEqual(await tagsOf(c.id), ['Food', 'Waiting list']);
+        });
         await check('a page loaded before the form was split still signs up in one go', async () => {
             const r = await post({ answers: { f_email: 'old@example.com', f_name: 'Old' } });
             assert.ok(r.status === 200 && !r.body.continue, r.body.error);
             assert.strictEqual((await contacts('old@example.com'))[0].first_name, 'Old');
         });
-        void f;
     } finally {
         await sql`DELETE FROM organisations WHERE id = ${org.id}`.catch(() => {});
         await sql.end();

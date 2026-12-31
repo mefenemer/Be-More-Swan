@@ -756,7 +756,7 @@ export function cleanSection(type: unknown, rawProps: unknown, warn: (m: string)
                 const label = cleanText(o.label, LIMITS.tapLabel);
                 if (!label) return null;
                 // The id is what sections and links (?for=) refer to, so renaming an option keeps it.
-                const base = (typeof o.id === 'string' && AUDIENCE_RE.test(o.id) ? o.id : slugify(label).slice(0, 24).replace(/-+$/, '')) || 'option';
+                const base = (typeof o.id === 'string' && o.id.length <= 24 && AUDIENCE_RE.test(o.id) ? o.id : slugify(label).slice(0, 24).replace(/-+$/, '')) || 'option';
                 let id = base; let n = 2;
                 while (used.has(id)) id = `${base.slice(0, 21)}-${n++}`;
                 used.add(id);
