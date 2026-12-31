@@ -8,6 +8,8 @@
   const money = (p) => '£' + (p / 100).toLocaleString('en-GB', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices']];
+  /** The pink Add button is the one that belongs to the open tab. */
+  const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
   const PROJECT = { active: 'Active', on_hold: 'On hold', done: 'Done' };
   const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid' };
@@ -136,7 +138,7 @@
     document.getElementById('cw-tabs').innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" id="cw-tab-${k}" aria-controls="cw-root" class="cw-tab" data-cw-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${label}</button>`).join('');
     root.setAttribute('aria-labelledby', `cw-tab-${tab}`);
     document.getElementById('cw-add').innerHTML = data.clients.length
-      ? addBtn('client', 'Add client') + addBtn('invoice', 'Add invoice') + addBtn('task', 'Add task', '', 'btn-primary')
+      ? [['client', 'Add client'], ['invoice', 'Add invoice'], ['task', 'Add task']].map(([k, label]) => addBtn(k, label, '', k === MAIN_ADD[tab] ? 'btn-primary' : undefined)).join('')
       : '';
     root.innerHTML = views[tab]();
   }
