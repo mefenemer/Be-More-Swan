@@ -50,11 +50,11 @@ check('combining moves every page onto the home page in order, labels each page,
 
 check('combining is refused when the sections would not fit on one page, and on a one-page site already', () => {
     const many = normaliseSiteDefinition({ pages: [
-        { title: 'Home', slug: '', sections: Array.from({ length: 12 }, (_, i) => ({ type: 'text', props: { body: `a${i}` } })) },
-        { title: 'More', slug: 'more', sections: Array.from({ length: 12 }, (_, i) => ({ type: 'text', props: { body: `b${i}` } })) },
+        { title: 'Home', slug: '', sections: Array.from({ length: 22 }, (_, i) => ({ type: 'text', props: { body: `a${i}` } })) },
+        { title: 'More', slug: 'more', sections: Array.from({ length: 22 }, (_, i) => ({ type: 'text', props: { body: `b${i}` } })) },
     ] }).definition;
     const r = applySiteOperation(many, { op: 'combine_pages' }, { maxPages: 5 });
-    assert.ok(!r.ok && /up to 20 sections.*24.*Remove 4/.test(r.error));
+    assert.ok(!r.ok && /up to 40 sections.*44.*Remove 4/.test(r.error));
     const once = applySiteOperation(site(), { op: 'combine_pages' }, { maxPages: 5 });
     assert.ok(once.ok && !applySiteOperation(once.definition, { op: 'combine_pages' }, { maxPages: 5 }).ok);
 });
@@ -103,11 +103,12 @@ check('a hidden page leaves the menu but keeps its address; the home page cannot
 
 console.log('\nHow a section looks');
 
-check('the look is a closed set: unknown values fall back, columns only for grid sections, no background for the opening section', () => {
+check('the look is a closed set: unknown values fall back, columns only for grid sections, the opening section only plain or the main colour', () => {
     assert.deepStrictEqual(cleanLook({ background: 'red; display:none', columns: 7, menuLabel: '  Prices  ' }, 'features'), { background: 'auto', columns: 'auto', menuLabel: 'Prices' });
     assert.deepStrictEqual(cleanLook({ background: 'brand', columns: 3 }, 'features'), { background: 'brand', columns: 3, menuLabel: null });
     assert.strictEqual(cleanLook({ columns: 3 }, 'text').columns, 'auto');
-    assert.strictEqual(cleanLook({ background: 'brand' }, 'hero').background, 'auto');
+    assert.strictEqual(cleanLook({ background: 'soft' }, 'hero').background, 'auto');
+    assert.strictEqual(cleanLook({ background: 'brand' }, 'hero').background, 'brand');
 });
 
 check('backgrounds and columns are drawn; a text picture sits beside the words and is ownership-checked', () => {

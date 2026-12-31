@@ -26,7 +26,7 @@ export function wordsOf(s: Section): Words | null {
         case 'faq': return { heading: p.heading ?? '', items: items(p.items, ['q', 'a']) };
         case 'cta': return { heading: p.heading ?? '', body: p.body ?? '', button: p.button?.label ?? '' };
         case 'contact': case 'booking': case 'hours': case 'reviews': case 'gallery': case 'signup': case 'social_feed': case 'blog_posts': case 'listings': case 'stays': return { heading: p.heading ?? '', intro: p.intro ?? '' };
-        default: return null;   // products, menu, testimonials: the owner's own, never rewritten
+        default: return null;   // products, menu, testimonials, the switch and tappable examples: the owner's own, never rewritten
     }
 }
 

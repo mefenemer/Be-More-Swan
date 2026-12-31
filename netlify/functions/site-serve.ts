@@ -21,7 +21,7 @@ import { eq } from 'drizzle-orm';
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { getDb } from '../../db/client';
 import { sites } from '../../db/schema';
-import { renderRobots, renderSiteBlogIndex, renderSiteBlogPost, renderSitemap, renderSiteNotice, renderSitePage, esc, BOOK_PATH, BOOKING_PAGE_PATH, BUY_ACTION, FORM_ACTION, FORM_SENT_PATH, REVIEW_PATH, LISTING_POST_PATH, renderSiteListing, renderSiteStay, renderSiteShell, renderSiteProduct, renderSiteBasket } from '../../src/utils/site-render';
+import { renderRobots, renderSiteBlogIndex, renderSiteBlogPost, renderSitemap, renderSiteNotice, renderSitePage, renderSiteSecondStep, esc, BOOK_PATH, BOOKING_PAGE_PATH, BUY_ACTION, FORM_ACTION, FORM_SENT_PATH, REVIEW_PATH, LISTING_POST_PATH, renderSiteListing, renderSiteStay, renderSiteShell, renderSiteProduct, renderSiteBasket } from '../../src/utils/site-render';
 import { productPagePath, productRoute, productSections } from '../../src/utils/site-product-page';
 import { basketCount, basketOnCached, loadBasket, priceBasket, withBasket, BASKET_PATH } from '../../src/utils/shop-basket';
 import { deliveryApplies, deliveryWords, loadDelivery, poundsPriced, termsDeliveryChoices } from '../../src/utils/shop-delivery';
@@ -263,6 +263,7 @@ async function serve(event: Parameters<Parameters<typeof withLambda>[0]>[0], res
             subscribe: (payload, meta) => subscribeInProcess(payload, meta, app),
         });
         if (outcome.kind === 'sent') return { statusCode: 303, headers: { Location: outcome.location, 'Cache-Control': 'no-store' } as Record<string, string>, body: '' };
+        if (outcome.kind === 'more') return { statusCode: 200, headers: headers('text/html; charset=utf-8', 'no-store'), body: renderSiteSecondStep(definition, ctx, outcome) };
         return { statusCode: outcome.status, headers: headers('text/html; charset=utf-8', 'no-store'), body: renderSiteNotice(definition, ctx, outcome.title, outcome.message, { label: 'Go back', path: outcome.backPath }) };
     }
     // ── The basket (shop-basket.ts): Shopkeeper workspaces only, carried in the address as ?b=<id> ──
