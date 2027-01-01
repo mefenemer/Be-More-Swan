@@ -13,7 +13,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
 import { applyClientCard } from '../src/utils/client-chat';
-import { clientFromWonDeal, loadContactClient, loadLinkedContacts, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
+import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
@@ -132,6 +132,30 @@ async function main() {
             assert.ok((await loadLinkedContacts(db, A)).some((x) => x.id === d && x.clientId === id));
             await saveClient(db, A, { name: 'Eve', email: 'eve@y.test' });
             assert.strictEqual((await sql`SELECT 1 FROM audience_contacts WHERE email = 'eve@y.test'`).length, 0);
+        });
+        await check('someone who wrote in or booked becomes a client, in the Audience or not', async () => {
+            const p = { name: 'Fay', email: 'Fay@site.test' };
+            const before = await loadPersonClient(db, A, p);
+            assert.deepStrictEqual([before.client, before.contact.id, before.contact.email], [null, null, 'fay@site.test']);
+            const ids = await Promise.all([1, 2].map(() => makeClientFromContact(db, A, { person: p, name: 'Fay', email: p.email })));
+            assert.strictEqual(ids[0], ids[1], 'a double press makes one client');
+            assert.strictEqual((await loadPersonClient(db, A, p)).client!.id, ids[0]);
+            assert.strictEqual((await loadPersonClient(db, B, p)).client, null);
+            assert.strictEqual((await sql`SELECT 1 FROM audience_contacts WHERE email = 'fay@site.test'`).length, 0, 'never added to the Audience');
+            for (let i = 0; i < 2; i++) await makeClientFromContact(db, A, { person: { name: 'Gus', email: 'gus@site.test' }, clientId: ids[0] });
+            const fay = (await loadClientWork(db, A)).clients.find((c) => c.id === ids[0])!;
+            assert.deepStrictEqual([fay.email, fay.notes], [p.email, 'Also: Gus, gus@site.test'], 'kept on the client, once');
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Gus', email: 'gus@site.test' })).client!.id, ids[0], 'and known next time');
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Us', email: 'us@site.test' })).client, null, 'only the whole address counts');
+            const named = await saveClient(db, A, { name: 'Named', contactName: 'Ann' });
+            await makeClientFromContact(db, A, { person: { name: 'Jo', email: 'jo@site.test' }, clientId: named });
+            assert.strictEqual((await loadClientWork(db, A)).clients.find((c) => c.id === named)!.email, null, 'Jo’s email isn’t put beside Ann');
+            const edited = await makeClientFromContact(db, A, { person: { name: 'Kit', email: 'kit@site.test' }, name: 'Kit', email: 'accounts@kit.test' });
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Kit', email: 'kit@site.test' })).client!.id, edited);
+            await assert.rejects(makeClientFromContact(db, B, { person: { name: 'x', email: 'x@site.test' }, clientId: ids[0] }), /could not be found/);
+            const hal = await person(A, 'hal@site.test');
+            const made = await makeClientFromContact(db, A, { person: { name: 'Hal', email: 'hal@site.test' }, name: 'Hal' });
+            assert.ok((await loadLinkedContacts(db, A)).some((c) => c.id === hal && c.clientId === made), 'an Audience contact is linked');
         });
         await check('a won deal makes a client and a project with its value, once', async () => {
             const deal = { name: 'Gull Ltd', contactName: 'Gia', email: 'gia@gull.test', projectName: 'First project', valueGbp: 4800.5 };

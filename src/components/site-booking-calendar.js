@@ -126,8 +126,10 @@
     const options = b.status === 'pending'
       ? [{ label: 'Confirm it', description: 'They get a confirmation email with a calendar invite.', value: 'confirm' }, { label: 'Decline it', description: 'They are told you can\'t do that time. Any deposit is refunded.', value: 'decline' }]
       : [{ label: 'Cancel it', description: 'They are told it is cancelled. Any deposit is refunded.', value: 'cancel' }];
+    if (window._clientsOn) options.push({ label: 'Make them a client', description: 'Adds them to your Clients page. They aren\'t told.', value: 'client' });
     const decision = await window.choiceModal(lines, options, { title: 'Booking', cancelLabel: 'Close' });
     if (!decision) return;
+    if (decision === 'client') { window.ClientLink?.fromPerson({ name: b.customerName, email: b.customerEmail }); return; }
     if (decision === 'cancel') {
       const sure = await window.confirmModal(`Cancel ${esc(b.customerName)}'s booking? They will be emailed.`, { title: 'Cancel this booking?', confirmLabel: 'Cancel booking', cancelLabel: 'Keep it' });
       if (!sure) return;

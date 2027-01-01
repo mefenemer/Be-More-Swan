@@ -1373,7 +1373,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
           <div class="mt-2 flex flex-wrap items-center gap-2">${btn(`data-site-enquiry="${esc(q.id)}" data-done="${q.status === 'new' ? '1' : '0'}"`, q.status === 'new' ? 'Mark as dealt with' : 'Mark as new')}
             ${q.audienceStatus === 'subscribed' ? '<span class="text-xs font-bold text-green-700">In your Audience</span>'
               : q.audienceStatus ? `<span class="text-xs text-gray-500">In your Audience · ${esc(q.audienceStatus)}</span>`
-              : btn(`data-site-enquiry-audience="${esc(q.id)}"`, 'Add to Audience')}</div>
+              : btn(`data-site-enquiry-audience="${esc(q.id)}"`, 'Add to Audience')}
+            ${window._clientsOn ? btn(`data-site-make-client="enquiries" data-id="${esc(q.id)}"`, 'Make a client') : ''}</div>
         </li>`).join('')}</ul>
       ${list.length > shown.length ? `<div class="mt-3">${btn('data-site-enquiries-more', `Show more (${list.length - shown.length})`)}</div>` : ''}`);
   }
@@ -1674,6 +1675,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         ${!past && (x.status === 'pending' || x.status === 'confirmed') ? `<div class="flex flex-wrap gap-2 mt-2">
           ${x.status === 'pending' ? btn(`data-site-booking="${esc(x.id)}" data-decision="confirm"`, 'Confirm', true) + btn(`data-site-booking="${esc(x.id)}" data-decision="decline"`, 'Decline') : ''}
           ${x.status === 'confirmed' ? btn(`data-site-booking="${esc(x.id)}" data-decision="cancel"`, 'Cancel booking') : ''}</div>` : ''}
+        ${window._clientsOn && (x.status === 'pending' || x.status === 'confirmed') ? `<div class="mt-2">${btn(`data-site-make-client="bookings" data-id="${esc(x.id)}"`, 'Make a client')}</div>` : ''}
       </li>`;
     }).join('')}</ul>`);
   }
@@ -2855,6 +2857,13 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
         state.data = await post({ action: 'get', assistantId: state.assistantId });
       } catch (err) { state.note = { text: err.message, tone: 'error' }; }
       await loadEnquiries();
+      return;
+    }
+    const toClient = t('[data-site-make-client]');
+    if (toClient) {
+      const bookings = toClient.dataset.siteMakeClient === 'bookings';
+      const x = ((bookings ? state.bookings : state.enquiries) || []).find((r) => String(r.id) === toClient.dataset.id);
+      if (x) window.ClientLink?.fromPerson(bookings ? { name: x.customerName, email: x.customerEmail } : { name: x.name, email: x.email });
       return;
     }
     const toAud = t('[data-site-enquiry-audience]');

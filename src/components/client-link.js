@@ -1,6 +1,7 @@
 // src/components/client-link.js
 // An Audience contact who becomes a client (src/utils/client-contacts.ts, through netlify/functions/client-work.ts).
 //   window.ClientLink.mount(slot, contactId, onChange)   the "Client" line on the Audience contact panel
+//   window.ClientLink.fromPerson({ name, email })        "Make a client" on a website enquiry or a booking
 //   window.ClientLink.askAgain(contactId)                the "Ask to re-subscribe" dialog, also used by clients.js
 // Shown only where the Clients page is on (window._clientsOn, set by clients.js). All server values are escaped.
 (function () {
@@ -39,7 +40,7 @@
       ${clients.length ? `<label class="block text-xs font-bold text-gray-700">Client<select name="clientId" class="${INPUT} mt-1 font-normal"><option value="">A new client</option>${clients.map((x) => `<option value="${x.id}" ${x.id === likelyId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
       ${likelyId ? '<p class="text-xs text-gray-600" data-cl-likely>This looks like a client you already have. Choose “A new client” if it isn’t.</p>' : ''}
       <div class="space-y-3" data-cl-new>${field('Client name', 'name', c.company || c.name || c.email, 'maxlength="160"')}${field('Contact person', 'contactName', c.name, 'maxlength="160"')}${field('Email', 'email', c.email, 'type="email" maxlength="254"')}</div>
-      <p class="text-xs text-gray-600">They stay in your Audience with the tag “Client”. Whether they get your emails doesn’t change.</p>
+      <p class="text-xs text-gray-600">${c.id ? 'They stay in your Audience with the tag “Client”. Whether they get your emails doesn’t change.' : 'They aren’t in your Audience, and this doesn’t add them.'}</p>
       <p class="text-sm text-red-700" role="alert" data-cl-error></p>
       <div class="flex justify-end gap-2"><button type="button" data-cl-close class="btn-secondary ${BTN}">Cancel</button><button type="submit" class="btn-primary ${BTN}">Save</button></div></form>`);
     const form = back.querySelector('form');
@@ -53,11 +54,19 @@
       e.preventDefault();
       const save = form.querySelector('[type=submit]'); save.disabled = true;
       try {
-        await call('', { action: 'make_client', contactId: c.id, ...Object.fromEntries(new FormData(form)) });
+        await call('', { action: 'make_client', ...(c.id ? { contactId: c.id } : { person: { name: c.name, email: c.email } }), ...Object.fromEntries(new FormData(form)) });
       } catch (err) { back.querySelector('[data-cl-error]').textContent = err.message; save.disabled = false; return; }
       close(); window.showToast?.('Saved to Clients.', { icon: '✓' }); onSaved();
       if (c.status === 'unsubscribed') askAgain(c.id);
     });
+  }
+
+  /** Someone who wrote in or booked, in the Audience or not. Already a client: it opens that client. */
+  async function fromPerson(person) {
+    let info;
+    try { info = await call('', { action: 'find_person', name: person.name, email: person.email }); } catch (err) { window.alertModal?.(esc(err.message)); return; }
+    if (info.client) { window.showToast?.(`Already a client: ${info.client.name}.`, { icon: '✓' }); openClient(info.client.id); return; }
+    makeClient(info, () => {});
   }
 
   /** The link is shown, never sent: someone who unsubscribed can't be emailed to ask them back (ICO). */
@@ -98,5 +107,5 @@
     };
   }
 
-  window.ClientLink = { mount, askAgain };
+  window.ClientLink = { mount, fromPerson, askAgain };
 })();
