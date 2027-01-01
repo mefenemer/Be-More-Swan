@@ -9,6 +9,7 @@
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
+//   GET  ?report=1&month=YYYY-MM        → { month, months, total, before, clients, assistants }   (the Reports tab; rules in src/config/client-report.ts)
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
 //   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
@@ -40,6 +41,7 @@ import { getDb } from '../../db/client';
 import { users } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
+import { loadAssistantWork, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
@@ -119,6 +121,10 @@ export default withLambda(async (event) => {
             }
             const q = event.queryStringParameters ?? {};
             if (q.contact) return json(200, { ...await loadContactClient(db, orgId, q.contact), canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+            if (q.report) {
+                const report = await loadReport(db, orgId, ctx.assistantAccess, q.month);
+                return json(200, { ...report, assistants: await loadAssistantWork(db, orgId, report.month, ctx.assistantAccess) });
+            }
             if (q.older) return json(200, { invoices: await loadOlderInvoices(db, orgId, paidSince()) });
             if (q.invoice_pdf) {
                 // It shows the business's bank details.
@@ -201,7 +207,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql or db/z-client-invoice-pay.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql or db/z-client-reports.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

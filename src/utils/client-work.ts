@@ -7,10 +7,11 @@
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import { assistantRecords, mailboxMessages, mentorReviews, userOrganisations, users, workClients, workInvoices, workProjects, workTasks } from '../../db/schema';
 import {
-    CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask,
+    CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask, ukToday,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
 } from '../config/client-work';
 import { readLines, totalsOf } from '../config/client-invoice';
+import { logHours, type HoursChange } from '../config/client-report';
 import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { closePayPage } from './client-invoice-pay';
 import { contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
@@ -160,7 +161,11 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
     const v = readProject(b);
     await ownClient(db, orgId, v.clientId);
     return db.transaction(async (tx: Db) => {
-        const saved = await upsert(tx, workProjects, orgId, id, { ...v, hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
+        // What changed, and when, for the monthly report. A new project's hours may be from earlier months, so they aren't logged.
+        const [old] = id ? await tx.select({ hours: workProjects.hoursSpent, log: workProjects.hoursLog }).from(workProjects)
+            .where(and(eq(workProjects.id, id), eq(workProjects.organisationId, orgId))).for('update') : [];
+        const hoursLog = old ? { hoursLog: logHours(old.log as HoursChange[], old.hours === null ? null : Number(old.hours), v.hoursSpent, ukToday()) } : {};
+        const saved = await upsert(tx, workProjects, orgId, id, { ...v, ...hoursLog, hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
         if (id) {
             // A project moved to another client takes its tasks and invoices with it.
             // An invoice already sent stays with the client it went to, and leaves the project instead.
