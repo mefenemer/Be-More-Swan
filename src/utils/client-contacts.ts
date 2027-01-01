@@ -125,9 +125,16 @@ async function contactByEmail(db: Db, orgId: number, email: string): Promise<num
     return c?.id ?? null;
 }
 
+/** How someone outside the Audience is kept in a client's notes: one line, which clientByEmail finds again. */
+const personLine = (p: { name: string; email: string }) => `Also: ${[p.name, p.email].filter(Boolean).join(', ')}`;
+
+/** The client with this email, as its own or on a personLine in its notes. */
 async function clientByEmail(db: Db, orgId: number, email: string): Promise<{ id: number; name: string } | null> {
     const [c] = await db.select({ id: workClients.id, name: workClients.name }).from(workClients)
-        .where(and(eq(workClients.organisationId, orgId), sql`lower(${workClients.email}) = ${email}`)).orderBy(workClients.id).limit(1);
+        .where(and(eq(workClients.organisationId, orgId), or(
+            sql`lower(${workClients.email}) = ${email}`,
+            sql`strpos(chr(10) || lower(${workClients.notes}) || chr(10), ${` ${email}`} || chr(10)) > 0`,
+        ))).orderBy(sql`(lower(${workClients.email}) = ${email}) DESC NULLS LAST`, workClients.id).limit(1);
     return c ?? null;
 }
 
@@ -155,15 +162,16 @@ async function makeClientFromPerson(db: Db, orgId: number, b: Body): Promise<num
         const already = await clientByEmail(tx, orgId, p.email);
         if (already) return already.id;
         const chosen = cleanId(b.clientId);
-        if (!chosen) return saveClient(tx, orgId, { name: b.name, contactName: b.contactName, email: b.email });
+        const line = personLine(p);
+        // Saved with a different email: the one they wrote from is kept, so they're known next time.
+        if (!chosen) return saveClient(tx, orgId, { name: b.name, contactName: b.contactName, email: b.email, notes: normaliseEmail(String(b.email ?? '')) === p.email ? null : line });
         const [own] = await tx.select({ id: workClients.id, email: workClients.email, contactName: workClients.contactName, notes: workClients.notes }).from(workClients)
             .where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId))).limit(1).for('update');
         if (!own) throw new ClientWorkError('That client could not be found.', 404);
-        const line = `Also: ${[p.name, p.email].filter(Boolean).join(', ')}`;
         const notes = own.notes ? `${own.notes}\n${line}` : line;
-        if (own.email && !own.notes?.includes(p.email) && [...notes].length > MAX_NOTES) throw new ClientWorkError('That client’s notes are full. Add this person to them by hand.');
-        const set = !own.email ? { email: p.email, contactName: own.contactName || p.name || null } : own.notes?.includes(p.email) ? null : { notes };
-        if (set) await tx.update(workClients).set({ ...set, updatedAt: new Date() }).where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId)));
+        const asContact = !own.email && !own.contactName;
+        if (!asContact && [...notes].length > MAX_NOTES) throw new ClientWorkError('That client’s notes are full. Add this person to them by hand.');
+        await tx.update(workClients).set({ ...(asContact ? { email: p.email, contactName: p.name || null } : { notes }), updatedAt: new Date() }).where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId)));
         return chosen;
     });
 }

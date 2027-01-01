@@ -145,6 +145,13 @@ async function main() {
             for (let i = 0; i < 2; i++) await makeClientFromContact(db, A, { person: { name: 'Gus', email: 'gus@site.test' }, clientId: ids[0] });
             const fay = (await loadClientWork(db, A)).clients.find((c) => c.id === ids[0])!;
             assert.deepStrictEqual([fay.email, fay.notes], [p.email, 'Also: Gus, gus@site.test'], 'kept on the client, once');
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Gus', email: 'gus@site.test' })).client!.id, ids[0], 'and known next time');
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Us', email: 'us@site.test' })).client, null, 'only the whole address counts');
+            const named = await saveClient(db, A, { name: 'Named', contactName: 'Ann' });
+            await makeClientFromContact(db, A, { person: { name: 'Jo', email: 'jo@site.test' }, clientId: named });
+            assert.strictEqual((await loadClientWork(db, A)).clients.find((c) => c.id === named)!.email, null, 'Jo’s email isn’t put beside Ann');
+            const edited = await makeClientFromContact(db, A, { person: { name: 'Kit', email: 'kit@site.test' }, name: 'Kit', email: 'accounts@kit.test' });
+            assert.strictEqual((await loadPersonClient(db, A, { name: 'Kit', email: 'kit@site.test' })).client!.id, edited);
             await assert.rejects(makeClientFromContact(db, B, { person: { name: 'x', email: 'x@site.test' }, clientId: ids[0] }), /could not be found/);
             const hal = await person(A, 'hal@site.test');
             const made = await makeClientFromContact(db, A, { person: { name: 'Hal', email: 'hal@site.test' }, name: 'Hal' });
