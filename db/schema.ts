@@ -7941,7 +7941,7 @@ export const workClientContacts = pgTable("work_client_contacts", {
 export const workClientItems = pgTable("work_client_items", {
   id: serial().primaryKey(),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
-  clientId: integer("client_id").notNull().references(() => workClients.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").references(() => workClients.id, { onDelete: "cascade" }),
   aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "set null" }),
   itemKey: text("item_key").notNull(),
   title: text("title").notNull(),

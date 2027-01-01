@@ -274,11 +274,12 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
 /** Add an approved meeting's action items to the task list, once each. Never throws: approval must not fail on it. */
 export async function addMeetingTasks(db: Db, orgId: number, meetingRecordId: number, items: ReadonlyArray<{ description: string; assignee?: string | null; dueDate?: string | null }>): Promise<number> {
     try {
-        if (!items.length || !(await isClientWorkEnabled(orgId))) return 0;
+        if (!(await isClientWorkEnabled(orgId))) return 0;
+        // First, so a meeting with no action items is linked too. A failed look-up adds the tasks without a client.
+        const clientId = await clientOfMeeting(db, orgId, meetingRecordId).catch((err) => { console.error('[client-work] meeting not linked to a client (non-fatal)', err instanceof Error ? err.message : err); return null; });
+        if (!items.length) return 0;
         const team = await db.select({ first: users.firstName, last: users.lastName }).from(userOrganisations)
             .innerJoin(users, eq(users.id, userOrganisations.userId)).where(eq(userOrganisations.organisationId, orgId));
-        // A failed look-up adds the tasks without a client, as before.
-        const clientId = await clientOfMeeting(db, orgId, meetingRecordId).catch((err) => { console.error('[client-work] meeting not linked to a client (non-fatal)', err instanceof Error ? err.message : err); return null; });
         const names: string[] = team.flatMap((u: any) => [u.first ?? '', `${u.first ?? ''} ${u.last ?? ''}`]);
         const added = await db.insert(workTasks).values(items.map((i) => ({
             organisationId: orgId, title: [...i.description].slice(0, 500).join(''), source: 'meeting', clientId, meetingRecordId, meetingText: i.description,

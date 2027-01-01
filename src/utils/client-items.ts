@@ -28,7 +28,7 @@ export async function loadLinkedItems(db: Db, orgId: number, access: AssistantAc
     const rows = await db.select().from(workClientItems)
         .where(and(eq(workClientItems.organisationId, orgId), ...(range ? [gte(workClientItems.happenedAt, range.from), lt(workClientItems.happenedAt, range.until)] : [])))
         .orderBy(desc(workClientItems.happenedAt), desc(workClientItems.id)).limit(range ? 5000 : MAX_LINKED);
-    return rows.filter((r: any) => mayUse(access, r.aiAssistantId)).map((r: any) => ({ key: r.itemKey, clientId: r.clientId, title: r.title, at: new Date(r.happenedAt).toISOString() }));
+    return rows.filter((r: any) => r.clientId !== null && mayUse(access, r.aiAssistantId)).map((r: any) => ({ key: r.itemKey, clientId: r.clientId, title: r.title, at: new Date(r.happenedAt).toISOString() }));
 }
 
 /** What the assistants did in the last two weeks, each with its client. One that can't be read is left out and named. */
@@ -52,8 +52,8 @@ export async function loadWork(db: Db, orgId: number, access: AssistantAccess, d
     return { items, unread };
 }
 
-/** Link a meeting's own tasks too: those with no client yet, or still with the client it was linked to before. */
-async function moveMeetingTasks(tx: Db, orgId: number, key: string, before: number | null, clientId: number): Promise<void> {
+/** A meeting's own tasks go with it: those with no client yet, or still with the client it was linked to before. */
+async function moveMeetingTasks(tx: Db, orgId: number, key: string, before: number | null, clientId: number | null): Promise<void> {
     const record = recordOf(key);
     if (!record) return;
     await tx.update(workTasks).set({ clientId, updatedAt: new Date() }).where(and(
@@ -73,7 +73,11 @@ export async function linkWork(db: Db, orgId: number, b: Body, access: Assistant
     const clientId = cleanId(b.clientId);
     if (!clientId) {
         if (b.clientId !== null && b.clientId !== '') throw new ClientWorkError('That client could not be found.', 404);
-        if (old) await db.delete(workClientItems).where(and(eq(workClientItems.id, old.id), eq(workClientItems.organisationId, orgId)));
+        // Kept without a client, so the next approval of a meeting doesn't link it again.
+        if (old?.clientId) await db.transaction(async (tx: Db) => {
+            await tx.update(workClientItems).set({ clientId: null }).where(and(eq(workClientItems.id, old.id), eq(workClientItems.organisationId, orgId)));
+            await moveMeetingTasks(tx, orgId, key, old.clientId, null);
+        });
         return;
     }
     const [client] = await db.select({ id: workClients.id }).from(workClients).where(and(eq(workClients.id, clientId), eq(workClients.organisationId, orgId))).limit(1);
@@ -95,7 +99,7 @@ export async function linkWork(db: Db, orgId: number, b: Body, access: Assistant
     });
 }
 
-/** The client an approved meeting is for: the one it is linked to, or the one its title names (and links it). */
+/** The client an approved meeting is for: the one it is linked to, or the one its title names (and links it). One unlinked by hand stays so. */
 export async function clientOfMeeting(db: Db, orgId: number, recordId: number): Promise<number | null> {
     const key = `rec-${recordId}`;
     const [linked] = await db.select({ clientId: workClientItems.clientId }).from(workClientItems)

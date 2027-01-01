@@ -157,7 +157,7 @@ export default withLambda(async (event) => {
                 // Its chat sits beside the page. The page works without it.
                 findMentor(db, orgId).catch(() => null),
                 loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
-                loadLinkedItems(db, orgId, ctx.assistantAccess),
+                loadLinkedItems(db, orgId, ctx.assistantAccess).catch((err) => { console.error('[client-work] linked work unreadable (non-fatal)', err); return []; }),
                 loadInvoiceSettings(db, orgId),
                 connectAccountFor(db, orgId).catch(() => null),
             ]);

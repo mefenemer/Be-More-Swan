@@ -378,7 +378,10 @@ async function main() {
             await go({ clientId: null }, B);
             assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1);
             await go({ clientId: null });
-            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 0);
+            assert.deepStrictEqual([(await loadLinkedItems(db, A, null)).length, await taskClient()], [0, null]);
+            await go({ clientId: client });
+            assert.strictEqual(await taskClient(), client, 'it can be linked again');
+            await go({ clientId: null });
         });
         await check('an approved meeting named after one client is theirs, with its tasks', async () => {
             const cl = await saveClient(db, A, { name: 'Quayside Yoga', email: 'Hi@Quay.test' });
@@ -387,6 +390,14 @@ async function main() {
             assert.strictEqual((await loadClientWork(db, A)).tasks.find((t) => t.title === 'Send timetable')!.clientId, cl);
             assert.deepStrictEqual((await loadLinkedItems(db, A, null)).map((l) => [l.key, l.clientId]), [[`rec-${m.id}`, cl]]);
             assert.strictEqual((await clientsByEmail(db, A)).get('hi@quay.test'), cl);
+            // Unlinked by hand: sending the meeting again leaves it so.
+            await linkWork(db, A, { key: `rec-${m.id}`, clientId: null }, null);
+            await addMeetingTasks(db, A, m.id, [{ description: 'Send timetable' }, { description: 'Book hall' }]);
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 0);
+            assert.deepStrictEqual((await loadClientWork(db, A)).tasks.filter((t) => ['Send timetable', 'Book hall'].includes(t.title)).map((t) => t.clientId), [null, null]);
+            const [q] = await sql`INSERT INTO assistant_records (organisation_id, ai_assistant_id, record_type, title, data) VALUES (${A}, 7, 'meeting', 'Quayside Yoga hello', '{}') RETURNING id`;
+            await addMeetingTasks(db, A, q.id, []);
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1, 'a meeting with no tasks is linked too');
             await saveClient(db, A, { name: 'Quayside Two', email: 'hi@quay.test' });
             assert.ok(!(await clientsByEmail(db, A)).has('hi@quay.test'));
         });
