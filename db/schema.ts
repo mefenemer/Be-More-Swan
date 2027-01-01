@@ -7946,6 +7946,7 @@ export const workProjects = pgTable("work_projects", {
   dueDate: date("due_date"),
   feePence: integer("fee_pence"),
   hoursSpent: numeric("hours_spent", { precision: 8, scale: 2 }),
+  hoursLog: jsonb("hours_log").notNull().default([]),        // db/z-client-reports.sql: HoursChange[] (src/config/client-report.ts)
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [

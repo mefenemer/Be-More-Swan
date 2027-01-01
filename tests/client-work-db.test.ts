@@ -16,6 +16,8 @@ import { closePayPage, invoicePaid, invoiceRefunded, payLinks, payPath, payView,
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../src/utils/client-invoice';
 import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
+import { ukToday } from '../src/config/client-work';
+import { loadReport } from '../src/utils/client-report';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
@@ -327,6 +329,26 @@ async function main() {
             const stopped = await link('stop@z.test', 'unsubscribed');
             await sql`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${A}, 'stop@z.test', 'unsubscribe', 'manual')`;
             await assert.rejects(resubscribeLink(db, A, stopped, 'https://x.test'), /stop contacting/);
+        });
+        await check('the monthly report adds up what was saved, for this workspace only', async () => {
+            const D = 990_094; const E = 990_095; const today = ukToday(); const month = today.slice(0, 7);
+            const cl = await saveClient(db, D, { name: 'Oak & Ivy' });
+            const p = { clientId: cl, name: 'Shop', fee: '900' };
+            const id = await saveProject(db, D, { ...p, hoursSpent: '10' });
+            await saveProject(db, D, { ...p, id, hoursSpent: '12.5' });
+            await saveProject(db, D, { ...p, id, hoursSpent: '12' });
+            const t = await saveTask(db, D, { title: 'Photos', projectId: id });
+            await setTaskDone(db, D, { id: t, done: true });
+            const paid = await saveInvoice(db, D, { clientId: cl, amount: '250' });
+            await setInvoiceStatus(db, D, { id: paid, status: 'paid' });
+            await saveInvoice(db, D, { clientId: cl, amount: '80', status: 'sent', dueDate: '2026-01-01' });
+            await saveInvoice(db, D, { clientId: cl, amount: '999' });
+            const r = await loadReport(db, D, null, month);
+            assert.deepStrictEqual(r.total, { tasks: 1, received: 0, hours: 2, hoursLogged: true, inPence: 25_000, owedPence: 8_000, overduePence: 8_000 });
+            assert.deepStrictEqual([r.clients.length, r.clients[0].name, r.clients[0].projects, r.months.length], [1, 'Oak & Ivy', [{ name: 'Shop', hours: 2 }], 12]);
+            const old = await loadReport(db, D, null, r.months[3]);
+            assert.deepStrictEqual([old.total.inPence, old.total.tasks, old.total.owedPence], [0, 0, 8_000]);
+            assert.strictEqual((await loadReport(db, E, null, month)).clients.length, 0);
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

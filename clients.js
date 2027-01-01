@@ -1,4 +1,4 @@
-// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices, Assistants and Advice.
+// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices, Assistants, Reports and Advice.
 // Reads and saves through netlify/functions/client-work.ts, which decides what belongs in Today
 // (src/config/client-work.ts buildToday). Behind the client_work feature flag: bmsClientsNav shows the
 // side-menu item only where the server says it is on.
@@ -7,7 +7,7 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (p) => '£' + (p / 100).toLocaleString('en-GB', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['assistants', 'Assistants'], ['advice', 'Advice']];
+  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['assistants', 'Assistants'], ['reports', 'Reports'], ['advice', 'Advice']];
   /** The pink Add button is the one that belongs to the open tab. */
   const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
@@ -267,6 +267,53 @@
       <div class="cw-grid" style="margin-top:1rem">${card('What each project earns', rates + gaps)}${share}</div>`;
   };
 
+  // ── Reports: one month's work done, hours and money, for the whole business and each client ─────────
+  let report = null; let reportMonth = ''; let reportAsk = 0;
+  const monthName = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const many = (n, one) => `${n.toLocaleString('en-GB')} ${one}${n === 1 ? '' : 's'}`;
+
+  views.reports = () => {
+    if (!report) return empty('Loading…');
+    if (report.error) return `<p class="cw-empty cw-late">${esc(report.error)}</p>`;
+    const { total: t, before: b } = report;
+    const last = monthName(addMonth(report.month, -1));
+    const stat = (label, value, note, late) => `<div class="cw-card"><p class="cw-meta">${label}</p><p class="cw-stat">${esc(value)}</p><p class="cw-meta ${late ? 'cw-late' : ''}">${esc(note)}</p></div>`;
+    const list = (title, rows) => (rows.length ? `<h3 class="cw-sub">${title}</h3>${rows.map(([what, meta]) => `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(what)}</span><p class="cw-meta">${esc(meta)}</p></div></div>`).join('')}` : '');
+    const one = (c) => {
+      const line = [c.tasks ? `${many(c.tasks, 'task')} done` : '', c.hoursLogged ? many(c.hours, 'hour') : '', c.inPence || c.payments.length ? `${money(c.inPence)} in` : '', c.owedPence ? `${money(c.owedPence)} owed now` : ''].filter(Boolean).join(' · ');
+      const detail = list('Work done', c.done.filter((d) => !d.theirs).map((d) => [d.title, [d.project, day(d.on)].filter(Boolean).join(' · ')]))
+        + list('Received from others', c.done.filter((d) => d.theirs).map((d) => [d.title, [d.project, day(d.on)].filter(Boolean).join(' · ')]))
+        + list('Hours', c.projects.map((p) => [p.name, many(p.hours, 'hour')]))
+        + list('Money in', c.payments.map((p) => [money(p.pence), [p.reference, day(p.on), p.refundedPence ? `after ${money(p.refundedPence)} refunded` : ''].filter(Boolean).join(' · ')]));
+      const head = `<div class="cw-main"><h3 class="cw-title">${esc(c.name)}</h3><p class="cw-meta">${esc(line || 'Nothing finished')}${c.overduePence ? ` · <span class="cw-late">${esc(`${money(c.overduePence)} overdue`)}</span>` : ''}</p></div>`;
+      return detail ? `<details class="cw-report" style="border-top:1px solid #f3f4f6"><summary>${head}</summary><div style="padding:0 0 .75rem 1.25rem">${detail}</div></details>` : `<div class="cw-row" style="padding-left:1.25rem">${head}</div>`;
+    };
+    const team = report.assistants.map((a) => `<div class="cw-row"><div class="cw-main"><h3 class="cw-title">${esc(a.name)}</h3><p class="cw-meta">${esc(a.failed ? 'Couldn’t be read just now' : a.atLeast && !a.count ? 'Too much done since then to look back this far' : `${a.atLeast ? 'At least ' : ''}${many(a.count, 'thing')} done`)}</p>${a.latest.map((d) => `<p class="cw-text">${esc(d)}</p>`).join('')}</div></div>`).join('');
+    return `<label class="cw-field cw-month" style="max-width:16rem">Month<select data-cw-month>${report.months.map((m) => `<option value="${m}" ${m === report.month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></label>
+      <div class="cw-stats">${stat('Tasks done', String(t.tasks), `${b.tasks} in ${last}`)}${stat('Hours', t.hoursLogged ? t.hours.toLocaleString('en-GB') : 'None recorded', b.hoursLogged ? `${b.hours.toLocaleString('en-GB')} in ${last}` : `None recorded in ${last}`)}${
+        stat('Money in', money(t.inPence), `${money(b.inPence)} in ${last}`)}${stat('Owed to you now', money(t.owedPence), t.overduePence ? `${money(t.overduePence)} overdue` : 'Nothing overdue', t.overduePence > 0)}</div>
+      ${card('Each client', report.clients.length ? report.clients.map(one).join('') : empty(`Nothing recorded for ${monthName(report.month)}.`))}
+      <div style="margin-top:1rem">${card('What your assistants did', team || empty(`Nothing finished in ${monthName(report.month)}.`))}</div>
+      <p class="cw-meta" style="margin-top:1rem">Hours count when you change a project’s hours, not the hours it had when you added it. Money in is invoices marked as paid, less card refunds${data.invoicing?.vat ? ', and includes VAT' : ''}.</p>`;
+  };
+  const addMonth = (m, n) => { const d = new Date(`${m}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+
+  async function loadReport() {
+    const ask = ++reportAsk; let next;
+    try {
+      const r = await fetch(`${API}?report=1${reportMonth ? `&month=${reportMonth}` : ''}`, { credentials: 'same-origin' });
+      next = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(next.error || 'The report couldn’t be loaded. Please try again.');
+    } catch (err) { next = { error: err.message }; }
+    if (ask !== reportAsk) return; // another month was chosen meanwhile
+    report = next;
+    if (tab !== 'reports' || !document.getElementById('cw-root')) return;
+    const onSelect = document.activeElement?.matches?.('[data-cw-month]');
+    render();
+    if (onSelect) document.querySelector('[data-cw-month]')?.focus();
+  }
+  document.addEventListener('change', (e) => { if (e.target.matches?.('[data-cw-month]')) { reportMonth = e.target.value; loadReport(); } });
+
   async function loadAdvice() {
     clearTimeout(poll);
     const before = JSON.stringify(advice);
@@ -293,6 +340,7 @@
     tab = next; render(); document.getElementById(`cw-tab-${tab}`)?.focus();
     if (tab === 'advice') loadAdvice(); else clearTimeout(poll);
     if (tab === 'assistants') loadTeam();
+    if (tab === 'reports') { report = null; render(); loadReport(); }
   }
 
   function render() {
@@ -556,7 +604,7 @@
   document.addEventListener('clients:changed', () => { if (document.getElementById('cw-root')) refresh(); });
 
   async function refresh() {
-    try { data = await call(); render(); dockChat(); if (tab === 'advice') await loadAdvice(); }
+    try { data = await call(); render(); dockChat(); if (tab === 'advice') await loadAdvice(); if (tab === 'reports') await loadReport(); }
     catch (err) {
       const root = document.getElementById('cw-root');
       if (root) root.innerHTML = `<p class="cw-empty cw-late">${esc(err.message)}</p>`;

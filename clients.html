@@ -1,4 +1,4 @@
-<!-- clients.html — the Clients page: Today, Tasks, Clients, Invoices, Assistants and Advice (view fragment, loaded by
+<!-- clients.html — the Clients page: Today, Tasks, Clients, Invoices, Assistants, Reports and Advice (view fragment, loaded by
      workspace.html's router). Controller: clients.js (window.initClients). In the side menu only where the
      client_work feature flag is on. A client is emailed only when the user presses Send on an invoice or a reminder. -->
 <style>
@@ -44,6 +44,14 @@
   .cw-line-what { grid-column:1 / -1; }
   .cw-line .cw-btn { min-height:44px; margin-top:.875rem; }
   @media (min-width:640px) { .cw-line { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  .cw-stats { display:grid; gap:1rem; grid-template-columns:repeat(2,minmax(0,1fr)); margin:1rem 0; }
+  @container (min-width:720px) { .cw-stats { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  .cw-stat { font-size:1.5rem; font-weight:800; color:#111827; overflow-wrap:anywhere; }
+  .cw-month { margin-top:0; }
+  .cw-report > summary { cursor:pointer; min-height:44px; display:flex; align-items:center; gap:.5rem; }
+  .cw-report > summary::before { content:'▸'; color:#5c564b; }
+  .cw-report[open] > summary::before { content:'▾'; }
+  .cw-report > summary:focus-visible { outline:2px solid #047857; outline-offset:2px; }
   @media (pointer:coarse) { .cw-btn { min-height:44px; } }
 </style>
 <div class="page-wide py-10 pb-20">
