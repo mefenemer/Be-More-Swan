@@ -120,7 +120,7 @@ check('a slug only addresses the hosted page', () => {
 check('tags wait for confirmation on double opt-in, and apply at once on single', () => {
     const confirm = PUBLIC.slice(landmark(PUBLIC, "if (path.includes('/api/audience/confirm')"));
     assert.match(confirm, /applyTagsByName\(db, row\.organisationId, row\.contactId, names\)/);
-    const single = PUBLIC.slice(landmark(PUBLIC, 'if (!form.doubleOptIn) {'));
+    const single = PUBLIC.slice(landmark(PUBLIC, 'if (!mustConfirm) {'));
     assert.match(single.slice(0, 1500), /applyTagsByName\(db, orgId, contactId, submissionTags\)/);
 });
 
@@ -134,7 +134,7 @@ check('a linked campaign starts, and replaces the welcome sequence unless told o
 });
 
 check('single opt-in sign-ups are enrolled too (they never were before)', () => {
-    const single = PUBLIC.slice(landmark(PUBLIC, 'if (!form.doubleOptIn) {'), landmark(PUBLIC, '// ── Double opt-in: mint'));
+    const single = PUBLIC.slice(landmark(PUBLIC, 'if (!mustConfirm) {'), landmark(PUBLIC, '// ── Ask them to confirm by email'));
     assert.match(single, /await enrolAfterSignup\(db, \{/);
 });
 

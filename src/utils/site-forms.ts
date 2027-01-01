@@ -22,13 +22,15 @@
 import { productRoute, productSections } from './site-product-page';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
-import { aiAssistants, audienceForms, siteEnquiries, users } from '../../db/schema';
+import { aiAssistants, audienceForms, organisations, siteEnquiries, users } from '../../db/schema';
 import { createNotification } from './notify';
 import { sendEmail } from './email';
 import { checkRateLimit } from './rate-limit';
 import { normaliseEmail, looksLikeEmail } from './audience-contacts';
 import { DEFAULT_SUCCESS_MESSAGE, SINGLE_OPT_IN_SUCCESS_MESSAGE } from './audience-forms';
-import { addEnquirerToAudience } from './enquiry-audience';
+import { addEnquirerToAudience, splitName } from './enquiry-audience';
+import { requestConfirmation } from './audience-email';
+import { resolveBaseUrl } from './base-url';
 import { pseudonymiseIp } from './ip-pseudonymise';
 import { CALC_RESULT_ID, hasSecondStep, legacyToDefinition, normaliseFormDefinition, publicDefinition, type FormDefinition } from './form-definition';
 import { formatCalc, roundCalc } from './form-calculator';
@@ -263,6 +265,13 @@ async function handleEnquiry(db: Db, req: SiteFormRequest, section: Extract<Sect
                 organisationId: req.site.organisationId, email, name, enquiryId: row.id, by: 'form',
                 sourceUrl: `${req.origin}${back}`, ipHash: pseudonymiseIp(req.ip), userAgent: req.userAgent,
             });
+            if (r.result === 'confirm') {
+                const [org] = await db.select({ name: organisations.name }).from(organisations).where(eq(organisations.id, req.site.organisationId)).limit(1);
+                await requestConfirmation(db, {
+                    organisationId: req.site.organisationId, contactId: r.contactId, formId: null, to: email, firstName: splitName(name).firstName,
+                    senderName: org?.name || 'the business', sourceUrl: `${req.origin}${back}`, baseUrl: resolveBaseUrl() || 'https://bemoreswan.com',
+                });
+            }
             joined = r.result === 'added' || (r.result === 'already' && r.status === 'subscribed');
         } catch (err) {
             console.error('[site-forms] could not add the enquirer to the Audience — enquiry kept', { enquiryId: row.id }, err);

@@ -6,13 +6,14 @@
 //   • the owner adds them from the Enquiries tab, saying they agreed → basis manual_entry, the owner's word
 //
 // Without either, an enquiry stays an enquiry (the Enquiries tab, and the email to the owner).
-// Refusals win, as everywhere in the Audience: upsertContact never lifts an unsubscribe, bounce or
-// complaint, so an address that said stop is not re-subscribed by writing in again — and gets no consent record or tag.
+// Refusals win, as everywhere in the Audience: an address that said stop is not re-subscribed by this tick alone
+// (anyone can type anyone's address) and gets no tag. If they had unsubscribed, the caller emails
+// them a link to confirm, and pressing it brings them back (result 'confirm', site-forms.ts). The owner can't.
 
 import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { audienceContacts } from '../../db/schema';
-import { applyTagsByName, recordConsentEvent, upsertContact } from './audience-store';
+import { applyTagsByName, audienceRefusal, recordConsentEvent, upsertContact } from './audience-store';
 import { looksLikeEmail, normaliseEmail } from './audience-contacts';
 
 type Db = ReturnType<typeof getDb>;
@@ -23,6 +24,8 @@ export const ENQUIRY_TAG = 'Website enquiry';
 export type EnquiryAudienceResult =
     | { result: 'added'; contactId: number }
     | { result: 'already'; contactId: number; status: string }
+    /** They unsubscribed before: only their own click on an emailed link may bring them back. */
+    | { result: 'confirm'; contactId: number }
     | { result: 'no_email' };
 
 export function splitName(name: string): { firstName: string | null; lastName: string | null } {
@@ -58,17 +61,26 @@ export async function addEnquirerToAudience(db: Db, input: {
         const t = tx as unknown as Db;
         const [before] = await t.select({ status: audienceContacts.status }).from(audienceContacts)
             .where(and(eq(audienceContacts.organisationId, input.organisationId), eq(audienceContacts.email, email))).limit(1);
+        const refusal = await audienceRefusal(t, input.organisationId, email);
         const contact = await upsertContact(t, {
             organisationId: input.organisationId,
             email,
             ...splitName(input.name),
-            status: 'subscribed',
+            status: refusal?.status ?? 'subscribed',
             source: fromForm ? 'web_form' : 'manual',
             sourceDetail: { siteEnquiryId: input.enquiryId },
             consentBasis,
             confirmedAt: new Date(),
         });
-        // A refusal is never lifted (upsertContact), and gets no consent record and no tag.
+        // A refusal is never lifted here, and gets no tag.
+        if (fromForm && contact.status === 'unsubscribed') {
+            await recordConsentEvent(t, {
+                organisationId: input.organisationId, contactId: contact.id, email, event: 'subscribe_requested', channel: 'site',
+                sourceUrl: input.sourceUrl ?? null, ipHash: input.ipHash ?? null, userAgent: input.userAgent ?? null,
+                evidence: `Ticked "Send me news and offers by email" on the website contact form (enquiry ${input.enquiryId}) after previously unsubscribing. They stay unsubscribed unless they confirm by email.`,
+            });
+            return { result: 'confirm' as const, contactId: contact.id };
+        }
         if (contact.status !== 'subscribed') return { result: 'already' as const, contactId: contact.id, status: contact.status };
         const newlySubscribed = !before || before.status !== 'subscribed';
         // upsertContact keeps an existing basis (COALESCE); a contact THIS call subscribed has this call's basis.

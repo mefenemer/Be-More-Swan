@@ -38,7 +38,7 @@ async function main() {
     const sql = postgres(url, { max: 1 });
     try {
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['audience_contacts', 'audience_consent_events', 'audience_segments', 'audience_contact_segments']) {
+        for (const t of ['audience_contacts', 'audience_consent_events', 'audience_segments', 'audience_contact_segments', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}`);
@@ -79,17 +79,28 @@ async function main() {
             assert.strictEqual((await events(c.id)).length, 1);
             assert.deepStrictEqual(await tagged(c.id), ['Shop buyer']);
         });
-        await check('unsubscribed or bounced: never lifted, no consent record, no tag', async () => {
+        await check('they unsubscribed (still listed, or removed since): a new paid tick brings them back on the new consent', async () => {
             await seed('stop@example.com', 'unsubscribed', 'double_opt_in');
-            await seed('bounce@example.com', 'bounced', 'single_opt_in');
-            for (const [email, status] of [['stop@example.com', 'unsubscribed'], ['bounce@example.com', 'bounced']]) {
-                const r = await add(email, 4);
-                assert.deepStrictEqual(r.result === 'already' && r.status, status);
+            await sql.unsafe(`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${ORG}, 'removed@example.com', 'audience_unsubscribed', 'manual')`);
+            for (const email of ['stop@example.com', 'removed@example.com']) {
+                assert.strictEqual((await add(email, 4)).result, 'added');
                 const c = await contact(email);
-                assert.strictEqual(c.status, status);
-                assert.strictEqual((await events(c.id)).length, 0);
-                assert.deepStrictEqual(await tagged(c.id), []);
+                assert.deepStrictEqual([c.status, c.consent_basis], ['subscribed', 'single_opt_in']);
+                const ev = await events(c.id);
+                assert.deepStrictEqual(ev.map((e) => e.event), ['resubscribed']);
+                assert.ok(ev[0].evidence.includes('order 4'));
+                assert.deepStrictEqual(await tagged(c.id), ['Shop buyer']);
             }
+            assert.strictEqual((await sql.unsafe('SELECT 1 FROM lead_opt_outs')).length, 0);
+        });
+        await check('bounced: never lifted, no consent record, no tag', async () => {
+            await seed('bounce@example.com', 'bounced', 'single_opt_in');
+            const r = await add('bounce@example.com', 4);
+            assert.deepStrictEqual(r.result === 'already' && r.status, 'bounced');
+            const c = await contact('bounce@example.com');
+            assert.strictEqual(c.status, 'bounced');
+            assert.strictEqual((await events(c.id)).length, 0);
+            assert.deepStrictEqual(await tagged(c.id), []);
         });
         await check('no usable email → nothing written', async () => {
             assert.deepStrictEqual(await addShopBuyerToAudience(db, { organisationId: ORG, email: null, name: null, orderId: 5 }), { result: 'no_email' });
