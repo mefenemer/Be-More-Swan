@@ -489,7 +489,7 @@ check('a terminal-state address, or a returning one we can\'t ask to confirm, is
     // attribute a conversion that did not happen.
     const callAt = landmark(subscribe, 'await bindConversion(db, {');
     assert.ok(landmark(subscribe, "refusal && refusal.status !== 'unsubscribed'") < callAt);
-    assert.ok(landmark(subscribe, 'if (returning && !form.doubleOptIn) {') < callAt);
+    assert.ok(landmark(subscribe, 'if (returning && !form.doubleOptIn && await signupConfirmBlocked(db, orgId)) {') < callAt);
 });
 
 check('the URL parsed for the click ref is capped longer than the consent copy', () => {
