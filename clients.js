@@ -243,7 +243,7 @@
       <p class="cw-meta">${[esc(owner.name || ''), due, `${open.length} open task${open.length === 1 ? '' : 's'}`, esc(figures)].filter(Boolean).join(' · ')}</p></div></summary>
       ${p.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(p.notes)}</p>` : ''}
       <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}</div>
-      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}</details>`;
+      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
   }
 
   // ── The task board. Its rules are in src/config/client-board.ts ────────────────────────────

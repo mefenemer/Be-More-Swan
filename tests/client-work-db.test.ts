@@ -74,6 +74,7 @@ async function main() {
             assert.deepStrictEqual(cols.map((c) => c.name), ['Ideas', 'With client', 'Done']);
             assert.deepStrictEqual(await at(id), ['open', null], 'its column was removed');
             await moveTask(db, A, { id, column: cols[1].id });
+            assert.deepStrictEqual(await at(id), ['open', cols[1].id]);
             assert.strictEqual((await loadBoard(db, B)).length, 4);
             await deleteItem(db, A, { kind: 'task', id });
             const p = await saveProject(db, A, { clientId: client, name: 'Noted', notes: 'Use the blue logo' });
