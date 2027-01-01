@@ -1275,6 +1275,11 @@ node_bundler = "esbuild"
 # Staging drives this via run-lead-sends.ts.
 [functions.process-lead-sends]
   schedule = "*/10 * * * *"
+# The Clients page emails an invoice with its PDF from the owner's mailbox (client-invoice.ts waits up to 8s): the 10s
+# default could cut it off after the invoice is marked sent but before a failed email makes it a draft again.
+[functions.client-work]
+  timeout = 26
+
 # Staging's HTTP twin: each send can take a few seconds, so the full synchronous budget (the drain
 # stops starting sends after 15s).
 [functions.run-lead-sends]

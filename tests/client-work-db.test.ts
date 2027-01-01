@@ -12,6 +12,7 @@ import assert from 'node:assert';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
+import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../src/utils/client-invoice';
 import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
@@ -38,7 +39,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_invoice_settings', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -49,6 +50,70 @@ async function main() {
         const task = await saveTask(db, A, { title: 'Send proofs', projectId: project });
         const invoice = await saveInvoice(db, A, { clientId: client, amount: '600' });
 
+        await check('an invoice is numbered once, frozen when sent, and a draft again if the email fails', async () => {
+            const C = 990_003;
+            const route = async () => ({ route: { provider: 'gmail', replyTo: null } }) as any;
+            const mails: any[] = [];
+            const ok = { resolveRoute: route, deliver: (async (_d: any, _r: any, _o: any, m: any) => { mails.push(m); return null; }) as any };
+            const bad = { resolveRoute: route, deliver: (async () => { throw new Error('mailbox down'); }) as any };
+            const cl = await saveClient(db, C, { name: 'Fern & Co', contactName: 'Ana Reed', email: 'ana@fern.test', billingAddress: '2 Quay Road' });
+            const draft = (price: string, over = {}) => saveInvoice(db, C, { clientId: cl, lines: [{ description: 'Logo', quantity: '2', price }], ...over });
+            const one = await draft('100'); const two = await draft('50');
+            const review = (id: number) => reviewInvoice(db, C, { id }, '2027-01-01', route);
+            const send = async (id: number, deps: any, over = {}) => { const r = await review(id); return sendInvoice(db, C, { ...r, id, ...over }, deps, '2027-01-01'); };
+            await assert.rejects(review(one), /invoice details/);
+            await saveInvoiceSettings(db, C, { businessName: 'Sample Studio', address: '1 Test Street', paymentDetails: 'Bank transfer', nextNumber: '7' });
+
+            await assert.rejects(send(one, bad), /Nothing has gone/);
+            const after = (await loadClientWork(db, C)).invoices.find((i) => i.id === one)!;
+            assert.deepStrictEqual([after.status, after.issued, after.reference, after.dueDate], ['to_send', false, 'INV-007', null]);
+            await assert.rejects(send(one, ok, { totalPence: 1 }), /changed since/);
+
+            // Two presses at once: one email.
+            const both = await Promise.allSettled([send(one, ok), send(one, ok)]);
+            assert.deepStrictEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+            assert.strictEqual(mails.length, 1);
+            assert.ok(mails[0].attachments[0].filename === 'Invoice-INV-007.pdf' && mails[0].to === 'ana@fern.test');
+            assert.strictEqual((await send(two, ok, { by: 'hand' })).number, 'INV-008');
+            assert.strictEqual(mails.length, 1);
+            assert.strictEqual((await loadInvoiceSettings(db, C))!.nextNumber, 9);
+
+            // What the client has can't change, whatever happens to the client's own details.
+            await assert.rejects(saveInvoice(db, C, { id: one, clientId: cl, lines: [{ description: 'x', price: '1' }] }), /can’t be changed/);
+            await assert.rejects(deleteItem(db, C, { kind: 'invoice', id: one }), /Cancel it instead/);
+            await assert.rejects(deleteItem(db, C, { kind: 'client', id: cl }), /Past client/);
+            await assert.rejects(draft('5', { reference: 'inv-007' }).then((id) => review(id)), /already has the number/);
+            await saveClient(db, C, { id: cl, name: 'Fern & Co', email: 'ana@fern.test' });
+            assert.strictEqual((await loadClientWork(db, C)).clients[0].billingAddress, '2 Quay Road');
+            assert.ok((await loadInvoicePdf(db, C, one)).pdf.length > 500);
+            await assert.rejects(loadInvoicePdf(db, B, one), /could not be found/);
+
+            await assert.rejects(send(one, ok, { again: true }), /only just been emailed/);
+            // A reminder: once a minute, and only while unpaid.
+            const remind = (deps: any) => sendReminder(db, C, { id: one, to: 'ana@fern.test', subject: 'Reminder', message: 'Hi' }, deps);
+            await assert.rejects(remind(bad), /Nothing has gone/);
+            await remind(ok);
+            await assert.rejects(remind(ok), /only just gone/);
+            assert.strictEqual((await loadClientWork(db, C)).invoices.find((i) => i.id === one)!.reminders, 1);
+            // Chat marks it paid through the same save.
+            const row = (await loadClientWork(db, C)).invoices.find((i) => i.id === one)!;
+            await applyClientCard(db, C, { items: [{ op: 'change', kind: 'invoice', id: one, fields: { status: 'paid' } }] });
+            await assert.rejects(remind(ok), /marked as paid/);
+            await assert.rejects(cancelInvoice(db, C, { id: one }), /unpaid/);
+            assert.ok(row.issued && row.amountPence === 20_000);
+            await cancelInvoice(db, C, { id: two });
+            await assert.rejects(setInvoiceStatus(db, C, { id: two, status: 'paid' }), /could not be found/);
+            assert.ok(!(await loadClientWork(db, C)).invoices.some((i) => i.id === two));
+            assert.deepStrictEqual((await loadOlderInvoices(db, C, new Date(0))).map((i) => [i.id, i.status]), [[two, 'cancelled']]);
+
+            // A project given to another client leaves a sent invoice with the client it went to.
+            const cl2 = await saveClient(db, C, { name: 'Other' });
+            const p = await saveProject(db, C, { clientId: cl, name: 'Site' });
+            const three = await draft('20', { projectId: p }); await send(three, ok);
+            await saveProject(db, C, { id: p, clientId: cl2, name: 'Site' });
+            const kept = (await loadClientWork(db, C)).invoices.find((i) => i.id === three)!;
+            assert.deepStrictEqual([kept.clientId, kept.projectId], [cl, null]);
+        });
         await check('another workspace can’t read, change, delete or attach to any of it', async () => {
             const tries = [
                 () => saveClient(db, B, { id: client, name: 'x' }), () => saveProject(db, B, { clientId: client, name: 'x' }), () => saveTask(db, B, { title: 'x', projectId: project }),
