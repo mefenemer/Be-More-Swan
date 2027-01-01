@@ -89,6 +89,8 @@ export interface UpsertContactInput {
     sourceDetail?: Record<string, unknown>;
     consentBasis?: ConsentBasis | null;
     confirmedAt?: Date | null;
+    /** Only for a contact who arrives already opted out. An existing date is kept. */
+    unsubscribedAt?: Date | null;
     /** IANA zone from the subscriber's browser at sign-up. NULL is the normal state. */
     timezone?: string | null;
     customFields?: Record<string, unknown>;
@@ -134,6 +136,7 @@ export async function upsertContact(db: Db, input: UpsertContactInput): Promise<
             sourceDetail: input.sourceDetail ?? {},
             consentBasis: input.consentBasis ?? null,
             confirmedAt: input.confirmedAt ?? null,
+            unsubscribedAt: input.unsubscribedAt ?? null,
             timezone: input.timezone ?? null,
             customFields: input.customFields ?? {},
         })
@@ -159,6 +162,7 @@ export async function upsertContact(db: Db, input: UpsertContactInput): Promise<
                 consentBasis: sql`COALESCE(${audienceContacts.consentBasis}, EXCLUDED.consent_basis)`,
                 // Keep the ORIGINAL confirmation timestamp — it is the moment consent was given.
                 confirmedAt: sql`COALESCE(${audienceContacts.confirmedAt}, EXCLUDED.confirmed_at)`,
+                unsubscribedAt: sql`COALESCE(${audienceContacts.unsubscribedAt}, EXCLUDED.unsubscribed_at)`,
                 // Merged, same as the bulk path: somebody re-submitting a form with one extra
                 // detail must not blank everything else we hold about them.
                 customFields: sql`${audienceContacts.customFields} || EXCLUDED.custom_fields`,
@@ -283,15 +287,24 @@ export async function audienceRefusal(db: Db, organisationId: number, rawEmail: 
         // An imported unsubscribe has no date of its own; the last change is the latest it can have been.
         return { status: c.status as ContactStatus, since: (c.status === 'unsubscribed' ? c.unsubscribedAt : null) ?? c.updatedAt };
     }
-    const [block] = await db
-        .select({ reason: leadOptOuts.reason, createdAt: leadOptOuts.createdAt })
+    return (await keptBlocks(db, organisationId, [email])).get(email) ?? null;
+}
+
+/**
+ * The blocks THE DELETE RULE kept for removed contacts, by address. Each one stops every send whatever the
+ * contact's status says, so anything that puts these people back must not call them 'subscribed'.
+ */
+export async function keptBlocks(db: Db, organisationId: number, rawEmails: string[]): Promise<Map<string, AudienceRefusal>> {
+    const emails = [...new Set(rawEmails.map(normaliseEmail))];
+    if (!emails.length) return new Map();
+    const rows = await db
+        .select({ email: leadOptOuts.email, reason: leadOptOuts.reason, createdAt: leadOptOuts.createdAt })
         .from(leadOptOuts)
         .where(and(
-            eq(leadOptOuts.organisationId, organisationId), eq(leadOptOuts.email, email),
+            eq(leadOptOuts.organisationId, organisationId), inArray(leadOptOuts.email, emails),
             inArray(leadOptOuts.reason, ['audience_unsubscribed', 'audience_bounced', 'audience_complained', 'audience_suppressed']),
-        ))
-        .limit(1);
-    return block ? { status: block.reason.slice('audience_'.length) as ContactStatus, since: block.createdAt } : null;
+        ));
+    return new Map(rows.map((b) => [b.email, { status: b.reason.slice('audience_'.length) as ContactStatus, since: b.createdAt }]));
 }
 
 /**
@@ -607,11 +620,19 @@ export async function bulkUpsertContacts(
             // `?? args.consentBasis` would quietly stamp "they told us we could" on somebody who
             // had explicitly said the opposite.
             consentBasis: r.consentBasis === null ? null : (r.consentBasis ?? args.consentBasis),
+            unsubscribedAt: null as Date | null,
             customFields: r.customFields ?? {},
         });
     }
 
     if (!values.length) return { contacts: [], invalid };
+
+    // Somebody removed after opting out arrives as what they are: their block still stops every send.
+    const blocks = await keptBlocks(db, args.organisationId, [...seen]);
+    for (const v of values) {
+        const block = blocks.get(v.email);
+        if (block) Object.assign(v, { status: block.status, consentBasis: null, unsubscribedAt: block.status === 'unsubscribed' ? block.since : null });
+    }
 
     const contacts = await db
         .insert(audienceContacts)
@@ -633,6 +654,7 @@ export async function bulkUpsertContacts(
                         THEN ${audienceContacts.status}
                     ELSE EXCLUDED.status END`,
                 consentBasis: sql`COALESCE(${audienceContacts.consentBasis}, EXCLUDED.consent_basis)`,
+                unsubscribedAt: sql`COALESCE(${audienceContacts.unsubscribedAt}, EXCLUDED.unsubscribed_at)`,
                 // ⚠️ MERGED, not replaced and not ignored. `||` is jsonb concatenation: keys in the
                 // incoming row win, keys only on the existing contact survive. Replacing would make
                 // a re-import of a file with one column erase every other field we hold; ignoring
