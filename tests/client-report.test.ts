@@ -23,6 +23,7 @@ async function main() {
         assert.deepStrictEqual(a, [{ on: '2027-07-01', hours: 4 }]);
         assert.deepStrictEqual(logHours(a, 20, 18.5, '2027-07-01'), [{ on: '2027-07-01', hours: 2.5 }]);
         assert.deepStrictEqual(logHours(a, 20, 21, '2027-07-02').length, 2);
+        assert.deepStrictEqual(logHours(a, 20, 16, '2027-07-01'), []);
         assert.deepStrictEqual(logHours(a, 20, 20, '2027-07-03'), a);
         assert.deepStrictEqual(logHours([], null, 3, '2027-07-01'), [{ on: '2027-07-01', hours: 3 }]);
     });

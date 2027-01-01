@@ -13,7 +13,9 @@ export function logHours(log: readonly HoursChange[], before: number | null, aft
     const diff = round2((after ?? 0) - (before ?? 0));
     if (!diff) return [...log];
     const last = log.at(-1);
-    return last?.on === on ? [...log.slice(0, -1), { on, hours: round2(last.hours + diff) }] : [...log, { on, hours: diff }];
+    if (last?.on !== on) return [...log, { on, hours: diff }];
+    const net = round2(last.hours + diff);
+    return net ? [...log.slice(0, -1), { on, hours: net }] : log.slice(0, -1);
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
