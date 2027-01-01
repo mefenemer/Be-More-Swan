@@ -112,6 +112,19 @@
             </span>
           </label>
 
+          <!-- Won only, and only where the Clients page is on: never ticked for them, so each client is their choice. -->
+          <div class="rounded-lg border border-gray-200 bg-gray-50 p-3" data-oc-client-wrap hidden>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input type="checkbox" name="makeClient" class="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-600">
+              <span class="text-xs text-gray-700"><span class="block font-bold text-gray-900">Make them a client</span>Adds them to your Clients page. If they're already there, the project is added to them.</span>
+            </label>
+            <div data-oc-client-fields class="mt-3 space-y-2">
+              <label class="block text-xs font-bold text-gray-700">Client name<input name="clientName" maxlength="160" value="${esc(opts.title || '')}" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm font-normal bg-white"></label>
+              <label class="block text-xs font-bold text-gray-700">First project<input name="projectName" maxlength="160" value="First project" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg text-sm font-normal bg-white"></label>
+              <p class="text-xs text-gray-600">The deal value becomes the project's fee. Clear the project name to add only the client.</p>
+            </div>
+          </div>
+
           <p class="hidden text-xs font-semibold" data-oc-status></p>
           <div class="flex items-center justify-end gap-2 pt-1">
             <button type="button" data-oc-close class="px-4 py-2 text-sm font-bold text-gray-600 hover:text-gray-800 rounded-lg cursor-pointer">Cancel</button>
@@ -131,6 +144,8 @@
     const reasonWrap = overlay.querySelector('[data-oc-reason-wrap]');
     const valueWrap = overlay.querySelector('[data-oc-value-wrap]');
     const audienceWrap = overlay.querySelector('[data-oc-audience-wrap]');
+    const clientWrap = overlay.querySelector('[data-oc-client-wrap]');
+    const clientFields = overlay.querySelector('[data-oc-client-fields]');
     let chosen = null;
 
     // `hidden` loses to a class that sets display (these wrappers are `block`), so pin
@@ -139,6 +154,9 @@
     setShown(reasonWrap, false);
     setShown(valueWrap, false);
     setShown(audienceWrap, false);
+    setShown(clientWrap, false);
+    setShown(clientFields, false);
+    form.elements.makeClient.addEventListener('change', (e) => setShown(clientFields, e.target.checked));
 
     overlay.querySelector('[data-oc-outcomes]').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-oc-outcome]');
@@ -150,6 +168,7 @@
       setShown(reasonWrap, RC.needsLossReason(chosen));
       setShown(valueWrap, chosen === 'won');
       setShown(audienceWrap, chosen === 'won');
+      setShown(clientWrap, chosen === 'won' && !!window._clientsOn);
       if (!RC.needsLossReason(chosen)) form.elements.lossReason.value = '';
       if (chosen !== 'won') form.elements.valueGbp.value = '';
       submit.disabled = false;
@@ -182,6 +201,7 @@
           ...(chosen === 'won' && rawValue !== '' ? { valueGbp: Number(rawValue) } : {}),
           ...(confirmChange ? { confirmChange: true } : {}),
           ...(chosen === 'won' && form.elements.addToAudience.checked ? { addToAudience: true } : {}),
+          ...(chosen === 'won' && window._clientsOn && form.elements.makeClient.checked ? { makeClient: { name: form.elements.clientName.value.trim(), projectName: form.elements.projectName.value.trim() } } : {}),
         }),
       });
 
@@ -215,10 +235,13 @@
           opted_out: ' Not added to your Audience — they asked not to be contacted.',
           failed: ' Could not add them to your Audience — try again from the Audience page.',
         };
+        const CLI = (c) => (c.result === 'failed' ? ' Could not make them a client. Add them on the Clients page.'
+          : `${c.result === 'created' ? ` ${c.name} is now a client` : ` ${c.name} was already a client`}${c.project ? ', with the project added.' : '.'}`);
         window.showToast?.(
           `Outcome recorded: ${RC.outcomeLabel(chosen)}.`
           + (halted ? ' Follow-up emails stopped.' : '')
           + (data.audience && AUD[data.audience.result] ? AUD[data.audience.result] : '')
+          + (data.client ? CLI(data.client) : '')
         );
       } catch (err) {
         submit.disabled = false;

@@ -103,7 +103,9 @@ import { classifyEmailKind } from '../../src/config/lead-email-kind';
 import { applyLeadDetailEdit, leadDetailBasis, leadDetailChangesFrom } from '../../src/config/lead-detail-edit';
 import { voiceDirective } from '../../src/utils/voice-profile';
 import { loadAssistantRulesBlock } from '../../src/utils/assistant-rules-prompt';
-import { withLambda } from '@netlify/aws-lambda-compat';import { addWonCustomerToAudience } from '../../src/utils/won-customer-audience';
+import { withLambda } from '@netlify/aws-lambda-compat';import { addWonCustomerToAudience, leadEmail } from '../../src/utils/won-customer-audience';
+import { clientFromWonDeal, type WonClientResult } from '../../src/utils/client-contacts';
+import { isClientWorkEnabled } from '../../src/utils/client-work';
 import { chargeHelper } from '../../src/utils/basic-work';
 
 
@@ -195,7 +197,7 @@ export default withLambda(async (event) => {
     const db = getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
-    return leadGenerationAction(db, { organisationId: ctx.organisationId, userId: ctx.userId }, event);
+    return leadGenerationAction(db, { organisationId: ctx.organisationId, userId: ctx.userId, canEditClients: ['owner', 'admin', 'member'].includes(ctx.role) && !ctx.impersonation }, event);
 });
 
 /** What leadGenerationAction reads from the request: its JSON body and, for one drain trigger, the headers. */
@@ -207,7 +209,7 @@ export type LeadGenerationRequest = Pick<HandlerEvent, 'body' | 'headers'>;
  * (do-not-contact, suppression, named inbox, postal address, task allowance, the daily first-email
  * cap), never a second copy of them. Callers must have authenticated `tenant` themselves.
  */
-export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant: { organisationId: number; userId: number }, event: LeadGenerationRequest) {
+export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant: { organisationId: number; userId: number; canEditClients?: boolean }, event: LeadGenerationRequest) {
     const { organisationId: orgId, userId } = tenant;
 
     // confirmPersonal: the caller has explicitly OK'd sending to a scraped personal inbox.
@@ -222,6 +224,8 @@ export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant:
         email?: string; confirmErase?: boolean; eraseScope?: string;
         // set_outcome on a win: the owner ticked "Add to my Audience" (soft opt-in — see won-customer-audience.ts).
         addToAudience?: boolean;
+        /** set_outcome, won: "Make them a client" was ticked. */
+        makeClient?: { name?: unknown; projectName?: unknown };
         /** set_outreach_offer: gift | intro_offer | reply, and the gift form. */
         offer?: unknown;
         formId?: unknown;
@@ -1366,7 +1370,22 @@ Return STRICT JSON only: { "subject": "<subject>", "body": "<email body, UNDER 7
                 }
             }
 
-            return json(200, { recordId, dealOutcome, sequencesHalted, audience });
+            // Won → optionally a client on the Clients page, with a first project. After the Audience, so the
+            // two are linked. Like it, never fails the outcome.
+            let client: WonClientResult | { result: 'failed' } | null = null;
+            if (outcome === 'won' && body.makeClient && typeof body.makeClient === 'object' && tenant.canEditClients && await isClientWorkEnabled(orgId)) {
+                try {
+                    client = await clientFromWonDeal(db, orgId, {
+                        name: body.makeClient.name || rec.title, contactName: data.contactName, email: leadEmail(data),
+                        projectName: body.makeClient.projectName, valueGbp,
+                    });
+                } catch (err) {
+                    console.error('[lead-generation] won customer could not be made a client', { orgId, recordId }, err);
+                    client = { result: 'failed' };
+                }
+            }
+
+            return json(200, { recordId, dealOutcome, sequencesHalted, audience, client });
         }
 
         // ── Flag WHY a drafted message was edited (plan §2.6, the ⭐ option) ──────

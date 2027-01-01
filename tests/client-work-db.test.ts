@@ -13,6 +13,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
 import { applyClientCard } from '../src/utils/client-chat';
+import { clientFromWonDeal, loadContactClient, loadLinkedContacts, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
@@ -37,7 +38,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -84,18 +85,77 @@ async function main() {
         await check('a chat card saves everything on it, or nothing', async () => {
             const before = await loadClientWork(db, A);
             await applyClientCard(db, A, { items: [
-                { op: 'add', kind: 'client', fields: { name: 'Acme' } }, { op: 'add', kind: 'project', fields: { clientId: 'new', name: 'Website', fee: '2000' } },
+                { op: 'add', kind: 'client', fields: { name: 'Acme' } }, { op: 'add', kind: 'project', fields: { clientId: 'new', name: 'Website', fee: '2000' } }, { op: 'add', kind: 'task', fields: { projectId: 'new', title: 'Send the quote' } },
                 { op: 'change', kind: 'task', id: task, fields: { status: 'done' } }, { op: 'change', kind: 'invoice', id: invoice, fields: { status: 'sent', dueDate: '2027-01-15' } },
             ] });
             const after = await loadClientWork(db, A);
             const acme = after.clients.find((c) => c.name === 'Acme')!;
             assert.strictEqual(after.projects.find((p) => p.name === 'Website')!.clientId, acme.id);
+            const quote = after.tasks.find((t) => t.title === 'Send the quote')!;
+            assert.deepStrictEqual([quote.clientId, quote.projectId], [acme.id, after.projects.find((p) => p.name === 'Website')!.id], 'a task on a project added by the same card');
             assert.strictEqual(after.tasks.find((t) => t.id === task)!.status, 'done');
             const i = after.invoices.find((x) => x.id === invoice)!;
             assert.deepStrictEqual([i.status, i.dueDate, i.amountPence], ['sent', '2027-01-15', 60_000], 'only the named fields change');
             await assert.rejects(applyClientCard(db, A, { items: [{ op: 'add', kind: 'client', fields: { name: 'Nope' } }, { op: 'change', kind: 'task', id: 999_999, fields: { status: 'done' } }] }), /could not be found/);
             await assert.rejects(applyClientCard(db, B, { items: [{ op: 'change', kind: 'task', id: task, fields: { title: 'x' } }] }), /could not be found/);
             assert.strictEqual((await loadClientWork(db, A)).clients.length, before.clients.length + 1);
+        });
+
+        // ── An Audience contact who becomes a client ──
+        const person = async (org: number, email: string, status = 'subscribed', company: string | null = null) => (await sql`INSERT INTO audience_contacts (organisation_id, email, first_name, company, status) VALUES (${org}, ${email}, 'Ana', ${company}, ${status}) RETURNING id`)[0].id as number;
+        const tagged = async (id: number) => (await sql`SELECT 1 FROM audience_contact_segments cs JOIN audience_segments s ON s.id = cs.segment_id WHERE cs.contact_id = ${id} AND s.name = 'Client' AND s.kind = 'tag'`).length;
+        await check('a contact becomes one client however often it is pressed, tagged, with their emails unchanged', async () => {
+            const ana = await person(A, 'ana@fern.test', 'unsubscribed', 'Fern & Co');
+            const made = await makeClientFromContact(db, A, { contactId: ana, name: 'Fern & Co', contactName: 'Ana', email: 'ana@fern.test' });
+            assert.strictEqual(await makeClientFromContact(db, A, { contactId: ana, name: 'Again' }), made);
+            assert.strictEqual(await tagged(ana), 1);
+            assert.deepStrictEqual((await loadLinkedContacts(db, A)).filter((c) => c.clientId === made).map((c) => [c.id, c.status]), [[ana, 'unsubscribed']]);
+            const ben = await person(A, 'ben@fern.test', 'subscribed', 'fern & co');
+            assert.strictEqual((await loadContactClient(db, A, ben)).likelyId, made, 'the same company is suggested');
+            assert.strictEqual(await makeClientFromContact(db, A, { contactId: ben, clientId: made }), made);
+            await unlinkContact(db, A, { contactId: ben });
+            assert.strictEqual(await tagged(ben), 0);
+            await deleteItem(db, A, { kind: 'client', id: made });
+            assert.strictEqual(await tagged(ana), 0);
+            assert.strictEqual((await sql`SELECT status FROM audience_contacts WHERE id = ${ana}`)[0].status, 'unsubscribed', 'the contact stays');
+        });
+        await check('another workspace can’t use, link or unlink a contact', async () => {
+            const c = await person(A, 'cy@x.test'); const theirs = await saveClient(db, B, { name: 'Theirs' });
+            for (const f of [() => makeClientFromContact(db, B, { contactId: c, name: 'x' }), () => makeClientFromContact(db, A, { contactId: c, clientId: theirs }), () => loadContactClient(db, B, c), () => resubscribeLink(db, B, c, 'https://x.test')]) await assert.rejects(f(), /could not be found/);
+            const mine = await makeClientFromContact(db, A, { contactId: c, name: 'Cy' });
+            await unlinkContact(db, B, { contactId: c });
+            assert.ok((await loadLinkedContacts(db, A)).some((x) => x.id === c && x.clientId === mine));
+        });
+        await check('a client saved with an Audience email is linked; one that isn’t there is not added', async () => {
+            const d = await person(A, 'dee@y.test');
+            const id = await saveClient(db, A, { name: 'Dee', email: 'DEE@y.test' });
+            assert.ok((await loadLinkedContacts(db, A)).some((x) => x.id === d && x.clientId === id));
+            await saveClient(db, A, { name: 'Eve', email: 'eve@y.test' });
+            assert.strictEqual((await sql`SELECT 1 FROM audience_contacts WHERE email = 'eve@y.test'`).length, 0);
+        });
+        await check('a won deal makes a client and a project with its value, once', async () => {
+            const deal = { name: 'Gull Ltd', contactName: 'Gia', email: 'gia@gull.test', projectName: 'First project', valueGbp: 4800.5 };
+            assert.deepStrictEqual(await clientFromWonDeal(db, A, deal), { result: 'created', name: 'Gull Ltd', project: true });
+            assert.deepStrictEqual(await clientFromWonDeal(db, A, deal), { result: 'existing', name: 'Gull Ltd', project: false });
+            assert.strictEqual((await clientFromWonDeal(db, A, { ...deal, name: 'Harbour Bakery', email: 'other@harbour.test' })).result, 'existing', 'a client with no email is matched by name');
+            await saveClient(db, A, { name: 'Ivy', email: 'ivy@one.test' });
+            assert.strictEqual((await clientFromWonDeal(db, A, { ...deal, name: 'Ivy', email: 'ivy@two.test' })).result, 'created', 'same name, different email: somebody else');
+            const w = await loadClientWork(db, A); const g = w.clients.filter((c) => c.name === 'Gull Ltd');
+            assert.strictEqual(g.length, 1);
+            assert.deepStrictEqual(w.projects.filter((p) => p.clientId === g[0].id).map((p) => p.feePence), [480_050]);
+        });
+        await check('a re-subscribe link is only for a client who unsubscribed, and changes nothing by itself', async () => {
+            const link = async (email: string, status: string) => { const id = await person(A, email, status); await makeClientFromContact(db, A, { contactId: id, name: email }); return id; };
+            const un = await link('un@z.test', 'unsubscribed');
+            const r = await resubscribeLink(db, A, un, 'https://x.test'); await resubscribeLink(db, A, un, 'https://x.test');
+            assert.match(r.url, /^https:\/\/x\.test\/api\/audience\/confirm\?t=/);
+            assert.strictEqual((await sql`SELECT 1 FROM audience_confirmations WHERE contact_id = ${un}`).length, 1, 'one live link');
+            assert.strictEqual((await sql`SELECT status FROM audience_contacts WHERE id = ${un}`)[0].status, 'unsubscribed');
+            for (const s of ['subscribed', 'complained', 'bounced']) await assert.rejects(resubscribeLink(db, A, await link(`${s}@z.test`, s), 'https://x.test'));
+            await assert.rejects(resubscribeLink(db, A, await person(A, 'no@z.test', 'unsubscribed'), 'https://x.test'), /Only a client/);
+            const stopped = await link('stop@z.test', 'unsubscribed');
+            await sql`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${A}, 'stop@z.test', 'unsubscribe', 'manual')`;
+            await assert.rejects(resubscribeLink(db, A, stopped, 'https://x.test'), /stop contacting/);
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

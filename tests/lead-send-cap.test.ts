@@ -128,7 +128,7 @@ check('claims with a lease, skips locked rows, never sends a lead already emaile
     assert.ok(W.includes("reason = 'already_sent'"));
 });
 check('lead-generation exports the post-auth action and the handler still authenticates first', () => {
-    assert.ok(LG.includes('export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant: { organisationId: number; userId: number }, event: LeadGenerationRequest)'));
+    assert.ok(LG.includes('export async function leadGenerationAction(db: ReturnType<typeof getDb>, tenant: { organisationId: number; userId: number; canEditClients?: boolean }, event: LeadGenerationRequest)'));
     const head = LG.slice(LG.indexOf('export default withLambda(async (event) => {'), LG.indexOf('export type LeadGenerationRequest'));
     assert.ok(head.indexOf('requireTenant(event, db)') < head.indexOf('return leadGenerationAction('));
 });

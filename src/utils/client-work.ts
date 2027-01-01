@@ -10,6 +10,7 @@ import {
     CLIENT_WORK_FLAG, ClientWorkError, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
 } from '../config/client-work';
+import { contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
 import { isFeatureEnabled } from './feature-flags';
 import { EMAIL_ASSISTANT_FLAG, listOwnMailboxes } from './mailboxes';
 import type { AssistantAccess } from './assistant-access';
@@ -141,7 +142,12 @@ async function reachableTask(db: Db, orgId: number, id: number, access: Assistan
 }
 
 export async function saveClient(db: Db, orgId: number, b: Body): Promise<number> {
-    return upsert(db, workClients, orgId, cleanId(b.id), readClient(b));
+    const v = readClient(b);
+    return db.transaction(async (tx: Db) => {
+        const id = await upsert(tx, workClients, orgId, cleanId(b.id), v);
+        await linkClientByEmail(tx, orgId, id, v.email);
+        return id;
+    });
 }
 
 export async function saveProject(db: Db, orgId: number, b: Body): Promise<number> {
@@ -211,8 +217,12 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), sql`${workTasks.meetingRecordId} IS NOT NULL`)).returning({ id: workTasks.id });
         if (kept) return;
     }
-    const [row] = await db.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });
-    if (!row) throw new ClientWorkError(GONE, 404);
+    await db.transaction(async (tx: Db) => {
+        // Its contacts stay in the Audience, without the Client tag.
+        if (b.kind === 'client') await untagContacts(tx, orgId, await contactIdsOf(tx, orgId, id));
+        const [row] = await tx.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });
+        if (!row) throw new ClientWorkError(GONE, 404);
+    });
 }
 
 // ── From an approved meeting ───────────────────────────────────────────────────────────

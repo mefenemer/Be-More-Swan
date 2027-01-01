@@ -60,6 +60,13 @@ test('a new client can have its project and task on the same card', () => {
     assert.deepStrictEqual(items[2].lines.map((l) => l.label), ['Client', 'Due']);
     assert.strictEqual(buildClientItems(items, W)[2].body.clientId, 'new', 'the click sends the card back as drawn');
     refused([{ op: 'add', kind: 'task', fields: { clientId: 'new', title: 'x' } }], /client first/);
+    // Seen on staging 2027-01-01: the model puts a task on the project it is adding.
+    const onNew = [...items.slice(0, 2), { op: 'add', kind: 'task', fields: { projectId: 'new', title: 'Send the quote' } }];
+    const built = buildClientItems(onNew, W);
+    assert.deepStrictEqual([built[2].body.clientId, built[2].body.projectId], ['new', 'new']);
+    assert.ok(built[2].lines.some((l) => l.label === 'Project' && l.to === 'Website'));
+    assert.strictEqual(buildClientItems(built, W)[2].body.projectId, 'new', 'the click sends it back as drawn');
+    refused([{ op: 'add', kind: 'task', fields: { projectId: 'new', title: 'x' } }], /project first/);
 });
 
 test('a project brings its client; moving a task to another client drops the old project', () => {

@@ -69,13 +69,14 @@ function checked(kind: WorkKind, body: Body): Body {
 
 /**
  * Check what the model (or the browser, on the click) asked for against the rows, in order. A client added
- * earlier on the same card is clientId "new". Throws ClientWorkError, said as the page says it.
+ * earlier on the same card is clientId "new", and a project projectId "new". Throws ClientWorkError, said as the page says it.
  */
 export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
     const list = Array.isArray(raw) ? raw : [];
     if (!list.length) throw new ClientWorkError('It didn’t say what to add or change.');
     if (list.length > MAX_CARD_ITEMS) throw new ClientWorkError(`One card holds up to ${MAX_CARD_ITEMS} items. Ask for the rest after saving these.`);
     let newClient: string | null = null;
+    const newProjects: Array<{ name: string; clientId: unknown }> = [];
     const seen = new Set<string>();
 
     return list.map((entry) => {
@@ -96,11 +97,17 @@ export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
         }
         const before = row ? checked(kind, bodyOf(kind, row as never)) : {};
 
+        const onNewProject = fields.projectId === 'new';
+        if (onNewProject) {
+            if (newProjects.length !== 1) throw new ClientWorkError(newProjects.length ? 'Add one new project at a time when something belongs to it.' : 'Add the project first.');
+            if (fields.clientId !== undefined && String(fields.clientId) !== String(newProjects[0].clientId)) throw new ClientWorkError('That project belongs to a different client.');
+            fields.clientId = newProjects[0].clientId;
+        }
         const usesNew = fields.clientId === 'new';
         if (usesNew && !newClient) throw new ClientWorkError('Add the client first.');
         const projectOf = (id: unknown) => work.projects.find((p) => p.id === Number(id));
-        if (kind === 'task' || kind === 'invoice') {
-            // A project decides its client, and a new client has no projects yet.
+        if ((kind === 'task' || kind === 'invoice') && !onNewProject) {
+            // A project decides its client, and a new client has only the projects on this card.
             if (fields.projectId && !projectOf(fields.projectId)) throw new ClientWorkError('That project could not be found.', 404);
             if (fields.projectId && fields.clientId === undefined) fields.clientId = projectOf(fields.projectId)!.clientId;
             else if (fields.clientId !== undefined && fields.projectId === undefined && before.projectId
@@ -111,13 +118,14 @@ export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
 
         const merged = { ...before, ...fields };
         // "new" stands in for an id the page's rules would refuse; 1 only passes that check.
-        const after = checked(kind, usesNew ? { ...merged, clientId: 1 } : merged);
+        const after = checked(kind, { ...merged, ...(usesNew ? { clientId: 1 } : {}), ...(onNewProject ? { projectId: 1 } : {}) });
         if (usesNew) after.clientId = 'new';
+        if (onNewProject) after.projectId = 'new';
 
         const say = (k: string, v: unknown, added: string | null): string | null => {
             if (v === null || v === undefined || v === '') return null;
             if (k === 'clientId') return v === 'new' ? added : work.clients.find((c) => c.id === Number(v))?.name ?? null;
-            if (k === 'projectId') return projectOf(v)?.name ?? null;
+            if (k === 'projectId') return v === 'new' ? newProjects[0].name : projectOf(v)?.name ?? null;
             if (k === 'fee' || k === 'amount') return pounds(Math.round(Number(v) * 100));
             if (k === 'dueDate' || k === 'sendOn') return longDay(String(v));
             if (k === 'status' || k === 'owedBy' || k === 'priority') return WORDS[String(v)] ?? String(v);
@@ -136,6 +144,7 @@ export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
             if (newClient) throw new ClientWorkError('Add one new client at a time.');
             newClient = String(after.name);
         }
+        if (kind === 'project' && !row) newProjects.push({ name: String(after.name), clientId: after.clientId });
         const clean = Object.fromEntries(changed.map((k) => [k, after[k] ?? null]));
         return {
             op: e.op, kind, id: row ? row.id : null, fields: clean, body: after, title: name, lines,
@@ -187,6 +196,6 @@ Up to ${MAX_CARD_ITEMS} items. To change something send only the fields that cha
 - client: name, contactName, email, status ("active"|"past"), and notes only when adding
 - project: clientId, name, fee (pounds, such as "1250"), hoursSpent (the new total), dueDate, status ("active"|"on_hold"|"done")
 - invoice: clientId, projectId, amount (pounds), reference, status ("to_send"|"sent"|"paid"), sendOn, dueDate
-A client, project or invoice number comes from the lists above, never guessed. For a client not listed, add the client first on the same card and use "clientId":"new" for its project, tasks and invoice. If a name could mean two items, ask which. Never make up a fee, amount, date or email: leave it out, or ask when it is needed (an invoice needs a client and an amount). An invoice here is only a record: it is never emailed, and say so if they expect it to be. You can't delete anything here: they open the item on the page and press Delete.`,
+A client, project or invoice number comes from the lists above, never guessed. For a client not listed, add the client first on the same card and use "clientId":"new" for its project, tasks and invoice. For a project added on the same card, put it before its tasks and invoice and use "projectId":"new" for them. If a name could mean two items, ask which. Never make up a fee, amount, date or email: leave it out, or ask when it is needed (an invoice needs a client and an amount). An invoice here is only a record: it is never emailed, and say so if they expect it to be. You can't delete anything here: they open the item on the page and press Delete.`,
     ].join('\n');
 }

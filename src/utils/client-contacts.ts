@@ -1,0 +1,188 @@
+// src/utils/client-contacts.ts
+// An Audience contact who becomes a client (db/z-client-contacts.sql): "Make a client" on the Audience page,
+// a deal marked Won, and a client added by hand or by chat whose email is already in the Audience.
+//
+// Being a client never changes whether someone may be emailed. An unsubscribed client comes back only by
+// pressing the button behind resubscribeLink themselves (audience-public.ts /confirm). Nothing here emails
+// them that link: the ICO says someone who objected can't be contacted later to ask if they changed their mind.
+
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { audienceConfirmations, audienceContacts, audienceContactSegments, audienceSegments, leadOptOuts, workClientContacts, workClients, workProjects } from '../../db/schema';
+import { cleanId, cleanText, ClientWorkError } from '../config/client-work';
+import { confirmUrl, hashConfirmToken, mintConfirmToken } from './audience-email';
+import { normaliseEmail } from './audience-contacts';
+import { applyTagsByName } from './audience-store';
+import { saveClient, saveProject } from './client-work';
+
+type Db = any;
+type Body = Record<string, unknown>;
+
+/** The tag a linked contact carries, so clients can be emailed on their own or left out. */
+export const CLIENT_TAG = 'Client';
+export const RESUBSCRIBE_LINK_DAYS = 30;
+
+export interface LinkedContact { id: number; clientId: number; name: string; status: string }
+
+const NO_CONTACT = 'That contact could not be found.';
+const fullName = (c: { firstName: string | null; lastName: string | null }) => [c.firstName, c.lastName].filter(Boolean).join(' ');
+
+/** Link a contact to a client and tag them. False when they already belong to a client. */
+async function link(db: Db, orgId: number, contactId: number, clientId: number): Promise<boolean> {
+    const [row] = await db.insert(workClientContacts).values({ contactId, clientId, organisationId: orgId }).onConflictDoNothing().returning({ id: workClientContacts.contactId });
+    if (row) await applyTagsByName(db, orgId, contactId, [CLIENT_TAG]);
+    return !!row;
+}
+
+/** A saved client whose email is in the Audience is linked to that contact. Nobody is added to the Audience. */
+export async function linkClientByEmail(db: Db, orgId: number, clientId: number, email: unknown): Promise<void> {
+    const address = normaliseEmail(typeof email === 'string' ? email : '');
+    if (!address) return;
+    const [c] = await db.select({ id: audienceContacts.id }).from(audienceContacts)
+        .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, address))).limit(1);
+    if (c) await link(db, orgId, c.id, clientId);
+}
+
+/** Take the Client tag off contacts that no longer belong to one. */
+export async function untagContacts(db: Db, orgId: number, contactIds: number[]): Promise<void> {
+    if (!contactIds.length) return;
+    const tag = db.select({ id: audienceSegments.id }).from(audienceSegments)
+        .where(and(eq(audienceSegments.organisationId, orgId), eq(audienceSegments.kind, 'tag'), sql`lower(${audienceSegments.name}) = ${CLIENT_TAG.toLowerCase()}`));
+    await db.delete(audienceContactSegments).where(and(inArray(audienceContactSegments.contactId, contactIds), inArray(audienceContactSegments.segmentId, tag)));
+}
+
+export async function contactIdsOf(db: Db, orgId: number, clientId: number): Promise<number[]> {
+    const rows = await db.select({ id: workClientContacts.contactId }).from(workClientContacts)
+        .where(and(eq(workClientContacts.organisationId, orgId), eq(workClientContacts.clientId, clientId)));
+    return rows.map((r: { id: number }) => r.id);
+}
+
+/** Every linked contact, for the Clients tab. */
+export async function loadLinkedContacts(db: Db, orgId: number): Promise<LinkedContact[]> {
+    const rows = await db.select({
+        id: audienceContacts.id, clientId: workClientContacts.clientId, status: audienceContacts.status,
+        firstName: audienceContacts.firstName, lastName: audienceContacts.lastName, email: audienceContacts.email,
+    }).from(workClientContacts).innerJoin(audienceContacts, eq(audienceContacts.id, workClientContacts.contactId))
+        .where(and(eq(workClientContacts.organisationId, orgId), eq(audienceContacts.organisationId, orgId))).orderBy(audienceContacts.id).limit(2000);
+    return rows.map((r: any) => ({ id: r.id, clientId: r.clientId, status: r.status, name: fullName(r) || r.email }));
+}
+
+async function readContact(db: Db, orgId: number, contactId: unknown, lock = false) {
+    const id = cleanId(contactId);
+    if (!id) throw new ClientWorkError(NO_CONTACT, 404);
+    const q = db.select({
+        id: audienceContacts.id, email: audienceContacts.email, status: audienceContacts.status, company: audienceContacts.company,
+        firstName: audienceContacts.firstName, lastName: audienceContacts.lastName,
+    }).from(audienceContacts).where(and(eq(audienceContacts.id, id), eq(audienceContacts.organisationId, orgId))).limit(1);
+    const [c] = await (lock ? q.for('update') : q);
+    if (!c) throw new ClientWorkError(NO_CONTACT, 404);
+    return c as { id: number; email: string; status: string; company: string | null; firstName: string | null; lastName: string | null };
+}
+
+async function clientOf(db: Db, orgId: number, contactId: number): Promise<{ id: number; name: string } | null> {
+    const [c] = await db.select({ id: workClients.id, name: workClients.name }).from(workClientContacts)
+        .innerJoin(workClients, eq(workClients.id, workClientContacts.clientId))
+        .where(and(eq(workClientContacts.contactId, contactId), eq(workClientContacts.organisationId, orgId))).limit(1);
+    return c ?? null;
+}
+
+/**
+ * The client this person most likely already is: the same email first, then the same company name. `sure`: nobody
+ * is asked, so a same-named client with a different email counts as somebody else.
+ */
+async function likelyClient(db: Db, orgId: number, email: string, company: string | null, sure = false): Promise<number | null> {
+    const name = cleanText(company, 160)?.toLowerCase();
+    if (!email && !name) return null;
+    const rows = await db.select({ id: workClients.id, email: workClients.email }).from(workClients)
+        .where(and(eq(workClients.organisationId, orgId), or(email ? sql`lower(${workClients.email}) = ${email}` : undefined, name ? sql`lower(${workClients.name}) = ${name}` : undefined)))
+        .orderBy(workClients.id).limit(50);
+    return (rows.find((r: any) => email && r.email?.toLowerCase() === email) ?? rows.find((r: any) => !sure || !email || !r.email))?.id ?? null;
+}
+
+/** What the Audience contact panel needs: the client they are, or what "Make a client" starts with. */
+export async function loadContactClient(db: Db, orgId: number, contactId: unknown) {
+    const c = await readContact(db, orgId, contactId);
+    const client = await clientOf(db, orgId, c.id);
+    const contact = { id: c.id, name: fullName(c), email: c.email, company: c.company, status: c.status };
+    if (client) return { contact, client, clients: [], likelyId: null };
+    const [clients, likelyId] = await Promise.all([
+        db.select({ id: workClients.id, name: workClients.name }).from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(1000),
+        likelyClient(db, orgId, c.email, c.company),
+    ]);
+    return { contact, client: null, clients, likelyId };
+}
+
+/** "Make a client": a new client from this contact, or (clientId) one more person at an existing client. */
+export async function makeClientFromContact(db: Db, orgId: number, b: Body): Promise<number> {
+    return db.transaction(async (tx: Db) => {
+        // Locked, so a double press finds the client the first one made.
+        const c = await readContact(tx, orgId, b.contactId, true);
+        const already = await clientOf(tx, orgId, c.id);
+        if (already) return already.id;
+        const chosen = cleanId(b.clientId);
+        if (chosen) {
+            const [own] = await tx.select({ id: workClients.id }).from(workClients).where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId))).limit(1);
+            if (!own) throw new ClientWorkError('That client could not be found.', 404);
+        }
+        const id = chosen ?? await saveClient(tx, orgId, { name: b.name, contactName: b.contactName, email: b.email });
+        await link(tx, orgId, c.id, id); // by id, in case the email was changed in the form
+        return id;
+    });
+}
+
+/** Undo a link. The client and the contact both stay. */
+export async function unlinkContact(db: Db, orgId: number, b: Body): Promise<void> {
+    const id = cleanId(b.contactId);
+    if (!id) throw new ClientWorkError(NO_CONTACT, 404);
+    await db.transaction(async (tx: Db) => {
+        const [row] = await tx.delete(workClientContacts).where(and(eq(workClientContacts.contactId, id), eq(workClientContacts.organisationId, orgId))).returning({ id: workClientContacts.contactId });
+        if (row) await untagContacts(tx, orgId, [id]);
+    });
+}
+
+export interface WonClientResult { result: 'created' | 'existing'; name: string; project: boolean }
+
+/** A deal marked Won, with "Make them a client" ticked: the client, unless they already are one, and a first project. */
+export async function clientFromWonDeal(db: Db, orgId: number, x: { name: unknown; contactName: unknown; email: string; projectName: unknown; valueGbp: number | null }): Promise<WonClientResult> {
+    return db.transaction(async (tx: Db) => {
+        const [contact] = x.email ? await tx.select({ id: audienceContacts.id }).from(audienceContacts)
+            .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, x.email))).limit(1) : [];
+        const linked = contact ? await clientOf(tx, orgId, contact.id) : null;
+        const existing = linked?.id ?? await likelyClient(tx, orgId, x.email, cleanText(x.name, 160), true);
+        const id = existing ?? await saveClient(tx, orgId, { name: x.name, contactName: x.contactName, email: x.email });
+        if (existing && contact) await link(tx, orgId, contact.id, existing);
+        const projectName = cleanText(x.projectName, 160);
+        let project = false;
+        if (projectName) {
+            // A corrected outcome is recorded again: the same project isn't added twice.
+            const [same] = await tx.select({ id: workProjects.id }).from(workProjects)
+                .where(and(eq(workProjects.organisationId, orgId), eq(workProjects.clientId, id), sql`lower(${workProjects.name}) = ${projectName.toLowerCase()}`)).limit(1);
+            if (!same) { await saveProject(tx, orgId, { clientId: id, name: projectName, fee: x.valueGbp === null ? '' : x.valueGbp.toFixed(2) }); project = true; }
+        }
+        const [c] = await tx.select({ name: workClients.name }).from(workClients).where(eq(workClients.id, id)).limit(1);
+        return { result: existing ? 'existing' : 'created', name: c.name, project };
+    });
+}
+
+/**
+ * A private link an unsubscribed client can use to subscribe again. Returned to the owner to pass on, never
+ * emailed. Only for someone who pressed unsubscribe: a spam report or a bounce can't be undone this way, and
+ * someone who also told the Lead Generator to stop would still be refused by every send (audience-consent.ts).
+ */
+export async function resubscribeLink(db: Db, orgId: number, contactId: unknown, baseUrl: string): Promise<{ url: string; name: string; days: number }> {
+    const c = await readContact(db, orgId, contactId);
+    if (!(await clientOf(db, orgId, c.id))) throw new ClientWorkError('Only a client can be asked from here.');
+    if (c.status === 'subscribed') throw new ClientWorkError('They’re already subscribed.');
+    if (c.status !== 'unsubscribed') throw new ClientWorkError('This contact can’t be re-subscribed with a link.');
+    const [stop] = await db.select({ id: leadOptOuts.id }).from(leadOptOuts).where(and(eq(leadOptOuts.organisationId, orgId), eq(leadOptOuts.email, c.email))).limit(1);
+    if (stop) throw new ClientWorkError('They also asked you to stop contacting them, so they can’t be re-subscribed with a link.');
+    const token = mintConfirmToken();
+    // sent_count 0 marks a link we never emailed. One at a time, and dated so it never holds up a sign-up form's own email.
+    await db.transaction(async (tx: Db) => {
+        await tx.delete(audienceConfirmations).where(and(eq(audienceConfirmations.contactId, c.id), eq(audienceConfirmations.sentCount, 0), sql`${audienceConfirmations.confirmedAt} IS NULL`));
+        await tx.insert(audienceConfirmations).values({
+            organisationId: orgId, contactId: c.id, tokenHash: hashConfirmToken(token), sentCount: 0, lastSentAt: new Date(0),
+            expiresAt: new Date(Date.now() + RESUBSCRIBE_LINK_DAYS * 86_400_000),
+        });
+    });
+    return { url: confirmUrl(baseUrl, token), name: c.firstName || fullName(c) || c.email, days: RESUBSCRIBE_LINK_DAYS };
+}
