@@ -27,12 +27,17 @@
 //   POST { action: 'invoice_send', id, number, totalPence, to, subject, message, by?, again? } → { number, warning? }
 //   POST { action: 'invoice_remind', id, to, subject, message } → { number, warning? }
 //   POST { action: 'invoice_cancel', id }                  → { ok }
+//   POST { action: 'invoice_card', on }                    → { ok }   (owner or admin: clients may pay by card)
+//   POST { action: 'invoice_card_connect' }                → { url }  (owner or admin: Stripe's own set-up)
+//   POST { action: 'invoice_card_check' }                  → { ready }  (back from Stripe: turned on if it can take payments)
 //
 // A client is emailed only by invoice_send and invoice_remind (src/utils/client-invoice.ts), from the business's
-// own address, when the user presses Send. Nothing here takes a payment.
+// own address, when the user presses Send. A card payment is taken by netlify/functions/invoice-pay.ts.
 
 import { withLambda } from '@netlify/aws-lambda-compat';
+import { eq } from 'drizzle-orm';
 import { getDb } from '../../db/client';
+import { users } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { adviceFigures } from '../../src/config/client-advice';
@@ -41,6 +46,8 @@ import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
 import { loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../../src/utils/client-invoice';
+import { payLinks, setCardPayments } from '../../src/utils/client-invoice-pay';
+import { connectAccountFor, connectOnboardingLink, refreshConnectAccount } from '../../src/utils/site-shop';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { applyClientCard } from '../../src/utils/client-chat';
 import { findMentor } from '../../src/utils/mentor-provision';
@@ -60,6 +67,29 @@ const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unkn
     make_client: makeClientFromContact, unlink_contact: unlinkContact,
 };
 
+/** Card payments: on or off, and Stripe's own set-up (the same account the workspace's shop and deposits use). */
+async function cardSetUp(db: any, orgId: number, userId: number, body: Record<string, unknown>, base: string | null): Promise<Record<string, unknown>> {
+    if (body.action === 'invoice_card') { await setCardPayments(db, orgId, body.on === true); return { ok: true }; }
+    try {
+        if (body.action === 'invoice_card_check') {
+            const ready = !!(await refreshConnectAccount(db, orgId))?.chargesEnabled;
+            if (ready) await setCardPayments(db, orgId, true);
+            return { ready };
+        }
+        if (body.action === 'invoice_card_connect' && base) {
+            if (!(await loadInvoiceSettings(db, orgId))) throw new ClientWorkError('Add your invoice details first.');
+            const back = `${base}/workspace.html?view=clients&payments=return`;
+            const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+            return { url: await connectOnboardingLink(db, { orgId, userId, email: u?.email ?? null, returnUrl: back, refreshUrl: back }) };
+        }
+    } catch (err) {
+        if (err instanceof ClientWorkError) throw err;
+        console.error('[client-work] Stripe set-up failed', err instanceof Error ? err.message : err);
+        throw new ClientWorkError('Stripe couldn’t be reached just now. Try again in a minute.', 503);
+    }
+    throw new ClientWorkError('Unknown action.', 400);
+}
+
 /** The newest advice, whether more is being written, and why the last try failed (only if nothing newer worked). */
 function adviceState(jobs: MentorJobView[]) {
     const done = jobs.find((j) => j.status === 'done');
@@ -78,6 +108,8 @@ export default withLambda(async (event) => {
     const orgId = ctx.organisationId;
     if (!(await isClientWorkEnabled(orgId))) return json(404, { error: 'The Clients page isn’t switched on for this workspace.', code: 'off' });
 
+    const base = () => resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
+
     try {
         if (event.httpMethod === 'GET') {
             if (event.queryStringParameters?.check) return json(200, { on: true });
@@ -91,7 +123,7 @@ export default withLambda(async (event) => {
             if (q.invoice_pdf) {
                 // It shows the business's bank details.
                 if (!WRITE_ROLES.includes(ctx.role) || ctx.impersonation) return json(403, { error: 'You can view this page but not its invoices.' });
-                const { filename, pdf } = await loadInvoicePdf(db, orgId, q.invoice_pdf);
+                const { filename, pdf } = await loadInvoicePdf(db, orgId, q.invoice_pdf, ukToday(), await payLinks(db, orgId, base()));
                 return {
                     statusCode: 200, isBase64Encoded: true, body: pdf.toString('base64'),
                     headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${q.download ? 'attachment' : 'inline'}; filename="${filename}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
@@ -104,7 +136,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts, settings] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, settings, stripe] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -116,10 +148,12 @@ export default withLambda(async (event) => {
                 findMentor(db, orgId).catch(() => null),
                 loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
                 loadInvoiceSettings(db, orgId),
+                connectAccountFor(db, orgId).catch(() => null),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
             return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts,
-                invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null },
+                invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null,
+                    card: { on: !!settings?.cardPayments && !!stripe?.chargesEnabled, connected: !!stripe, canTake: !!stripe?.chargesEnabled } },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
                 canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
         }
@@ -144,8 +178,12 @@ export default withLambda(async (event) => {
                 await saveInvoiceSettings(db, orgId, body);
                 return json(200, { ok: true });
             }
-            if (body.action === 'invoice_review') return json(200, await reviewInvoice(db, orgId, body));
-            if (body.action === 'invoice_send') return json(200, await sendInvoice(db, orgId, body));
+            if (String(body.action).startsWith('invoice_card')) {
+                if (!['owner', 'admin'].includes(ctx.role)) return json(403, { error: 'Only an owner or admin can change card payments.' });
+                return json(200, await cardSetUp(db, orgId, ctx.userId, body, base()));
+            }
+            if (body.action === 'invoice_review') return json(200, await reviewInvoice(db, orgId, body, ukToday(), undefined, await payLinks(db, orgId, base())));
+            if (body.action === 'invoice_send') return json(200, await sendInvoice(db, orgId, body, {}, ukToday(), await payLinks(db, orgId, base())));
             if (body.action === 'invoice_remind') return json(200, await sendReminder(db, orgId, body));
             if (body.action === 'invoice_cancel') { await cancelInvoice(db, orgId, body); return json(200, { ok: true }); }
         }
@@ -153,9 +191,9 @@ export default withLambda(async (event) => {
         if (body.action === 'resubscribe_link') {
             // Made for the business itself, not for support looking in.
             if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
-            const base = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
-            if (!base) return json(500, { error: 'The link couldn’t be made. Please try again.' });
-            return json(200, await resubscribeLink(db, orgId, body.contactId, base));
+            const home = base();
+            if (!home) return json(500, { error: 'The link couldn’t be made. Please try again.' });
+            return json(200, await resubscribeLink(db, orgId, body.contactId, home));
         }
         const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
         if (!run) return json(400, { error: 'Unknown action.' });
@@ -163,7 +201,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql or db/z-client-invoicing.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql or db/z-client-invoice-pay.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

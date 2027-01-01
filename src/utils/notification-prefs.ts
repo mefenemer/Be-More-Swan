@@ -137,11 +137,11 @@ export const PREF_CATEGORIES: PrefCategory[] = [
     {
         key: 'invoice_ready',
         label: 'Invoices',
-        description: 'A new invoice is available to download.',
+        description: 'A new invoice is available to download, or a client paid one of yours by card.',
         scope: 'account',
         push: PUSH_OFF,  // an invoice can wait for the next time they open the app
         inApp: ON, email: ON,
-        types: ['invoice_ready'],
+        types: ['invoice_ready', 'client_invoice_paid'],
     },
     {
         key: 'approvals',

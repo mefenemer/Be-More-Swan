@@ -157,6 +157,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     WHEN 'mentor_morning_summary' THEN 'state_change'    -- Business Mentor morning summary (call site passes category)
     WHEN 'email_morning_digest' THEN 'state_change'      -- Email Assistant morning note (call site passes category)
     WHEN 'site_order_received' THEN 'state_change'       -- someone paid on the website (call site passes category)
+    WHEN 'client_invoice_paid' THEN 'state_change'       -- a client paid an invoice by card (call site passes category)
     WHEN 'site_payments_ready' THEN 'state_change'       -- Stripe connected and able to take payments (call site passes category)
     -- celebratory
     WHEN 'setup_complete' THEN 'celebratory'

@@ -7,11 +7,12 @@
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import { assistantRecords, mailboxMessages, mentorReviews, userOrganisations, users, workClients, workInvoices, workProjects, workTasks } from '../../db/schema';
 import {
-    CLIENT_WORK_FLAG, ClientWorkError, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask,
+    CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
 } from '../config/client-work';
 import { readLines, totalsOf } from '../config/client-invoice';
 import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
+import { closePayPage } from './client-invoice-pay';
 import { contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
 import { isFeatureEnabled } from './feature-flags';
 import { EMAIL_ASSISTANT_FLAG, listOwnMailboxes } from './mailboxes';
@@ -222,9 +223,15 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
     const id = cleanId(b.id);
     if (!id) throw new ClientWorkError(GONE, 404);
     if (b.status !== 'sent' && b.status !== 'paid') throw new ClientWorkError('That option isn’t one of the choices.');
-    const [row] = await db.update(workInvoices).set({ status: b.status, paidAt: b.status === 'paid' ? new Date() : null, updatedAt: new Date() })
-        .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'))).returning({ id: workInvoices.id });
-    if (!row) throw new ClientWorkError(GONE, 404);
+    // Marked paid by hand: its card page closes first. If it was paid there, that has just been recorded.
+    if (b.status === 'paid' && await closePayPage(db, orgId, id)) return;
+    await db.transaction(async (tx: Db) => {
+        const [inv] = await tx.select({ status: workInvoices.status, payments: workInvoices.cardPayments }).from(workInvoices)
+            .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'))).limit(1).for('update');
+        if (!inv) throw new ClientWorkError(GONE, 404);
+        if (inv.status === 'paid' && b.status === 'sent' && cardHeld(inv.payments) > 0) throw new ClientWorkError('This was paid by card. Refund it in your Stripe account first, then mark it as not paid.', 409);
+        await tx.update(workInvoices).set({ status: b.status, paidAt: b.status === 'paid' ? new Date() : null, updatedAt: new Date() }).where(eq(workInvoices.id, id));
+    });
 }
 
 const TABLES: Record<string, any> = { client: workClients, project: workProjects, task: workTasks, invoice: workInvoices };

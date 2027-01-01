@@ -10,6 +10,7 @@
 // reminder needs it — without it no reminder is ever sent).
 //
 //   checkout.session.completed / async_payment_succeeded → a booking deposit (booking-deposits.ts),
+//                                                           or a client's invoice (client-invoice-pay.ts),
 //                                                           else record the order (site-shop.ts), if paid
 //   checkout.session.expired                              → let an unpaid deposit hold go now, or send a basket's
 //                                                           one abandoned-checkout reminder (shop-checkout-reminder.ts)
@@ -25,6 +26,7 @@ import { connectAccountFor, recordPaidCheckout, recordRefund, syncConnectAccount
 import { sendCheckoutReminder } from '../../src/utils/shop-checkout-reminder';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { depositPaid, releaseHold } from '../../src/utils/booking-deposits';
+import { invoicePaid, invoiceRefunded } from '../../src/utils/client-invoice-pay';
 import { balanceCharge, stayBalancePaid, stayModeFor, stayPaymentSettled } from '../../src/utils/stay-charges';
 import { formatMoney } from '../../src/utils/product-price';
 import { describeCancellation } from '../../src/utils/stay-quote';
@@ -112,6 +114,8 @@ export default withLambda(async (event) => {
             if (session.metadata?.bms_kind === 'booking_deposit') await depositSettled(db, evt.account, session);
             // A stay's balance, paid from the guest's link (stay-charges.ts).
             else if (session.metadata?.bms_kind === 'stay_balance') await balanceSettled(db, evt.account, session);
+            // A client's invoice, paid by card (client-invoice-pay.ts).
+            else if (session.metadata?.bms_kind === 'client_invoice') await invoicePaid(db, evt.account, session);
             else await recordPaidCheckout(db, evt.account, session);
         } else if (evt.type === 'checkout.session.expired') {
             const session = evt.data.object as Stripe.Checkout.Session;
@@ -127,7 +131,9 @@ export default withLambda(async (event) => {
         } else if (evt.type === 'charge.refunded') {
             // A refund made in the business's own Stripe dashboard → the shop order shows it (site-shop.ts).
             // ⚠️ The Connect endpoint must list charge.refunded in Stripe (Developers → Webhooks).
-            await recordRefund(db, evt.account, evt.data.object as Stripe.Charge);
+            const charge = evt.data.object as Stripe.Charge;
+            if (charge.metadata?.bms_kind === 'client_invoice') await invoiceRefunded(db, evt.account, charge);
+            else await recordRefund(db, evt.account, charge);
         }
     } catch (err) {
         // A 500 makes Stripe retry, which is what we want for a database blip.

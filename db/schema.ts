@@ -8002,6 +8002,9 @@ export const workInvoices = pgTable("work_invoices", {
   emailedTo: text("emailed_to"),
   remindedAt: timestamp("reminded_at"),
   reminders: integer("reminders").notNull().default(0),
+  // db/z-client-invoice-pay.sql. What has arrived by card: CardPayment[] (src/config/client-work.ts).
+  paySessionId: text("pay_session_id"),
+  cardPayments: jsonb("card_payments").notNull().default([]),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
@@ -8024,5 +8027,6 @@ export const workInvoiceSettings = pgTable("work_invoice_settings", {
   termsDays: integer("terms_days").notNull().default(30),
   numberPrefix: text("number_prefix").notNull().default("INV-"),
   nextNumber: integer("next_number").notNull().default(1),
+  cardPayments: boolean("card_payments").notNull().default(false), // db/z-client-invoice-pay.sql
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

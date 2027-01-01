@@ -4311,6 +4311,8 @@ function formatCurrency(amount, currency) {
       // ?changePlan=<tierKey> comes from checkout.html, which forwards an already-subscribed user
       // here rather than trying (and silently failing) to sell them a second subscription; the
       // billing view reads this to open Change Plan on the tier they actually asked for.
+      // ?view=clients&payments=return — back from Stripe's own set-up: the Invoices tab checks how it went (clients.js).
+      if (viewParam === 'clients' && qs.get('payments') === 'return') window._clientsPaymentsReturn = true;
       const changePlanParam = qs.get('changePlan');
       if (viewParam === 'billing' && changePlanParam) window._billingInitialChangePlan = changePlanParam;
       // ?view=assets&tab=bookings — Business Information on a given tab (e.g. back from connecting the

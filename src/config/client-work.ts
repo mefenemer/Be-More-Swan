@@ -19,10 +19,14 @@ export const MAX_NOTES = 4000;
 export interface ClientRow { id: number; name: string; contactName: string | null; email: string | null; notes: string | null; status: string; billingAddress?: string | null }
 export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null }
 export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string }
+/** A card payment for an invoice. `extra`: it came after the invoice was already paid or cancelled. */
+export interface CardPayment { id: string; pence: number; at: string; refundedPence: number; extra?: boolean }
+/** Card money the business still holds for an invoice. */
+export const cardHeld = (payments: readonly CardPayment[]): number => payments.reduce((n, p) => n + p.pence - p.refundedPence, 0);
 export interface InvoiceRow { id: number; clientId: number; projectId: number | null; reference: string | null; amountPence: number; status: string; sendOn: string | null; dueDate: string | null;
     /** Made and numbered here (client-invoice.ts): only its status can change. */
     issued?: boolean; lines?: unknown; suppliedOn?: string | null; note?: string | null; issuedOn?: string | null;
-    emailedAt?: Date | null; emailedTo?: string | null; remindedAt?: Date | null; reminders?: number }
+    emailedAt?: Date | null; emailedTo?: string | null; remindedAt?: Date | null; reminders?: number; cardPayments?: CardPayment[] }
 export interface ClientWork { clients: ClientRow[]; projects: ProjectRow[]; tasks: TaskRow[]; invoices: InvoiceRow[] }
 
 /** A refused save, said the way the page shows it. */

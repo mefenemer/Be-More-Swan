@@ -459,6 +459,13 @@
   to = "/.netlify/functions/audience-api"
   status = 200
 
+# Paying a client's invoice by card: /pay/<invoice>-<signature>, the link in the email and on the PDF
+# (src/utils/client-invoice-pay.ts). A rewrite, so the address stays ours until the Pay button opens Stripe.
+[[redirects]]
+  from = "/pay/*"
+  to = "/.netlify/functions/invoice-pay"
+  status = 200
+
 # The HOSTED sign-up page, for tenants with no website to embed the form in: /s/<public_key>.
 # Same function as the API above — it holds the one description of what a form says, and a second
 # copy of the consent text is the copy that would drift from the one people actually agreed to.

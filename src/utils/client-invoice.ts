@@ -11,10 +11,11 @@ import {
     buildIssued, emailHtml, invoiceWords, isEmail, nextReference, readInvoiceSettings, reminderWords,
     type EmailWords, type InvoiceSettings, type IssuedInvoice,
 } from '../config/client-invoice';
-import { cleanId, cleanText, ClientWorkError, ukToday, type InvoiceRow } from '../config/client-work';
+import { cleanId, cleanText, ClientWorkError, ukToday, type CardPayment, type InvoiceRow } from '../config/client-work';
 import { invoicePdf } from '../lib/invoice-pdf';
 import { logServiceCost } from './ai-usage';
 import { sendBusinessEmail, type BusinessEmailDeps, type BusinessEmailResult } from './business-email';
+import { closePayPage, NO_PAY_LINK, type PayLink, type StripeLike } from './client-invoice-pay';
 import { resolveSendRoute } from './newsletter-send';
 
 type Db = any;
@@ -32,9 +33,10 @@ export const INVOICE_COLUMNS = {
     status: workInvoices.status, sendOn: workInvoices.sendOn, dueDate: workInvoices.dueDate, lines: workInvoices.lines, suppliedOn: workInvoices.suppliedOn, note: workInvoices.note,
     issued: sql<boolean>`${workInvoices.issued} IS NOT NULL`, issuedOn: sql<string | null>`${workInvoices.issued}->>'issuedOn'`,
     emailedAt: workInvoices.emailedAt, emailedTo: workInvoices.emailedTo, remindedAt: workInvoices.remindedAt, reminders: workInvoices.reminders,
+    cardPayments: sql<CardPayment[]>`${workInvoices.cardPayments}`,
 };
 
-export async function loadInvoiceSettings(db: Db, orgId: number, lock = false): Promise<InvoiceSettings | null> {
+export async function loadInvoiceSettings(db: Db, orgId: number, lock = false): Promise<(InvoiceSettings & { cardPayments: boolean }) | null> {
     const q = db.select().from(workInvoiceSettings).where(eq(workInvoiceSettings.organisationId, orgId)).limit(1);
     const [row] = await (lock ? q.for('update') : q);
     if (!row) return null;
@@ -75,13 +77,15 @@ async function loadOne(db: Db, orgId: number, rawId: unknown, lock = false): Pro
 }
 
 /** The draft as it would go out now. The number is the one typed in, else the next one free. */
-async function prepare(db: Db, orgId: number, inv: Full, s: InvoiceSettings | null, today: string): Promise<{ issued: IssuedInvoice; next: number | null }> {
+async function prepare(db: Db, orgId: number, inv: Full, s: InvoiceSettings | null, today: string, link: PayLink): Promise<{ issued: IssuedInvoice; next: number | null }> {
     const rows = await db.select({ id: workInvoices.id, reference: workInvoices.reference }).from(workInvoices)
         .where(and(eq(workInvoices.organisationId, orgId), isNotNull(workInvoices.reference)));
     const taken = new Set<string>(rows.filter((r: any) => r.id !== inv.id).map((r: any) => String(r.reference).toLowerCase()));
     if (inv.reference && taken.has(inv.reference.toLowerCase())) throw new ClientWorkError(`Another invoice already has the number ${inv.reference}. Open this one and change it, or clear it to get the next number.`);
     const auto = inv.reference || !s ? null : nextReference(s.numberPrefix, s.nextNumber, taken);
-    return { issued: buildIssued({ ...inv }, s, inv.reference ?? auto?.reference ?? '', today), next: auto?.next ?? null };
+    const issued = buildIssued({ ...inv }, s, inv.reference ?? auto?.reference ?? '', today);
+    const payUrl = link(inv.id, issued.totals.totalPence);
+    return { issued: payUrl ? { ...issued, payUrl } : issued, next: auto?.next ?? null };
 }
 
 const mustBeDraft = (inv: Full) => {
@@ -91,7 +95,7 @@ const mustBeDraft = (inv: Full) => {
 export interface InvoiceReview extends EmailWords { to: string; canEmail: boolean; number: string | null; totalPence: number; dueDate: string | null; attached: boolean }
 
 /** What the Send and Reminder dialogs open with. */
-export async function reviewInvoice(db: Db, orgId: number, b: Body, today = ukToday(), route: typeof resolveSendRoute = resolveSendRoute): Promise<InvoiceReview> {
+export async function reviewInvoice(db: Db, orgId: number, b: Body, today = ukToday(), route: typeof resolveSendRoute = resolveSendRoute, link: PayLink = NO_PAY_LINK): Promise<InvoiceReview> {
     const [inv, s] = await Promise.all([loadOne(db, orgId, b.id), loadInvoiceSettings(db, orgId)]);
     const canEmail = await route(db, orgId, { recipientCount: 1, senderName: s?.businessName ?? 'Your business' }).then((r) => 'route' in r).catch(() => false);
     const to = inv.client.email ?? '';
@@ -101,36 +105,36 @@ export async function reviewInvoice(db: Db, orgId: number, b: Body, today = ukTo
         const dueDate = i?.dueDate ?? inv.dueDate;
         const words = reminderWords({
             number: i?.number ?? inv.reference, amountPence: i?.totals.totalPence ?? inv.amountPence, dueDate, contactName: inv.client.contactName,
-            business: i?.from.businessName ?? s?.businessName ?? '', attached: !!i,
+            business: i?.from.businessName ?? s?.businessName ?? '', attached: !!i, payUrl: i ? link(inv.id, i.totals.totalPence) : null,
         }, today);
         if (!i && !s) throw new ClientWorkError('Add your invoice details first.');
         return { ...words, to, canEmail, number: i?.number ?? inv.reference, totalPence: inv.amountPence, dueDate, attached: !!i };
     }
-    if (inv.issued && inv.status !== 'cancelled') return { ...invoiceWords(inv.issued), to, canEmail, number: inv.issued.number, totalPence: inv.issued.totals.totalPence, dueDate: inv.issued.dueDate, attached: true };
+    if (inv.issued && inv.status !== 'cancelled') return { ...invoiceWords(inv.issued, link(inv.id, inv.issued.totals.totalPence)), to, canEmail, number: inv.issued.number, totalPence: inv.issued.totals.totalPence, dueDate: inv.issued.dueDate, attached: true };
     mustBeDraft(inv);
-    const { issued } = await prepare(db, orgId, inv, s, today);
+    const { issued } = await prepare(db, orgId, inv, s, today, link);
     await invoicePdf(issued, { draft: true }); // a letter it can't print is said now, not after Send
     return { ...invoiceWords(issued), to, canEmail, number: issued.number, totalPence: issued.totals.totalPence, dueDate: issued.dueDate, attached: true };
 }
 
 /** The PDF: the issued invoice as it went out, or a draft marked as one. */
-export async function loadInvoicePdf(db: Db, orgId: number, rawId: unknown, today = ukToday()): Promise<{ filename: string; pdf: Buffer }> {
+export async function loadInvoicePdf(db: Db, orgId: number, rawId: unknown, today = ukToday(), link: PayLink = NO_PAY_LINK): Promise<{ filename: string; pdf: Buffer }> {
     const inv = await loadOne(db, orgId, rawId);
     if (inv.issued) return { filename: fileName(inv.issued.number), pdf: await invoicePdf(inv.issued) };
     mustBeDraft(inv);
-    const { issued } = await prepare(db, orgId, inv, await loadInvoiceSettings(db, orgId), today);
+    const { issued } = await prepare(db, orgId, inv, await loadInvoiceSettings(db, orgId), today, link);
     return { filename: fileName(`${issued.number}-draft`), pdf: await invoicePdf(issued, { draft: true }) };
 }
 const fileName = (number: string) => `Invoice-${number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`;
 
 /** Give it its number, freeze it and mark it sent. One winner: a second press finds it already sent. */
-async function issue(db: Db, orgId: number, b: Body, today: string): Promise<{ issued: IssuedInvoice; before: Full; at: Date }> {
+async function issue(db: Db, orgId: number, b: Body, today: string, link: PayLink): Promise<{ issued: IssuedInvoice; before: Full; at: Date }> {
     return db.transaction(async (tx: Db) => {
         // The settings row is the queue: two invoices issued at once take turns at the next number.
         const s = await loadInvoiceSettings(tx, orgId, true);
         const inv = await loadOne(tx, orgId, b.id, true);
         mustBeDraft(inv);
-        const { issued, next } = await prepare(tx, orgId, inv, s, today);
+        const { issued, next } = await prepare(tx, orgId, inv, s, today, link);
         if (Number(b.totalPence) !== issued.totals.totalPence || b.number !== issued.number) throw new ClientWorkError('This invoice has changed since you opened it. Close this and check it again.', 409);
         const at = new Date();
         await tx.update(workInvoices).set({ issued, issuedAt: at, reference: issued.number, amountPence: issued.totals.totalPence, dueDate: issued.dueDate, status: 'sent', updatedAt: at })
@@ -170,8 +174,8 @@ async function deliver(db: Db, orgId: number, issued: IssuedInvoice | null, mail
 export interface SendResult { ok: true; number: string | null; warning?: string }
 
 /** Send it by email, or (by: 'hand') only issue it, for someone who sends the PDF themselves. */
-export async function sendInvoice(db: Db, orgId: number, b: Body, deps: BusinessEmailDeps = {}, today = ukToday()): Promise<SendResult> {
-    if (b.by === 'hand') return { ok: true, number: (await issue(db, orgId, b, today)).issued.number };
+export async function sendInvoice(db: Db, orgId: number, b: Body, deps: BusinessEmailDeps = {}, today = ukToday(), link: PayLink = NO_PAY_LINK): Promise<SendResult> {
+    if (b.by === 'hand') return { ok: true, number: (await issue(db, orgId, b, today, link)).issued.number };
     const mail = readEmail(b);
     const now = await loadOne(db, orgId, b.id);
     if (now.issued && b.again === true) { // the same invoice, emailed once more
@@ -188,7 +192,7 @@ export async function sendInvoice(db: Db, orgId: number, b: Body, deps: Business
         }
         return finish(db, orgId, now.id, now.issued.number, mail.to, again);
     }
-    const { issued, before, at } = await issue(db, orgId, b, today);
+    const { issued, before, at } = await issue(db, orgId, b, today, link);
     let r: BusinessEmailResult = 'failed';
     try { r = await deliver(db, orgId, issued, mail, issued.from, deps); }
     finally {
@@ -236,9 +240,10 @@ export async function sendReminder(db: Db, orgId: number, b: Body, deps: Busines
 }
 
 /** Cancel an issued, unpaid invoice. It and its number stay on record; the client isn't told. */
-export async function cancelInvoice(db: Db, orgId: number, b: Body): Promise<void> {
+export async function cancelInvoice(db: Db, orgId: number, b: Body, stripe?: StripeLike): Promise<void> {
     const inv = await loadOne(db, orgId, b.id);
     if (!inv.issued) throw new ClientWorkError('This one was never sent from here, so you can delete it instead.');
+    if (await closePayPage(db, orgId, inv.id, stripe)) throw new ClientWorkError('Your client has just paid this by card, so it can’t be cancelled. Refresh the page to see it.', 409);
     const [row] = await db.update(workInvoices).set({ status: 'cancelled', updatedAt: new Date() })
         .where(and(eq(workInvoices.id, inv.id), eq(workInvoices.organisationId, orgId), eq(workInvoices.status, 'sent'))).returning({ id: workInvoices.id });
     if (!row) throw new ClientWorkError('Only an unpaid invoice can be cancelled.', 409);

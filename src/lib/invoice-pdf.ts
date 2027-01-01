@@ -22,7 +22,7 @@ export function printable(text: string, fits: (ch: string) => boolean): string {
 }
 
 export async function invoicePdf(inv: IssuedInvoice, opts: { draft?: boolean } = {}): Promise<Buffer> {
-    const { PDFDocument, StandardFonts, rgb } = await pdfLib();
+    const { PDFDocument, PDFString, StandardFonts, rgb } = await pdfLib();
     const doc = await PDFDocument.create();
     const regular = await doc.embedFont(StandardFonts.Helvetica);
     const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -124,6 +124,17 @@ export async function invoicePdf(inv: IssuedInvoice, opts: { draft?: boolean } =
     at('How to pay', M, y, { strong: true }); y -= 15;
     para(f.paymentDetails, M, right - M);
     para(`Please use ${inv.number} as the payment reference.`, M, right - M);
+    if (inv.payUrl) {
+        y -= 6; room(40); para('Or pay by card at:', M, right - M);
+        for (const l of wrap(inv.payUrl, right - M)) {
+            room(14); at(l, M, y, { color: rgb(0.1, 0.3, 0.7) });
+            page.node.addAnnot(doc.context.register(doc.context.obj({
+                Type: 'Annot', Subtype: 'Link', Rect: [M, y - 3, M + regular.widthOfTextAtSize(l, 10), y + 10], Border: [0, 0, 0],
+                A: { Type: 'Action', S: 'URI', URI: PDFString.of(inv.payUrl) },
+            })));
+            y -= 14;
+        }
+    }
     if (inv.note) { y -= 12; para(inv.note, M, right - M, { color: soft }); }
 
     const pages = doc.getPages();
