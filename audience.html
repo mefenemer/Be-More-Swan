@@ -200,7 +200,7 @@
 
       <!-- Status counts. Computed over the WHOLE audience, never over the loaded page — see the cap
            note in netlify/functions/audience-contacts.ts. Each card is also a shortcut to that status. -->
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4" id="aud-kpis">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4" id="aud-kpis">
         <button type="button" data-kpi-filter="subscribed" class="text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Subscribed</p>
           <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="subscribed">—</p>
@@ -211,7 +211,7 @@
           <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="pending">—</p>
           <p class="text-[11px] text-gray-400 mt-0.5">Signed up, not yet confirmed</p>
         </button>
-        <button type="button" data-kpi-filter="not_opted_in" class="text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
+        <button type="button" data-kpi-filter="not_opted_in" class="hidden text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Not opted in</p>
           <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="not_opted_in">—</p>
           <p class="text-[11px] text-gray-400 mt-0.5">Didn’t ask for emails</p>
