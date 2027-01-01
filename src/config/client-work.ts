@@ -14,7 +14,7 @@ export const WEEK_DAYS = 7;
 export const MAX_PENCE = 2_000_000_000;
 const MAX_NAME = 160;
 const MAX_TITLE = 500;
-const MAX_NOTES = 4000;
+export const MAX_NOTES = 4000;
 
 export interface ClientRow { id: number; name: string; contactName: string | null; email: string | null; notes: string | null; status: string }
 export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null }

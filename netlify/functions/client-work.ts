@@ -15,6 +15,8 @@
 //   POST { action: 'apply_chat', items }                   → { ok }   (the Business Mentor's card; src/utils/client-chat.ts)
 //   GET  ?contact=id                    → { contact, client, clients, likelyId, canEdit }   (an Audience contact; src/utils/client-contacts.ts)
 //   POST { action: 'make_client', contactId, clientId? | name, contactName, email } → { id }
+//   POST { action: 'find_person', name, email }            → as ?contact=, for a website enquiry or a booking
+//   POST { action: 'make_client', person: { name, email }, … } → { id }   (someone who may not be in the Audience)
 //   POST { action: 'unlink_contact', contactId }           → { ok }
 //   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
@@ -29,7 +31,7 @@ import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
-import { loadContactClient, loadLinkedContacts, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
+import { loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { applyClientCard } from '../../src/utils/client-chat';
 import { findMentor } from '../../src/utils/mentor-provision';
@@ -112,6 +114,7 @@ export default withLambda(async (event) => {
             const r = await queueMentorJob(db, { orgId, userId: ctx.userId, kind: 'client_advice' });
             return r.ok || r.code === 'RUNNING' ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
         }
+        if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
         if (body.action === 'resubscribe_link') {
             // Made for the business itself, not for support looking in.
             if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });

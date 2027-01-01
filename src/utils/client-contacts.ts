@@ -1,5 +1,6 @@
 // src/utils/client-contacts.ts
-// An Audience contact who becomes a client (db/z-client-contacts.sql): "Make a client" on the Audience page,
+// An Audience contact who becomes a client (db/z-client-contacts.sql): "Make a client" on the Audience page, on
+// a website enquiry or a booking (that person may not be in the Audience, and is never added to it here),
 // a deal marked Won, and a client added by hand or by chat whose email is already in the Audience.
 //
 // Being a client never changes whether someone may be emailed. An unsubscribed client comes back only by
@@ -8,7 +9,7 @@
 
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { audienceConfirmations, audienceContacts, audienceContactSegments, audienceSegments, leadOptOuts, workClientContacts, workClients, workProjects } from '../../db/schema';
-import { cleanId, cleanText, ClientWorkError } from '../config/client-work';
+import { cleanId, cleanText, ClientWorkError, MAX_NOTES } from '../config/client-work';
 import { confirmUrl, hashConfirmToken, mintConfirmToken } from './audience-email';
 import { normaliseEmail } from './audience-contacts';
 import { applyTagsByName } from './audience-store';
@@ -104,15 +105,72 @@ export async function loadContactClient(db: Db, orgId: number, contactId: unknow
     const client = await clientOf(db, orgId, c.id);
     const contact = { id: c.id, name: fullName(c), email: c.email, company: c.company, status: c.status };
     if (client) return { contact, client, clients: [], likelyId: null };
-    const [clients, likelyId] = await Promise.all([
-        db.select({ id: workClients.id, name: workClients.name }).from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(1000),
-        likelyClient(db, orgId, c.email, c.company),
-    ]);
+    const [clients, likelyId] = await Promise.all([clientNames(db, orgId), likelyClient(db, orgId, c.email, c.company)]);
     return { contact, client: null, clients, likelyId };
+}
+
+const clientNames = (db: Db, orgId: number) => db.select({ id: workClients.id, name: workClients.name }).from(workClients)
+    .where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(1000);
+
+function readPerson(v: unknown): { name: string; email: string } {
+    const b = (v && typeof v === 'object' ? v : {}) as Body;
+    const email = normaliseEmail(typeof b.email === 'string' ? b.email : '');
+    if (!email) throw new ClientWorkError('That email address can’t be used.');
+    return { email, name: cleanText(b.name, 160) ?? '' };
+}
+
+async function contactByEmail(db: Db, orgId: number, email: string): Promise<number | null> {
+    const [c] = await db.select({ id: audienceContacts.id }).from(audienceContacts)
+        .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, email))).limit(1);
+    return c?.id ?? null;
+}
+
+async function clientByEmail(db: Db, orgId: number, email: string): Promise<{ id: number; name: string } | null> {
+    const [c] = await db.select({ id: workClients.id, name: workClients.name }).from(workClients)
+        .where(and(eq(workClients.organisationId, orgId), sql`lower(${workClients.email}) = ${email}`)).orderBy(workClients.id).limit(1);
+    return c ?? null;
+}
+
+/** The same for someone who wrote in or booked: their Audience contact when they have one, otherwise just them. */
+export async function loadPersonClient(db: Db, orgId: number, b: unknown) {
+    const p = readPerson(b);
+    const contactId = await contactByEmail(db, orgId, p.email);
+    if (contactId) {
+        const r = await loadContactClient(db, orgId, contactId);
+        return { ...r, contact: { ...r.contact, name: r.contact.name || p.name } };
+    }
+    const contact = { id: null, name: p.name, email: p.email, company: null, status: null };
+    const client = await clientByEmail(db, orgId, p.email);
+    return { contact, client, clients: client ? [] : await clientNames(db, orgId), likelyId: null };
+}
+
+/** "Make a client" for someone not in the Audience. At an existing client, they are kept as its contact or in its notes. */
+async function makeClientFromPerson(db: Db, orgId: number, b: Body): Promise<number> {
+    const p = readPerson(b.person);
+    const contactId = await contactByEmail(db, orgId, p.email);
+    if (contactId) return makeClientFromContact(db, orgId, { ...b, contactId });
+    return db.transaction(async (tx: Db) => {
+        // One at a time, so a double press finds the client the first one made.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`client-person:${orgId}:${p.email}`}))`);
+        const already = await clientByEmail(tx, orgId, p.email);
+        if (already) return already.id;
+        const chosen = cleanId(b.clientId);
+        if (!chosen) return saveClient(tx, orgId, { name: b.name, contactName: b.contactName, email: b.email });
+        const [own] = await tx.select({ id: workClients.id, email: workClients.email, contactName: workClients.contactName, notes: workClients.notes }).from(workClients)
+            .where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId))).limit(1).for('update');
+        if (!own) throw new ClientWorkError('That client could not be found.', 404);
+        const line = `Also: ${[p.name, p.email].filter(Boolean).join(', ')}`;
+        const notes = own.notes ? `${own.notes}\n${line}` : line;
+        if (own.email && !own.notes?.includes(p.email) && [...notes].length > MAX_NOTES) throw new ClientWorkError('That client’s notes are full. Add this person to them by hand.');
+        const set = !own.email ? { email: p.email, contactName: own.contactName || p.name || null } : own.notes?.includes(p.email) ? null : { notes };
+        if (set) await tx.update(workClients).set({ ...set, updatedAt: new Date() }).where(and(eq(workClients.id, chosen), eq(workClients.organisationId, orgId)));
+        return chosen;
+    });
 }
 
 /** "Make a client": a new client from this contact, or (clientId) one more person at an existing client. */
 export async function makeClientFromContact(db: Db, orgId: number, b: Body): Promise<number> {
+    if (!b.contactId && b.person) return makeClientFromPerson(db, orgId, b);
     return db.transaction(async (tx: Db) => {
         // Locked, so a double press finds the client the first one made.
         const c = await readContact(tx, orgId, b.contactId, true);
