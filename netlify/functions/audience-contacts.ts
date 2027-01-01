@@ -666,9 +666,10 @@ export default withLambda(async (event: HandlerEvent) => {
             channel: 'admin',
             // The Email Marketing chat's contact card (src/utils/chat-audience.ts) says where it came
             // from: the consent record must not claim a page the person never opened.
-            evidence: body.via === 'chat'
+            evidence: (body.via === 'chat'
                 ? `Added by user ${ctx.userId} from the Email Marketing chat, after confirming the person agreed to hear from them.`
-                : `Added by user ${ctx.userId} from the Audience page.${res.status === 'subscribed' ? '' : ` Still ${res.status}, so they will not be emailed.`}`,
+                : `Added by user ${ctx.userId} from the Audience page.`)
+                + (res.status === 'subscribed' ? '' : ` Still ${res.status}, so they will not be emailed.`),
         });
 
         const segId = Number(body.segmentId || '');
