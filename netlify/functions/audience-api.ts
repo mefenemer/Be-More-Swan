@@ -33,7 +33,7 @@ import {
     type ConsentBasis, type ContactStatus,
 } from '../../src/utils/audience-store';
 import { loadCustomFieldKeys } from '../../src/utils/audience-custom-fields';
-import { cleanSource, MAX_SOURCE } from '../../src/utils/audience-segment-rules';
+import { cleanSource, MAX_SOURCE, SOURCE_VALUES } from '../../src/utils/audience-segment-rules';
 import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import { API_RATE, authenticateApiKey } from '../../src/utils/tenant-api-auth';
 import { checkRateLimit } from '../../src/utils/rate-limit';
@@ -208,8 +208,14 @@ export default withLambda(async (event: HandlerEvent) => {
         }
 
         const cameFrom = body.source ? cleanSource(body.source) : null;
-        if (body.source && !cameFrom) {
+        // The app's own keys ("web_form") say how somebody was added, which a caller cannot know better than we do.
+        if (body.source && (!cameFrom || (SOURCE_VALUES as readonly string[]).includes(cameFrom))) {
             return fail(400, 'invalid_source', `source must be a short name like "Facebook", up to ${MAX_SOURCE} characters.`);
+        }
+
+        const asked = (body.segments ?? {}) as Record<string, unknown>;
+        if (typeof asked !== 'object' || Array.isArray(asked) || [asked.add, asked.remove].some((l) => l != null && !Array.isArray(l))) {
+            return fail(400, 'invalid_segments', 'segments must look like { "add": ["Members"], "remove": ["Free"] }.');
         }
 
         // ⚠️ 'pending' must not demote somebody already subscribed: a shop that re-sends a customer
@@ -258,7 +264,6 @@ export default withLambda(async (event: HandlerEvent) => {
         });
 
         // After the consent record: a segment can start an email flow, and the evidence comes first.
-        const asked = (body.segments ?? {}) as Record<string, unknown>;
         const segments = await changeSegmentsByName(db, orgId, res.id, {
             add: segmentNames(asked.add), remove: segmentNames(asked.remove),
         });
@@ -266,7 +271,7 @@ export default withLambda(async (event: HandlerEvent) => {
         // ⚠️ THE STATUS WE RETURN IS THE ONE THEY HAVE, not the one that was asked for. A nightly
         // sync posting its whole customer table as `subscribed` gets `unsubscribed` back for the
         // people who left — visibly, so the caller's own system can stop trying.
-        const honoured = res.status === wanted || keepSubscribed;
+        const honoured = res.status === (keepSubscribed ? 'subscribed' : wanted);
         return json(res.created ? 201 : 200, {
             contact: { email, status: res.status },
             created: res.created,

@@ -112,8 +112,17 @@ async function main() {
             const c = await contact('hand@example.com');
             assert.deepStrictEqual([c.source, c.came_from], ['manual', 'Instagram']);
             assert.strictEqual((await contact('set@example.com')).came_from, 'A friend');
-            const bad = await post({ email: 'set@example.com', status: 'pending', source: 'x'.repeat(61) });
-            assert.deepStrictEqual([bad.status, bad.body.code], [400, 'invalid_source']);
+            for (const source of ['x'.repeat(61), 'web_form']) {
+                const bad = await post({ email: 'set@example.com', status: 'pending', source });
+                assert.deepStrictEqual([bad.status, bad.body.code], [400, 'invalid_source']);
+            }
+        });
+        await check('segments in the wrong shape are refused, not ignored', async () => {
+            for (const segments of [['Members'], 'Members', { add: 'Members' }]) {
+                const bad = await post({ email: 'shape@example.com', status: 'pending', segments });
+                assert.deepStrictEqual([bad.status, bad.body.code], [400, 'invalid_segments']);
+            }
+            assert.strictEqual(await contact('shape@example.com'), undefined);
         });
         await check('a name that is unknown, rule-based or another workspace\'s is reported, never created or joined', async () => {
             const r = await post({ email: 'cy@example.com', status: 'pending', segments: { add: ['Memebrs', 'Recent', 'Elsewhere', 'Members'] } });
