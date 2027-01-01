@@ -10,6 +10,8 @@ import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import { bookingSettings, bookings, calendarBusy, classSessions, meetingBots, workspaceIntegrations } from '../../db/schema';
 import { calendarWindow, fromGoogle, fromGraph, placeInRange, placeOnDays, timed, type CalendarEntry, type CalendarItem, type GoogleItem, type GraphItem } from '../config/client-calendar';
 import type { AssistantAccess } from './assistant-access';
+import { normaliseEmail } from './audience-contacts';
+import { clientsByEmail } from './client-contacts';
 import { gapi } from './calendar-google';
 import { graph, graphTime } from './calendar-microsoft';
 import { getFreshAccessToken, IntegrationError } from './workspace-integrations';
@@ -93,19 +95,20 @@ interface Who { userId: number; impersonating: boolean; access: AssistantAccess 
 async function loadEntries(db: Db, orgId: number, who: Who, from: Date, to: Date): Promise<{ state: CalendarState; entries: CalendarEntry[] }> {
     const [own, booked, classes, bots] = await Promise.all([
         ownEvents(db, orgId, who.userId, who.impersonating, from, to),
-        db.select({ kind: bookings.kind, what: bookings.serviceName, who: bookings.customerName, status: bookings.status, start: bookings.startsAt, end: bookings.endsAt, url: bookings.meetingUrl })
+        db.select({ kind: bookings.kind, what: bookings.serviceName, who: bookings.customerName, email: bookings.customerEmail, status: bookings.status, start: bookings.startsAt, end: bookings.endsAt, url: bookings.meetingUrl })
             .from(bookings).where(and(eq(bookings.organisationId, orgId), inArray(bookings.status, ['pending', 'confirmed']), gte(bookings.endsAt, from), lte(bookings.startsAt, to))).orderBy(asc(bookings.startsAt)).limit(500),
         db.select({ title: classSessions.title, start: classSessions.startsAt, end: classSessions.endsAt, url: classSessions.meetingUrl })
             .from(classSessions).where(and(eq(classSessions.organisationId, orgId), eq(classSessions.status, 'scheduled'), gte(classSessions.endsAt, from), lte(classSessions.startsAt, to))).orderBy(asc(classSessions.startsAt)).limit(500),
         db.select({ title: meetingBots.title, at: meetingBots.joinAt, url: meetingBots.meetingUrl, assistantId: meetingBots.aiAssistantId })
             .from(meetingBots).where(and(eq(meetingBots.organisationId, orgId), inArray(meetingBots.status, ['scheduled', 'joining', 'waiting_room', 'in_call']), gte(meetingBots.joinAt, from), lte(meetingBots.joinAt, to))).orderBy(asc(meetingBots.joinAt)).limit(100),
     ]);
+    const clientBy = booked.length ? await clientsByEmail(db, orgId).catch(() => new Map<string, number>()) : new Map<string, number>();
     const entries: Array<CalendarEntry | null> = [
         ...own.entries,
         // A place on a class is counted by the class itself.
         ...booked.filter((b: any) => b.kind !== 'class').map((b: any) => timed({
             title: `${b.what || (b.kind === 'stay' ? 'Stay' : b.kind === 'table' ? 'Table' : 'Booking')}: ${b.who}${b.status === 'pending' ? ' (not confirmed yet)' : ''}`,
-            start: new Date(b.start), end: new Date(b.end), joinUrl: b.url, source: 'booking',
+            start: new Date(b.start), end: new Date(b.end), joinUrl: b.url, source: 'booking', clientId: clientBy.get(normaliseEmail(b.email) ?? ''),
         })),
         ...classes.map((c: any) => timed({ title: c.title, start: new Date(c.start), end: new Date(c.end), joinUrl: c.url, source: 'class' })),
         ...bots.filter((m: any) => m.assistantId === null || who.access === null || who.access.includes(m.assistantId))

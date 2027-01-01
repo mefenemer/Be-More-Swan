@@ -9,6 +9,8 @@
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
+//   GET  ?work=1                        → { items, unread }   (what the assistants did lately, each with its client; src/utils/client-items.ts)
+//   POST { action: 'link_work', key, assistantId, clientId | null } → { ok }   (link, move or unlink one of them)
 //   GET  ?report=1&month=YYYY-MM        → { month, months, total, before, clients, assistants }   (the Reports tab; rules in src/config/client-report.ts)
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
@@ -41,6 +43,7 @@ import { getDb } from '../../db/client';
 import { users } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
+import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-items';
 import { loadAssistantWork, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
@@ -66,7 +69,7 @@ const WRITE_ROLES = ['owner', 'admin', 'member'];
 const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number | void>> = {
     save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
     task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem, apply_chat: applyClientCard,
-    make_client: makeClientFromContact, unlink_contact: unlinkContact,
+    link_work: linkWork, make_client: makeClientFromContact, unlink_contact: unlinkContact,
 };
 
 /** Card payments: on or off, and Stripe's own set-up (the same account the workspace's shop and deposits use). */
@@ -121,6 +124,7 @@ export default withLambda(async (event) => {
             }
             const q = event.queryStringParameters ?? {};
             if (q.contact) return json(200, { ...await loadContactClient(db, orgId, q.contact), canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+            if (q.work) return json(200, await loadWork(db, orgId, ctx.assistantAccess));
             if (q.report) {
                 const report = await loadReport(db, orgId, ctx.assistantAccess, q.month);
                 return json(200, { ...report, assistants: await loadAssistantWork(db, orgId, report.month, ctx.assistantAccess) });
@@ -142,7 +146,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts, settings, stripe] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, linked, settings, stripe] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -153,11 +157,12 @@ export default withLambda(async (event) => {
                 // Its chat sits beside the page. The page works without it.
                 findMentor(db, orgId).catch(() => null),
                 loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
+                loadLinkedItems(db, orgId, ctx.assistantAccess),
                 loadInvoiceSettings(db, orgId),
                 connectAccountFor(db, orgId).catch(() => null),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts,
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked,
                 invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null,
                     card: { on: !!settings?.cardPayments && !!stripe?.chargesEnabled, connected: !!stripe, canTake: !!stripe?.chargesEnabled } },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
@@ -207,7 +212,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql or db/z-client-reports.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql or db/z-client-items.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

@@ -7,6 +7,7 @@ import { assistantRecords, workClients, workInvoices, workProjects, workTasks } 
 import { ukToday, type CardPayment } from '../config/client-work';
 import { addMonths, buildReport, readMonth, reportMonths, type HoursChange, type MonthReport } from '../config/client-report';
 import type { AssistantAccess } from './assistant-access';
+import { loadLinkedItems } from './client-items';
 import { loadTeam, recentWorkFor } from './team-activity';
 
 type Db = any;
@@ -38,7 +39,7 @@ export async function loadReport(db: Db, orgId: number, access: AssistantAccess,
     const month = readMonth(rawMonth, today);
     const from = new Date(Date.parse(`${addMonths(month, -1)}-01T00:00:00Z`) - 86_400_000);
     const until = new Date(Date.parse(`${addMonths(month, 1)}-01T00:00:00Z`) + 86_400_000);
-    const [clients, projects, tasks, invoices] = await Promise.all([
+    const [clients, projects, tasks, invoices, work] = await Promise.all([
         db.select({ id: workClients.id, name: workClients.name, status: workClients.status }).from(workClients).where(eq(workClients.organisationId, orgId)),
         db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, hoursLog: workProjects.hoursLog }).from(workProjects).where(eq(workProjects.organisationId, orgId)),
         db.select({ id: workTasks.id, clientId: workTasks.clientId, projectId: workTasks.projectId, title: workTasks.title, owedBy: workTasks.owedBy, completedAt: workTasks.completedAt, assistantId: assistantRecords.aiAssistantId })
@@ -48,9 +49,10 @@ export async function loadReport(db: Db, orgId: number, access: AssistantAccess,
         db.select({ id: workInvoices.id, clientId: workInvoices.clientId, reference: workInvoices.reference, amountPence: workInvoices.amountPence, status: workInvoices.status, dueDate: workInvoices.dueDate, paidAt: workInvoices.paidAt, cardPayments: sql<CardPayment[]>`${workInvoices.cardPayments}` })
             .from(workInvoices).where(and(eq(workInvoices.organisationId, orgId), inArray(workInvoices.status, ['sent', 'paid', 'cancelled']),
                 or(eq(workInvoices.status, 'sent'), and(gte(workInvoices.paidAt, from), lt(workInvoices.paidAt, until)), sql`jsonb_array_length(${workInvoices.cardPayments}) > 0`))),
+        loadLinkedItems(db, orgId, access, { from, until }),
     ]);
     const report = buildReport({
-        clients, invoices, projects: projects.map((p: any) => ({ ...p, hoursLog: (p.hoursLog ?? []) as HoursChange[] })),
+        clients, invoices, work, projects: projects.map((p: any) => ({ ...p, hoursLog: (p.hoursLog ?? []) as HoursChange[] })),
         tasks: tasks.filter((t: any) => t.assistantId === null || access === null || access.includes(t.assistantId)),
     }, month, today);
     return { ...report, months: reportMonths(today) };

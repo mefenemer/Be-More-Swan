@@ -7937,6 +7937,21 @@ export const workClientContacts = pgTable("work_client_contacts", {
   index("work_client_contacts_client_idx").on(t.organisationId, t.clientId),
 ]);
 
+// Assistants' work linked to a client (db/z-client-items.sql, src/utils/client-items.ts).
+export const workClientItems = pgTable("work_client_items", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").notNull().references(() => workClients.id, { onDelete: "cascade" }),
+  aiAssistantId: integer("ai_assistant_id").references(() => aiAssistants.id, { onDelete: "set null" }),
+  itemKey: text("item_key").notNull(),
+  title: text("title").notNull(),
+  happenedAt: timestamp("happened_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  unique("work_client_items_organisation_id_item_key_key").on(t.organisationId, t.itemKey),
+  index("work_client_items_client_idx").on(t.organisationId, t.clientId, t.happenedAt),
+]);
+
 export const workProjects = pgTable("work_projects", {
   id: serial().primaryKey(),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
