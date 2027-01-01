@@ -88,6 +88,7 @@ async function main() {
             assert.ok((await loadInvoicePdf(db, C, one)).pdf.length > 500);
             await assert.rejects(loadInvoicePdf(db, B, one), /could not be found/);
 
+            await assert.rejects(send(one, ok, { again: true }), /only just been emailed/);
             // A reminder: once a minute, and only while unpaid.
             const remind = (deps: any) => sendReminder(db, C, { id: one, to: 'ana@fern.test', subject: 'Reminder', message: 'Hi' }, deps);
             await assert.rejects(remind(bad), /Nothing has gone/);

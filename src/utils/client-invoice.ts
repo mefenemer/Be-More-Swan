@@ -13,6 +13,7 @@ import {
 } from '../config/client-invoice';
 import { cleanId, cleanText, ClientWorkError, ukToday, type InvoiceRow } from '../config/client-work';
 import { invoicePdf } from '../lib/invoice-pdf';
+import { logServiceCost } from './ai-usage';
 import { sendBusinessEmail, type BusinessEmailDeps, type BusinessEmailResult } from './business-email';
 import { resolveSendRoute } from './newsletter-send';
 
@@ -22,8 +23,8 @@ type Body = Record<string, unknown>;
 const GONE = 'That invoice could not be found. It may have been deleted.';
 /** Paid invoices older than the page's 90 days, and cancelled ones. */
 const MAX_OLDER = 500;
-/** Two reminders can't go within this long: a double press, or two people at once. */
-const REMINDER_GAP_MS = 60_000;
+/** The same invoice or reminder can't go twice within this long: a double press, or two people at once. */
+const EMAIL_GAP_MS = 60_000;
 const PDF_EMAIL_BUDGET_MS = 8000;
 
 export const INVOICE_COLUMNS = {
@@ -55,7 +56,7 @@ export async function loadOlderInvoices(db: Db, orgId: number, since: Date): Pro
 
 interface Full {
     id: number; status: string; reference: string | null; amountPence: number; dueDate: string | null; suppliedOn: string | null; note: string | null;
-    lines: any; issued: IssuedInvoice | null; remindedAt: Date | null;
+    lines: any; issued: IssuedInvoice | null; emailedAt: Date | null; remindedAt: Date | null;
     client: { name: string; contactName: string | null; address: string | null; email: string | null };
 }
 
@@ -64,7 +65,7 @@ async function loadOne(db: Db, orgId: number, rawId: unknown, lock = false): Pro
     if (!id) throw new ClientWorkError(GONE, 404);
     const q = db.select({
         id: workInvoices.id, status: workInvoices.status, reference: workInvoices.reference, amountPence: workInvoices.amountPence, dueDate: workInvoices.dueDate,
-        suppliedOn: workInvoices.suppliedOn, note: workInvoices.note, lines: workInvoices.lines, issued: workInvoices.issued, remindedAt: workInvoices.remindedAt,
+        suppliedOn: workInvoices.suppliedOn, note: workInvoices.note, lines: workInvoices.lines, issued: workInvoices.issued, emailedAt: workInvoices.emailedAt, remindedAt: workInvoices.remindedAt,
         client: { name: workClients.name, contactName: workClients.contactName, address: workClients.billingAddress, email: workClients.email },
     }).from(workInvoices).innerJoin(workClients, eq(workClients.id, workInvoices.clientId))
         .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId))).limit(1);
@@ -158,7 +159,12 @@ async function deliver(db: Db, orgId: number, issued: IssuedInvoice | null, mail
     const attachments = issued ? [{ filename: fileName(issued.number), content: (await invoicePdf(issued)).toString('base64'), contentType: 'application/pdf' }] : undefined;
     return sendBusinessEmail(db, orgId, {
         business: from.businessName, to: mail.to, replyTo: from.email, subject: mail.subject, html: emailHtml(mail.message), text: mail.message, attachments,
-    }, { budgetMs: PDF_EMAIL_BUDGET_MS, ...deps });
+    }, {
+        budgetMs: PDF_EMAIL_BUDGET_MS,
+        // Over their own domain it costs us one Resend email (docs/cost-logging-audit.md).
+        onSent: async (provider) => { if (provider === 'resend') await logServiceCost('resend-email', 1, { workspaceId: orgId, sessionId: 'client-invoice' }); },
+        ...deps,
+    });
 }
 
 export interface SendResult { ok: true; number: string | null; warning?: string }
@@ -170,7 +176,17 @@ export async function sendInvoice(db: Db, orgId: number, b: Body, deps: Business
     const now = await loadOne(db, orgId, b.id);
     if (now.issued && b.again === true) { // the same invoice, emailed once more
         if (now.status === 'cancelled') throw new ClientWorkError('This invoice was cancelled.');
-        return finish(db, orgId, now.id, now.issued.number, mail.to, await deliver(db, orgId, now.issued, mail, now.issued.from, deps));
+        const at = new Date();
+        const mine = and(eq(workInvoices.id, now.id), eq(workInvoices.organisationId, orgId));
+        const [claimed] = await db.update(workInvoices).set({ emailedAt: at })
+            .where(and(mine, or(isNull(workInvoices.emailedAt), lt(workInvoices.emailedAt, new Date(at.getTime() - EMAIL_GAP_MS))))).returning({ id: workInvoices.id });
+        if (!claimed) throw new ClientWorkError('This invoice has only just been emailed.', 409);
+        let again: BusinessEmailResult = 'failed';
+        try { again = await deliver(db, orgId, now.issued, mail, now.issued.from, deps); }
+        finally {
+            if (again === 'failed' || again === 'no_route') await db.update(workInvoices).set({ emailedAt: now.emailedAt }).where(and(mine, eq(workInvoices.emailedAt, at)));
+        }
+        return finish(db, orgId, now.id, now.issued.number, mail.to, again);
     }
     const { issued, before, at } = await issue(db, orgId, b, today);
     let r: BusinessEmailResult = 'failed';
@@ -206,7 +222,7 @@ export async function sendReminder(db: Db, orgId: number, b: Body, deps: Busines
     const at = new Date();
     const mine = and(eq(workInvoices.id, inv.id), eq(workInvoices.organisationId, orgId));
     const [claimed] = await db.update(workInvoices).set({ remindedAt: at, reminders: sql`${workInvoices.reminders} + 1` })
-        .where(and(mine, eq(workInvoices.status, 'sent'), or(isNull(workInvoices.remindedAt), lt(workInvoices.remindedAt, new Date(at.getTime() - REMINDER_GAP_MS))))).returning({ id: workInvoices.id });
+        .where(and(mine, eq(workInvoices.status, 'sent'), or(isNull(workInvoices.remindedAt), lt(workInvoices.remindedAt, new Date(at.getTime() - EMAIL_GAP_MS))))).returning({ id: workInvoices.id });
     if (!claimed) throw new ClientWorkError('A reminder for this invoice has only just gone.', 409);
     let r: BusinessEmailResult = 'failed';
     try { r = await deliver(db, orgId, inv.issued, mail, from, deps); }

@@ -317,11 +317,18 @@
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
       + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
     invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
-      + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence }]).map(lineRow).join('')}</div>
+      + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }]).map(lineRow).join('')}</div>
         <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
       + input('Invoice number', 'reference', x.reference, 'maxlength="80" placeholder="Leave blank for the next number"') + select('Status', 'status', x.status || 'to_send', [['to_send', 'To send'], ['sent', 'Already sent from another app'], ['paid', 'Paid']]) + input('Send on', 'sendOn', x.sendOn, 'type="date"')
       + input('Payment due', 'dueDate', x.dueDate, 'type="date"') + input('When the work was done, if not the day you send it', 'suppliedOn', x.suppliedOn, 'type="date"') + area('Note on the invoice, such as a purchase order number', 'note', x.note, 1000),
-      wire: wireLines, collect: (form) => ({ lines: readRows(form) }) },
+      wire: wireLines,
+      // An amount kept without lines stays as it is unless they write the lines, or are about to send it.
+      collect: (form, x, sending) => {
+        if (x.id && !x.lines?.length && !sending && !('linesChanged' in form.dataset)) return { amount: plain(x.amountPence) };
+        const lines = readRows(form);
+        if (form.status.value !== 'to_send') lines.forEach((l) => { if (!l.description.trim() && l.price.trim()) l.description = 'Invoice sent from another app'; });
+        return { lines };
+      } },
   };
 
   // ── An invoice's lines ──────────────────────────────────────────────────────────
@@ -345,7 +352,7 @@
       const sum = Object.entries(byRate).reduce((n, [rate, net]) => n + net + Math.round(net * rate / 100), 0);
       form.querySelector('[data-cw-total]').textContent = bad ? 'Check the quantities and prices' : `Total: ${money(sum)}${data.invoicing.vat ? ' including VAT' : ''}`;
     };
-    form.addEventListener('input', total);
+    form.addEventListener('input', (e) => { if (e.target.dataset.l) form.dataset.linesChanged = ''; total(); });
     form.addEventListener('change', (e) => {
       // A new invoice for a project starts with the project's name and fee.
       const first = readRows(form)[0]; const p = e.target.name === 'projectId' && project(Number(e.target.value));
@@ -353,6 +360,7 @@
       total();
     });
     form.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cw-line-add],[data-cw-line-remove]')) form.dataset.linesChanged = '';
       if (e.target.closest('[data-cw-line-add]')) { box.insertAdjacentHTML('beforeend', lineRow({})); box.lastElementChild.querySelector('input').focus(); }
       else if (e.target.closest('[data-cw-line-remove]')) {
         e.target.closest('.cw-line').remove();
@@ -500,7 +508,7 @@
       if (body.action !== 'delete') then?.();
     };
     back.querySelector('[data-cw-cancel]').addEventListener('click', close);
-    form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form) || {}) }, 'Saved'); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form, x, !!then) || {}) }, 'Saved'); });
     back.querySelector('[data-cw-delete]')?.addEventListener('click', async () => {
       const also = kind === 'client' ? ' Their projects, tasks and invoices will be deleted too.' : kind === 'project' ? ' Its tasks and invoices stay with the client.' : '';
       if (await window.confirmModal(`Delete this ${f.noun}?${also} This can’t be undone.`, { title: `Delete ${f.noun}`, confirmLabel: 'Delete' })) send({ action: 'delete', kind, id: x.id }, 'Deleted');
