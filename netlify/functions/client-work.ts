@@ -6,6 +6,8 @@
 //   GET                                 → { clients, projects, tasks, invoices, today, email, feedback, mentor, canEdit }
 //   POST { action: 'save_client' | 'save_project' | 'save_task' | 'save_invoice', id?, … } → { id }
 //   POST { action: 'task_done', id, done }                 → { ok }
+//   POST { action: 'move_task', id, column }               → { ok }   (the task board; into Done finishes it)
+//   POST { action: 'save_board', columns: [{ id?, name }] } → { ok }  (its columns, in order; src/config/client-board.ts)
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
@@ -43,6 +45,7 @@ import { getDb } from '../../db/client';
 import { users } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
+import { loadBoard, moveTask, saveBoard } from '../../src/utils/client-board';
 import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-items';
 import { loadAssistantWork, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
@@ -68,7 +71,7 @@ const WRITE_ROLES = ['owner', 'admin', 'member'];
 
 const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number | void>> = {
     save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
-    task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem, apply_chat: applyClientCard,
+    task_done: setTaskDone, move_task: moveTask, save_board: saveBoard, invoice_status: setInvoiceStatus, delete: deleteItem, apply_chat: applyClientCard,
     link_work: linkWork, make_client: makeClientFromContact, unlink_contact: unlinkContact,
 };
 
@@ -146,7 +149,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts, linked, settings, stripe] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, linked, board, settings, stripe] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -158,11 +161,12 @@ export default withLambda(async (event) => {
                 findMentor(db, orgId).catch(() => null),
                 loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
                 loadLinkedItems(db, orgId, ctx.assistantAccess).catch((err) => { console.error('[client-work] linked work unreadable (non-fatal)', err); return []; }),
+                loadBoard(db, orgId),
                 loadInvoiceSettings(db, orgId),
                 connectAccountFor(db, orgId).catch(() => null),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked,
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board,
                 invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null,
                     card: { on: !!settings?.cardPayments && !!stripe?.chargesEnabled, connected: !!stripe, canTake: !!stripe?.chargesEnabled } },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,

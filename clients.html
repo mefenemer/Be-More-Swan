@@ -1,4 +1,4 @@
-<!-- clients.html — the Clients page: Today, Tasks, Clients, Invoices, Assistants, Reports and Advice (view fragment, loaded by
+<!-- clients.html — the Clients page: Today, Tasks, Clients, Projects, Invoices, Assistants, Reports and Advice (view fragment, loaded by
      workspace.html's router). Controller: clients.js (window.initClients). In the side menu only where the
      client_work feature flag is on. A client is emailed only when the user presses Send on an invoice or a reminder. -->
 <style>
@@ -54,6 +54,21 @@
   .cw-report > summary::before { content:'▸'; color:#5c564b; }
   .cw-report[open] > summary::before { content:'▾'; }
   .cw-report > summary:focus-visible { outline:2px solid #047857; outline-offset:2px; }
+  .cw-tools { flex-wrap:wrap; }
+  .cw-tools .cw-btns { flex-wrap:nowrap; min-width:0; }
+  .cw-tools .cw-pick { min-width:0; }
+  .cw-state { margin:1.25rem 0 .5rem; }
+  .cw-state:first-child { margin-top:0; }
+  .cw-view[aria-pressed="true"] { background:#1f1e1b; color:#fff; border-color:#1f1e1b; }
+  .cw-board { display:flex; gap:.75rem; align-items:flex-start; overflow-x:auto; padding-bottom:.75rem; }
+  .cw-col { flex:1 0 15rem; min-width:0; max-width:24rem; min-height:12rem; padding:.75rem; background:#f3f4f6; border:2px solid transparent; border-radius:.75rem; }
+  .cw-col.cw-over { border-color:#047857; }
+  .cw-tile { margin-top:.5rem; padding:.25rem .75rem .75rem; background:#fff; border:1px solid #e5e7eb; border-radius:.5rem; }
+  .cw-tile[draggable="true"] { cursor:grab; }
+  .cw-tile .cw-row { border-top:0; align-items:flex-start; }
+  .cw-tile .cw-pick { width:100%; max-width:none; }
+  .cw-colrow { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.75rem; }
+  .cw-colname { flex:1 1 9rem; min-width:0; min-height:44px; padding:.5rem .75rem; font-size:1rem; color:#111827; background:#fff; border:1px solid #9ca3af; border-radius:.5rem; }
   @media (pointer:coarse) { .cw-btn { min-height:44px; } }
 </style>
 <div class="page-wide py-10 pb-20">

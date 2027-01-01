@@ -17,8 +17,8 @@ const MAX_TITLE = 500;
 export const MAX_NOTES = 4000;
 
 export interface ClientRow { id: number; name: string; contactName: string | null; email: string | null; notes: string | null; status: string; billingAddress?: string | null }
-export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null }
-export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string }
+export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null; notes?: string | null }
+export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string; boardColumn?: string | null }
 /** A card payment for an invoice. `extra`: it came after the invoice was already paid or cancelled. */
 export interface CardPayment { id: string; pence: number; at: string; refundedPence: number; extra?: boolean }
 /** Card money the business still holds for an invoice. */
@@ -111,6 +111,8 @@ export function readProject(b: Body) {
     return {
         clientId, name: required(b.name, MAX_NAME, 'The project’s name'), status: oneOf(b.status, PROJECT_STATUSES, 'active'),
         dueDate: cleanDate(b.dueDate), feePence: poundsToPence(b.fee), hoursSpent: cleanHours(b.hoursSpent),
+        // Left alone when they weren't sent: a project changed by chat.
+        ...(b.notes === undefined ? {} : { notes: cleanText(b.notes, MAX_NOTES) }),
     };
 }
 
