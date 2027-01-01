@@ -774,8 +774,9 @@
           ${esc(groupLabel)} <span class="text-gray-400 font-semibold">· ${Number(groupSize.get(groupKey) || 0).toLocaleString()}</span></td></tr>`;
       }
       const name = [c.firstName, c.lastName].filter(Boolean).join(' ');
-      return head + `<tr class="hover:bg-gray-50">
-        <td class="px-4 py-3"><input type="checkbox" data-select="${c.id}" data-email="${esc(c.email)}" ${state.selected.has(c.id) ? 'checked' : ''}
+      // The whole row opens the contact; the name stays a real button so the keyboard can too.
+      return head + `<tr class="hover:bg-gray-50 cursor-pointer" data-open="${c.id}">
+        <td class="px-4 py-3 cursor-default" data-no-open><input type="checkbox" data-select="${c.id}" data-email="${esc(c.email)}" ${state.selected.has(c.id) ? 'checked' : ''}
           aria-label="Select ${esc(name || c.email)}" class="rounded border-gray-300 text-emerald-700 focus:ring-emerald-700 cursor-pointer"></td>
         <td class="px-4 py-3">
           <button type="button" data-open="${c.id}" class="text-left font-bold text-gray-900 hover:text-emerald-700 cursor-pointer">${esc(name || c.email)}</button>
@@ -783,9 +784,6 @@
           ${c.company ? `<p class="text-xs text-gray-400">${esc(c.company)}</p>` : ''}
         </td>
         ${visibleColumns().map((col) => `<td class="px-4 py-3 ${col.cls || ''}">${col.cell(c)}</td>`).join('')}
-        <td class="px-4 py-3 text-right">
-          <button type="button" data-open="${c.id}" class="text-xs font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer">View</button>
-        </td>
       </tr>`;
     }).join('');
 
@@ -897,8 +895,8 @@
     return columnDefs().filter((c) => want.has(c.key));
   }
 
-  // Checkbox + Contact + the chosen columns + the View link.
-  function colCount() { return visibleColumns().length + 3; }
+  // Checkbox + Contact + the chosen columns.
+  function colCount() { return visibleColumns().length + 2; }
 
   function renderHead() {
     const head = $('aud-head');
@@ -910,7 +908,6 @@
       <th class="px-4 py-3 w-10"><input type="checkbox" id="aud-select-all" aria-label="Select all on this page" class="rounded border-gray-300 text-emerald-700 focus:ring-emerald-700 cursor-pointer"></th>
       ${th('Contact', 'name')}
       ${visibleColumns().map((c) => th(c.label, c.sort)).join('')}
-      <th class="px-4 py-3"></th>
     </tr>`;
   }
 
@@ -2337,6 +2334,9 @@
     const tbody = $('aud-rows');
     if (tbody) {
       tbody.addEventListener('click', (e) => {
+        // Near misses on the tick box must not open the contact, nor must selecting text to copy it.
+        if (e.target.closest('[data-no-open]')) return;
+        if (!e.target.closest('button') && String(window.getSelection?.() || '')) return;
         const open = e.target.closest('[data-open]');
         if (open) { openDetail(Number(open.getAttribute('data-open'))); return; }
       });
