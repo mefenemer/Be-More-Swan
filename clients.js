@@ -1,4 +1,4 @@
-// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices and Advice.
+// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices, Assistants and Advice.
 // Reads and saves through netlify/functions/client-work.ts, which decides what belongs in Today
 // (src/config/client-work.ts buildToday). Behind the client_work feature flag: bmsClientsNav shows the
 // side-menu item only where the server says it is on.
@@ -7,7 +7,7 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (p) => '£' + (p / 100).toLocaleString('en-GB', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['advice', 'Advice']];
+  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['assistants', 'Assistants'], ['advice', 'Advice']];
   /** The pink Add button is the one that belongs to the open tab. */
   const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
@@ -18,13 +18,17 @@
   let advice = null;
   let poll = null;
   let calendar = null;
+  let team = null;
 
   async function call(body) {
     const r = await fetch(API, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
+    if (body) window._calForget?.(); // the menu Calendar shows these too
     return j;
   }
+
+  const toCalendar = '<button type="button" class="btn-secondary cw-btn" data-cw-calendar>View in calendar</button>';
 
   const client = (id) => data.clients.find((c) => c.id === id);
   const project = (id) => data.projects.find((p) => p.id === id);
@@ -131,8 +135,8 @@
       const inv = group('To chase', t.toChase, invoiceRow, true) + group('To send', t.toSend, invoiceRow);
       const undated = data.tasks.filter((x) => x.status === 'open' && x.owedBy === 'me' && !x.dueDate).length;
       return `<div class="cw-grid">${[
-        card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`),
-        card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : '')),
+        card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`, toCalendar),
+        card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : ''), toCalendar),
         card('Invoices', inv || empty('Nothing to send or chase.')),
         card('Emails', emailBody()),
         card('Waiting on others', t.waiting.length ? t.waiting.map(taskRow).join('') : empty('You’re not waiting on anyone.')),
@@ -143,7 +147,7 @@
       const open = data.tasks.filter((t) => t.status === 'open').sort((a, b) => rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.id - b.id);
       const mine = open.filter((t) => t.owedBy === 'me'); const theirs = open.filter((t) => t.owedBy === 'them');
       const done = data.tasks.filter((t) => t.status === 'done');
-      return `<div class="cw-grid">${card('For you to do', mine.length ? mine.map(taskRow).join('') : empty('Nothing on your list.'))}${card('Waiting on others', theirs.length ? theirs.map(taskRow).join('') : empty('You’re not waiting on anyone.'))}</div>
+      return `<div class="cw-grid">${card('For you to do', mine.length ? mine.map(taskRow).join('') : empty('Nothing on your list.'), toCalendar)}${card('Waiting on others', theirs.length ? theirs.map(taskRow).join('') : empty('You’re not waiting on anyone.'))}</div>
         ${done.length ? `<div style="margin-top:1rem">${card('Done in the last 14 days', done.map(taskRow).join(''))}</div>` : ''}`;
     },
     clients() {
@@ -170,6 +174,40 @@
         ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}`;
     },
   };
+
+  // ── Assistants: what the team is doing, from the same three feeds as the dashboard ──────────
+  const TEAM_FEEDS = { stream: 'dashboard-action-stream', recent: 'dashboard-recent-work', booked: 'dashboard-agenda' };
+  const when = (iso) => `${day(new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }))}, ${clock(iso)}`;
+  /** Clients whose full name is in the words of the item. Work carries no client, so this is the only link there is. */
+  function named(text) {
+    const words = ` ${String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    return data.clients.filter((c) => {
+      const n = c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      return n.length > 2 && words.includes(` ${n} `);
+    }).map((c) => `Mentions ${c.name}`);
+  }
+  const workRow = (title, meta, text, action = '') => `<div class="cw-row"><div class="cw-main"><p class="cw-title">${esc(title)}</p><p class="cw-meta">${esc([...meta, ...named(text)].filter(Boolean).join(' · '))}</p></div>${action}</div>`;
+  const openAssistant = (x) => (x.assistantId ? `<button type="button" class="btn-secondary cw-btn" data-cw-assistant="${Number(x.assistantId)}" aria-label="${esc(`Open ${x.assistantName || 'this assistant'}`)}">Open</button>` : '');
+
+  views.assistants = () => {
+    if (!team) return empty('Loading…');
+    const part = (feed, rows, none) => (team[feed] ? (rows(team[feed]).join('') || empty(none)) : empty('This couldn’t be loaded just now. Try again in a few minutes.'));
+    return `<div class="cw-grid">${[
+      card('Working on now', part('stream', (s) => s.working.map((w) => workRow(w.label, [w.assistantName, `Since ${when(w.since)}`], w.label)), 'Nothing in progress right now.')),
+      card('Waiting for your OK', part('stream', (s) => s.attention.map((a) => workRow(a.title, [a.assistantName, a.when ? `Planned for ${when(a.when)}` : ''], `${a.title} ${a.preview || ''}`)), 'Nothing is waiting for you.'), '<button type="button" class="btn-secondary cw-btn" data-cw-review>Open Review</button>'),
+      card('Done in the last 7 days', part('recent', (r) => r.items.map((i) => workRow(i.description, [i.assistantName, when(i.createdAt)], i.description, openAssistant(i))), 'Nothing finished in the last 7 days.')),
+      card('Booked for the next 7 days', part('booked', (b) => b.items.map((i) => workRow(i.label, [i.assistantName, when(i.at)], i.label)), 'Nothing is booked to go out.')
+        + (team.booked && team.booked.total > team.booked.items.length ? `<p class="cw-meta">${team.booked.total - team.booked.items.length} more in your calendar.</p>` : ''), toCalendar),
+    ].join('')}</div><div style="margin-top:1rem">${feedbackCard()}</div>`;
+  };
+
+  async function loadTeam() {
+    const got = await Promise.all(Object.entries(TEAM_FEEDS).map(async ([key, fn]) => {
+      try { const r = await fetch(`/.netlify/functions/${fn}`, { credentials: 'same-origin' }); return [key, r.ok ? await r.json() : null]; } catch { return [key, null]; }
+    }));
+    team = Object.fromEntries(got);
+    if (tab === 'assistants') render();
+  }
 
   // ── Advice: the Business Mentor's suggestions, with the hourly figures they rest on ─────────
   const KIND = { earn: 'Earn more', waiting: 'Money waiting', streamline: 'Save time', improve: 'Improve' };
@@ -229,6 +267,7 @@
   function openTab(next) {
     tab = next; render(); document.getElementById(`cw-tab-${tab}`)?.focus();
     if (tab === 'advice') loadAdvice(); else clearTimeout(poll);
+    if (tab === 'assistants') loadTeam();
   }
 
   function render() {
@@ -312,10 +351,13 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-advice-get],[data-cw-advice-task]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
+    else if ('cwReview' in d) window.loadView?.('review-queue');
+    else if (d.cwAssistant) window.routeToAssistantDetail?.(d.cwAssistant);
+    else if ('cwCalendar' in d) window.loadView?.('calendar');
     else if ('cwAdviceGet' in d) askAdvice(el);
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
@@ -334,7 +376,15 @@
     if (box) act(box, { action: 'task_done', id: Number(box.dataset.cwDone), done: box.checked }, box.checked ? 'Done' : 'Back on the list');
   });
 
-  window.initClients = async function initClients() { tab = 'today'; advice = null; calendar = null; loadCalendar(); await refresh(); };
+  /** window._clientsInitial = { kind, id }: opened from the menu Calendar, on that item. */
+  window.initClients = async function initClients() {
+    const first = window._clientsInitial; window._clientsInitial = null;
+    tab = first ? { task: 'tasks', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
+    advice = null; calendar = null; team = null; loadCalendar();
+    await refresh();
+    const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
+    if (item) openForm(first.kind, item);
+  };
 
   window.bmsClientsNav = async function bmsClientsNav() {
     try {

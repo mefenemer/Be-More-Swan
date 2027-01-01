@@ -290,6 +290,16 @@ const DATED_KIND_META = {
     video_ready:    { icon: '✅', label: 'Video finished' },
 };
 
+// The person's own work, on the sidebar Calendar only, where the Clients page is on (client_work flag):
+// calendar events and bookings (read live, client-calendar.ts) and dated client tasks, projects and
+// invoices. They belong to no assistant, so they show under "All assistants" and "Your own work".
+// Fetched beside the range, never in front of it: Google or Outlook can take seconds to answer.
+let _own = { events: [], work: [], state: null, pending: false };
+let _ownOn = null;          // null = not asked yet; false = the Clients page is off here
+let _shownEntry = null;     // the range entry on screen, so a late answer never paints another month
+const OWN_COLOR = '#1f1e1b';
+const OWN_WORK_ICON = { task: '☑', project: '📁', invoice: '💷' };
+
 // An assistant's identity colour — the user's own choice where they've made one, otherwise the
 // stable id-derived fallback. Resolved through window.AssistantColors (/assistant-colors.js) so the
 // calendar, the My Assistants cards, the detail hero and the notification inbox all agree.
@@ -709,6 +719,28 @@ function _rangeKey(from, to) {
         _publishesContent ? 1 : 0, _leadOutreach ? 1 : 0, _datedSource || ''].join('|');
 }
 
+/** Start the person's own work for the range on screen (never for one fetched ahead). Each half repaints when it lands, if that range is still up. */
+function _startOwn(entry, from, to, before) {
+    if (_lockedAssistant || _ownOn === false || entry.own) return;
+    entry.own = { events: before ? before.events : [], work: before ? before.work : [], state: before ? before.state : null, pending: true };
+    const q = `from=${_dateKey(from)}&to=${_dateKey(to)}`;
+    const ask = async (what, land) => {
+        try {
+            const r = await fetch(`/.netlify/functions/client-work?${what}=1&${q}`, { credentials: 'same-origin' });
+            if (r.status === 404) { _ownOn = false; return; }
+            if (!r.ok) throw new Error(String(r.status));
+            land(await r.json());
+            _ownOn = true;
+        } catch { if (what === 'calendar') entry.own.state = 'error'; else entry.own.workFailed = true; }
+    };
+    const paint = () => { if (_shownEntry === entry && !_lockedAssistant && !_loading) { _own = entry.own; _renderAssistantControls(); _render(); } };
+    const work = ask('dates', (j) => { entry.own.work = j.items || []; }).then(paint);
+    const events = ask('calendar', (j) => { entry.own.events = j.items || []; entry.own.state = j.state; });
+    Promise.all([work, events]).then(() => { entry.own.pending = false; paint(); });
+}
+/** A client task, project or invoice changed: no cached month can be trusted. */
+window._calForget = function () { _rangeCache.clear(); };
+
 function _rangeEntry(from, to, { fresh = false } = {}) {
     const key = _rangeKey(from, to);
     const hit = _rangeCache.get(key);
@@ -762,20 +794,27 @@ async function _loadAndRender({ fromCache = false } = {}) {
         _render();
     };
     let entry = _rangeEntry(from, to);
+    _startOwn(entry, from, to, null);
+    const show = (e) => { _shownEntry = e; _own = e.own || { events: [], work: [], state: null, pending: false }; };
     // In hand already: paint it now, then re-check it quietly if it has been sitting a while.
     if (entry.data) {
         _applyRange(entry.data);
+        show(entry);
         paint();
         if (Date.now() - entry.at < _RANGE_RECHECK_MS) { _prefetchNext(); return; }
+        const before = entry.own;
         entry = _rangeEntry(from, to, { fresh: true });
+        _startOwn(entry, from, to, before);
     }
     try {
         const d = await entry.promise;
         if (token !== _loadToken) return;   // superseded by a newer navigation
         _applyRange(d);
+        show(entry);
     } catch (e) {
         console.warn('Calendar load error:', e);
         if (token !== _loadToken) return;
+        show(entry);
         _loadError = true;
     }
     paint();
@@ -802,7 +841,9 @@ function _paintAssistantPicker() {
     const list = document.getElementById('cal-assistant-filter-list');
     if (!btn || !list) return;
     const C = window.AssistantColors;
+    const MINE = { id: 'mine', name: 'Your own work', role: 'Events, client tasks and invoices' };
     const tile = (a) => {
+        if (a && a.id === 'mine') return { style: `background:${OWN_COLOR}`, html: '📅' };
         const color = a ? (C ? C.colorFor(a.id, a.avatarColor) : _assistantColor(a.id)) : null;
         const letter = a ? (C ? C.letterFor(a.id, a.name, a.avatarLetter) : String(a.name || 'A')[0]) : '';
         return a
@@ -811,11 +852,11 @@ function _paintAssistantPicker() {
             : { style: 'background:#e5e7eb;color:#4b5563', html: '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>' };
     };
     const current = _assistants.find(a => String(a.id) === String(_assistantFilter)) || null;
-    const t = tile(current);
+    const t = tile(current || (_assistantFilter === 'mine' ? MINE : null));
     const sw = document.getElementById('cal-assistant-filter-swatch');
     if (sw) { sw.setAttribute('style', t.style); sw.innerHTML = t.html; }
     const label = document.getElementById('cal-assistant-filter-label');
-    if (label) label.textContent = current ? (current.name || ('Assistant #' + current.id)) : 'All assistants';
+    if (label) label.textContent = current ? (current.name || ('Assistant #' + current.id)) : _assistantFilter === 'mine' ? MINE.name : 'All assistants';
 
     const row = (a) => {
         const value = a ? String(a.id) : 'all';
@@ -832,7 +873,7 @@ function _paintAssistantPicker() {
           </button>`;
     };
     const sorted = _liveAssistants().sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')));
-    list.innerHTML = row(null) + sorted.map(row).join('');
+    list.innerHTML = row(null) + (_ownOn ? row(MINE) : '') + sorted.map(row).join('');
 
     if (!btn.dataset.bound) {
         btn.dataset.bound = '1';
@@ -940,7 +981,8 @@ function _renderStatusLegend() {
           item('<span class="w-3 h-2.5 rounded border border-dashed border-amber-400 bg-white"></span>', `${_statusLabel('pending_approval')} (not booked yet)`) +
           item('<span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>', 'Overdue') +
           item('<span class="w-3.5 h-3.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold leading-none flex items-center justify-center">!</span>', `${_statusLabel('failed')} — open it to see why`) +
-          item('<span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>', 'Paused — needs you')
+          item('<span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>', 'Paused — needs you') +
+          (_ownOn && !_lockedAssistant ? item('<span>📅</span>', 'Your calendar') + item('<span>☑</span>', 'Client task') + item('<span>📁</span>', 'Project due') + item('<span>💷</span>', 'Invoice') : '')
         : outreachItem + datedLegend() +
           // The Brand Designer schedules nothing: no records queue, so no yellow chip can ever appear.
           (_datedSource === 'briefs' || _datedSource === 'campaigns' || _datedSource === 'videos' ? '' : item('<span class="w-2.5 h-2.5 rounded-full bg-yellow-500"></span>', _leadOutreach ? 'Chase reminder' : 'Scheduled')) +
@@ -1038,7 +1080,7 @@ function _gridIsEmpty() {
         const date = new Date(d);
         if (_postsOnDate(date).length || _awaitingOnDate(date).length || _blogPostsOnDate(date).length
             || _newsletterIssuesOnDate(date).length || _scheduledRecordsOnDate(date).length
-            || _followUpsOnDate(date).length || _datedItemsOnDate(date).length || _activitiesOnDate(date).length) return false;
+            || _ownOnDate(date).length || _followUpsOnDate(date).length || _datedItemsOnDate(date).length || _activitiesOnDate(date).length) return false;
     }
     return true;
 }
@@ -1118,7 +1160,7 @@ function _render() {
            </div>`
         : _loading
         ? `<div class="sticky top-0 z-20 flex justify-center pointer-events-none"><span role="status" class="mt-2 inline-flex items-center gap-2 rounded-full bg-white/70 border border-gray-200 shadow-sm px-3 py-1 text-xs font-bold text-gray-600">${window.bmsSpinnerHtml ? window.bmsSpinnerHtml(14) : ''}Loading…</span></div>`
-        : (_view !== 'list' && _gridIsEmpty())
+        : (_view !== 'list' && !_own.pending && _gridIsEmpty())
         // The grids had no empty state: a new owner saw a month of blank cells and no next step.
         // Same words and hand-off as the List view, above the grid rather than instead of it.
         ? (() => {
@@ -1133,7 +1175,7 @@ function _render() {
            </div>`;
         })()
         : '';
-    main.innerHTML = banner + _seasonLine() + (_loading ? `<div class="opacity-60">${body}</div>` : body);
+    main.innerHTML = banner + _seasonLine() + _ownNotice() + (_loading ? `<div class="opacity-60">${body}</div>` : body);
     // Fingers can't drag here (HTML drag and drop is mouse-only), so on a touch screen every chip that
     // could be dragged also gets the List view's "Move…" button.
     if (_view !== 'list' && window.matchMedia && window.matchMedia('(hover: none)').matches) {
@@ -1224,7 +1266,7 @@ function _renderMonth() {
         // Pending outreach sits ABOVE the reminders and the completed runs: it is the only entry
         // in the cell that is going to do something on its own.
         const entries = [
-            ...dayGroups.map(g => _postChip(g, 'month')), ..._awaitingOnDate(date).map(g => _awaitingChip(g)),
+            ..._ownOnDate(date).map(_ownChip), ...dayGroups.map(g => _postChip(g, 'month')), ..._awaitingOnDate(date).map(g => _awaitingChip(g)),
             ...dayBlogs.map(b => _blogChip(b, 'month')), ...dayIssues.map(_issueChip),
             ...dayFollowUps.map(f => _followUpChip(f, 'month')), ...dayRecords.map(r => _recordChip(r, 'month')),
             ..._datedItemsOnDate(date).map(_datedChip), ...dayActs.map(a => _activityChip(a, 'month')),
@@ -1268,7 +1310,7 @@ function _renderWeek() {
             ondragover="window._calDragOver(event, '${dateKey}')"
             ondragleave="window._calDragLeave(event)"
             ondrop="window._calDrop(event, '${dateKey}')">
-            ${dayGroups.map(g => _postChip(g, 'week')).join('')}${_awaitingOnDate(d).map(g => _awaitingChip(g)).join('')}${_blogPostsOnDate(d).map(b => _blogChip(b, 'week')).join('')}${_newsletterIssuesOnDate(d).map(_issueChip).join('')}${_followUpsOnDate(d).map(f => _followUpChip(f, 'week')).join('')}${_scheduledRecordsOnDate(d).map(r => _recordChip(r, 'week')).join('')}${_datedItemsOnDate(d).map(_datedChip).join('')}${_activitiesOnDate(d).map(a => _activityChip(a, 'week')).join('')}
+            ${_ownOnDate(d).map(_ownChip).join('')}${dayGroups.map(g => _postChip(g, 'week')).join('')}${_awaitingOnDate(d).map(g => _awaitingChip(g)).join('')}${_blogPostsOnDate(d).map(b => _blogChip(b, 'week')).join('')}${_newsletterIssuesOnDate(d).map(_issueChip).join('')}${_followUpsOnDate(d).map(f => _followUpChip(f, 'week')).join('')}${_scheduledRecordsOnDate(d).map(r => _recordChip(r, 'week')).join('')}${_datedItemsOnDate(d).map(_datedChip).join('')}${_activitiesOnDate(d).map(a => _activityChip(a, 'week')).join('')}
         </div>`;
     }
     html += `</div>`;
@@ -1348,6 +1390,7 @@ function _renderList() {
         let followUps = (unfiltered || _listFilter === 'scheduled') ? _followUpsOnDate(date) : [];
         // Dated items are facts, not states — they belong under the unfiltered tabs only.
         const dated = unfiltered ? _datedItemsOnDate(date) : [];
+        const own = unfiltered ? _ownOnDate(date) : [];
         if (allowedStatuses) {
             // Filter INSIDE each cross-post group, then drop groups the filter emptied — a post
             // whose Instagram sibling failed still belongs under "Needs attention", showing only
@@ -1361,14 +1404,14 @@ function _renderList() {
             blogs = blogs.filter(p => allowedStatuses.has(p.status));
             issues = issues.filter(i => allowedStatuses.has(i.status));
         }
-        if (postGroups.length || awaiting.length || blogs.length || issues.length || records.length || followUps.length || dated.length) {
-            days.push({ date, postGroups, awaiting, blogs, issues, records, followUps, dated });
+        if (postGroups.length || awaiting.length || blogs.length || issues.length || records.length || followUps.length || dated.length || own.length) {
+            days.push({ date, postGroups, awaiting, blogs, issues, records, followUps, dated, own });
         }
     }
 
     if (days.length === 0) {
         // Never an all-clear while the answer is still coming, or when it didn't come.
-        if (_loading) {
+        if (_loading || _own.pending) {
             html += `<div class="flex items-center justify-center py-24 text-gray-500 text-sm gap-3" role="status">${window.bmsSpinnerHtml ? window.bmsSpinnerHtml(20) : ''}Loading…</div>`;
             return html;
         }
@@ -1392,7 +1435,7 @@ function _renderList() {
     const today = new Date(); today.setHours(0,0,0,0);
     const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
     html += `<div class="max-w-3xl mx-auto px-4 py-6 space-y-8">`;
-    days.forEach(({ date, postGroups, awaiting, blogs, issues, records, followUps, dated }) => {
+    days.forEach(({ date, postGroups, awaiting, blogs, issues, records, followUps, dated, own }) => {
         const isToday = _dateKey(date) === _dateKey(today);
         const isTomorrow = _dateKey(date) === _dateKey(tomorrow);
         const pill = isToday ? 'Today' : isTomorrow ? 'Tomorrow' : '';
@@ -1404,7 +1447,7 @@ function _renderList() {
                 </h3>
                 <div class="flex-1 h-px bg-gray-200"></div>
             </div>
-            <div class="space-y-2">${postGroups.map(g => _listRow(g)).join('')}${awaiting.map(g => _awaitingChip(g, 'list')).join('')}${(blogs || []).map(b => _blogChip(b, 'list')).join('')}${(issues || []).map(_issueChip).join('')}${(followUps || []).map(_listFollowUpRow).join('')}${(records || []).map(_listRecordRow).join('')}${(dated || []).map(_datedChip).join('')}</div>
+            <div class="space-y-2">${own.map(_ownChip).join('')}${postGroups.map(g => _listRow(g)).join('')}${awaiting.map(g => _awaitingChip(g, 'list')).join('')}${(blogs || []).map(b => _blogChip(b, 'list')).join('')}${(issues || []).map(_issueChip).join('')}${(followUps || []).map(_listFollowUpRow).join('')}${(records || []).map(_listRecordRow).join('')}${(dated || []).map(_datedChip).join('')}</div>
         </div>`;
     });
     html += `</div>`;
@@ -1718,6 +1761,56 @@ function _emptyMonthMessage() {
     if (role === 'meeting_note_taker') return 'Nothing this month. Meetings appear on their date once your assistant has taken notes.';
     if (_leadOutreach) return 'Nothing this month. Follow-up emails and chase reminders appear here once leads are contacted.';
     return 'Nothing this month. Anything you schedule from Review appears here, with completed work.';
+}
+
+// ── The person's own work (see _own) ──────────────────────────────────────────
+const _ownTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+/** Events first, then what is due. Placed by the UK date the server gave, never re-worked here. */
+function _ownOnDate(date) {
+    if (_lockedAssistant || _platformFilter !== 'all' || (_assistantFilter !== 'all' && _assistantFilter !== 'mine')) return [];
+    const at = (it) => `${it.date}T12:00:00`;
+    return [
+        ..._onDay('ownEvents', _own.events.map((e, i) => ({ ...e, ref: `event:${i}` })), at, null, date),
+        ..._onDay('ownWork', _own.work.map((w) => ({ ...w, ref: `${w.kind}:${w.id}:${w.date}` })), at, null, date),
+    ];
+}
+// Read-only here: a calendar event is changed in Google or Outlook, client work on the Clients page.
+function _ownChip(it) {
+    const isEvent = it.ref.startsWith('event:');
+    const time = isEvent ? (it.start ? _ownTime(it.start) : 'All day') : it.late ? `${it.label}, late` : it.label;
+    const title = isEvent ? it.title : [it.title, it.client].filter(Boolean).join(' · ');
+    return `<div role="button" tabindex="0" data-cal-activate data-cal-own="${_escHtml(it.ref)}"
+        class="focus-ring flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 cursor-pointer text-left w-full"
+        style="border-left:3px solid ${OWN_COLOR}" title="${_escHtml(`${time}: ${title}`)}" aria-label="${_escHtml(`${time}: ${title}`)}">
+        <span class="text-xs shrink-0" aria-hidden="true">${isEvent ? '📅' : OWN_WORK_ICON[it.kind]}</span>
+        <div class="flex-1 min-w-0">
+            <p class="text-[11px] font-bold ${it.late ? 'text-red-700' : 'text-gray-700'} truncate">${_escHtml(time)}</p>
+            <p class="text-[11px] text-gray-600 truncate leading-tight">${_escHtml(title)}</p>
+        </div>
+    </div>`;
+}
+/** Said only when something the person expects is missing. */
+function _ownNotice() {
+    if (_lockedAssistant || _loading || !_ownOn) return '';
+    const text = _own.workFailed ? 'Your client tasks couldn’t be loaded just now, so some may be missing.'
+        : _own.state === 'reconnect' ? 'Your own calendar needs connecting again under Business Information ▸ Bookings, so its events are missing.'
+        : _own.state === 'error' ? 'Your own calendar couldn’t be read just now, so its events are missing. Try again in a few minutes.' : '';
+    return text ? `<p role="status" class="mx-4 mt-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-gray-700">${text}</p>` : '';
+}
+async function _openOwn(ref) {
+    const [kind, id] = ref.split(':');
+    if (kind !== 'event') {
+        window._clientsInitial = { kind, id: Number(id) };
+        window.loadView?.('clients');
+        return;
+    }
+    const e = _own.events[Number(id)];
+    if (!e) return;
+    const day = new Date(`${e.date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    const lines = [e.start ? `${day}, ${_ownTime(e.start)}${e.end && e.source !== 'notes' ? ` to ${_ownTime(e.end)}` : ''}` : `${day}, all day`, e.place, e.noteTaker ? 'Your Note Taker is joining.' : ''].filter(Boolean);
+    const message = lines.map(_escHtml).join('<br>');
+    if (!/^https:\/\//i.test(e.joinUrl || '')) { window.alertModal?.(message, { title: _escHtml(e.title) }); return; }
+    if (await window.confirmModal?.(message, { title: _escHtml(e.title), confirmLabel: 'Join call', cancelLabel: 'Close', tone: 'primary' })) window.open(e.joinUrl, '_blank', 'noopener,noreferrer');
 }
 
 function _datedItemsOnDate(date) {
@@ -2397,6 +2490,10 @@ if (!window._calDelegatesBound) {
     });
     document.addEventListener('focusout', (e) => {
         if (e.target && e.target.matches && e.target.matches('#cal-main [data-post-id][onmouseenter]')) window._calHidePreview();
+    });
+    document.addEventListener('click', (e) => {
+        const chip = e.target && e.target.closest ? e.target.closest('[data-cal-own]') : null;
+        if (chip) _openOwn(chip.dataset.calOwn);
     });
     // M on a focused chip that can be dragged opens "Move to…" — the same dialog and save path as
     // the List view's "Move…" button. Dragging was the ONLY way to reschedule on the grids, so the

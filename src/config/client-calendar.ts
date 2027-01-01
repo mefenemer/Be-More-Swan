@@ -1,5 +1,6 @@
 // src/config/client-calendar.ts
-// The Clients page's Calendar card: what is on today and in the next 7 days. Pure — the reading is in
+// The Clients page's Calendar card (today and the next 7 days) and the same events on the menu Calendar
+// (any dates up to MAX_RANGE_DAYS). Pure — the reading is in
 // src/utils/client-calendar.ts. Event names are shown to the person whose calendar it is and never stored.
 
 export type CalendarSource = 'calendar' | 'booking' | 'class' | 'notes' | 'busy';
@@ -19,15 +20,24 @@ export interface CalendarEntry { title: string; start: Date | null; end: Date | 
 export const CALENDAR_DAYS = 7;
 const DAY = 86_400_000;
 const MAX_ITEMS = 60;
+/** The longest stretch the menu Calendar asks for at once: a month, with room to spare. */
+export const MAX_RANGE_DAYS = 42;
+const MAX_RANGE_ITEMS = 500;
 
 export const ukDate = (d: Date): string => d.toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
 export const addDays = (date: string, n: number): string => new Date(Date.parse(`${date}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 
 /** The window to ask a calendar for: wide enough for both sides of a clock change. Placing trims it. */
-export const calendarWindow = (today: string): { from: Date; to: Date } => ({
-    from: new Date(Date.parse(`${today}T00:00:00Z`) - 3_600_000),
-    to: new Date(Date.parse(`${addDays(today, CALENDAR_DAYS + 1)}T00:00:00Z`)),
+export const calendarWindow = (first: string, last = addDays(first, CALENDAR_DAYS)): { from: Date; to: Date } => ({
+    from: new Date(Date.parse(`${first}T00:00:00Z`) - 3_600_000),
+    to: new Date(Date.parse(`${addDays(last, 1)}T00:00:00Z`)),
 });
+
+/** First and last day as asked for by the page, or null when they aren't real dates in order, or span too long. */
+export function readRange(from: unknown, to: unknown): { first: string; last: string } | null {
+    const real = (v: unknown): v is string => typeof v === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && addDays(v, 0) === v;
+    return real(from) && real(to) && from <= to && to <= addDays(from, MAX_RANGE_DAYS) ? { first: from, last: to } : null;
+}
 
 const JOIN_HOSTS = [/^meet\.google\.com$/, /^([\w-]+\.)*zoom\.us$/, /^teams\.(microsoft|live)\.com$/, /^([\w-]+\.)*webex\.com$/];
 
@@ -104,9 +114,8 @@ export function fromGraph(items: GraphItem[], at: (s: string) => Date): Calendar
 
 const sameCall = (a: string, b: string): boolean => a.split(/[?#]/)[0].replace(/\/$/, '') === b.split(/[?#]/)[0].replace(/\/$/, '');
 
-/** Today, then the next 7 days: all-day first, then by time. A Note Taker visit joins the event it is for. */
-export function placeOnDays(entries: CalendarEntry[], today: string): { today: CalendarItem[]; week: CalendarItem[] } {
-    const until = addDays(today, CALENDAR_DAYS);
+/** A Note Taker visit joins the event it is for, or stands alone when there is none. */
+function withVisits(entries: CalendarEntry[]): CalendarEntry[] {
     const visits = entries.filter((e) => e.source === 'notes');
     const events = entries.filter((e) => e.source !== 'notes').map((e) => ({ ...e }));
     const alone = visits.filter((v) => {
@@ -114,11 +123,29 @@ export function placeOnDays(entries: CalendarEntry[], today: string): { today: C
         same.forEach((e) => { e.noteTaker = true; });
         return !same.length;
     });
-    const items = [...events, ...alone].filter((e) => e.lastDay >= today && e.firstDay <= until)
-        .map((e): CalendarItem => ({
-            title: e.title, start: e.start?.toISOString() ?? null, end: e.end?.toISOString() ?? null, date: e.firstDay < today ? today : e.firstDay,
-            place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker || e.source === 'notes',
-        }))
-        .sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title));
+    return [...events, ...alone];
+}
+
+const itemOn = (e: CalendarEntry, date: string): CalendarItem => ({
+    title: e.title, start: e.start?.toISOString() ?? null, end: e.end?.toISOString() ?? null, date,
+    place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker || e.source === 'notes',
+});
+/** By day, all-day first, then by time. */
+const inOrder = (a: CalendarItem, b: CalendarItem): number => a.date.localeCompare(b.date) || (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title);
+
+/** Every day from first to last; something lasting several days is on each of them. */
+export function placeInRange(entries: CalendarEntry[], first: string, last: string): CalendarItem[] {
+    return withVisits(entries).flatMap((e) => {
+        const out: CalendarItem[] = [];
+        for (let d = e.firstDay < first ? first : e.firstDay; d <= e.lastDay && d <= last; d = addDays(d, 1)) out.push(itemOn(e, d));
+        return out;
+    }).sort(inOrder).slice(0, MAX_RANGE_ITEMS);
+}
+
+/** Today, then the next 7 days. Something already under way is listed today. */
+export function placeOnDays(entries: CalendarEntry[], today: string): { today: CalendarItem[]; week: CalendarItem[] } {
+    const until = addDays(today, CALENDAR_DAYS);
+    const items = withVisits(entries).filter((e) => e.lastDay >= today && e.firstDay <= until)
+        .map((e) => itemOn(e, e.firstDay < today ? today : e.firstDay)).sort(inOrder);
     return { today: items.filter((i) => i.date === today).slice(0, MAX_ITEMS), week: items.filter((i) => i.date > today).slice(0, MAX_ITEMS) };
 }

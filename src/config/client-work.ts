@@ -170,6 +170,27 @@ export function buildToday(w: Pick<ClientWork, 'tasks' | 'invoices'>, date: stri
     };
 }
 
+// ── The menu Calendar ─────────────────────────────────────────────────────────────
+
+export interface DatedWork { kind: 'task' | 'project' | 'invoice'; id: number; date: string; label: string; title: string; client: string | null; late: boolean }
+
+/** Everything unfinished with a date from first to last: tasks, projects, and invoices to send or be paid. */
+export function datedWork(w: ClientWork, first: string, last: string, today: string): DatedWork[] {
+    const name = new Map(w.clients.map((c) => [c.id, c.name]));
+    const out: DatedWork[] = [];
+    const add = (kind: DatedWork['kind'], id: number, date: string | null, label: string, title: string, clientId: number | null) => {
+        if (date && date >= first && date <= last) out.push({ kind, id, date, label, title, client: clientId === null ? null : name.get(clientId) ?? null, late: date < today });
+    };
+    for (const t of w.tasks) if (t.status === 'open') add('task', t.id, t.dueDate, t.owedBy === 'them' ? 'Waiting on someone' : 'Task due', t.title, t.clientId);
+    for (const p of w.projects) if (p.status !== 'done') add('project', p.id, p.dueDate, 'Project due', p.name, p.clientId);
+    for (const i of w.invoices) {
+        const title = [pounds(i.amountPence), i.reference].filter(Boolean).join(' · ');
+        if (i.status === 'to_send') add('invoice', i.id, i.sendOn, 'Invoice to send', title, i.clientId);
+        else if (i.status === 'sent') add('invoice', i.id, i.dueDate, 'Invoice payment due', title, i.clientId);
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // ── Tasks from an approved meeting ─────────────────────────────────────────────────────
 
 /**

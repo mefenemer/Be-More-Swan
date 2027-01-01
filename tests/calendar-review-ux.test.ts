@@ -100,7 +100,7 @@ check('the calendar tracks a failed feed separately from an empty one', () => {
     assert.match(slice(calendar, 'function _applyRange('), /_loadError = d\.failed/, 'the failure is not committed to state');
     assert.match(slice(calendar, 'function _render('), /role="alert"[\s\S]{0,600}_calRetry\(\)/,
         'the calendar no longer shows an error with a Try again');
-    assert.match(slice(calendar, 'function _renderList('), /if \(_loading\)[\s\S]{0,400}if \(_loadError\)/,
+    assert.match(slice(calendar, 'function _renderList('), /if \(_loading \|\| _own\.pending\)[\s\S]{0,400}if \(_loadError\)/,
         'the List view must not show its empty message while loading or after a failure');
 });
 

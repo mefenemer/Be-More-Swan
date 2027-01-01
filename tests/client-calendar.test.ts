@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { calendarWindow, fromGoogle, fromGraph, joinLink, placeOnDays, timed, type CalendarEntry } from '../src/config/client-calendar';
+import { calendarWindow, fromGoogle, fromGraph, joinLink, placeInRange, placeOnDays, readRange, timed, type CalendarEntry } from '../src/config/client-calendar';
+import { datedWork } from '../src/config/client-work';
 import { loadClientCalendar, readGoogleEvents } from '../src/utils/client-calendar';
 import { graphTime } from '../src/utils/calendar-microsoft';
 
@@ -92,9 +93,33 @@ test('Google is asked for no guests, descriptions or attachments', async () => {
 
 test('the privacy policy says what is read, and the events reach no model or table', () => {
     const p = readFileSync('privacy.html', 'utf8');
-    assert.match(p, /If you open the Clients page, we also read the title, location, video call link/);
+    assert.match(p, /has the Clients page and you open it or the Calendar page, we also read the title, location, video call link/);
     assert.match(p, /We do not store event titles/);
     assert.match(p, /id="outlook-calendar"/);
     assert.doesNotMatch(p, /never read event titles/);
     assert.doesNotMatch(readFileSync('src/utils/client-calendar.ts', 'utf8'), /\.insert\(|\.update\(|anthropic/i);
+});
+
+test('the menu Calendar: any dates in order up to six weeks, and a long event on each of its days', () => {
+    assert.deepStrictEqual(readRange('2027-01-01', '2027-01-31'), { first: '2027-01-01', last: '2027-01-31' });
+    for (const [a, b] of [['2027-02-01', '2027-01-31'], ['2027-01-01', '2027-06-01'], ['2027-02-30', '2027-03-01'], ['x', '2027-01-01'], [undefined, '2027-01-01']]) assert.strictEqual(readRange(a, b), null, `${a} ${b}`);
+    const trip = at('Trip', '2026-12-30T09:00:00Z', '2027-01-02T17:00:00Z');
+    const r = placeInRange([at('Out', '2027-02-01T09:00:00Z', '2027-02-01T10:00:00Z'), trip, at('Call', '2027-01-01T08:00:00Z', '2027-01-01T08:30:00Z')], '2027-01-01', '2027-01-31');
+    assert.deepStrictEqual(r.map((i) => [i.date, i.title]), [['2027-01-01', 'Trip'], ['2027-01-01', 'Call'], ['2027-01-02', 'Trip']]);
+});
+
+test('client work on the menu Calendar: unfinished and dated only, late ones marked', () => {
+    const task = (id: number, x = {}) => ({ id, clientId: 1, projectId: null, title: `T${id}`, owedBy: 'me', waitingOn: null, priority: 'normal', dueDate: '2027-01-05', dueNote: null, status: 'open', source: 'manual', ...x });
+    const inv = (id: number, x = {}) => ({ id, clientId: 1, projectId: null, reference: 'INV', amountPence: 90000, status: 'sent', sendOn: '2027-01-01', dueDate: '2027-01-20', ...x });
+    const r = datedWork({
+        clients: [{ id: 1, name: 'Acme', contactName: null, email: null, notes: null, status: 'active' }],
+        projects: [{ id: 1, clientId: 1, name: 'Menu', status: 'active', dueDate: '2027-01-31', feePence: null, hoursSpent: null }, { id: 2, clientId: 1, name: 'Old', status: 'done', dueDate: '2027-01-31', feePence: null, hoursSpent: null }],
+        tasks: [task(1), task(2, { status: 'done' }), task(3, { dueDate: null }), task(4, { dueDate: '2027-02-01' }), task(5, { owedBy: 'them', dueDate: '2027-01-12' })],
+        invoices: [inv(1), inv(2, { status: 'to_send' }), inv(3, { status: 'paid' })],
+    }, '2027-01-01', '2027-01-31', '2027-01-10');
+    assert.deepStrictEqual(r.map((i) => [i.date, i.kind, i.id, i.label, i.late]), [
+        ['2027-01-01', 'invoice', 2, 'Invoice to send', true], ['2027-01-05', 'task', 1, 'Task due', true], ['2027-01-12', 'task', 5, 'Waiting on someone', false],
+        ['2027-01-20', 'invoice', 1, 'Invoice payment due', false], ['2027-01-31', 'project', 1, 'Project due', false],
+    ]);
+    assert.deepStrictEqual([r[0].title, r[0].client], ['£900 · INV', 'Acme']);
 });
