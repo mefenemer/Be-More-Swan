@@ -719,9 +719,9 @@ function _rangeKey(from, to) {
         _publishesContent ? 1 : 0, _leadOutreach ? 1 : 0, _datedSource || ''].join('|');
 }
 
-/** Start the person's own work for a range. Each half repaints when it lands, if that range is still up. */
+/** Start the person's own work for the range on screen (never for one fetched ahead). Each half repaints when it lands, if that range is still up. */
 function _startOwn(entry, from, to, before) {
-    if (_lockedAssistant || _ownOn === false) return;
+    if (_lockedAssistant || _ownOn === false || entry.own) return;
     entry.own = { events: before ? before.events : [], work: before ? before.work : [], state: before ? before.state : null, pending: true };
     const q = `from=${_dateKey(from)}&to=${_dateKey(to)}`;
     const ask = async (what, land) => {
@@ -756,7 +756,6 @@ function _rangeEntry(from, to, { fresh = false } = {}) {
         throw err;
     });
     _rangeCache.set(key, entry);
-    _startOwn(entry, from, to, hit && hit.own);
     return entry;
 }
 
@@ -795,6 +794,7 @@ async function _loadAndRender({ fromCache = false } = {}) {
         _render();
     };
     let entry = _rangeEntry(from, to);
+    _startOwn(entry, from, to, null);
     const show = (e) => { _shownEntry = e; _own = e.own || { events: [], work: [], state: null, pending: false }; };
     // In hand already: paint it now, then re-check it quietly if it has been sitting a while.
     if (entry.data) {
@@ -802,7 +802,9 @@ async function _loadAndRender({ fromCache = false } = {}) {
         show(entry);
         paint();
         if (Date.now() - entry.at < _RANGE_RECHECK_MS) { _prefetchNext(); return; }
+        const before = entry.own;
         entry = _rangeEntry(from, to, { fresh: true });
+        _startOwn(entry, from, to, before);
     }
     try {
         const d = await entry.promise;

@@ -32,7 +32,7 @@ export async function readGoogleEvents(token: string, from: Date, to: Date): Pro
     for (let page = 0; page < PAGES; page++) {
         // maxAttendees=1 returns only the owner's own entry, so no guest is ever read.
         const q = new URLSearchParams({
-            timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '100', maxAttendees: '1',
+            timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', maxAttendees: '1',
             fields: 'nextPageToken,items(summary,status,eventType,location,hangoutLink,start,end,attendees(self,responseStatus),extendedProperties/private)', ...(pageToken ? { pageToken } : {}),
         });
         const res = await gapi(token, `/events?${q}`);
@@ -48,7 +48,7 @@ export async function readGoogleEvents(token: string, from: Date, to: Date): Pro
 export async function readOutlookEvents(token: string, from: Date, to: Date): Promise<CalendarEntry[]> {
     const items: GraphItem[] = [];
     let next: string | undefined = `/me/calendarView?startDateTime=${encodeURIComponent(from.toISOString())}&endDateTime=${encodeURIComponent(to.toISOString())}`
-        + '&$select=subject,start,end,isAllDay,isCancelled,showAs,transactionId,location,onlineMeeting,responseStatus&$orderby=start/dateTime&$top=100';
+        + '&$select=subject,start,end,isAllDay,isCancelled,showAs,transactionId,location,onlineMeeting,responseStatus&$orderby=start/dateTime&$top=250';
     for (let page = 0; next && page < PAGES; page++) {
         const res = await graph(token, next);
         if (!res.ok) throw new IntegrationError('provider_error', `Outlook calendar answered ${res.status}.`, 502);
