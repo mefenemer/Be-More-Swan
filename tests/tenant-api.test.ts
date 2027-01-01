@@ -55,7 +55,7 @@ check('the ratchet is the store\'s, not re-implemented here', () => {
 check('the response reports the status they ACTUALLY have', () => {
     // ⚠️ Returning "ok" for a request that was refused is what lets a nightly sync keep trying for
     // ever without anybody noticing.
-    const fn = API.slice(landmark(API, 'const honoured = res.status === wanted'));
+    const fn = API.slice(landmark(API, 'const honoured = res.status === '));
     assert.match(fn, /statusHonoured: honoured/);
     assert.match(fn, /contact: \{ email, status: res\.status \}/);
     assert.match(fn, /already opted out, bounced or been suppressed/);
@@ -183,7 +183,7 @@ check('DELETE is refused, and says what to use instead', () => {
 check('unsubscribing an address we do not hold is a success', () => {
     // "Make sure this person is not subscribed" is satisfied by an address we never had, and a 404
     // would push callers into ignoring the response.
-    const fn = API.slice(landmark(API, "if (method === 'POST' && emailMatch && emailMatch[2])"), landmark(API, "if (method === 'DELETE'"));
+    const fn = API.slice(landmark(API, "if (bodyUnsubscribe || (method === 'POST' && emailMatch && emailMatch[2]))"), landmark(API, "if (method === 'DELETE'"));
     assert.match(fn, /Not found is not an error here/);
     assert.match(fn, /status: 'unsubscribed'/);
 });

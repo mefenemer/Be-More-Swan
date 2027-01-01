@@ -399,6 +399,44 @@ export async function applyTagsByName(db: Db, organisationId: number, contactId:
     }
 }
 
+export interface NamedSegmentChange { added: string[]; removed: string[]; notFound: string[] }
+
+/**
+ * Move a contact between segments or tags by NAME — for the tenant's own API, whose caller knows
+ * "Members" and not a row id. Hand-picked segments are allowed here, unlike applyTagsByName: the
+ * caller holds the workspace's API key, so this is the tenant curating their own list.
+ *
+ * ⚠️ Nothing is created, and a rule-based segment is never written to (its rule decides who is in
+ * it). Both come back in `notFound`, so a typo is reported instead of starting a second "Memebrs".
+ * All or nothing: a contact is never left in neither segment, or in both, by a half-finished move.
+ */
+export async function changeSegmentsByName(
+    db: Db, organisationId: number, contactId: number, change: { add: string[]; remove: string[] },
+): Promise<NamedSegmentChange> {
+    const out: NamedSegmentChange = { added: [], removed: [], notFound: [] };
+    if (!change.add.length && !change.remove.length) return out;
+    const rows = await db.select({ id: audienceSegments.id, name: audienceSegments.name, kind: audienceSegments.kind })
+        .from(audienceSegments).where(eq(audienceSegments.organisationId, organisationId));
+    const byName = new Map(rows.filter((r) => r.kind !== 'dynamic').map((r) => [r.name.trim().toLowerCase(), r]));
+    const find = (name: string) => {
+        const seg = byName.get(name.trim().toLowerCase());
+        if (!seg) out.notFound.push(name);
+        return seg;
+    };
+    await db.transaction(async (tx) => {
+        const t = tx as unknown as Db;
+        for (const name of change.remove) {
+            const seg = find(name);
+            if (seg) { await removeFromSegment(t, contactId, seg.id); out.removed.push(seg.name); }
+        }
+        for (const name of change.add) {
+            const seg = find(name);
+            if (seg) { await addToSegment(t, contactId, seg.id, null); out.added.push(seg.name); }
+        }
+    });
+    return out;
+}
+
 export async function removeFromSegment(db: Db, contactId: number, segmentId: number): Promise<void> {
     await db
         .delete(audienceContactSegments)
