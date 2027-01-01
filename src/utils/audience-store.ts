@@ -11,7 +11,7 @@
 // ⚠️ Reads are NOT here. "May we email this person" is src/utils/audience-consent.ts, and it is the
 // only thing allowed to answer that question.
 
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import {
     audienceConfirmations, audienceConsentEvents, audienceContactSegments, audienceContacts, audienceSegments,
@@ -110,8 +110,8 @@ export interface UpsertContactResult {
  * unsubscribed, hard-bounced or hit the spam button must not be resurrected by a CSV import or by
  * a stray form submission — that is precisely how a suppression list stops meaning anything, and
  * the person on the other end experiences it as "I unsubscribed and they emailed me again". The
- * only route back is a deliberate resubscribe (setContactStatus with event 'resubscribed'), which
- * a human has to choose and which leaves its own evidence.
+ * routes back are the person's own fresh opt-in (acceptFreshOptIn) and the owner marking them
+ * subscribed by hand (setContactStatus with event 'resubscribed'). Both leave their own evidence.
  *
  * Names and company fill in blanks but never overwrite what is already there: a form that collects
  * only an email must not blank a name typed by the tenant.
@@ -263,6 +263,90 @@ export async function setContactStatus(
         }
     }
     return result;
+}
+
+export interface AudienceRefusal { status: ContactStatus; since: Date }
+
+/**
+ * The refusal the Audience holds for an address: its contact's own status or, once that contact has been
+ * removed, the block THE DELETE RULE kept in lead_opt_outs (reason 'audience_<status>'). Null = none.
+ * An opt-out of cold outreach is not an Audience refusal and is not reported here.
+ */
+export async function audienceRefusal(db: Db, organisationId: number, rawEmail: string): Promise<AudienceRefusal | null> {
+    const email = normaliseEmail(rawEmail);
+    const [c] = await db
+        .select({ status: audienceContacts.status, unsubscribedAt: audienceContacts.unsubscribedAt, updatedAt: audienceContacts.updatedAt })
+        .from(audienceContacts)
+        .where(and(eq(audienceContacts.organisationId, organisationId), eq(audienceContacts.email, email)))
+        .limit(1);
+    if (c && ['unsubscribed', 'bounced', 'complained', 'suppressed'].includes(c.status)) {
+        // An imported unsubscribe has no date of its own; the last change is the latest it can have been.
+        return { status: c.status as ContactStatus, since: (c.status === 'unsubscribed' ? c.unsubscribedAt : null) ?? c.updatedAt };
+    }
+    const [block] = await db
+        .select({ reason: leadOptOuts.reason, createdAt: leadOptOuts.createdAt })
+        .from(leadOptOuts)
+        .where(and(
+            eq(leadOptOuts.organisationId, organisationId), eq(leadOptOuts.email, email),
+            inArray(leadOptOuts.reason, ['audience_unsubscribed', 'audience_bounced', 'audience_complained', 'audience_suppressed']),
+        ))
+        .limit(1);
+    return block ? { status: block.reason.slice('audience_'.length) as ContactStatus, since: block.createdAt } : null;
+}
+
+/**
+ * The person has opted in again THEMSELVES, so they are subscribed on their new consent: new basis, new date,
+ * the unsubscribe lifted (including one kept after their contact was removed), and the evidence, in one transaction.
+ *
+ * ⚠️ Only for an act by the person that is good evidence it was them: a confirmation link, a paid order's ticked
+ * box, or an API caller that says when they agreed. Never an import, never the owner adding them, and never an
+ * address merely typed into a form, because anyone can type anyone's address.
+ *
+ * ⚠️ Lifts an UNSUBSCRIBE only. A bounce, a spam report, "stop" said to cold outreach, and an erasure request all
+ * stay: false means nothing was written.
+ */
+export async function acceptFreshOptIn(db: Db, args: FreshOptIn): Promise<boolean> {
+    const done = await applyFreshOptIn(db, args);
+    if (!done) return false;
+    await emitWebhook(db, {
+        organisationId: args.organisationId, event: 'contact.subscribed',
+        data: { email: normaliseEmail(args.email), status: 'subscribed', contactId: done.contactId, reason: done.event },
+    });
+    return true;
+}
+
+export type FreshOptIn = {
+    organisationId: number;
+    email: string;
+    consentBasis: ConsentBasis;
+    /** When they agreed, if not just now. */
+    givenAt?: Date | null;
+} & Pick<ConsentEventInput, 'channel' | 'evidence' | 'formId' | 'sourceUrl' | 'ipHash' | 'userAgent'>;
+
+/** acceptFreshOptIn without the webhook, for a caller already inside a transaction. */
+export async function applyFreshOptIn(db: Db, args: FreshOptIn): Promise<{ contactId: number; event: ConsentEventName } | null> {
+    const email = normaliseEmail(args.email);
+    return db.transaction(async (tx) => {
+        const t = tx as unknown as Db;
+        const [c] = await t.select({ id: audienceContacts.id }).from(audienceContacts)
+            .where(and(eq(audienceContacts.organisationId, args.organisationId), eq(audienceContacts.email, email))).for('update');
+        if (!c) return null;
+        const refusal = await audienceRefusal(t, args.organisationId, email);
+        if (refusal && refusal.status !== 'unsubscribed') return null;
+
+        const now = new Date();
+        await t.update(audienceContacts).set({
+            status: 'subscribed', consentBasis: args.consentBasis, confirmedAt: args.givenAt ?? now, unsubscribedAt: null, updatedAt: now,
+        }).where(eq(audienceContacts.id, c.id));
+        await t.delete(leadOptOuts).where(and(
+            eq(leadOptOuts.organisationId, args.organisationId), eq(leadOptOuts.email, email), eq(leadOptOuts.reason, 'audience_unsubscribed')));
+        const event: ConsentEventName = refusal ? 'resubscribed' : 'confirmed';
+        await recordConsentEvent(t, {
+            organisationId: args.organisationId, contactId: c.id, email, event, channel: args.channel, evidence: args.evidence,
+            formId: args.formId, sourceUrl: args.sourceUrl, ipHash: args.ipHash, userAgent: args.userAgent,
+        });
+        return { contactId: c.id, event };
+    });
 }
 
 /** Marks a consent event as an address correction. The event itself is 'manual_added' — this address was put here by hand. */

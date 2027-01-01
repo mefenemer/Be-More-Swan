@@ -15,8 +15,10 @@
 // becomes unknown again, the next capture-form submission re-adds them, and the person who asked
 // to be left alone gets mailed. Same self-undoing shape as src/utils/prospect-erasure.ts, which
 // solved it by keeping the opt-out. So a delete of a contact in a terminal state writes a
-// lead_opt_outs row FIRST (address grain, org-scoped, no removal path) and only then removes the
-// contact. A delete of a plain subscriber writes nothing extra — they can be re-added freely,
+// lead_opt_outs row FIRST (address grain, org-scoped) and only then removes the contact. Nothing the
+// TENANT does lifts it: not an import, not adding them again. The person can, by opting in afresh
+// themselves, which also records the new consent (acceptFreshOptIn, audience-store.ts; owner
+// 2027-01-01). A delete of a plain subscriber writes nothing extra — they can be re-added freely,
 // which is what "remove from my list" means for someone who never objected.
 
 import { HandlerEvent } from '@netlify/functions';
@@ -573,7 +575,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 event: 'erased',
                 channel: 'admin',
                 evidence: optOutRetained
-                    ? 'Contact deleted; opt-out retained so the address cannot be re-subscribed silently.'
+                    ? `Contact deleted while '${contact.status}'; the address stays blocked unless they unsubscribed and opt in again themselves.`
                     : 'Contact deleted from the Audience.',
             });
         } catch (err) {
@@ -582,7 +584,7 @@ export default withLambda(async (event: HandlerEvent) => {
             console.error('[audience-contacts] contact deleted but the erasure event was not recorded', { orgId, id }, err);
         }
 
-        return json(200, { deleted: true, optOutRetained });
+        return json(200, { deleted: true, optOutRetained, status: contact.status });
     }
 
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method Not Allowed' });

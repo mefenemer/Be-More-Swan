@@ -120,7 +120,7 @@ check('the visitor is shown the label, a formatted range and the business\'s wor
     assert.strictEqual(formatCalc(12.5, { format: 'percent', currency: 'GBP', decimals: 1, spread: 0, unit: 'saving' }), '12.5% saving');
     const src = read('netlify/functions/audience-public.ts');
     assert.ok(src.includes('publicCalcResult(def.calculator, answers.calcAmount)'), 'the subscribe reply uses publicCalcResult');
-    assert.ok(src.indexOf('publicCalcResult(def.calculator') < src.indexOf("existing.status === 'bounced'"), 'set before the silent-success branches');
+    assert.ok(src.indexOf('publicCalcResult(def.calculator') < src.indexOf("refusal && refusal.status !== 'unsubscribed'"), 'set before the silent-success branches');
     assert.ok(/loadCalculatorPrices\(db, form\.organisationId,/.test(src), 'prices are read for the FORM\'s own workspace');
 });
 

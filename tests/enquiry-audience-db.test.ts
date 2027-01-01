@@ -38,7 +38,7 @@ async function main() {
     const sql = postgres(url, { max: 1 });
     try {
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['audience_contacts', 'audience_consent_events', 'audience_segments', 'audience_contact_segments']) {
+        for (const t of ['audience_contacts', 'audience_consent_events', 'audience_segments', 'audience_contact_segments', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}`);
@@ -80,17 +80,19 @@ async function main() {
             assert.deepStrictEqual((await events(c.id)).map((e) => e.event), ['confirmed']);
             assert.deepStrictEqual(await tagged(c.id), ['Website enquiry']);
         });
-        await check('unsubscribed or bounced: never lifted, no consent record, no tag — by the form or by the owner', async () => {
+        await check('unsubscribed or bounced: never lifted and no tag by this alone; the form asks an unsubscribed person to confirm, the owner can\'t', async () => {
+            await sql.unsafe(`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${ORG}, 'removed@example.com', 'audience_unsubscribed', 'manual')`);
             await seed('stop@example.com', 'unsubscribed', 'double_opt_in');
             await seed('bounce@example.com', 'bounced', 'single_opt_in');
-            for (const [email, status] of [['stop@example.com', 'unsubscribed'], ['bounce@example.com', 'bounced']]) {
+            for (const [email, status] of [['stop@example.com', 'unsubscribed'], ['removed@example.com', 'unsubscribed'], ['bounce@example.com', 'bounced']]) {
                 for (const by of ['form', { userId: 9 }] as const) {
                     const r = await add(email, 4, by);
-                    assert.deepStrictEqual(r.result === 'already' && r.status, status);
+                    if (by === 'form' && status === 'unsubscribed') assert.strictEqual(r.result, 'confirm');
+                    else assert.deepStrictEqual(r.result === 'already' && r.status, status);
                 }
                 const c = await contact(email);
                 assert.strictEqual(c.status, status);
-                assert.strictEqual((await events(c.id)).length, 0);
+                assert.deepStrictEqual((await events(c.id)).map((e) => e.event), status === 'unsubscribed' ? ['subscribe_requested'] : []);
                 assert.deepStrictEqual(await tagged(c.id), []);
             }
         });

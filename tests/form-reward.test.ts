@@ -77,7 +77,7 @@ check('sent when subscribed: straight away for single opt-in, on confirming for 
     const src = read('netlify/functions/audience-public.ts');
     const single = src.indexOf('await deliverFormReward(db, { formId: form.id, contactId, email');
     const singleReturn = src.indexOf('return json(200, successBody, origin);', single);
-    const doubleStart = src.indexOf('Double opt-in: mint, store the HASH, send');
+    const doubleStart = src.indexOf('Ask them to confirm by email');
     assert.ok(single > 0 && singleReturn > single && single < doubleStart, 'inside the single opt-in branch, before it returns');
     assert.ok(src.includes('await deliverFormReward(db, { formId: row.formId ?? null, contactId: row.contactId, email: row.email'), 'and in the confirmation');
     const rw = read('src/utils/form-reward.ts');
