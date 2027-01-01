@@ -101,6 +101,18 @@ export const SOURCE_LABEL: Record<string, string> = {
  */
 export const contactSource = sql<string>`COALESCE(NULLIF(${audienceContacts.sourceDetail} ->> 'cameFrom', ''), ${audienceContacts.source})`;
 
+/**
+ * The status as people read it. Two different things are stored as 'pending': somebody who asked for
+ * emails and has not clicked the confirmation link, and somebody another website sent us WITHOUT
+ * their agreement (POST /api/v1/contacts with no consent). Only the first is waiting for anything, so
+ * the second reads as 'not_opted_in'. Neither is ever emailed.
+ *
+ * ⚠️ For display, filters and counts only. The stored status stays 'pending' — what may be sent is
+ * decided from that, and nothing writes 'not_opted_in'. An imported "pending" row has no basis either,
+ * but it came from a list where they had started to sign up, so only the API's count.
+ */
+export const shownStatus = sql<string>`CASE WHEN ${audienceContacts.status} = 'pending' AND ${audienceContacts.consentBasis} IS NULL AND ${audienceContacts.source} = 'api' THEN 'not_opted_in' ELSE ${audienceContacts.status} END`;
+
 export const MAX_SOURCE = 60;
 
 /** A source somebody typed or picked. Null when blank, too long, or shaped like a built-in key we do not have. */
