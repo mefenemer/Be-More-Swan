@@ -55,7 +55,7 @@ check('the ratchet is the store\'s, not re-implemented here', () => {
 check('the response reports the status they ACTUALLY have', () => {
     // ⚠️ Returning "ok" for a request that was refused is what lets a nightly sync keep trying for
     // ever without anybody noticing.
-    const fn = API.slice(landmark(API, 'const honoured = res.status === wanted'));
+    const fn = API.slice(landmark(API, 'const honoured = res.status === '));
     assert.match(fn, /statusHonoured: honoured/);
     assert.match(fn, /contact: \{ email, status: res\.status \}/);
     assert.match(fn, /already opted out, bounced or been suppressed/);
