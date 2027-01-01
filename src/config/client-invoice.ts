@@ -26,7 +26,12 @@ export interface IssuedInvoice {
     from: Omit<InvoiceSettings, 'termsDays' | 'numberPrefix' | 'nextNumber'>;
     to: { name: string; contactName: string | null; address: string };
     lines: InvoiceLine[]; totals: Totals; note: string | null;
+    /** The page to pay it by card, when that was on as it went out. */
+    payUrl?: string;
 }
+
+/** Stripe takes a card payment of 30p up to £999,999.99. */
+export const canPayByCard = (pence: number): boolean => pence >= 30 && pence <= 99_999_999;
 
 // ── Lines and totals ──────────────────────────────────────────────────────────────
 
@@ -138,23 +143,25 @@ export const longDate = (d: string): string => new Date(`${d}T12:00:00Z`).toLoca
 export interface EmailWords { subject: string; message: string }
 const hello = (contact: string | null) => `Hi${contact ? ` ${contact.split(/\s+/)[0]}` : ''},`;
 
-export function invoiceWords(i: IssuedInvoice): EmailWords {
+const payLine = (url: string | null | undefined) => (url ? `\n\nYou can pay by card here:\n${url}` : '');
+
+export function invoiceWords(i: IssuedInvoice, payUrl: string | null = i.payUrl ?? null): EmailWords {
     return {
         subject: `Invoice ${i.number} from ${i.from.businessName}`,
-        message: `${hello(i.to.contactName)}\n\nPlease find attached invoice ${i.number} for ${money2(i.totals.totalPence)}, due by ${longDate(i.dueDate)}. How to pay is on the invoice.\n\nAny questions, just reply to this email.\n\nThank you,\n${i.from.businessName}`,
+        message: `${hello(i.to.contactName)}\n\nPlease find attached invoice ${i.number} for ${money2(i.totals.totalPence)}, due by ${longDate(i.dueDate)}. How to pay is on the invoice.${payLine(payUrl)}\n\nAny questions, just reply to this email.\n\nThank you,\n${i.from.businessName}`,
     };
 }
 
 /** A reminder, for an issued invoice or one only kept track of here (no PDF, perhaps no number). */
-export function reminderWords(i: { number: string | null; amountPence: number; dueDate: string | null; contactName: string | null; business: string; attached: boolean }, today: string): EmailWords {
+export function reminderWords(i: { number: string | null; amountPence: number; dueDate: string | null; contactName: string | null; business: string; attached: boolean; payUrl?: string | null }, today: string): EmailWords {
     const which = i.number ? `invoice ${i.number}` : 'our invoice';
     const due = !i.dueDate ? 'is still unpaid' : i.dueDate < today ? `was due on ${longDate(i.dueDate)} and is still unpaid` : `is due on ${longDate(i.dueDate)}`;
     return {
         subject: i.number ? `Reminder: invoice ${i.number} from ${i.business}` : `Invoice reminder from ${i.business}`,
-        message: `${hello(i.contactName)}\n\nA quick reminder that ${which} for ${money2(i.amountPence)} ${due}.${i.attached ? ' I’ve attached it again, with how to pay.' : ''}\n\nIf you’ve already paid, thank you, and please ignore this. If anything is holding it up, just reply and let me know.\n\nThank you,\n${i.business}`,
+        message: `${hello(i.contactName)}\n\nA quick reminder that ${which} for ${money2(i.amountPence)} ${due}.${i.attached ? ' I’ve attached it again, with how to pay.' : ''}${payLine(i.payUrl)}\n\nIf you’ve already paid, thank you, and please ignore this. If anything is holding it up, just reply and let me know.\n\nThank you,\n${i.business}`,
     };
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** The owner's own words as a plain email. */
-export const emailHtml = (message: string): string => `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f1e1b">${message.trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')}</div>`;
+/** The owner's own words as a plain email. A web address becomes a link. */
+export const emailHtml = (message: string): string => `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f1e1b">${message.trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/https:\/\/(?:(?!&quot;|&lt;|&gt;)[^\s])*(?!&quot;|&lt;|&gt;)[^\s.,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`).replace(/\n/g, '<br>')}</p>`).join('')}</div>`;

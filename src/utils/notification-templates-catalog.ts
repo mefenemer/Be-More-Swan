@@ -435,6 +435,22 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         variables: [ASSISTANT_NAME],
     },
     {
+        // A client paid an invoice from the Clients page by card (client-invoice-pay.ts). `invoice.next` is a full
+        // sentence: it is marked as paid, or the money came after it was already paid or cancelled.
+        templateKey: 'client_invoice_paid',
+        name: 'A client paid an invoice by card',
+        category: 'Billing',
+        type: 'client_invoice_paid',
+        title: '{{invoice.client}} paid {{invoice.amount}} for invoice {{invoice.number}}',
+        message: '{{invoice.next}}',
+        variables: [
+            v('invoice.client', 'The client', 'Harbour Bakery'),
+            v('invoice.amount', 'Amount paid', '£480.00'),
+            v('invoice.number', 'Invoice number', 'INV-004'),
+            v('invoice.next', 'What happens next (sentence)', 'It’s marked as paid. The money is in your Stripe account.'),
+        ],
+    },
+    {
         // A visitor paid on a site's products section (site-shop.ts recordPaidCheckout, from the
         // Connect webhook). The owner is also emailed the order with the delivery address.
         templateKey: 'site_order_received',

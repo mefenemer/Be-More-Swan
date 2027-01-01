@@ -31,8 +31,8 @@ export const TIER_RULES: TierRule[] = [
         ],
     },
     {
-        tier: 'high', key: 'payouts', label: 'Stripe Connect, shop payments, partner payouts',
-        match: [fn('stripe-connect-webhook|shop\\.ts|admin-partners\\.ts'), util('partner-payout|shop-settings|site-shop')],
+        tier: 'high', key: 'payouts', label: 'Stripe Connect, shop and invoice payments, partner payouts',
+        match: [fn('stripe-connect-webhook|shop\\.ts|admin-partners\\.ts'), util('partner-payout|shop-settings|site-shop|client-invoice')],
     },
     {
         tier: 'high', key: 'auth', label: 'auth, invites, roles, members, workspace (orgId) checks, impersonation',

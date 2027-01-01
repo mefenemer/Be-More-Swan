@@ -5,6 +5,8 @@
 
 import assert from 'node:assert';
 import { buildIssued, emailHtml, invoiceWords, isEmail, nextReference, readInvoiceSettings, readLines, reminderWords, totalsOf, type Draft } from '../src/config/client-invoice';
+import { payCheckoutParams, payPath, readPayPath } from '../src/utils/client-invoice-pay';
+import { readFileSync } from 'node:fs';
 import { invoicePdf, printable } from '../src/lib/invoice-pdf';
 
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -28,6 +30,23 @@ async function main() {
         for (const bad of [[], [{ description: '', price: '5' }], [{ description: 'a', price: '' }], [{ description: 'a', price: '1', quantity: '-1' }], [{ description: 'a', price: '0' }], 'x']) assert.throws(() => readLines(bad, false));
         assert.throws(() => readLines([{ description: 'a', price: '1', vat: '17' }], true), /VAT rate/);
         assert.strictEqual(readLines(undefined, false), null);
+    });
+    await check('the card payment link: signed, in the words and the PDF, and for the whole invoice on their own account', async () => {
+        process.env.JWT_SECRET ||= 'test-secret';
+        const path = payPath(41);
+        assert.strictEqual(readPayPath(path), 41);
+        for (const bad of [path.replace('41', '42'), path.slice(0, -1), `${path}0`, '/pay/41', '/pay/']) assert.strictEqual(readPayPath(bad), null);
+        const plain = buildIssued(draft(), settings(), 'INV-001', '2027-01-01');
+        const i = { ...plain, payUrl: `https://app.test${path}` };
+        assert.ok(!invoiceWords(plain).message.includes('by card') && invoiceWords(i).message.includes(`by card here:\n${i.payUrl}\n\n`));
+        assert.ok(emailHtml(invoiceWords(i).message).includes(`<a href="${i.payUrl}">${i.payUrl}</a>`));
+        assert.strictEqual(emailHtml('See https://a.test/x?a=1&b="2".').match(/href="([^"]*)"/)![1], 'https://a.test/x?a=1&amp;b=');
+        assert.ok((await invoicePdf(i)).length > (await invoicePdf(plain)).length);
+        const p = payCheckoutParams({ id: 41, orgId: 9, invoice: i, pageUrl: i.payUrl });
+        assert.deepStrictEqual([p.line_items![0].price_data!.unit_amount, p.payment_method_types, p.payment_intent_data!.application_fee_amount], [37_493, ['card'], undefined]);
+        assert.deepStrictEqual(p.metadata, { bms_kind: 'client_invoice', bms_invoice: '41', bms_org: '9' });
+        const hook = readFileSync('netlify/functions/stripe-connect-webhook.ts', 'utf8');
+        assert.ok(hook.includes('await invoicePaid(') && hook.includes('await invoiceRefunded('));
     });
     await check('numbers carry on from the next one and skip any already used', () => {
         assert.deepStrictEqual(nextReference('INV-', 7, new Set(['inv-007', 'inv-008'])), { reference: 'INV-009', next: 10 });

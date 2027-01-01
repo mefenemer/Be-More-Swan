@@ -12,6 +12,7 @@ import assert from 'node:assert';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
+import { closePayPage, invoicePaid, invoiceRefunded, payLinks, payPath, payView, readPayPath, setCardPayments, startPayment } from '../src/utils/client-invoice-pay';
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../src/utils/client-invoice';
 import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
@@ -39,7 +40,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_invoice_settings', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -113,6 +114,83 @@ async function main() {
             await saveProject(db, C, { id: p, clientId: cl2, name: 'Site' });
             const kept = (await loadClientWork(db, C)).invoices.find((i) => i.id === three)!;
             assert.deepStrictEqual([kept.clientId, kept.projectId], [cl, null]);
+        });
+        await check('an invoice paid by card: one payment page, recorded once, and late money is kept and flagged', async () => {
+            process.env.JWT_SECRET ||= 'test-secret';
+            const D = 990_004; const base = 'https://app.test';
+            // A stand-in for Stripe: the same key gives the same page, as Stripe's does.
+            const pages = new Map<string, any>(); const keys = new Map<string, string>();
+            const stripe: any = { checkout: { sessions: {
+                create: async (p: any, o: any) => {
+                    if (!keys.has(o.idempotencyKey)) { const id = `cs_${keys.size + 1}`; keys.set(o.idempotencyKey, id); pages.set(id, { id, status: 'open', payment_status: 'unpaid', currency: 'gbp', amount_total: p.line_items[0].price_data.unit_amount, metadata: p.metadata, url: `https://stripe.test/${id}`, account: o.stripeAccount }); }
+                    return pages.get(keys.get(o.idempotencyKey)!);
+                },
+                retrieve: async (id: string) => pages.get(id),
+                expire: async (id: string) => { Object.assign(pages.get(id), { status: 'expired', url: null }); },
+            } } };
+            const pay = (id: string, intent: string) => Object.assign(pages.get(id), { status: 'complete', payment_status: 'paid', url: null, payment_intent: intent });
+            const cl = await saveClient(db, D, { name: 'Fern & Co', billingAddress: '2 Quay Road' });
+            await saveInvoiceSettings(db, D, { businessName: 'Sample Studio', address: '1 Test Street', paymentDetails: 'Bank transfer' });
+            const sent = async (price: string) => {
+                const id = await saveInvoice(db, D, { clientId: cl, lines: [{ description: 'Logo', price }] });
+                const link = await payLinks(db, D, base);
+                const r = await reviewInvoice(db, D, { id }, '2027-01-01', async () => ({ route: {} }) as any, link);
+                await sendInvoice(db, D, { ...r, id, by: 'hand' }, {}, '2027-01-01', link);
+                return { id, words: r.message };
+            };
+            const row = async (id: number) => (await sql`SELECT status, card_payments AS p, issued FROM work_invoices WHERE id = ${id}`)[0];
+
+            await assert.rejects(setCardPayments(db, D, true), /Finish setting up Stripe/);
+            const early = await sent('100');
+            assert.ok(!early.words.includes('/pay/') && !(await row(early.id)).issued.payUrl);
+            assert.strictEqual((await payView(db, early.id))!.state, 'off');
+            await sql`INSERT INTO stripe_connect_accounts (organisation_id, stripe_account_id, charges_enabled) VALUES (${D}, 'acct_d', true)`;
+            await setCardPayments(db, D, true);
+            await saveInvoiceSettings(db, D, { businessName: 'Sample Studio', address: '1 Test Street', paymentDetails: 'Bank transfer' });
+            assert.strictEqual((await loadInvoiceSettings(db, D))!.cardPayments, true); // saving the details leaves it on
+
+            const one = (await sent('100')).id;
+            assert.ok((await row(one)).issued.payUrl === `${base}${payPath(one)}` && readPayPath(payPath(one)) === one);
+            const urls = await Promise.all([startPayment(db, one, base, stripe), startPayment(db, one, base, stripe)]) as any[];
+            assert.ok(urls[0].url && urls[0].url === urls[1].url && ((await startPayment(db, one, base, stripe)) as any).url === urls[0].url);
+            assert.strictEqual(pages.get('cs_1').account, 'acct_d');
+            assert.strictEqual((await payView(db, one, true, stripe))!.state, 'due'); // back without paying
+            pay('cs_1', 'pi_1');
+            assert.strictEqual(await invoicePaid(db, 'acct_other', pages.get('cs_1')), false);
+            assert.strictEqual((await row(one)).status, 'sent');
+            // Their return and the webhook together: recorded once.
+            await Promise.all([payView(db, one, true, stripe), invoicePaid(db, 'acct_d', pages.get('cs_1'))]);
+            assert.strictEqual(await invoicePaid(db, 'acct_d', pages.get('cs_1')), false);
+            let r = await row(one);
+            assert.deepStrictEqual([r.status, r.p.length, r.p[0].pence, r.p[0].extra], ['paid', 1, 10_000, undefined]);
+            assert.strictEqual(((await startPayment(db, one, base, stripe)) as any).state, 'paid');
+            await assert.rejects(setInvoiceStatus(db, D, { id: one, status: 'sent' }), /Refund it in your Stripe/);
+
+            // Refunded in Stripe, reopened, and paid again on a new page.
+            const refund = (pence: number) => invoiceRefunded(db, 'acct_d', { metadata: pages.get('cs_1').metadata, payment_intent: 'pi_1', amount_refunded: pence } as any);
+            await refund(10_000); await refund(4_000);
+            assert.strictEqual((await row(one)).p[0].refundedPence, 10_000);
+            await setInvoiceStatus(db, D, { id: one, status: 'sent' });
+            assert.strictEqual(((await startPayment(db, one, base, stripe)) as any).url, 'https://stripe.test/cs_2');
+
+            // Marked paid by hand closes the page; money that still arrives is kept and flagged, not lost.
+            assert.strictEqual(await closePayPage(db, D, one, stripe), false);
+            assert.strictEqual(pages.get('cs_2').status, 'expired');
+            await sql`UPDATE work_invoices SET status = 'paid' WHERE id = ${one}`;
+            pay('cs_2', 'pi_2');
+            assert.strictEqual(await invoicePaid(db, 'acct_d', pages.get('cs_2')), true);
+            r = await row(one);
+            assert.deepStrictEqual([r.status, r.p.length, r.p[1].extra], ['paid', 2, true]);
+
+            // Cancelling one the client has just paid is refused, and the payment recorded.
+            const two = (await sent('50')).id;
+            await startPayment(db, two, base, stripe); pay('cs_3', 'pi_3');
+            await assert.rejects(cancelInvoice(db, D, { id: two }, stripe), /just paid this by card/);
+            assert.strictEqual((await row(two)).status, 'paid');
+            const three = (await sent('50')).id;
+            await startPayment(db, three, base, stripe);
+            await cancelInvoice(db, D, { id: three }, stripe);
+            assert.ok(pages.get('cs_4').status === 'expired' && (await payView(db, three))!.state === 'cancelled');
         });
         await check('another workspace can’t read, change, delete or attach to any of it', async () => {
             const tries = [

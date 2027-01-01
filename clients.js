@@ -70,7 +70,9 @@
     // Until the invoice details are filled in, this may only be keeping track of invoices sent from another app.
     const next = i.status === 'to_send' ? (data.invoicing.ready ? '' : btn('Mark as sent', `data-cw-inv="${i.id}" data-status="sent" aria-label="Mark as sent: ${called}"`)) + btn('Review and send', `data-cw-send="${i.id}" aria-label="Review and send: ${called}"`)
       : i.status === 'sent' ? (late ? btn('Send reminder', `data-cw-remind="${i.id}" aria-label="Send reminder: ${called}"`) : '') + btn('Mark as paid', `data-cw-inv="${i.id}" data-status="paid" aria-label="Mark as paid: ${called}"`) : '';
-    const told = i.status === 'sent' && i.reminders ? `Reminded ${i.reminders === 1 ? 'once' : `${i.reminders} times`}, last ${stamp(i.remindedAt)}` : i.status === 'sent' && i.emailedAt ? `Emailed ${stamp(i.emailedAt)}` : '';
+    const paid = i.cardPayments || [];
+    const told = paid.some((p) => p.extra && !p.refundedPence) ? 'Paid by card after it was closed: check whether to refund it' : paid.some((p) => p.refundedPence) ? 'Card payment refunded' : i.status === 'paid' && paid.length ? 'Paid by card'
+      : i.status === 'sent' && i.reminders ? `Reminded ${i.reminders === 1 ? 'once' : `${i.reminders} times`}, last ${stamp(i.remindedAt)}` : i.status === 'sent' && i.emailedAt ? `Emailed ${stamp(i.emailedAt)}` : '';
     return `<div class="cw-row cw-inv"><div class="cw-main">${opener('invoice', i.id, `${money(i.amountPence)}${i.reference ? ` · ${i.reference}` : ''}`)}
       <p class="cw-meta">${esc(where(i))}${dated && i.status !== 'paid' ? ` · <span class="${late ? 'cw-late' : ''}">${esc(dated)}</span>` : ''}${i.status === 'cancelled' ? ' · Cancelled' : ''}${told ? ` · ${esc(told)}` : ''}</p></div><div class="cw-btns">${next}</div></div>`;
   }
@@ -187,9 +189,13 @@
       const v = data.invoicing;
       const setUp = v.ready ? (v.canSetUp ? `<div class="cw-head"><p class="cw-empty">Invoices go from your own email address, and only when you press Send.</p>${btn('Invoice details', 'data-cw-setup')}</div>` : '')
         : `<div style="margin-bottom:1rem">${card('Send invoices from here', empty(v.canSetUp ? 'Add your business details and how clients should pay you, once. Then you can send numbered PDF invoices and payment reminders from your own email address.' : 'An owner or admin needs to add your business’s invoice details first.'), v.canSetUp ? btn('Set up invoices', 'data-cw-setup', 'btn-primary') : '')}</div>`;
+      const k = v.card || {};
+      const cards = !v.ready || !v.canSetUp ? '' : `<div class="cw-head"><p class="cw-empty">${k.on ? 'Clients can pay by card: a link goes in each invoice email and on the PDF. The money goes to your own Stripe account, less Stripe’s fee.'
+        : k.connected && !k.canTake ? 'Stripe needs a little more from you before clients can pay by card.' : 'Let clients pay by card from a link on each invoice. The money goes to your own Stripe account, less Stripe’s fee.'}</p>${
+        k.on ? btn('Turn off card payments', 'data-cw-card="off"') : k.canTake ? btn('Turn on card payments', 'data-cw-card="on"') : btn(k.connected ? 'Finish setting up Stripe' : 'Set up card payments', 'data-cw-card="connect"')}</div>`;
       const old = !older ? '<button type="button" class="btn-secondary cw-btn" data-cw-older>Show older and cancelled invoices</button>'
         : card('Older and cancelled', older.length ? older.map(invoiceRow).join('') : empty('None yet.'));
-      return `${setUp}<div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
+      return `${setUp}${cards}<div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
         ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}<div style="margin-top:1rem">${old}</div>`;
     },
   };
@@ -418,6 +424,20 @@
     });
   }
 
+  /** Back from Stripe's own set-up. */
+  async function cardReturn() {
+    try {
+      if ((await call({ action: 'invoice_card_check' })).ready) window.showToast?.('Stripe is connected. Clients can now pay by card.', { icon: '✓' });
+      else window.alertModal?.('Stripe isn’t ready to take payments yet. If you stopped part way, press Finish setting up Stripe. If you finished, Stripe may still be checking your details, so look again later.');
+    } catch (err) { window.alertModal?.(err.message); }
+  }
+  async function cardPayments(el, what) {
+    if (what === 'off' && !(await window.confirmModal('Turn off card payments? Links in invoices you’ve already sent will stop taking payments too.', { title: 'Turn off card payments', confirmLabel: 'Turn off', cancelLabel: 'Keep on' }))) return;
+    if (what !== 'connect') { await act(el, { action: 'invoice_card', on: what === 'on' }, what === 'on' ? 'Card payments are on' : 'Card payments are off'); return; }
+    el.disabled = true;
+    try { window.location.href = (await call({ action: 'invoice_card_connect' })).url; } catch (err) { el.disabled = false; window.alertModal?.(err.message); }
+  }
+
   /** Check, then send: kind 'invoice' or 'reminder'. `again` emails one already sent. */
   async function openSend(id, kind, again) {
     const i = findInvoice(id);
@@ -451,7 +471,8 @@
   function openIssued(id) {
     const i = findInvoice(id);
     if (!i) return;
-    const facts = [INVOICE[i.status], where(i), i.issuedOn ? `Dated ${day(i.issuedOn)}` : '', i.dueDate ? `Payment due ${day(i.dueDate)}` : '', i.emailedAt ? `Emailed to ${i.emailedTo}, ${stamp(i.emailedAt)}` : '', i.reminders ? `Last reminder ${stamp(i.remindedAt)}` : ''].filter(Boolean);
+    const facts = [INVOICE[i.status], where(i), i.issuedOn ? `Dated ${day(i.issuedOn)}` : '', i.dueDate ? `Payment due ${day(i.dueDate)}` : '', i.emailedAt ? `Emailed to ${i.emailedTo}, ${stamp(i.emailedAt)}` : '', i.reminders ? `Last reminder ${stamp(i.remindedAt)}` : '',
+      ...(i.cardPayments || []).map((p) => `${money(p.pence)} paid by card ${stamp(p.at)}${p.refundedPence ? `, ${money(p.refundedPence)} refunded` : p.extra ? '. This came after the invoice was already paid or cancelled, so check whether to refund it in Stripe' : ''}`)].filter(Boolean);
     const b = (label, what) => `<button type="button" class="btn-secondary cw-btn" data-do="${what}">${label}</button>`;
     const d = openDialog(`${i.reference}: ${money(i.amountPence)}`, `${facts.map((f) => `<p class="cw-text">${esc(f)}</p>`).join('')}
       <div class="cw-actions" style="flex-wrap:wrap">${pdfLink(id, 'Open the PDF')}<a class="btn-secondary cw-btn" href="${API}?invoice_pdf=${id}&download=1">Download</a>${i.status === 'sent' ? b('Email it again', 'again') + b('Send reminder', 'remind') + b('Mark as paid', 'paid') : i.status === 'paid' ? b('Mark as not paid', 'sent') : ''}</div>`,
@@ -551,7 +572,7 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
@@ -565,6 +586,7 @@
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
     else if (d.cwEdit) { const x = d.cwEdit === 'invoice' ? findInvoice(Number(d.id)) : FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
+    else if (d.cwCard) cardPayments(el, d.cwCard);
     else if (d.cwSend) openSend(Number(d.cwSend), 'invoice');
     else if (d.cwRemind) openSend(Number(d.cwRemind), 'reminder');
     else if ('cwSetup' in d) openSetup();
@@ -585,9 +607,11 @@
   /** window._clientsInitial = { kind, id }: opened from the menu Calendar or an Audience contact, on that item. */
   window.initClients = async function initClients() {
     const first = window._clientsInitial; window._clientsInitial = null;
+    const back = window._clientsPaymentsReturn; window._clientsPaymentsReturn = null;
     tab = first ? { task: 'tasks', client: 'clients', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
     dock?.destroy(); dock = null;
     advice = null; calendar = null; team = null; older = null; loadCalendar();
+    if (back) { tab = 'invoices'; await cardReturn(); }
     await refresh();
     const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
     // A client is shown with its projects; anything else opens ready to change.

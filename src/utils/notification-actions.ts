@@ -219,6 +219,8 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
     // The workspace's Stripe account can now take payments (site-shop.ts announcePaymentsReady) —
     // Buy buttons and deposits are live on its site. News, not a task.
     site_payments_ready: 'state_change',
+    // A client paid an invoice by card (client-invoice-pay.ts). News, not a task.
+    client_invoice_paid: 'state_change',
     // Issue #191 follow-up — confirms a reinstate actually took effect.
     assistant_reinstated: 'state_change',
     goal_autonomous_adjustment: 'state_change', // SMART Goals AC3.3.3 — autonomous brief change FYI
