@@ -54,6 +54,16 @@ check('client code uses /dialogs.js, never the browser dialog', () => {
     assert.deepStrictEqual(offenders, [], `native dialogs found:\n      ${offenders.join('\n      ')}`);
 });
 
+check('a new API key is shown in the copy-once dialog, which only Done closes', () => {
+    const a = readFileSync(join(root, 'audience.js'), 'utf8');
+    assert.ok(/copyOnceModal\(res\.key/.test(a), 'the new key must come with a Copy button');
+    const d = readFileSync(join(root, 'dialogs.js'), 'utf8');
+    const at = d.indexOf('window.copyOnceModal');
+    const fn = d.slice(at, d.indexOf('\n};', at));
+    assert.ok(/overflow-wrap:anywhere/.test(fn) && /clipboard\.writeText\(value\)/.test(fn), 'the value must wrap and be copyable');
+    assert.ok(!/Escape|e\.target === overlay/.test(fn), 'Escape or a backdrop click would lose the key for good');
+});
+
 check('the dialog colours its confirm button by intent, like the app buttons', () => {
     const d = readFileSync(join(root, 'dialogs.js'), 'utf8');
     assert.ok(/golive:\s*\{\s*bg:\s*'#00e55c'/.test(d) && /primary:\s*\{\s*bg:\s*'#d6006b'/.test(d), 'tones do not match input.css');

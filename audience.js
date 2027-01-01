@@ -2285,9 +2285,12 @@
         await loadApiKeys();
         // ⚠️ Shown once, and said to be once. The stored form is a hash — there is no endpoint that
         // could return it later, and telling somebody to "check it in settings" would be a lie.
-        await window.alertModal(
-          `Copy this now — it is not shown again:\n\n${res.key}\n\nUse it as an Authorization: Bearer header against ${location.origin}/api/v1`,
-          { title: 'Your new API key' });
+        await window.copyOnceModal(res.key, {
+          title: 'Your new API key',
+          message: 'Copy this now, because it is not shown again.',
+          copyLabel: 'Copy key',
+          note: `For your developer: send it as an Authorization: Bearer header to ${esc(location.origin)}/api/v1`,
+        });
       } catch (err) { window.showToast(err.message); }
     });
 
