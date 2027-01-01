@@ -71,14 +71,14 @@ async function main() {
     await check('it counts every status, lists by #id, describes rule-based segments, and admits failure', async () => {
         const { buildAudienceSnapshot } = await import('../src/utils/chat-audience');
         const snap = await buildAudienceSnapshot(fakeDb(
-            [{ status: 'subscribed', n: 40 }, { status: 'pending', n: 3 }, { status: 'unsubscribed', n: 5 }, { status: 'bounced', n: 2 }],
+            [{ status: 'subscribed', n: 40 }, { status: 'pending', n: 3 }, { status: 'not_opted_in', n: 6 }, { status: 'unsubscribed', n: 5 }, { status: 'bounced', n: 2 }],
             [{ id: 4, name: 'VIPs', kind: 'manual', rules: {}, subscribed: 9 },
              { id: 6, name: 'Recent', kind: 'dynamic', rules: JOINED_30, subscribed: 0 },
              { id: 8, name: 'bought', kind: 'tag', rules: {}, subscribed: 11 }],
             [{ id: 2, name: 'Footer form' }],
             [{ key: 'city', label: 'City' }],
         ), 1);
-        assert.ok(snap!.includes('40 subscribed (can be emailed), 3 awaiting confirmation, 5 unsubscribed, 2 bounced, marked as spam or suppressed — 50 in total.'), snap!);
+        assert.ok(snap!.includes('40 subscribed (can be emailed), 3 awaiting confirmation, 6 not opted in to emails, 5 unsubscribed, 2 bounced, marked as spam or suppressed — 56 in total.'), snap!);
         assert.ok(snap!.includes('#4 "VIPs" — hand-picked, 9 subscribed'));
         assert.ok(snap!.includes('#6 "Recent" — rule-based: Everyone subscribed who joined in the last 30 days.'));
         assert.ok(snap!.includes('#8 "bought" — 11 subscribed'), 'tags listed apart');

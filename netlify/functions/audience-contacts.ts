@@ -20,7 +20,7 @@
 // which is what "remove from my list" means for someone who never objected.
 
 import { HandlerEvent } from '@netlify/functions';
-import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, ilike, inArray, or, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import {
     audienceConsentEvents, audienceContactSegments, audienceContacts, audienceImportJobs,
@@ -36,7 +36,7 @@ import { isValidTimezone } from '../../src/utils/newsletter-schedule';
 import { resolveImportStatus } from '../../src/config/audience-import-status';
 import { haltEnrolmentsForContact } from '../../src/utils/newsletter-sequence';
 import { SKIP_REASON_LABEL, type AudienceSkipReason } from '../../src/utils/audience-consent';
-import { buildSegmentCondition, cleanSource, contactSource, withCameFrom } from '../../src/utils/audience-segment-rules';
+import { buildSegmentCondition, cleanSource, contactSource, shownStatus, withCameFrom } from '../../src/utils/audience-segment-rules';
 import { dynamicSegmentIdsByContact } from '../../src/utils/audience-segment-membership';
 import { audienceCustomFields } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
@@ -187,7 +187,7 @@ export default withLambda(async (event: HandlerEvent) => {
             if (!Number.isFinite(id)) return json(400, { error: 'Invalid contact id.' });
 
             const [contact] = await db
-                .select()
+                .select({ ...getTableColumns(audienceContacts), shownStatus })
                 .from(audienceContacts)
                 .where(and(eq(audienceContacts.id, id), eq(audienceContacts.organisationId, orgId)))
                 .limit(1);
@@ -275,10 +275,10 @@ export default withLambda(async (event: HandlerEvent) => {
         if (event.queryStringParameters?.countsOnly === '1') {
             try {
                 const rows = await db
-                    .select({ status: audienceContacts.status, n: sql<number>`count(*)::int` })
+                    .select({ status: shownStatus, n: sql<number>`count(*)::int` })
                     .from(audienceContacts)
                     .where(eq(audienceContacts.organisationId, orgId))
-                    .groupBy(audienceContacts.status);
+                    .groupBy(shownStatus);
                 const byStatus: Record<string, number> = {};
                 let all = 0;
                 for (const c of rows) { byStatus[c.status] = c.n; all += c.n; }
@@ -322,7 +322,7 @@ export default withLambda(async (event: HandlerEvent) => {
         const engagement = (qs.engagement || '').trim();
 
         const filters = [eq(audienceContacts.organisationId, orgId)];
-        if (status) filters.push(eq(audienceContacts.status, status));
+        if (status) filters.push(sql`${shownStatus} = ${status}`);
         if (source) filters.push(sql`${contactSource} = ${source}`);
         if (joinedFrom) filters.push(sql`${audienceContacts.createdAt} >= ${joinedFrom.toISOString()}::timestamptz`);
         if (joinedTo) filters.push(sql`${audienceContacts.createdAt} < (${joinedTo.toISOString()}::timestamptz + interval '1 day')`);
@@ -363,6 +363,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 company: audienceContacts.company,
                 phone: audienceContacts.phone,
                 status: audienceContacts.status,
+                shownStatus,
                 source: contactSource,
                 consentBasis: audienceContacts.consentBasis,
                 confirmedAt: audienceContacts.confirmedAt,
@@ -437,10 +438,10 @@ export default withLambda(async (event: HandlerEvent) => {
         // "1,204 subscribed" that silently means "of the 2,000 we shipped you" is worse than no
         // number at all.
         const counts = await db
-            .select({ status: audienceContacts.status, n: sql<number>`count(*)::int` })
+            .select({ status: shownStatus, n: sql<number>`count(*)::int` })
             .from(audienceContacts)
             .where(eq(audienceContacts.organisationId, orgId))
-            .groupBy(audienceContacts.status);
+            .groupBy(shownStatus);
 
         const byStatus: Record<string, number> = {};
         let total = 0;

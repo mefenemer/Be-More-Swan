@@ -11161,6 +11161,8 @@ async function _fetchAndRenderNewsletterList() {
               note: 'People who confirmed they want to hear from you. This is who an email goes to.' },
             { key: 'pending', label: 'Not confirmed', n: Number(c.pending || 0), bar: 'bg-amber-400',
               note: 'They signed up but never clicked the confirmation link, so nothing can be sent to them. A reminder from the Audience page usually recovers some.' },
+            ...(Number(c.not_opted_in || 0) ? [{ key: 'not_opted_in', label: 'Not opted in to emails', n: Number(c.not_opted_in), bar: 'bg-gray-300',
+              note: 'Another website added them, such as your shop or app, but they did not ask for emails. Nothing is sent to them.' }] : []),
             { key: 'unsubscribed', label: 'Unsubscribed', n: Number(c.unsubscribed || 0), bar: 'bg-gray-300',
               note: 'They asked to stop. Kept so the address can never be added back by accident.' },
             {
