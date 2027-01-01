@@ -12,6 +12,7 @@ import assert from 'node:assert';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
+import { applyClientCard } from '../src/utils/client-chat';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
@@ -79,6 +80,22 @@ async function main() {
             assert.ok(!(await loadClientWork(db, A, [8])).tasks.some((x) => x.id === t.id));
             for (const f of [() => setTaskDone(db, A, { id: t.id, done: true }, [8]), () => saveTask(db, A, { id: t.id, title: 'x' }, [8]), () => deleteItem(db, A, { kind: 'task', id: t.id }, [8])]) await assert.rejects(f(), /could not be found/);
             await setTaskDone(db, A, { id: t.id, done: true }, [7]);
+        });
+        await check('a chat card saves everything on it, or nothing', async () => {
+            const before = await loadClientWork(db, A);
+            await applyClientCard(db, A, { items: [
+                { op: 'add', kind: 'client', fields: { name: 'Acme' } }, { op: 'add', kind: 'project', fields: { clientId: 'new', name: 'Website', fee: '2000' } },
+                { op: 'change', kind: 'task', id: task, fields: { status: 'done' } }, { op: 'change', kind: 'invoice', id: invoice, fields: { status: 'sent', dueDate: '2027-01-15' } },
+            ] });
+            const after = await loadClientWork(db, A);
+            const acme = after.clients.find((c) => c.name === 'Acme')!;
+            assert.strictEqual(after.projects.find((p) => p.name === 'Website')!.clientId, acme.id);
+            assert.strictEqual(after.tasks.find((t) => t.id === task)!.status, 'done');
+            const i = after.invoices.find((x) => x.id === invoice)!;
+            assert.deepStrictEqual([i.status, i.dueDate, i.amountPence], ['sent', '2027-01-15', 60_000], 'only the named fields change');
+            await assert.rejects(applyClientCard(db, A, { items: [{ op: 'add', kind: 'client', fields: { name: 'Nope' } }, { op: 'change', kind: 'task', id: 999_999, fields: { status: 'done' } }] }), /could not be found/);
+            await assert.rejects(applyClientCard(db, B, { items: [{ op: 'change', kind: 'task', id: task, fields: { title: 'x' } }] }), /could not be found/);
+            assert.strictEqual((await loadClientWork(db, A)).clients.length, before.clients.length + 1);
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

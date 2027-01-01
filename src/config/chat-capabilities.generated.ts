@@ -412,6 +412,7 @@ export const GENERATED_CHAT_MANIFEST = {
         "carousel_slides",
         "chat_questions",
         "class_sessions",
+        "client_work_proposal",
         "comment_action_proposal",
         "data_diff_view",
         "delivery_rates",

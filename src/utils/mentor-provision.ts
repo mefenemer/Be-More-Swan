@@ -28,9 +28,9 @@ export type MentorProvisionResult =
     | { status: 'failed' };
 
 /** The workspace's Mentor id, whatever its state, or null. Matches by role, like hire-assistant's one-per-role check. */
-export async function findMentor(db: Db, orgId: number): Promise<{ id: number } | null> {
+export async function findMentor(db: Db, orgId: number): Promise<{ id: number; name: string | null } | null> {
     const [row] = await db
-        .select({ id: aiAssistants.id })
+        .select({ id: aiAssistants.id, name: aiAssistants.name })
         .from(aiAssistants)
         .where(and(
             eq(aiAssistants.organisationId, orgId),
