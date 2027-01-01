@@ -114,12 +114,40 @@ async function main() {
             assert.ok(c.confirmed_at.getUTCFullYear() > 2020);
             assert.strictEqual(await emailable('listed@example.com'), true);
         });
-        await check('the owner adding them again does not make them emailable', async () => {
-            await leaveAndRemove('owner@example.com');
-            await call(contacts, new Request('https://example.com/.netlify/functions/audience-contacts', {
-                method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create', email: 'owner@example.com' }),
-            }));
-            assert.strictEqual(await emailable('owner@example.com'), false);
+        const post = async (body: object) => (await call(contacts, new Request('https://example.com/.netlify/functions/audience-contacts', {
+            method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+        }))).json();
+        await check('the owner adding them again: shown as unsubscribed, not emailable, and cannot be marked subscribed', async () => {
+            const email = 'owner@example.com';
+            await leaveAndRemove(email);
+            assert.strictEqual((await post({ action: 'create', email })).contact.status, 'unsubscribed');
+            const c = await row(email);
+            assert.deepStrictEqual([c.status, c.consent_basis, c.confirmed_at], ['unsubscribed', null, null]);
+            assert.ok(c.unsubscribed_at, 'with the date they left');
+            assert.deepStrictEqual(await events(email), ['erased', 'manual_added']);
+            assert.deepStrictEqual(await post({ action: 'status', emails: [email], status: 'subscribed' }), { changed: 0, blocked: 1 });
+            assert.deepStrictEqual([(await row(email)).status, await emailable(email)], ['unsubscribed', false]);
+            await signUp('single', email);
+            await pressConfirm();
+            assert.deepStrictEqual([(await row(email)).status, await emailable(email)], ['subscribed', true], 'their own sign-up still brings them back');
+        });
+        await check('an import: removed people keep their opt-out and count as skipped, others are subscribed', async () => {
+            await leaveAndRemove('left@example.com');
+            await leaveAndRemove('bounced@example.com', 'bounced');
+            // Re-added before this was fixed, so the list wrongly called them subscribed.
+            await leaveAndRemove('wrong@example.com');
+            await sql`INSERT INTO audience_contacts (organisation_id, email, status, source) VALUES (${org.id}, 'wrong@example.com', 'subscribed', 'manual')`;
+            const rows = ['left', 'bounced', 'wrong', 'fresh'].map((n) => ({ email: `${n}@example.com` }));
+            const r = await post({ action: 'import', declaredConsent: true, rows, final: true });
+            assert.deepStrictEqual([r.imported, r.skipped], [1, 3], JSON.stringify(r));
+            const got = await Promise.all(rows.map(async (x) => (await row(x.email)).status));
+            assert.deepStrictEqual(got, ['unsubscribed', 'bounced', 'unsubscribed', 'subscribed']);
+            assert.strictEqual((await row('left@example.com')).consent_basis, null);
+        });
+        await check('somebody only unsubscribed, never removed, can still be marked subscribed by the owner', async () => {
+            await sql`INSERT INTO audience_contacts (organisation_id, email, status, source, unsubscribed_at) VALUES (${org.id}, 'asked@example.com', 'unsubscribed', 'web_form', now())`;
+            assert.deepStrictEqual(await post({ action: 'status', emails: ['asked@example.com'], status: 'subscribed' }), { changed: 1, blocked: 0 });
+            assert.strictEqual(await emailable('asked@example.com'), true);
         });
         await check('somebody who also said "stop" to outreach is not told they are subscribed, because no email would reach them', async () => {
             await sql`INSERT INTO audience_contacts (organisation_id, email, status, source, unsubscribed_at) VALUES (${org.id}, 'stop@example.com', 'unsubscribed', 'web_form', now())`;
@@ -137,7 +165,7 @@ async function main() {
         });
     } finally {
         globalThis.fetch = realFetch;
-        for (const t of ['lead_opt_outs', 'audience_consent_events', 'audience_confirmations', 'audience_form_submissions', 'audience_contacts', 'audience_forms', 'newsletter_sending_domains', 'user_organisations']) {
+        for (const t of ['lead_opt_outs', 'audience_import_jobs', 'audience_consent_events', 'audience_confirmations', 'audience_form_submissions', 'audience_contacts', 'audience_forms', 'newsletter_sending_domains', 'user_organisations']) {
             await sql.unsafe(`DELETE FROM ${t} WHERE organisation_id = $1`, [org.id]);
         }
         await sql`DELETE FROM organisations WHERE id = ${org.id}`;
