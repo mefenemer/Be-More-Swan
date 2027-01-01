@@ -15,6 +15,8 @@
 // re-subscribing everyone who left. upsertContact's status ratchet already refuses that, and this
 // endpoint goes further: it REPORTS the refusal, returning the status the contact actually has, so
 // the caller's own system can see that its request was declined rather than assuming it landed.
+// The PERSON can come back: a call that says when they opted in themselves (consent.givenAt, later than
+// the unsubscribe) is their new consent, and is recorded as such. A sync has only the old date, or none.
 //
 // ⚠️ CONSENT IS DECLARED PER CALL, not configured once. `consent.basis` is required on every write that
 // could lead to an email — the same rule the CSV import applies, for the same reason: the question "who
@@ -29,7 +31,7 @@ import { getDb } from '../../db/client';
 import { audienceContacts } from '../../db/schema';
 import { looksLikeEmail, normaliseEmail, cleanName } from '../../src/utils/audience-contacts';
 import {
-    changeSegmentsByName, recordConsentEvent, setContactStatus, upsertContact,
+    acceptFreshOptIn, audienceRefusal, changeSegmentsByName, recordConsentEvent, setContactStatus, upsertContact,
     type ConsentBasis, type ContactStatus,
 } from '../../src/utils/audience-store';
 import { loadCustomFieldKeys } from '../../src/utils/audience-custom-fields';
@@ -96,14 +98,15 @@ export default withLambda(async (event: HandlerEvent) => {
             version: 1,
             auth: 'Authorization: Bearer <your API key>',
             endpoints: [
-                { method: 'POST', path: '/api/v1/contacts', body: { email: 'jane@example.com', firstName: 'Jane', lastName: 'Smith', source: 'Facebook', segments: { add: ['Members'], remove: ['Free'] }, consent: { basis: CONSENT_BASES, text: 'what they agreed to', source: 'https://…' } } },
+                { method: 'POST', path: '/api/v1/contacts', body: { email: 'jane@example.com', firstName: 'Jane', lastName: 'Smith', source: 'Facebook', segments: { add: ['Members'], remove: ['Free'] }, consent: { basis: CONSENT_BASES, text: 'what they agreed to', source: 'https://…', givenAt: '2027-01-31T09:30:00Z' } } },
                 { method: 'GET', path: '/api/v1/contacts/{email}' },
                 { method: 'POST', path: '/api/v1/contacts/{email}/unsubscribe' },
                 { method: 'POST', path: '/api/v1/unsubscribe', body: { email: 'jane@example.com' } },
                 { method: 'DELETE', path: '/api/v1/contacts/{email}' },
             ],
             notes: [
-                'A write can never move somebody out of unsubscribed, bounced, complained or suppressed. The response returns the status they actually have.',
+                'A write can never move somebody out of bounced, complained or suppressed. The response returns the status they actually have.',
+                'Somebody who unsubscribed comes back only by opting in again themselves: send consent.givenAt, the time they agreed, with basis double_opt_in or single_opt_in. It must be later than their unsubscribe.',
                 'consent.basis is required on every write, except for somebody who has not agreed to emails: send status "pending" and leave consent out. They are kept and never emailed.',
                 'source is where they came from, in your own words. It fills a blank and never replaces one already set.',
                 'segments takes the names of tags and hand-picked segments that already exist. Names we cannot use come back in segments.notFound.',
@@ -179,7 +182,7 @@ export default withLambda(async (event: HandlerEvent) => {
         // from an automated nightly sync would leave a tenant with a growing opt-out list they
         // never chose and cannot see the reason for. Erasure is a decision, not a sync artefact.
         return fail(405, 'use_dashboard',
-            'Deleting a contact also records a permanent block on that address, so it is done from the Audience page rather than through the API. Use POST /unsubscribe to stop emailing somebody.');
+            'Deleting a contact who opted out also keeps a block on that address, so it is done from the Audience page rather than through the API. Use POST /unsubscribe to stop emailing somebody.');
     }
 
     // ── Create or update ────────────────────────────────────────────────────
@@ -198,6 +201,12 @@ export default withLambda(async (event: HandlerEvent) => {
             return fail(400, 'consent_required',
                 `Every write must declare how this person agreed: set consent.basis to one of ${CONSENT_BASES.join(', ')}.`,
                 { allowed: CONSENT_BASES });
+        }
+
+        const givenAt = consent.givenAt == null ? null : new Date(String(consent.givenAt));
+        // A few minutes' grace for a caller whose clock runs fast.
+        if (givenAt && !(givenAt.getTime() <= Date.now() + 5 * 60_000)) {
+            return fail(400, 'invalid_given_at', 'consent.givenAt must be the time they agreed, like "2027-01-31T09:30:00Z", and not in the future.');
         }
 
         const wanted = String(body.status ?? 'subscribed');
@@ -226,6 +235,15 @@ export default withLambda(async (event: HandlerEvent) => {
             : [];
         const keepSubscribed = before?.status === 'subscribed';
 
+        // Somebody who left, or was removed after leaving, is back only on their own newer opt-in. Otherwise the
+        // row says what is true (a removed contact's block still stops every send), not 'subscribed'.
+        const refusal = wanted === 'subscribed' ? await audienceRefusal(db, orgId, email) : null;
+        const optedInAgain = refusal?.status === 'unsubscribed' && !!givenAt && givenAt > refusal.since
+            && (basis === 'double_opt_in' || basis === 'single_opt_in');
+        const startAs = optedInAgain ? 'pending' : refusal?.status ?? wanted as ContactStatus;
+        const evidence = String(consent.text ?? '').slice(0, 1000) || `Declared ${basis} through the API by key #${auth.keyId}.`;
+        const consentUrl = String(consent.source ?? '').slice(0, 500) || null;
+
         const customKeys = new Set(await loadCustomFieldKeys(db, orgId));
         const res = await upsertContact(db, {
             organisationId: orgId,
@@ -234,13 +252,13 @@ export default withLambda(async (event: HandlerEvent) => {
             lastName: cleanName(String(body.lastName ?? '')),
             company: cleanName(String(body.company ?? '')),
             phone: cleanName(String(body.phone ?? '')),
-            status: keepSubscribed ? 'subscribed' : wanted as ContactStatus,
+            status: keepSubscribed ? 'subscribed' : startAs,
             source: 'api',
             consentBasis: noConsent ? null : basis,
-            confirmedAt: wanted === 'subscribed' ? new Date() : null,
+            confirmedAt: startAs === 'subscribed' ? givenAt ?? new Date() : null,
             timezone: isValidTimezone(body.timezone) ? String(body.timezone) : null,
             customFields: pickCustom(body.custom, customKeys),
-            sourceDetail: { apiKeyId: auth.keyId, consentSource: String(consent.source ?? '').slice(0, 500) || null, ...(cameFrom ? { cameFrom } : {}) },
+            sourceDetail: { apiKeyId: auth.keyId, consentSource: consentUrl, ...(cameFrom ? { cameFrom } : {}) },
         });
 
         // Somebody already here keeps their source_detail on an upsert. Fill a blank source only: one
@@ -251,16 +269,19 @@ export default withLambda(async (event: HandlerEvent) => {
                 .where(and(mine, sql`COALESCE(${audienceContacts.sourceDetail} ->> 'cameFrom', '') = ''`));
         }
 
-        if (!noConsent && !keepSubscribed) await recordConsentEvent(db, {
+        if (optedInAgain) {
+            if (await acceptFreshOptIn(db, {
+                organisationId: orgId, email, consentBasis: basis, givenAt, channel: 'api', sourceUrl: consentUrl, evidence,
+            })) res.status = 'subscribed';
+        } else if (!noConsent && !keepSubscribed) await recordConsentEvent(db, {
             organisationId: orgId,
             contactId: res.id,
             email,
             // The event says what actually happened to the row, not what was asked for.
             event: res.status === 'subscribed' ? 'confirmed' : 'subscribe_requested',
             channel: 'api',
-            sourceUrl: String(consent.source ?? '').slice(0, 500) || null,
-            evidence: String(consent.text ?? '').slice(0, 1000)
-                || `Declared ${basis} through the API by key #${auth.keyId}.`,
+            sourceUrl: consentUrl,
+            evidence,
         });
 
         // After the consent record: a segment can start an email flow, and the evidence comes first.
@@ -278,7 +299,7 @@ export default withLambda(async (event: HandlerEvent) => {
             statusHonoured: honoured,
             ...(body.segments ? { segments } : {}),
             ...(honoured ? {} : {
-                note: 'This contact has already opted out, bounced or been suppressed, so the requested status was not applied. Nothing here can undo that except the person themselves.',
+                note: 'This contact has already opted out, bounced or been suppressed, so the requested status was not applied. If they unsubscribed and have since opted in again themselves, send consent.givenAt with the time they agreed.',
             }),
         });
     }

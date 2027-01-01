@@ -130,11 +130,44 @@ async function main() {
             assert.deepStrictEqual(await segmentsOf((await contact('cy@example.com')).id), ['Members']);
             assert.strictEqual((await sql`SELECT count(*)::int AS n FROM audience_segments WHERE organisation_id = ${org}`)[0].n, 3);
         });
-        await check('an unsubscribe still holds: agreeing through the API never lifts it', async () => {
+        await check('an unsubscribe still holds for a sync: no date, or a date before they left, never lifts it', async () => {
             await sql`UPDATE audience_contacts SET status = 'unsubscribed' WHERE organisation_id = ${org} AND email = 'bo@example.com'`;
-            for (const body of [{ consent: agreed }, { status: 'pending' }]) {
+            for (const body of [{ consent: agreed }, { status: 'pending' }, { consent: { ...agreed, givenAt: '2020-01-01T00:00:00Z' } }, { consent: { ...agreed, basis: 'imported_declared', givenAt: new Date().toISOString() } }]) {
                 const r = await post({ email: 'bo@example.com', ...body });
                 assert.deepStrictEqual([r.body.contact.status, r.body.statusHonoured], ['unsubscribed', false]);
+            }
+        });
+        await check('…but their own newer opt-in brings them back, with the new consent and date', async () => {
+            const givenAt = new Date().toISOString();
+            const r = await post({ email: 'bo@example.com', consent: { ...agreed, text: 'Ticked it again', givenAt } });
+            assert.deepStrictEqual([r.body.contact.status, r.body.statusHonoured], ['subscribed', true]);
+            const [c] = await sql`SELECT id, status, unsubscribed_at, confirmed_at FROM audience_contacts WHERE organisation_id = ${org} AND email = 'bo@example.com'`;
+            assert.deepStrictEqual([c.status, c.unsubscribed_at], ['subscribed', null]);
+            const [ev] = await sql`SELECT event, evidence FROM audience_consent_events WHERE contact_id = ${c.id} ORDER BY id DESC LIMIT 1`;
+            assert.deepStrictEqual([ev.event, ev.evidence], ['resubscribed', 'Ticked it again']);
+        });
+        await check('removed after unsubscribing: a sync adds them back as unsubscribed, a newer opt-in makes them emailable', async () => {
+            await sql`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${org}, 'pat@example.com', 'audience_unsubscribed', 'manual')`;
+            const held = await post({ email: 'pat@example.com', consent: agreed });
+            assert.deepStrictEqual([held.body.contact.status, held.body.statusHonoured], ['unsubscribed', false]);
+            await sql`DELETE FROM audience_contacts WHERE organisation_id = ${org} AND email = 'pat@example.com'`;
+            await new Promise((r) => setTimeout(r, 5));
+            const back = await post({ email: 'pat@example.com', consent: { ...agreed, givenAt: new Date().toISOString() } });
+            assert.deepStrictEqual([back.status, back.body.contact.status, back.body.statusHonoured], [201, 'subscribed', true]);
+            assert.strictEqual((await sql`SELECT 1 FROM lead_opt_outs WHERE organisation_id = ${org} AND email = 'pat@example.com'`).length, 0);
+        });
+        await check('a bounce, and "stop" said to cold outreach, are not lifted by a new opt-in', async () => {
+            await sql`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES
+                (${org}, 'bounced@example.com', 'audience_bounced', 'manual'), (${org}, 'stop@example.com', 'reply_opt_out', 'reply')`;
+            const r = await post({ email: 'bounced@example.com', consent: { ...agreed, givenAt: new Date().toISOString() } });
+            assert.deepStrictEqual([r.body.contact.status, r.body.statusHonoured], ['bounced', false]);
+            await post({ email: 'stop@example.com', consent: { ...agreed, givenAt: new Date().toISOString() } });
+            assert.strictEqual((await sql`SELECT 1 FROM lead_opt_outs WHERE organisation_id = ${org}`).length, 2);
+        });
+        await check('a date that is nonsense or in the future is refused', async () => {
+            for (const givenAt of ['yesterday', '2099-01-01T00:00:00Z']) {
+                const r = await post({ email: 'bo@example.com', consent: { ...agreed, givenAt } });
+                assert.deepStrictEqual([r.status, r.body.code], [400, 'invalid_given_at']);
             }
         });
         await check('unsubscribe with the address in the body', async () => {
@@ -147,7 +180,7 @@ async function main() {
         });
     } finally {
         if (orgs.length) {
-            for (const t of ['audience_consent_events', 'audience_contacts', 'audience_segments', 'api_keys']) {
+            for (const t of ['lead_opt_outs', 'audience_consent_events', 'audience_contacts', 'audience_segments', 'api_keys']) {
                 await sql.unsafe(`DELETE FROM ${t} WHERE organisation_id = ANY($1)`, [orgs]);
             }
             await sql`DELETE FROM organisations WHERE id = ANY(${orgs})`;

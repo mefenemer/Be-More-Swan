@@ -7,13 +7,13 @@
 // Unticked → never added: buying is not permission to send marketing (PECR). Single-product Buy buttons (a
 // Website-only business) carry no box, so nobody is added from them.
 //
-// Refusals win, as everywhere in the Audience: upsertContact never lifts an unsubscribe, bounce or complaint, so a
-// buyer who once said stop is not re-subscribed by ticking again on a later order.
+// A buyer who unsubscribed and ticks the box on a later paid order is back on that new consent (applyFreshOptIn,
+// owner 2027-01-01). A bounce or a complaint is never lifted.
 
 import { and, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { audienceContacts } from '../../db/schema';
-import { applyTagsByName, recordConsentEvent, upsertContact } from './audience-store';
+import { applyFreshOptIn, applyTagsByName, audienceRefusal, recordConsentEvent, upsertContact } from './audience-store';
 import { looksLikeEmail, normaliseEmail } from './audience-contacts';
 import { splitName } from './enquiry-audience';
 
@@ -50,7 +50,7 @@ export type BuyerAudienceResult =
  * never subscribed without the evidence (review #901). The consent record is written whenever they END UP
  * subscribed, new or not: a pending (unconfirmed double-opt-in) contact whom this tick subscribes gets its basis
  * set to single_opt_in, and an already-subscribed one (e.g. soft opt-in) keeps the record of this explicit opt-in.
- * A refused contact (unsubscribed, bounced, complained, suppressed) stays as it is and gets no record.
+ * Someone who unsubscribed comes back on this tick; a bounced, complained or suppressed one stays as it is, no record.
  */
 export async function addShopBuyerToAudience(db: Db, input: {
     organisationId: number; email: string | null; name: string | null; orderId: number;
@@ -63,16 +63,24 @@ export async function addShopBuyerToAudience(db: Db, input: {
         const t = tx as unknown as Db;
         const [before] = await t.select({ status: audienceContacts.status }).from(audienceContacts)
             .where(and(eq(audienceContacts.organisationId, input.organisationId), eq(audienceContacts.email, email))).limit(1);
+        const refusal = await audienceRefusal(t, input.organisationId, email);
+        const evidence = `Ticked "${String(input.words || newsBoxLabel('')).slice(0, 450)}" (unticked by default) on the website basket page before paying for order ${input.orderId}. Basis: single opt-in. Every email carries an unsubscribe link.`;
         const contact = await upsertContact(t, {
             organisationId: input.organisationId,
             email,
             ...splitName(input.name || ''),
-            status: 'subscribed',
+            status: refusal?.status ?? 'subscribed',
             source: 'web_form',
             sourceDetail: { siteOrderId: input.orderId },
             consentBasis: 'single_opt_in',
             confirmedAt: new Date(),
         });
+        if (contact.status === 'unsubscribed' && await applyFreshOptIn(t, {
+            organisationId: input.organisationId, email, consentBasis: 'single_opt_in', channel: 'site', sourceUrl: input.sourceUrl, evidence,
+        })) {
+            await applyTagsByName(t, input.organisationId, contact.id, [SHOP_BUYER_TAG]);
+            return { result: 'added' as const, contactId: contact.id };
+        }
         if (contact.status !== 'subscribed') return { result: 'already' as const, contactId: contact.id, status: contact.status };
         const newlySubscribed = !before || before.status !== 'subscribed';
         // upsertContact keeps an existing basis (COALESCE); a contact THIS tick subscribed is single opt-in.
@@ -90,7 +98,7 @@ export async function addShopBuyerToAudience(db: Db, input: {
             sourceUrl: input.sourceUrl ?? null,
             ipHash: null,
             userAgent: null,
-            evidence: `Ticked "${String(input.words || newsBoxLabel('')).slice(0, 450)}" (unticked by default) on the website basket page before paying for order ${input.orderId}. Basis: single opt-in. Every email carries an unsubscribe link.`,
+            evidence,
         });
         await applyTagsByName(t, input.organisationId, contact.id, [SHOP_BUYER_TAG]);
         return newlySubscribed ? { result: 'added' as const, contactId: contact.id } : { result: 'already' as const, contactId: contact.id, status: 'subscribed' };
@@ -103,8 +111,6 @@ export function buyerAudienceLine(r: BuyerAudienceResult | null): string | null 
     if (r.result === 'added') return 'They ticked "Send me news": they have joined your Audience (tag "Shop buyer").';
     if (r.result === 'already') return r.status === 'subscribed'
         ? 'They ticked "Send me news": they were already in your Audience (tagged "Shop buyer").'
-        : r.status === 'unsubscribed'
-            ? 'They ticked "Send me news", but they unsubscribed from your emails before, so they were not added back.'
-            : 'They ticked "Send me news", but their address can\'t be emailed (it bounced or was reported before), so they were not added.';
+        : 'They ticked "Send me news", but their address can\'t be emailed (it bounced or was reported before), so they were not added.';
     return null;
 }

@@ -654,6 +654,10 @@ contact actually has, plus `statusHonoured: false` and a sentence, so the caller
 see its request was declined instead of assuming it landed. The index says so before anybody
 integrates.
 
+**The person can come back (2027-01-01).** A call with `consent.givenAt` later than their unsubscribe, and basis
+`double_opt_in` or `single_opt_in`, is their own new opt-in: they are subscribed on the new consent, even if the
+owner had removed them. A sync has no such date, so it still can't.
+
 A caller also cannot announce `bounced` or `complained`. Those are things that HAPPENED to a
 contact; a caller asserting one would be writing a fact it cannot know.
 

@@ -10,8 +10,9 @@
 -- ⚠️ NOT the same as the win-back opt-out table (Be More Swan's OWN marketing to its OWN users).
 -- These are the tenant's prospects. Same trap as leads/lead_replies vs lead_threads/lead_messages.
 --
--- Deliberately has NO removal path in code. An opt-out is a standing instruction from a person; if
--- one ever needs reversing, that is a considered manual action, not a feature.
+-- An opt-out is a standing instruction from a person, so code never removes one, with a single exception:
+-- reason 'audience_unsubscribed' (an unsubscribed contact the owner removed) is lifted when that person
+-- opts in again themselves (src/utils/audience-store.ts applyFreshOptIn).
 --
 -- Idempotent. Apply to staging first, then prod. Safe to run before the code ships: nothing reads
 -- the table until the deploy, and checkSuppression() treats a missing table as "no opt-outs".

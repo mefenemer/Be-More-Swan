@@ -54,7 +54,7 @@ async function main() {
         const pub = read('netlify/functions/audience-public.ts');
         assert.ok(pub.indexOf('if ((form.doubleOptIn || !!resolveDefinition(form).reward) && await signupConfirmBlocked(db, orgId))') > -1);
         assert.ok(pub.indexOf('if ((form.doubleOptIn || !!resolveDefinition(form).reward) && await signupConfirmBlocked(db, orgId))') < pub.indexOf('.from(audienceContacts)\n            .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, email)))'), 'refused before the contact is read or written');
-        assert.ok(pub.includes('await sendConfirmationEmail(db, orgId, {'));
+        assert.ok(pub.includes('await requestConfirmation(db, {'));
         const out = read('netlify/functions/send-outbound-email.ts');
         assert.ok(!/assistant@|outbound\.bemoreswan|new Resend\(/.test(out) && out.includes("code: 'NO_SENDING_ADDRESS'"));
         assert.ok(out.includes("const html = finalHtml ?? '';"), 'review #919: plain text stays plain');
