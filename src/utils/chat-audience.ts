@@ -32,7 +32,7 @@ import {
     audienceContactSegments, audienceContacts, audienceCustomFields, audienceForms, audienceSegments, leadOptOuts,
 } from '../../db/schema';
 import { looksLikeEmail, normaliseEmail } from './audience-contacts';
-import { describeRules, parseRules, type SegmentRules } from './audience-segment-rules';
+import { describeRules, parseRules, shownStatus, type SegmentRules } from './audience-segment-rules';
 import { previewSegmentRules } from './audience-segment-preview';
 
 type Db = ReturnType<typeof getDb>;
@@ -56,9 +56,9 @@ const TERMINAL = ['unsubscribed', 'bounced', 'complained', 'suppressed'] as cons
  */
 export async function buildAudienceSnapshot(db: Db, organisationId: number): Promise<string | null> {
     try {
-        const statusRows = await db.select({ status: audienceContacts.status, n: sql<number>`count(*)::int` })
+        const statusRows = await db.select({ status: shownStatus, n: sql<number>`count(*)::int` })
             .from(audienceContacts).where(eq(audienceContacts.organisationId, organisationId))
-            .groupBy(audienceContacts.status);
+            .groupBy(shownStatus);
         const by = new Map(statusRows.map((r) => [r.status, Number(r.n) || 0]));
         const total = [...by.values()].reduce((a, b) => a + b, 0);
         const blocked = TERMINAL.reduce((a, s) => a + (by.get(s) ?? 0), 0) - (by.get('unsubscribed') ?? 0);
@@ -85,7 +85,7 @@ export async function buildAudienceSnapshot(db: Db, organisationId: number): Pro
         const segments = segs.filter((s) => s.kind !== 'tag');
         const tags = segs.filter((s) => s.kind === 'tag');
         return `YOUR AUDIENCE — the business's subscribers on the Audience page, shared by every assistant. Read just now.
-Contacts: ${by.get('subscribed') ?? 0} subscribed (can be emailed), ${by.get('pending') ?? 0} awaiting confirmation, ${by.get('unsubscribed') ?? 0} unsubscribed, ${blocked} bounced, marked as spam or suppressed — ${total} in total.
+Contacts: ${by.get('subscribed') ?? 0} subscribed (can be emailed), ${by.get('pending') ?? 0} awaiting confirmation, ${by.get('not_opted_in') ?? 0} not opted in to emails, ${by.get('unsubscribed') ?? 0} unsubscribed, ${blocked} bounced, marked as spam or suppressed — ${total} in total.
 
 Segments (each with its #id):
 ${list(segments, (s) => s.kind === 'dynamic'

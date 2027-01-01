@@ -51,11 +51,16 @@
   const STATUS = {
     subscribed:   { label: 'Subscribed',   cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
     pending:      { label: 'Awaiting confirmation', cls: 'bg-amber-100 text-amber-700 border-amber-200' },
+    // Stored as 'pending' too; the server tells the two apart (shownStatus in audience-segment-rules.ts).
+    not_opted_in: { label: 'Not opted in to emails', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
     unsubscribed: { label: 'Unsubscribed', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
     bounced:      { label: 'Bounced',      cls: 'bg-red-100 text-red-700 border-red-200' },
     complained:   { label: 'Marked as spam', cls: 'bg-red-100 text-red-700 border-red-200' },
     suppressed:   { label: 'Suppressed',   cls: 'bg-gray-100 text-gray-600 border-gray-200' },
   };
+
+  const statusKey = (c) => (c.status === 'pending' && c.shownStatus) || c.status;
+  const statusOf = (c) => STATUS[statusKey(c)] || { label: c.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' };
 
   // A PROSPECT is never in the Audience; a lead that became a CUSTOMER can be ('lead_promotion' —
   // see the ContactSource note in src/utils/audience-store.ts). Both readers fall back to the raw
@@ -248,9 +253,14 @@
     const map = {
       subscribed: state.counts.subscribed || 0,
       pending: state.counts.pending || 0,
+      not_opted_in: state.counts.not_opted_in || 0,
       unsubscribed: (state.counts.unsubscribed || 0) + (state.counts.complained || 0) + (state.counts.bounced || 0),
       total: state.total,
     };
+    // Only a workspace whose own website adds people has any of these, so the tile appears with the first.
+    host.querySelector('[data-kpi-filter="not_opted_in"]')?.classList.toggle('hidden', !map.not_opted_in);
+    host.classList.toggle('lg:grid-cols-5', !!map.not_opted_in);
+    host.classList.toggle('lg:grid-cols-4', !map.not_opted_in);
     host.querySelectorAll('[data-kpi]').forEach((el) => {
       el.textContent = Number(map[el.getAttribute('data-kpi')] || 0).toLocaleString();
     });
@@ -798,7 +808,7 @@
   // Both work on the loaded rows. With a capped list that is the most recent 2,000 — the truncation
   // banner already says so, and narrowing with a filter (server-side) is how to reach the rest.
 
-  const STATUS_ORDER = ['subscribed', 'pending', 'unsubscribed', 'bounced', 'complained', 'suppressed'];
+  const STATUS_ORDER = ['subscribed', 'pending', 'not_opted_in', 'unsubscribed', 'bounced', 'complained', 'suppressed'];
 
   function contactName(c) {
     return [c.firstName, c.lastName].filter(Boolean).join(' ') || c.email || '';
@@ -823,7 +833,7 @@
 
   const SORTERS = {
     name: (c) => contactName(c).toLowerCase(),
-    status: (c) => STATUS_ORDER.indexOf(c.status),
+    status: (c) => STATUS_ORDER.indexOf(statusKey(c)),
     source: (c) => sourceLabel(c.source).toLowerCase(),
     company: (c) => (c.company || '\uffff').toLowerCase(),
     lastSent: (c) => (c.lastSentAt ? new Date(c.lastSentAt).getTime() : 0),
@@ -860,7 +870,7 @@
   function columnDefs() {
     return [
       { key: 'status', label: 'Status', sort: 'status', cell: (c) => {
-        const st = STATUS[c.status] || { label: c.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' };
+        const st = statusOf(c);
         return `<span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full border whitespace-nowrap ${st.cls}">${esc(st.label)}</span>`;
       } },
       { key: 'source', label: 'Source', sort: 'source', cls: 'text-gray-600 whitespace-nowrap', cell: (c) => esc(sourceLabel(c.source)) },
@@ -932,7 +942,7 @@
   // One contact can sit under several tags, so grouping by tag can list a person more than once.
   function groupKeysFor(c) {
     switch (state.groupBy) {
-      case 'status': return [[String(STATUS_ORDER.indexOf(c.status)).padStart(2, '0'), (STATUS[c.status] || { label: c.status }).label]];
+      case 'status': return [[String(STATUS_ORDER.indexOf(statusKey(c))).padStart(2, '0'), statusOf(c).label]];
       case 'source': return [[sourceLabel(c.source), c.source ? sourceLabel(c.source) : 'Unknown']];
       case 'company': {
         const v = (c.company || '').trim();
@@ -1049,7 +1059,7 @@
       state.editing = false;
       const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ') || contact.email;
       if (title) title.textContent = name;
-      const st = STATUS[contact.status] || { label: contact.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' };
+      const st = statusOf(contact);
 
       // A pause is not a status — the contact is still subscribed — so it sits beside the badge
       // rather than replacing it. Without this a tenant sees "Subscribed" next to somebody the
@@ -1181,11 +1191,11 @@
   function statusField(c) {
     if (!['subscribed', 'pending', 'unsubscribed'].includes(c.status)) {
       return `<div><p class="text-xs font-bold text-gray-700 mb-1">Status</p>
-        <p class="text-sm text-gray-800">${esc((STATUS[c.status] || { label: c.status }).label)}</p>
+        <p class="text-sm text-gray-800">${esc(statusOf(c).label)}</p>
         <p class="text-xs text-gray-500 mt-1">Set automatically, so it cannot be changed here.</p></div>`;
     }
     const options = [['subscribed', 'Subscribed'], ['unsubscribed', 'Unsubscribed']];
-    if (c.status === 'pending') options.unshift(['pending', STATUS.pending.label]);
+    if (c.status === 'pending') options.unshift(['pending', statusOf(c).label]);
     return editSelect('aud-edit-status', 'Status', options, c.status);
   }
 
@@ -1219,7 +1229,7 @@
       <form id="aud-edit-form" class="space-y-4" novalidate>
         <div class="grid grid-cols-2 gap-3">
           ${EDIT_FIELDS.map((f) => `<div class="${f.half ? '' : 'col-span-2'}">${editInput(`aud-edit-${f.key}`, `data-edit-field="${f.key}"`, f.label, contact[f.key], f.type)}
-            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${contact.status === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, set Status to Subscribed below.' : ''}</p>` : ''}</div>`).join('')}
+            ${f.key === 'email' ? `<p class="text-xs text-gray-500 mt-1">Only change this to an address they have agreed to be emailed at. Their history, segments and tags move with them.${statusKey(contact) === 'pending' ? ' The confirmation link we sent to the old address will stop working, and no new one is sent. If they have told you they want your emails, set Status to Subscribed below.' : ''}</p>` : ''}</div>`).join('')}
         </div>
         ${sourceField(contact)}
         ${statusField(contact)}
@@ -1663,7 +1673,7 @@
       { key: 'fullName', label: 'Full name', get: (c) => [c.firstName, c.lastName].filter(Boolean).join(' ') },
       { key: 'company', label: 'Company', on: true, get: (c) => c.company },
       { key: 'phone', label: 'Phone', get: (c) => c.phone },
-      { key: 'status', label: 'Status', on: true, get: (c) => (STATUS[c.status] || { label: c.status }).label },
+      { key: 'status', label: 'Status', on: true, get: (c) => statusOf(c).label },
       { key: 'source', label: 'Source', on: true, get: (c) => SOURCE_LABEL[c.source] || c.source },
       { key: 'tags', label: 'Tags', on: true, get: (c) => contactTags(c).map((t) => t.name).join(', ') },
       { key: 'segments', label: 'Manual segments', get: (c) => contactSegments(c).map((t) => t.name).join(', ') },
