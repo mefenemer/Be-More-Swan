@@ -247,6 +247,51 @@ window.alertModal = function(message, opts = {}) {
 };
 
 /**
+ * Something shown ONCE and never again, such as a new API key: the value in a box that wraps to fit,
+ * with a Copy button. Resolves when the person presses Done.
+ *
+ * Only Done closes it. In the other dialogs a stray backdrop click or Escape is a harmless "no";
+ * here it would throw the value away with no way to get it back. `value` is set as text; `message`
+ * and `note` are innerHTML'd — escape data-derived text.
+ */
+window.copyOnceModal = function(value, opts = {}) {
+  return new Promise((resolve) => {
+    document.getElementById('aura-confirm-modal')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'aura-confirm-modal';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:11500;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:1rem;';
+    overlay.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-labelledby="acom-title" style="background:#fff;border-radius:1rem;max-width:28rem;width:100%;max-height:100%;overflow-y:auto;box-sizing:border-box;padding:1.5rem;box-shadow:0 20px 50px rgba(0,0,0,.25);">
+      <h3 id="acom-title" style="font-size:1.05rem;font-weight:700;color:#111827;margin:0 0 .5rem;">${opts.title || 'Copy this now'}</h3>
+      ${opts.message ? `<p style="font-size:.875rem;color:#4b5563;margin:0 0 .85rem;line-height:1.5;">${opts.message}</p>` : ''}
+      <div id="acom-value" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8125rem;line-height:1.5;color:#111827;background:#f6f3eb;border:1px solid #eae4d7;border-radius:.6rem;padding:.7rem .8rem;overflow-wrap:anywhere;word-break:break-all;user-select:all;-webkit-user-select:all;"></div>
+      ${opts.note ? `<p style="font-size:.75rem;color:#6b7280;margin:.75rem 0 0;line-height:1.5;overflow-wrap:anywhere;">${opts.note}</p>` : ''}
+      <p id="acom-status" role="status" style="font-size:.75rem;color:#4b5563;margin:.5rem 0;min-height:1.125rem;"></p>
+      <div style="display:flex;gap:.5rem;justify-content:flex-end;">
+        <button type="button" id="acom-done" style="cursor:pointer;font-size:.875rem;font-weight:600;color:#1f1e1b;background:#f6f3eb;border:1px solid #eae4d7;padding:.5rem .9rem;border-radius:.6rem;">Done</button>
+        <button type="button" id="acom-copy" style="cursor:pointer;font-size:.875rem;font-weight:600;color:#fff;background:#d6006b;border:none;padding:.5rem .9rem;border-radius:.6rem;">${opts.copyLabel || 'Copy'}</button>
+      </div>
+    </div>`;
+    const box = overlay.querySelector('#acom-value');
+    const status = overlay.querySelector('#acom-status');
+    box.textContent = value;
+    document.body.appendChild(overlay);
+    const release = window.holdDialogFocus(overlay, overlay.querySelector('#acom-copy'));
+    overlay.querySelector('#acom-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        status.textContent = 'Copied.';
+      } catch {
+        // No clipboard access: select it, so the keyboard shortcut is all that is left to do.
+        window.getSelection()?.selectAllChildren(box);
+        status.textContent = 'Your browser blocked copying. It is selected now, so press Ctrl+C, or Cmd+C on a Mac.';
+      }
+    });
+    overlay.querySelector('#acom-done').addEventListener('click', () => { release(); overlay.remove(); resolve(); });
+  });
+};
+
+/**
  * A question with more than two answers — the dialog `confirmModal` cannot be.
  *
  * `options` is `[{ value, label, description? }, …]`, rendered as a stacked list of buttons, and
