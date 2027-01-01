@@ -1,5 +1,5 @@
 // src/utils/client-calendar.ts
-// The Clients page's Calendar card: today and the next 7 days, from the connected Google or Outlook
+// The Clients page's Calendar card (today and the next 7 days) and the menu Calendar's own events, from the connected Google or Outlook
 // calendar (Business Information ▸ Bookings ▸ Your calendar), bookings, class dates and calls the Note
 // Taker is booked to join. Rules are in src/config/client-calendar.ts.
 //
@@ -8,7 +8,7 @@
 
 import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import { bookingSettings, bookings, calendarBusy, classSessions, meetingBots, workspaceIntegrations } from '../../db/schema';
-import { calendarWindow, fromGoogle, fromGraph, placeOnDays, timed, type CalendarEntry, type CalendarItem, type GoogleItem, type GraphItem } from '../config/client-calendar';
+import { calendarWindow, fromGoogle, fromGraph, placeInRange, placeOnDays, timed, type CalendarEntry, type CalendarItem, type GoogleItem, type GraphItem } from '../config/client-calendar';
 import type { AssistantAccess } from './assistant-access';
 import { gapi } from './calendar-google';
 import { graph, graphTime } from './calendar-microsoft';
@@ -65,7 +65,7 @@ async function ownEvents(db: Db, orgId: number, userId: number, impersonating: b
         .orderBy(asc(workspaceIntegrations.status)).limit(1);
     const busy = async (state: CalendarState) => {
         const rows = await db.select({ start: calendarBusy.startsAt, end: calendarBusy.endsAt }).from(calendarBusy)
-            .where(and(eq(calendarBusy.organisationId, orgId), isNull(calendarBusy.resourceId), gte(calendarBusy.endsAt, from), lte(calendarBusy.startsAt, to))).orderBy(asc(calendarBusy.startsAt)).limit(200);
+            .where(and(eq(calendarBusy.organisationId, orgId), isNull(calendarBusy.resourceId), gte(calendarBusy.endsAt, from), lte(calendarBusy.startsAt, to))).orderBy(asc(calendarBusy.startsAt)).limit(500);
         return { state, entries: rows.flatMap((r: any) => timed({ title: 'Busy', start: new Date(r.start), end: new Date(r.end), source: 'busy' }) ?? []) };
     };
     if (!conn) {
@@ -88,14 +88,15 @@ async function ownEvents(db: Db, orgId: number, userId: number, impersonating: b
     }
 }
 
-export async function loadClientCalendar(db: Db, orgId: number, who: { userId: number; impersonating: boolean; access: AssistantAccess }, today: string): Promise<ClientCalendar> {
-    const { from, to } = calendarWindow(today);
+interface Who { userId: number; impersonating: boolean; access: AssistantAccess }
+
+async function loadEntries(db: Db, orgId: number, who: Who, from: Date, to: Date): Promise<{ state: CalendarState; entries: CalendarEntry[] }> {
     const [own, booked, classes, bots] = await Promise.all([
         ownEvents(db, orgId, who.userId, who.impersonating, from, to),
         db.select({ kind: bookings.kind, what: bookings.serviceName, who: bookings.customerName, status: bookings.status, start: bookings.startsAt, end: bookings.endsAt, url: bookings.meetingUrl })
-            .from(bookings).where(and(eq(bookings.organisationId, orgId), inArray(bookings.status, ['pending', 'confirmed']), gte(bookings.endsAt, from), lte(bookings.startsAt, to))).orderBy(asc(bookings.startsAt)).limit(200),
+            .from(bookings).where(and(eq(bookings.organisationId, orgId), inArray(bookings.status, ['pending', 'confirmed']), gte(bookings.endsAt, from), lte(bookings.startsAt, to))).orderBy(asc(bookings.startsAt)).limit(500),
         db.select({ title: classSessions.title, start: classSessions.startsAt, end: classSessions.endsAt, url: classSessions.meetingUrl })
-            .from(classSessions).where(and(eq(classSessions.organisationId, orgId), eq(classSessions.status, 'scheduled'), gte(classSessions.endsAt, from), lte(classSessions.startsAt, to))).orderBy(asc(classSessions.startsAt)).limit(200),
+            .from(classSessions).where(and(eq(classSessions.organisationId, orgId), eq(classSessions.status, 'scheduled'), gte(classSessions.endsAt, from), lte(classSessions.startsAt, to))).orderBy(asc(classSessions.startsAt)).limit(500),
         db.select({ title: meetingBots.title, at: meetingBots.joinAt, url: meetingBots.meetingUrl, assistantId: meetingBots.aiAssistantId })
             .from(meetingBots).where(and(eq(meetingBots.organisationId, orgId), inArray(meetingBots.status, ['scheduled', 'joining', 'waiting_room', 'in_call']), gte(meetingBots.joinAt, from), lte(meetingBots.joinAt, to))).orderBy(asc(meetingBots.joinAt)).limit(100),
     ]);
@@ -110,5 +111,18 @@ export async function loadClientCalendar(db: Db, orgId: number, who: { userId: n
         ...bots.filter((m: any) => m.assistantId === null || who.access === null || who.access.includes(m.assistantId))
             .map((m: any) => timed({ title: m.title || 'Call the Note Taker is joining', start: new Date(m.at), end: new Date(new Date(m.at).getTime() + 60_000), joinUrl: m.url, source: 'notes' })),
     ];
-    return { state: own.state, ...placeOnDays(entries.filter((e): e is CalendarEntry => !!e), today) };
+    return { state: own.state, entries: entries.filter((e): e is CalendarEntry => !!e) };
+}
+
+export async function loadClientCalendar(db: Db, orgId: number, who: Who, today: string): Promise<ClientCalendar> {
+    const { from, to } = calendarWindow(today);
+    const r = await loadEntries(db, orgId, who, from, to);
+    return { state: r.state, ...placeOnDays(r.entries, today) };
+}
+
+/** The same events for any dates, for the menu Calendar. */
+export async function loadCalendarRange(db: Db, orgId: number, who: Who, first: string, last: string): Promise<{ state: CalendarState; items: CalendarItem[] }> {
+    const { from, to } = calendarWindow(first, last);
+    const r = await loadEntries(db, orgId, who, from, to);
+    return { state: r.state, items: placeInRange(r.entries, first, last) };
 }

@@ -10,6 +10,8 @@
 //   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
+//   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
+//   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //
 // Nothing here emails a client, raises an invoice or takes a payment.
@@ -19,8 +21,9 @@ import { getDb } from '../../db/client';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { adviceFigures } from '../../src/config/client-advice';
-import { buildToday, ClientWorkError, hasClientWork, ukToday } from '../../src/config/client-work';
-import { loadClientCalendar } from '../../src/utils/client-calendar';
+import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
+import { readRange } from '../../src/config/client-calendar';
+import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
 import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
 import { loadMentorJobs, queueMentorJob, type MentorJobView } from '../../src/utils/mentor-jobs';
 import {
@@ -61,8 +64,13 @@ export default withLambda(async (event) => {
                 const [work, jobs] = await Promise.all([loadClientWork(db, orgId, ctx.assistantAccess), loadMentorJobs(db, orgId, 'client_advice', 5)]);
                 return json(200, { figures: adviceFigures(work), ...adviceState(jobs ?? []) });
             }
-            if (event.queryStringParameters?.calendar) {
-                return json(200, await loadClientCalendar(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess }, ukToday()));
+            const q = event.queryStringParameters ?? {};
+            const range = q.from || q.to ? readRange(q.from, q.to) : null;
+            if ((q.from || q.to || q.dates) && !range) return json(400, { error: 'Those dates aren’t valid.' });
+            if (q.dates) return json(200, { items: datedWork(await loadClientWork(db, orgId, ctx.assistantAccess), range!.first, range!.last, ukToday()) });
+            if (q.calendar) {
+                const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
+                return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
             const [work, email, feedback] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),

@@ -82,7 +82,7 @@ Netlify under the **Branch deploys** context (prod keeps this project's keys).
 Google's reviewers check that the privacy policy says what the app does with Calendar data. Section 13 already has
 the Limited Use statement naming Google Calendar; add a short "What we access" paragraph for Calendar like the
 YouTube one. Ask Claude to draft it from `calendar-google.ts` — in short: we read only the start and end times of
-events on your main calendar (never descriptions or guests) to stop bookings at busy times; the Clients page also shows
+events on your main calendar (never descriptions or guests) to stop bookings at busy times; the Clients page and the menu Calendar also show
 event titles, places and call links to the person who connected it, read live and never stored (`client-calendar.ts`); we add, change
 and remove the events for bookings and class dates we created; we can add a Google Meet link to a video booking's
 event; you can disconnect in Business Information ▸ Bookings or at myaccount.google.com/permissions; on disconnect
