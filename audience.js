@@ -1075,6 +1075,8 @@
           ${contact.phone ? `<p class="text-sm text-gray-500">${esc(contact.phone)}</p>` : ''}
         </div>
 
+        <div id="aud-client"></div>
+
         <div class="grid grid-cols-2 gap-3 text-sm">
           <div><p class="text-xs font-bold text-gray-500 uppercase">Source</p><p class="text-gray-800">${esc(sourceLabel(contact.source))}</p></div>
           <div><p class="text-xs font-bold text-gray-500 uppercase">Added</p><p class="text-gray-800">${esc(fmtDate(contact.createdAt))}</p></div>
@@ -1137,6 +1139,8 @@
           <div class="flex-1"></div>
           <button type="button" data-aud-delete="${contact.id}" class="btn-destructive px-3 py-2 text-xs font-bold border rounded-lg cursor-pointer">Remove</button>
         </div>`;
+      // Their client, or "Make a client" (client-link.js). The tag it adds or removes shows in the list too.
+      window.ClientLink?.mount($('aud-client'), contact.id, async () => { await openDetail(contact.id); await loadSegments(); await loadContacts(); });
     } catch (err) {
       body.innerHTML = `<p class="text-sm text-red-600">${esc(err.message)}</p>`;
     }

@@ -15,9 +15,11 @@ export async function applyClientCard(db: Db, orgId: number, body: Record<string
     await db.transaction(async (tx: Db) => {
         const items = buildClientItems(body.items, await loadClientWork(tx, orgId, access));
         let newClientId: number | null = null;
+        let newProjectId: number | null = null;
         for (const i of items) {
-            const id: number = await SAVE[i.kind](tx, orgId, { ...i.body, ...(i.body.clientId === 'new' ? { clientId: newClientId } : {}), id: i.id }, access);
+            const id: number = await SAVE[i.kind](tx, orgId, { ...i.body, ...(i.body.clientId === 'new' ? { clientId: newClientId } : {}), ...(i.body.projectId === 'new' ? { projectId: newProjectId } : {}), id: i.id }, access);
             if (i.kind === 'client' && i.op === 'add') newClientId = id;
+            if (i.kind === 'project' && i.op === 'add') newProjectId = id;
             if (i.done !== undefined && (i.done || i.op === 'change')) await setTaskDone(tx, orgId, { id, done: i.done }, access);
         }
     });

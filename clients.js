@@ -125,6 +125,13 @@
       f.assistantId ? `<button type="button" class="btn-secondary cw-btn" data-cw-mentor="${f.assistantId}">Open review</button>` : '');
   }
 
+  const STATE = { subscribed: 'gets your emails', unsubscribed: 'unsubscribed from your emails', pending: 'hasn’t confirmed your emails yet' };
+  /** The client's people in the Audience. An unsubscribed one can be asked back (client-link.js). */
+  function audience(clientId) {
+    return (data.contacts || []).filter((p) => p.clientId === clientId).map((p) => `<div class="cw-row"><div class="cw-main"><p class="cw-meta">${esc(`In your Audience: ${p.name}, ${STATE[p.status] || 'can’t be emailed'}`)}</p></div>${
+      p.status === 'unsubscribed' ? btn('Ask to re-subscribe', `data-cw-again="${p.id}" aria-label="${esc(`Ask ${p.name} to re-subscribe`)}"`) : ''}</div>`).join('');
+  }
+
   const views = {
     today() {
       const t = data.today;
@@ -162,7 +169,7 @@
           const rate = p.feePence !== null && p.hoursSpent ? `${money(Math.round(p.feePence / p.hoursSpent))} an hour${p.status === 'done' ? '' : ' so far'}` : '';
           return `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc([PROJECT[p.status], p.dueDate ? `Due ${day(p.dueDate)}` : '', p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hours` : '', rate].filter(Boolean).join(' · '))}</p></div></div>`;
         }).join('');
-        return `<div class="cw-client">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${rows || empty('No projects yet.')}`,
+        return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}`,
           `<div class="flex gap-2">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
       }).join('');
     },
@@ -370,7 +377,7 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
@@ -380,6 +387,7 @@
     else if ('cwCalendar' in d) window.loadView?.('calendar');
     else if ('cwAdviceGet' in d) askAdvice(el);
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
+    else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
     else if (d.cwEdit) { const x = FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
@@ -396,21 +404,24 @@
     if (box) act(box, { action: 'task_done', id: Number(box.dataset.cwDone), done: box.checked }, box.checked ? 'Done' : 'Back on the list');
   });
 
-  /** window._clientsInitial = { kind, id }: opened from the menu Calendar, on that item. */
+  /** window._clientsInitial = { kind, id }: opened from the menu Calendar or an Audience contact, on that item. */
   window.initClients = async function initClients() {
     const first = window._clientsInitial; window._clientsInitial = null;
-    tab = first ? { task: 'tasks', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
+    tab = first ? { task: 'tasks', client: 'clients', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
     dock?.destroy(); dock = null;
     advice = null; calendar = null; team = null; loadCalendar();
     await refresh();
     const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
-    if (item) openForm(first.kind, item);
+    // A client is shown with its projects; anything else opens ready to change.
+    if (first?.kind === 'client') document.getElementById(`cw-client-${Number(first.id)}`)?.scrollIntoView({ block: 'start' });
+    else if (item) openForm(first.kind, item);
   };
 
   window.bmsClientsNav = async function bmsClientsNav() {
     try {
       const r = await fetch(`${API}?check=1`, { credentials: 'same-origin' });
       const el = document.getElementById('nav-clients');
+      if (r.ok) window._clientsOn = true; // client-link.js and lead-outcome-modal.js offer clients only then
       if (el && r.ok) el.style.display = '';
     } catch { /* the item simply stays hidden */ }
   };

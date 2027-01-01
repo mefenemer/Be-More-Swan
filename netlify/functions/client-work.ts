@@ -13,6 +13,10 @@
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
 //   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
 //   POST { action: 'apply_chat', items }                   → { ok }   (the Business Mentor's card; src/utils/client-chat.ts)
+//   GET  ?contact=id                    → { contact, client, clients, likelyId, canEdit }   (an Audience contact; src/utils/client-contacts.ts)
+//   POST { action: 'make_client', contactId, clientId? | name, contactName, email } → { id }
+//   POST { action: 'unlink_contact', contactId }           → { ok }
+//   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //
 // Nothing here emails a client, raises an invoice or takes a payment.
@@ -25,6 +29,8 @@ import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
+import { loadContactClient, loadLinkedContacts, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
+import { resolveBaseUrl } from '../../src/utils/base-url';
 import { applyClientCard } from '../../src/utils/client-chat';
 import { findMentor } from '../../src/utils/mentor-provision';
 import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
@@ -40,6 +46,7 @@ const WRITE_ROLES = ['owner', 'admin', 'member'];
 const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number | void>> = {
     save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
     task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem, apply_chat: applyClientCard,
+    make_client: makeClientFromContact, unlink_contact: unlinkContact,
 };
 
 /** The newest advice, whether more is being written, and why the last try failed (only if nothing newer worked). */
@@ -68,6 +75,7 @@ export default withLambda(async (event) => {
                 return json(200, { figures: adviceFigures(work), ...adviceState(jobs ?? []) });
             }
             const q = event.queryStringParameters ?? {};
+            if (q.contact) return json(200, { ...await loadContactClient(db, orgId, q.contact), canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
             const range = q.from || q.to ? readRange(q.from, q.to) : null;
             if ((q.from || q.to || q.dates) && !range) return json(400, { error: 'Those dates aren’t valid.' });
             if (q.dates) return json(200, { items: datedWork(await loadClientWork(db, orgId, ctx.assistantAccess), range!.first, range!.last, ukToday()) });
@@ -75,7 +83,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor] = await Promise.all([
+            const [work, email, feedback, mentor, contacts] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -85,8 +93,9 @@ export default withLambda(async (event) => {
                     : null,
                 // Its chat sits beside the page. The page works without it.
                 findMentor(db, orgId).catch(() => null),
+                loadLinkedContacts(db, orgId),
             ]);
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback,
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts,
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
                 canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
         }
@@ -102,6 +111,13 @@ export default withLambda(async (event) => {
             if (running) return json(200, { ok: true });
             const r = await queueMentorJob(db, { orgId, userId: ctx.userId, kind: 'client_advice' });
             return r.ok || r.code === 'RUNNING' ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
+        }
+        if (body.action === 'resubscribe_link') {
+            // Made for the business itself, not for support looking in.
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            const base = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
+            if (!base) return json(500, { error: 'The link couldn’t be made. Please try again.' });
+            return json(200, await resubscribeLink(db, orgId, body.contactId, base));
         }
         const run = Object.hasOwn(ACTIONS, String(body.action)) ? ACTIONS[String(body.action)] : null;
         if (!run) return json(400, { error: 'Unknown action.' });

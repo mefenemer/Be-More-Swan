@@ -336,12 +336,17 @@ export default withLambda(async (event: HandlerEvent) => {
         }
 
         if (method === 'GET') {
-            // Renders, records nothing. The button below is the consent action.
-            return page(200, 'Confirm your subscription',
-                `<p>Click the button to confirm you want to receive these emails.</p>
+            // Renders, records nothing. The button below is the consent action. A re-subscribe link was handed
+            // over by the business, not emailed by us (client-contacts.ts), so the page says whose emails they are.
+            const [given] = await db.select({ sender: organisations.name }).from(audienceConfirmations)
+                .innerJoin(organisations, eq(organisations.id, audienceConfirmations.organisationId))
+                .where(and(eq(audienceConfirmations.tokenHash, hashConfirmToken(token)), eq(audienceConfirmations.sentCount, 0))).limit(1)
+                .catch(() => []);
+            return page(200, given ? 'Subscribe again' : 'Confirm your subscription',
+                `<p>${given ? `You unsubscribed from ${esc(given.sender)}’s emails. Press the button if you’d like their news and offers by email again. If not, just close this page.` : 'Click the button to confirm you want to receive these emails.'}</p>
                  <form method="POST" action="/api/audience/confirm">
                    <input type="hidden" name="t" value="${esc(token)}">
-                   <button type="submit">Yes, confirm my subscription</button>
+                   <button type="submit">${given ? 'Yes, subscribe me again' : 'Yes, confirm my subscription'}</button>
                  </form>`, '📬');
         }
         if (method !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
@@ -353,6 +358,7 @@ export default withLambda(async (event: HandlerEvent) => {
                     organisationId: audienceConfirmations.organisationId,
                     contactId: audienceConfirmations.contactId,
                     formId: audienceConfirmations.formId,
+                    sentCount: audienceConfirmations.sentCount,
                     expiresAt: audienceConfirmations.expiresAt,
                     confirmedAt: audienceConfirmations.confirmedAt,
                     email: audienceContacts.email,
@@ -377,7 +383,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 return page(200, 'You are already subscribed', `<p>Nothing more to do — you will hear from ${who} soon.</p>`);
             }
             if (row.expiresAt && row.expiresAt.getTime() < Date.now()) {
-                return page(410, 'This link has expired',
+                return page(410, 'This link has expired', row.sentCount === 0 ? `<p>Ask ${who} for a new one.</p>` :
                     `<p>Confirmation links last ${CONFIRM_TTL_DAYS} days. Please sign up again and we will send a new one.</p>`, '⏳');
             }
             // A complaint or a hard bounce is terminal, and a confirmation click does not undo it.
@@ -394,9 +400,9 @@ export default withLambda(async (event: HandlerEvent) => {
                 // distinction is what tells a later reader that an opt-out was reversed by the
                 // person themselves rather than by an import.
                 event: row.status === 'unsubscribed' ? 'resubscribed' : 'confirmed',
-                channel: 'email_link',
+                channel: row.sentCount === 0 ? 'resubscribe_link' : 'email_link',
                 formId: row.formId,
-                evidence: 'Confirmed by clicking the link in the double opt-in email.',
+                evidence: row.sentCount === 0 ? 'Subscribed again from a private link the business gave them as a client.' : 'Confirmed by clicking the link in the double opt-in email.',
             });
 
             await db.update(audienceConfirmations)

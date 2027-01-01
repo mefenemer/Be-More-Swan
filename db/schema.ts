@@ -7926,6 +7926,16 @@ export const workClients = pgTable("work_clients", {
   check("work_clients_status_check", sql`${t.status} IN ('active','past')`),
 ]);
 
+// Which Audience contacts belong to a client (db/z-client-contacts.sql): several per client, one client each.
+export const workClientContacts = pgTable("work_client_contacts", {
+  contactId: integer("contact_id").primaryKey().references(() => audienceContacts.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").notNull().references(() => workClients.id, { onDelete: "cascade" }),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_client_contacts_client_idx").on(t.organisationId, t.clientId),
+]);
+
 export const workProjects = pgTable("work_projects", {
   id: serial().primaryKey(),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
