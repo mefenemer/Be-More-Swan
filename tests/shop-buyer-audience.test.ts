@@ -32,7 +32,7 @@ check('only the exact ticked value counts; the box names the business', () => {
 check('the owner\'s email says what happened, and never re-adds someone who unsubscribed', () => {
     assert.ok(buyerAudienceLine({ result: 'added', contactId: 1 })!.includes('joined your Audience'));
     assert.ok(buyerAudienceLine({ result: 'already', contactId: 1, status: 'subscribed' })!.includes('already in your Audience'));
-    assert.ok(buyerAudienceLine({ result: 'already', contactId: 1, status: 'bounced' })!.includes('can\'t be emailed (it bounced or was reported before)'));
+    assert.ok(buyerAudienceLine({ result: 'already', contactId: 1, status: 'bounced' })!.includes('can\'t be emailed (it bounced, or they reported an email or asked you to stop)'));
     assert.strictEqual(buyerAudienceLine({ result: 'no_email' }), null);
     assert.strictEqual(buyerAudienceLine(null), null);
 });

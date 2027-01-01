@@ -121,6 +121,14 @@ async function main() {
             }));
             assert.strictEqual(await emailable('owner@example.com'), false);
         });
+        await check('somebody who also said "stop" to outreach is not told they are subscribed, because no email would reach them', async () => {
+            await sql`INSERT INTO audience_contacts (organisation_id, email, status, source, unsubscribed_at) VALUES (${org.id}, 'stop@example.com', 'unsubscribed', 'web_form', now())`;
+            await sql`INSERT INTO lead_opt_outs (organisation_id, email, reason, source) VALUES (${org.id}, 'stop@example.com', 'reply_opt_out', 'reply')`;
+            await signUp('double', 'stop@example.com');
+            assert.match(await (await pressConfirm()).text(), /nothing to confirm/);
+            assert.strictEqual((await row('stop@example.com')).status, 'unsubscribed');
+            assert.deepStrictEqual(await events('stop@example.com'), ['subscribe_requested']);
+        });
         await check('a spam report outlives the removal: no email, nothing written, the same page', async () => {
             await leaveAndRemove('spam@example.com', 'complained');
             mails.length = 0;

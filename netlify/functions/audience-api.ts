@@ -106,7 +106,7 @@ export default withLambda(async (event: HandlerEvent) => {
             ],
             notes: [
                 'A write can never move somebody out of bounced, complained or suppressed. The response returns the status they actually have.',
-                'Somebody who unsubscribed comes back only by opting in again themselves: send consent.givenAt, the time they agreed, with basis double_opt_in or single_opt_in. It must be later than their unsubscribe.',
+                'Somebody who unsubscribed comes back only by opting in again themselves: send consent.givenAt, the time they agreed, with basis double_opt_in or single_opt_in. It must be later than their unsubscribe. Never fill it with the time of a sync: that would re-subscribe people who left.',
                 'consent.basis is required on every write, except for somebody who has not agreed to emails: send status "pending" and leave consent out. They are kept and never emailed.',
                 'source is where they came from, in your own words. It fills a blank and never replaces one already set.',
                 'segments takes the names of tags and hand-picked segments that already exist. Names we cannot use come back in segments.notFound.',

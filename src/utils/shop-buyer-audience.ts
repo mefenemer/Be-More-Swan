@@ -111,6 +111,6 @@ export function buyerAudienceLine(r: BuyerAudienceResult | null): string | null 
     if (r.result === 'added') return 'They ticked "Send me news": they have joined your Audience (tag "Shop buyer").';
     if (r.result === 'already') return r.status === 'subscribed'
         ? 'They ticked "Send me news": they were already in your Audience (tagged "Shop buyer").'
-        : 'They ticked "Send me news", but their address can\'t be emailed (it bounced or was reported before), so they were not added.';
+        : 'They ticked "Send me news", but their address can\'t be emailed (it bounced, or they reported an email or asked you to stop), so they were not added.';
     return null;
 }
