@@ -12,13 +12,15 @@
   const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
   const PROJECT = { active: 'Active', on_hold: 'On hold', done: 'Done' };
-  const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid' };
+  const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid', cancelled: 'Cancelled' };
+  const VAT = [['20', '20%'], ['5', '5%'], ['0', '0%'], ['exempt', 'Exempt']];
   let data = null;
   let tab = 'today';
   let advice = null;
   let poll = null;
   let calendar = null;
   let team = null;
+  let older = null;
 
   async function call(body) {
     const r = await fetch(API, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' });
@@ -60,12 +62,17 @@
       <div class="cw-main">${opener('task', t.id, t.title)}<p class="cw-meta">${meta}</p></div></div>`;
   }
 
+  const stamp = (at) => day(new Date(at).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }));
   function invoiceRow(i) {
     const late = i.status === 'sent' && i.dueDate && i.dueDate < data.today.date;
     const dated = i.status === 'to_send' ? (i.sendOn ? `Send on ${day(i.sendOn)}` : 'Ready to send') : i.dueDate ? `${late ? 'Was due' : 'Due'} ${day(i.dueDate)}` : '';
-    const next = i.status === 'to_send' ? btn('Mark as sent', `data-cw-inv="${i.id}" data-status="sent"`) : i.status === 'sent' ? btn('Mark as paid', `data-cw-inv="${i.id}" data-status="paid"`) : '';
-    return `<div class="cw-row"><div class="cw-main">${opener('invoice', i.id, `${money(i.amountPence)}${i.reference ? ` · ${i.reference}` : ''}`)}
-      <p class="cw-meta">${esc(where(i))}${dated && i.status !== 'paid' ? ` · <span class="${late ? 'cw-late' : ''}">${esc(dated)}</span>` : ''}</p></div>${next}</div>`;
+    const called = esc(`${money(i.amountPence)}${i.reference ? ` ${i.reference}` : ''}`);
+    // Until the invoice details are filled in, this may only be keeping track of invoices sent from another app.
+    const next = i.status === 'to_send' ? (data.invoicing.ready ? '' : btn('Mark as sent', `data-cw-inv="${i.id}" data-status="sent" aria-label="Mark as sent: ${called}"`)) + btn('Review and send', `data-cw-send="${i.id}" aria-label="Review and send: ${called}"`)
+      : i.status === 'sent' ? (late ? btn('Send reminder', `data-cw-remind="${i.id}" aria-label="Send reminder: ${called}"`) : '') + btn('Mark as paid', `data-cw-inv="${i.id}" data-status="paid" aria-label="Mark as paid: ${called}"`) : '';
+    const told = i.status === 'sent' && i.reminders ? `Reminded ${i.reminders === 1 ? 'once' : `${i.reminders} times`}, last ${stamp(i.remindedAt)}` : i.status === 'sent' && i.emailedAt ? `Emailed ${stamp(i.emailedAt)}` : '';
+    return `<div class="cw-row cw-inv"><div class="cw-main">${opener('invoice', i.id, `${money(i.amountPence)}${i.reference ? ` · ${i.reference}` : ''}`)}
+      <p class="cw-meta">${esc(where(i))}${dated && i.status !== 'paid' ? ` · <span class="${late ? 'cw-late' : ''}">${esc(dated)}</span>` : ''}${i.status === 'cancelled' ? ' · Cancelled' : ''}${told ? ` · ${esc(told)}` : ''}</p></div><div class="cw-btns">${next}</div></div>`;
   }
 
   const group = (label, rows, draw, late) => (rows.length ? `<h3 class="cw-sub ${late ? 'cw-late' : ''}">${esc(label)} (${rows.length})</h3>${rows.map(draw).join('')}` : '');
@@ -177,8 +184,13 @@
       const by = (s) => data.invoices.filter((i) => i.status === s);
       const sum = (rows) => money(rows.reduce((n, i) => n + i.amountPence, 0));
       const block = (title, rows, none) => card(rows.length ? `${title}: ${sum(rows)}` : title, rows.length ? rows.map(invoiceRow).join('') : empty(none));
-      return `<p class="cw-empty">This keeps track of invoices. You still send them from your own invoicing app.</p><div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
-        ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}`;
+      const v = data.invoicing;
+      const setUp = v.ready ? (v.canSetUp ? `<div class="cw-head"><p class="cw-empty">Invoices go from your own email address, and only when you press Send.</p>${btn('Invoice details', 'data-cw-setup')}</div>` : '')
+        : `<div style="margin-bottom:1rem">${card('Send invoices from here', empty(v.canSetUp ? 'Add your business details and how clients should pay you, once. Then you can send numbered PDF invoices and payment reminders from your own email address.' : 'An owner or admin needs to add your business’s invoice details first.'), v.canSetUp ? btn('Set up invoices', 'data-cw-setup', 'btn-primary') : '')}</div>`;
+      const old = !older ? '<button type="button" class="btn-secondary cw-btn" data-cw-older>Show older and cancelled invoices</button>'
+        : card('Older and cancelled', older.length ? older.map(invoiceRow).join('') : empty('None yet.'));
+      return `${setUp}<div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
+        ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}<div style="margin-top:1rem">${old}</div>`;
     },
   };
 
@@ -291,28 +303,180 @@
   // ── The add / edit dialog ───────────────────────────────────────────────────────
   const input = (label, name, value, attrs = '') => `<label class="cw-field">${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
   const select = (label, name, value, options) => `<label class="cw-field">${label}<select name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value == null ? '' : value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const area = (label, name, value, max, attrs = '') => `<label class="cw-field">${label}<textarea name="${name}" rows="3" maxlength="${max}" ${attrs}>${esc(value)}</textarea></label>`;
   const entries = (o) => Object.entries(o);
   const plain = (pence) => (pence == null ? '' : String(pence / 100));
   const clientOptions = (none) => [...(none ? [['', none]] : []), ...data.clients.map((c) => [c.id, c.name])];
   const projectOptions = (clientId) => [['', 'No project'], ...data.projects.filter((p) => String(p.clientId) === String(clientId || '')).map((p) => [p.id, p.name])];
   const FORMS = {
     client: { noun: 'client', action: 'save_client', list: () => data.clients, body: (x) => input('Name', 'name', x.name, 'required maxlength="160"') + input('Contact person', 'contactName', x.contactName, 'maxlength="160"') + input('Email', 'email', x.email, 'type="email" maxlength="254"')
-      + `<label class="cw-field">Notes<textarea name="notes" rows="3" maxlength="4000">${esc(x.notes)}</textarea></label>` + select('Status', 'status', x.status || 'active', [['active', 'Active'], ['past', 'Past client']]) },
+      + area('Address, for invoices', 'billingAddress', x.billingAddress, 500) + `<label class="cw-field">Notes<textarea name="notes" rows="3" maxlength="4000">${esc(x.notes)}</textarea></label>` + select('Status', 'status', x.status || 'active', [['active', 'Active'], ['past', 'Past client']]) },
     project: { noun: 'project', action: 'save_project', list: () => data.projects, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + input('Name', 'name', x.name, 'required maxlength="160"') + input('Fee (£)', 'fee', plain(x.feePence), 'inputmode="decimal"')
       + input('Hours spent so far', 'hoursSpent', x.hoursSpent, 'type="number" min="0" step="0.25"') + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Status', 'status', x.status || 'active', entries(PROJECT)) },
     task: { noun: 'task', action: 'save_task', list: () => data.tasks, body: (x) => input('What needs doing?', 'title', x.title, 'required maxlength="500"') + select('Whose is it?', 'owedBy', x.owedBy || 'me', [['me', 'Mine to do'], ['them', 'I’m waiting on someone else']])
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
       + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
-    invoice: { noun: 'invoice', action: 'save_invoice', list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id)) + input('Amount (£)', 'amount', plain(x.amountPence), 'required inputmode="decimal"')
-      + input('Invoice number', 'reference', x.reference, 'maxlength="80"') + select('Status', 'status', x.status || 'to_send', entries(INVOICE)) + input('Send on', 'sendOn', x.sendOn, 'type="date"') + input('Payment due', 'dueDate', x.dueDate, 'type="date"') },
+    invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
+      + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence }]).map(lineRow).join('')}</div>
+        <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
+      + input('Invoice number', 'reference', x.reference, 'maxlength="80" placeholder="Leave blank for the next number"') + select('Status', 'status', x.status || 'to_send', [['to_send', 'To send'], ['sent', 'Already sent from another app'], ['paid', 'Paid']]) + input('Send on', 'sendOn', x.sendOn, 'type="date"')
+      + input('Payment due', 'dueDate', x.dueDate, 'type="date"') + input('When the work was done, if not the day you send it', 'suppliedOn', x.suppliedOn, 'type="date"') + area('Note on the invoice, such as a purchase order number', 'note', x.note, 1000),
+      wire: wireLines, collect: (form) => ({ lines: readRows(form) }) },
   };
 
-  function openForm(kind, item) {
-    const f = FORMS[kind]; const x = item || {};
+  // ── An invoice's lines ──────────────────────────────────────────────────────────
+  const lineRow = (l) => `<div class="cw-line"><label class="cw-field cw-line-what">Description<input data-l="description" maxlength="500" value="${esc(l.description)}"></label>
+    <label class="cw-field">Quantity<input data-l="quantity" type="number" min="0.01" step="0.01" value="${esc(l.quantity ?? 1)}"></label>
+    <label class="cw-field">Price (£)<input data-l="price" inputmode="decimal" value="${esc(plain(l.unitPence))}"></label>
+    ${data.invoicing.vat ? `<label class="cw-field">VAT<select data-l="vat">${VAT.map(([v, t]) => `<option value="${v}" ${v === (l.vat === null ? 'exempt' : String(l.vat ?? 20)) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
+    <button type="button" class="btn-secondary cw-btn" data-cw-line-remove aria-label="Remove this line">Remove</button></div>`;
+  const readRows = (form) => [...form.querySelectorAll('.cw-line')].map((r) => Object.fromEntries([...r.querySelectorAll('[data-l]')].map((i) => [i.dataset.l, i.value])));
+  function wireLines(form, x) {
+    const box = form.querySelector('[data-cw-lines]');
+    // The same sums as the server's totalsOf, for show: the server works out what is saved.
+    const total = () => {
+      const byRate = {}; let bad = false;
+      readRows(form).forEach((r) => {
+        const price = Number(r.price.replace(/[£,\s]/g, '')); const qty = Number(r.quantity || 1);
+        if (!Number.isFinite(price) || !Number.isFinite(qty)) { bad = true; return; }
+        const rate = r.vat === undefined || r.vat === 'exempt' ? 0 : Number(r.vat);
+        byRate[rate] = (byRate[rate] || 0) + Math.round(Math.round(qty * 100) * Math.round(price * 100) / 100);
+      });
+      const sum = Object.entries(byRate).reduce((n, [rate, net]) => n + net + Math.round(net * rate / 100), 0);
+      form.querySelector('[data-cw-total]').textContent = bad ? 'Check the quantities and prices' : `Total: ${money(sum)}${data.invoicing.vat ? ' including VAT' : ''}`;
+    };
+    form.addEventListener('input', total);
+    form.addEventListener('change', (e) => {
+      // A new invoice for a project starts with the project's name and fee.
+      const first = readRows(form)[0]; const p = e.target.name === 'projectId' && project(Number(e.target.value));
+      if (!x.id && p && form.querySelectorAll('.cw-line').length === 1 && !first.description && !first.price) box.innerHTML = lineRow({ description: p.name, quantity: 1, unitPence: p.feePence });
+      total();
+    });
+    form.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cw-line-add]')) { box.insertAdjacentHTML('beforeend', lineRow({})); box.lastElementChild.querySelector('input').focus(); }
+      else if (e.target.closest('[data-cw-line-remove]')) {
+        e.target.closest('.cw-line').remove();
+        if (!box.children.length) box.innerHTML = lineRow({});
+        box.lastElementChild.querySelector('input').focus(); total();
+      }
+    });
+    total();
+  }
+
+  /** A dialog over the page. `onSubmit` gets the form; throwing shows the message and leaves it open. */
+  function openDialog(title, body, buttons, onSubmit, wide) {
     const back = document.createElement('div');
     back.className = 'cw-back';
-    back.innerHTML = `<div class="cw-dialog" role="dialog" aria-modal="true" aria-labelledby="cw-dlg-title"><h2 id="cw-dlg-title" class="cw-h">${x.id ? 'Edit' : 'Add'} ${f.noun}</h2>
-      <form>${f.body(x)}<p class="cw-empty cw-late" role="alert" data-cw-error></p>
+    back.innerHTML = `<div class="cw-dialog${wide ? ' cw-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="cw-dlg-title"><h2 id="cw-dlg-title" class="cw-h">${esc(title)}</h2>
+      <form>${body}<p class="cw-empty cw-late" role="alert" data-cw-error></p><div class="cw-actions">${buttons}</div></form></div>`;
+    document.body.appendChild(back);
+    const form = back.querySelector('form'); const error = back.querySelector('[data-cw-error]');
+    const release = window.holdDialogFocus ? window.holdDialogFocus(back, form.querySelector('input, select, textarea, button')) : () => {};
+    const close = () => { document.removeEventListener('keydown', onKey); back.remove(); release(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.getElementById('aura-confirm-modal')) close(); };
+    document.addEventListener('keydown', onKey);
+    /** Run one thing at a time: the buttons are off while it works. */
+    const run = async (work) => {
+      form.querySelectorAll('button').forEach((b) => { b.disabled = true; }); error.textContent = '';
+      try { await work(); } catch (err) { form.querySelectorAll('button').forEach((b) => { b.disabled = false; }); error.textContent = err.message; }
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); if (onSubmit) run(() => onSubmit(form)); });
+    form.querySelector('[data-cw-cancel]')?.addEventListener('click', close);
+    return { form, close, run };
+  }
+  const cancelBtn = (label = 'Cancel') => `<button type="button" class="btn-secondary cw-btn" data-cw-cancel>${label}</button>`;
+  const spring = '<span style="flex:1"></span>';
+  const pdfLink = (id, label, attrs = '') => `<a class="btn-secondary cw-btn" href="${API}?invoice_pdf=${Number(id)}" target="_blank" rel="noopener" ${attrs}>${label}</a>`;
+  const findInvoice = (id) => data.invoices.find((i) => i.id === id) || (older || []).find((i) => i.id === id);
+  async function done(said, warning) {
+    if (warning) window.alertModal?.(warning); else window.showToast?.(said, { icon: '✓' });
+    if (older) await loadOlder(false);
+    await refresh();
+  }
+
+  /** What every invoice shows. `then` carries on with what they were doing. */
+  function openSetup(then) {
+    if (!data.invoicing.canSetUp) { window.alertModal?.('An owner or admin needs to add your business’s invoice details first.'); return; }
+    const s = data.invoicing.settings || {};
+    const d = openDialog('Invoice details', `<p class="cw-empty">These are printed on every invoice you send.</p>${
+      input('Business name', 'businessName', s.businessName, 'required maxlength="160"')}${input('Your own name, or your company’s registered name, if different', 'legalName', s.legalName, 'maxlength="160"')}${area('Address', 'address', s.address, 500, 'required')
+      }${input('Email for replies', 'email', s.email, 'type="email" maxlength="254"')}${input('Phone (optional)', 'phone', s.phone, 'maxlength="40"')}${input('Company number, if you’re a limited company', 'companyNumber', s.companyNumber, 'maxlength="20"')
+      }${input('VAT number, only if you’re VAT registered', 'vatNumber', s.vatNumber, 'maxlength="20"')}${area('How to pay you', 'paymentDetails', s.paymentDetails, 600, 'required placeholder="Bank transfer: account name, sort code and account number"')
+      }${input('Days to pay', 'termsDays', s.termsDays ?? 30, 'type="number" min="0" max="365"')}${input('Invoice numbers start with', 'numberPrefix', s.numberPrefix ?? 'INV-', 'maxlength="20"')}${input('Next invoice number', 'nextNumber', s.nextNumber ?? 1, 'type="number" min="1"')}`,
+    `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Save</button>`, async (form) => {
+      await call({ action: 'invoice_settings', ...Object.fromEntries(new FormData(form)) });
+      d.close(); await done('Invoice details saved');
+      then?.();
+    });
+  }
+
+  /** Check, then send: kind 'invoice' or 'reminder'. `again` emails one already sent. */
+  async function openSend(id, kind, again) {
+    const i = findInvoice(id);
+    if (!i) return;
+    if (!data.invoicing.ready && !i.issued) { openSetup(() => openSend(id, kind, again)); return; }
+    const c = client(i.clientId) || {};
+    if (kind === 'invoice' && !i.issued) {
+      if (!i.lines?.length) { openForm('invoice', i, () => openSend(id, kind)); return; }
+      if (!c.billingAddress) { openForm('client', c, () => openSend(id, kind), 'Add this client’s address: every invoice must show it.'); return; }
+    }
+    let r;
+    try { r = await call({ action: 'invoice_review', id, kind }); } catch (err) { window.alertModal?.(err.message); return; }
+    const remind = kind === 'reminder';
+    const body = `<p class="cw-text">${esc([r.number, money(r.totalPence), r.dueDate ? `payment due ${day(r.dueDate)}` : ''].filter(Boolean).join(' · '))}</p>
+      ${r.attached ? `<p style="margin-top:.5rem">${pdfLink(id, 'Check the PDF')}</p>` : ''}
+      ${r.canEmail ? `${input('To', 'to', r.to, 'type="email" required maxlength="254"')}${input('Subject', 'subject', r.subject, 'required maxlength="200"')}${area('Message', 'message', r.message, 5000, 'required').replace('rows="3"', 'rows="9"')}${r.attached ? `<p class="cw-meta" style="margin-top:.5rem">The PDF is attached.${remind || again ? '' : ' Once it’s sent, the invoice can’t be changed, only cancelled.'}</p>` : ''}`
+        : `<p class="cw-empty">To email it from here, verify a sending domain or connect your Gmail or Outlook in Email Studio ▸ Sending.${remind ? '' : ' Or send the PDF yourself.'}</p>`}`;
+    const byHand = !remind && !again ? '<button type="button" class="btn-secondary cw-btn" data-cw-hand>I’ll send the PDF myself</button>' : '';
+    const d = openDialog(remind ? 'Send a payment reminder' : again ? 'Email this invoice again' : 'Send this invoice', body, `${byHand}${spring}${cancelBtn()}${r.canEmail ? `<button type="submit" class="btn-primary cw-btn">${remind ? 'Send reminder' : 'Send invoice'}</button>` : ''}`, async (form) => {
+      const sent = await call({ action: remind ? 'invoice_remind' : 'invoice_send', id, again: !!again, number: r.number, totalPence: r.totalPence, ...Object.fromEntries(new FormData(form)) });
+      d.close(); await done(remind ? 'Reminder sent' : 'Invoice sent', sent.warning);
+    }, true);
+    d.form.querySelector('[data-cw-hand]')?.addEventListener('click', () => d.run(async () => {
+      await call({ action: 'invoice_send', by: 'hand', id, number: r.number, totalPence: r.totalPence });
+      d.close(); await done(`${r.number} is ready and marked as sent`);
+      openIssued(id);
+    }));
+  }
+
+  /** An invoice made here: look, pay, chase or cancel. What the client has can't be edited. */
+  function openIssued(id) {
+    const i = findInvoice(id);
+    if (!i) return;
+    const facts = [INVOICE[i.status], where(i), i.issuedOn ? `Dated ${day(i.issuedOn)}` : '', i.dueDate ? `Payment due ${day(i.dueDate)}` : '', i.emailedAt ? `Emailed to ${i.emailedTo}, ${stamp(i.emailedAt)}` : '', i.reminders ? `Last reminder ${stamp(i.remindedAt)}` : ''].filter(Boolean);
+    const b = (label, what) => `<button type="button" class="btn-secondary cw-btn" data-do="${what}">${label}</button>`;
+    const d = openDialog(`${i.reference}: ${money(i.amountPence)}`, `${facts.map((f) => `<p class="cw-text">${esc(f)}</p>`).join('')}
+      <div class="cw-actions" style="flex-wrap:wrap">${pdfLink(id, 'Open the PDF')}<a class="btn-secondary cw-btn" href="${API}?invoice_pdf=${id}&download=1">Download</a>${i.status === 'sent' ? b('Email it again', 'again') + b('Send reminder', 'remind') + b('Mark as paid', 'paid') : i.status === 'paid' ? b('Mark as not paid', 'sent') : ''}</div>`,
+    `${i.status === 'sent' ? '<button type="button" class="btn-destructive cw-btn" data-do="cancel">Cancel invoice</button>' : ''}${spring}${cancelBtn('Close')}`);
+    d.form.addEventListener('click', async (e) => {
+      const what = e.target.closest('[data-do]')?.dataset.do;
+      if (!what) return;
+      if (what === 'again' || what === 'remind') { d.close(); openSend(id, what === 'remind' ? 'reminder' : 'invoice', what === 'again'); return; }
+      if (what === 'cancel' && !(await window.confirmModal(`Cancel ${i.reference}? It stays in your records as cancelled, and its number isn’t used again. Your client isn’t told, so let them know if they’ve had it. This can’t be undone.`, { title: 'Cancel invoice', confirmLabel: 'Cancel invoice', cancelLabel: 'Keep it' }))) return;
+      d.run(async () => {
+        await call(what === 'cancel' ? { action: 'invoice_cancel', id } : { action: 'invoice_status', id, status: what });
+        d.close(); await done(what === 'cancel' ? 'Invoice cancelled' : what === 'paid' ? 'Marked as paid' : 'Marked as not paid');
+      });
+    });
+  }
+
+  async function loadOlder(draw = true) {
+    try {
+      const r = await fetch(`${API}?older=1`, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error();
+      older = (await r.json()).invoices;
+    } catch { window.alertModal?.('The older invoices couldn’t be loaded. Please try again.'); }
+    if (draw) render();
+  }
+
+  /** `then` runs after a save, and `why` says what is needed for it. */
+  function openForm(kind, item, then, why) {
+    const f = FORMS[kind]; const x = item || {};
+    if (kind === 'invoice' && x.issued) { openIssued(x.id); return; }
+    const back = document.createElement('div');
+    back.className = 'cw-back';
+    back.innerHTML = `<div class="cw-dialog${f.wide ? ' cw-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="cw-dlg-title"><h2 id="cw-dlg-title" class="cw-h">${x.id ? 'Edit' : 'Add'} ${f.noun}</h2>
+      <form>${why ? `<p class="cw-text">${esc(why)}</p>` : ''}${f.body(x)}<p class="cw-empty cw-late" role="alert" data-cw-error></p>
       <div class="cw-actions">${x.id ? '<button type="button" class="btn-destructive cw-btn" data-cw-delete>Delete</button>' : ''}<span style="flex:1"></span>
       <button type="button" class="btn-secondary cw-btn" data-cw-cancel>Cancel</button><button type="submit" class="btn-primary cw-btn">Save</button></div></form></div>`;
     document.body.appendChild(back);
@@ -327,14 +491,16 @@
       if (e.target.name === 'owedBy') syncWaiting();
       if (e.target.name === 'clientId' && form.projectId) form.projectId.innerHTML = projectOptions(form.clientId.value).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
     });
+    f.wire?.(form, x);
     const busy = (on) => form.querySelectorAll('button').forEach((b) => { b.disabled = on; });
     const send = async (body, said) => {
       busy(true); error.textContent = '';
       try { await call(body); } catch (err) { busy(false); error.textContent = err.message; return; }
       close(); window.showToast?.(said, { icon: '✓' }); await refresh();
+      if (body.action !== 'delete') then?.();
     };
     back.querySelector('[data-cw-cancel]').addEventListener('click', close);
-    form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)) }, 'Saved'); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form) || {}) }, 'Saved'); });
     back.querySelector('[data-cw-delete]')?.addEventListener('click', async () => {
       const also = kind === 'client' ? ' Their projects, tasks and invoices will be deleted too.' : kind === 'project' ? ' Its tasks and invoices stay with the client.' : '';
       if (await window.confirmModal(`Delete this ${f.noun}?${also} This can’t be undone.`, { title: `Delete ${f.noun}`, confirmLabel: 'Delete' })) send({ action: 'delete', kind, id: x.id }, 'Deleted');
@@ -377,7 +543,7 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
@@ -389,8 +555,12 @@
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
-    else if (d.cwEdit) { const x = FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
+    else if (d.cwEdit) { const x = d.cwEdit === 'invoice' ? findInvoice(Number(d.id)) : FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
+    else if (d.cwSend) openSend(Number(d.cwSend), 'invoice');
+    else if (d.cwRemind) openSend(Number(d.cwRemind), 'reminder');
+    else if ('cwSetup' in d) openSetup();
+    else if ('cwOlder' in d) loadOlder();
     else if (d.cwMentor) window.routeToAssistantDetail?.(d.cwMentor);
   });
   document.addEventListener('keydown', (e) => {
@@ -409,7 +579,7 @@
     const first = window._clientsInitial; window._clientsInitial = null;
     tab = first ? { task: 'tasks', client: 'clients', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
     dock?.destroy(); dock = null;
-    advice = null; calendar = null; team = null; loadCalendar();
+    advice = null; calendar = null; team = null; older = null; loadCalendar();
     await refresh();
     const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
     // A client is shown with its projects; anything else opens ready to change.

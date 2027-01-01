@@ -7918,6 +7918,7 @@ export const workClients = pgTable("work_clients", {
   contactName: text("contact_name"),
   email: text("email"),
   notes: text("notes"),
+  billingAddress: text("billing_address"),                   // db/z-client-invoicing.sql: printed on invoices
   status: text("status").notNull().default("active"),        // 'active' | 'past'
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -7987,13 +7988,41 @@ export const workInvoices = pgTable("work_invoices", {
   projectId: integer("project_id").references(() => workProjects.id, { onDelete: "set null" }),
   reference: text("reference"),
   amountPence: integer("amount_pence").notNull(),
-  status: text("status").notNull().default("to_send"),       // 'to_send' | 'sent' | 'paid'
+  status: text("status").notNull().default("to_send"),       // 'to_send' | 'sent' | 'paid' | 'cancelled'
   sendOn: date("send_on"),
   dueDate: date("due_date"),
   paidAt: timestamp("paid_at"),
+  // db/z-client-invoicing.sql. issued = the invoice as the client got it, frozen; null = a draft or tracked only.
+  lines: jsonb("lines"),
+  suppliedOn: date("supplied_on"),
+  note: text("note"),
+  issued: jsonb("issued"),
+  issuedAt: timestamp("issued_at"),
+  emailedAt: timestamp("emailed_at"),
+  emailedTo: text("emailed_to"),
+  remindedAt: timestamp("reminded_at"),
+  reminders: integer("reminders").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
   index("work_invoices_org_idx").on(t.organisationId, t.status, t.dueDate),
-  check("work_invoices_status_check", sql`${t.status} IN ('to_send','sent','paid')`),
+  check("work_invoices_status_check", sql`${t.status} IN ('to_send','sent','paid','cancelled')`),
+  uniqueIndex("work_invoices_number_uq").on(t.organisationId, sql`lower(${t.reference})`).where(sql`${t.issued} IS NOT NULL`),
 ]);
+
+// What goes on every invoice the workspace sends its clients (db/z-client-invoicing.sql).
+export const workInvoiceSettings = pgTable("work_invoice_settings", {
+  organisationId: integer("organisation_id").primaryKey().references(() => organisations.id, { onDelete: "cascade" }),
+  businessName: text("business_name").notNull(),
+  legalName: text("legal_name"),
+  address: text("address").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  companyNumber: text("company_number"),
+  vatNumber: text("vat_number"),                             // set = VAT registered
+  paymentDetails: text("payment_details").notNull(),
+  termsDays: integer("terms_days").notNull().default(30),
+  numberPrefix: text("number_prefix").notNull().default("INV-"),
+  nextNumber: integer("next_number").notNull().default(1),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});

@@ -20,8 +20,16 @@
 //   POST { action: 'unlink_contact', contactId }           → { ok }
 //   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
+//   GET  ?older=1                       → { invoices }     (paid over 90 days ago, or cancelled)
+//   GET  ?invoice_pdf=id                → the PDF          (a draft is marked as one)
+//   POST { action: 'invoice_settings', … }                 → { ok }   (owner or admin: what every invoice shows)
+//   POST { action: 'invoice_review', id, kind? }           → the words, number and total the Send dialog opens with
+//   POST { action: 'invoice_send', id, number, totalPence, to, subject, message, by?, again? } → { number, warning? }
+//   POST { action: 'invoice_remind', id, to, subject, message } → { number, warning? }
+//   POST { action: 'invoice_cancel', id }                  → { ok }
 //
-// Nothing here emails a client, raises an invoice or takes a payment.
+// A client is emailed only by invoice_send and invoice_remind (src/utils/client-invoice.ts), from the business's
+// own address, when the user presses Send. Nothing here takes a payment.
 
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { getDb } from '../../db/client';
@@ -32,13 +40,14 @@ import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
 import { loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
+import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../../src/utils/client-invoice';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 import { applyClientCard } from '../../src/utils/client-chat';
 import { findMentor } from '../../src/utils/mentor-provision';
 import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
 import { loadMentorJobs, queueMentorJob, type MentorJobView } from '../../src/utils/mentor-jobs';
 import {
-    deleteItem, isClientWorkEnabled, loadClientWork, loadEmailToday, loadFeedbackToday, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone,
+    deleteItem, isClientWorkEnabled, loadClientWork, loadEmailToday, loadFeedbackToday, paidSince, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone,
 } from '../../src/utils/client-work';
 
 const json = (statusCode: number, body: unknown) => ({ statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
@@ -78,6 +87,16 @@ export default withLambda(async (event) => {
             }
             const q = event.queryStringParameters ?? {};
             if (q.contact) return json(200, { ...await loadContactClient(db, orgId, q.contact), canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+            if (q.older) return json(200, { invoices: await loadOlderInvoices(db, orgId, paidSince()) });
+            if (q.invoice_pdf) {
+                // It shows the business's bank details.
+                if (!WRITE_ROLES.includes(ctx.role) || ctx.impersonation) return json(403, { error: 'You can view this page but not its invoices.' });
+                const { filename, pdf } = await loadInvoicePdf(db, orgId, q.invoice_pdf);
+                return {
+                    statusCode: 200, isBase64Encoded: true, body: pdf.toString('base64'),
+                    headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${q.download ? 'attachment' : 'inline'}; filename="${filename}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
+                };
+            }
             const range = q.from || q.to ? readRange(q.from, q.to) : null;
             if ((q.from || q.to || q.dates) && !range) return json(400, { error: 'Those dates aren’t valid.' });
             if (q.dates) return json(200, { items: datedWork(await loadClientWork(db, orgId, ctx.assistantAccess), range!.first, range!.last, ukToday()) });
@@ -85,7 +104,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, settings] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -96,8 +115,11 @@ export default withLambda(async (event) => {
                 // Its chat sits beside the page. The page works without it.
                 findMentor(db, orgId).catch(() => null),
                 loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
+                loadInvoiceSettings(db, orgId),
             ]);
+            const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
             return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts,
+                invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
                 canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
         }
@@ -114,6 +136,19 @@ export default withLambda(async (event) => {
             const r = await queueMentorJob(db, { orgId, userId: ctx.userId, kind: 'client_advice' });
             return r.ok || r.code === 'RUNNING' ? json(200, { ok: true }) : json(r.status, { error: r.error, code: r.code });
         }
+        if (String(body.action).startsWith('invoice_') && body.action !== 'invoice_status') {
+            // The business's bank details and its clients' inboxes: never support looking in.
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            if (body.action === 'invoice_settings') {
+                if (!['owner', 'admin'].includes(ctx.role)) return json(403, { error: 'Only an owner or admin can change the invoice details.' });
+                await saveInvoiceSettings(db, orgId, body);
+                return json(200, { ok: true });
+            }
+            if (body.action === 'invoice_review') return json(200, await reviewInvoice(db, orgId, body));
+            if (body.action === 'invoice_send') return json(200, await sendInvoice(db, orgId, body));
+            if (body.action === 'invoice_remind') return json(200, await sendReminder(db, orgId, body));
+            if (body.action === 'invoice_cancel') { await cancelInvoice(db, orgId, body); return json(200, { ok: true }); }
+        }
         if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
         if (body.action === 'resubscribe_link') {
             // Made for the business itself, not for support looking in.
@@ -128,8 +163,8 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql hasn't been applied here yet.
-        if ((err?.code ?? err?.cause?.code) === '42P01') return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
+        // db/z-client-work.sql or db/z-client-invoicing.sql hasn't been applied here yet.
+        if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });
     }

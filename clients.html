@@ -1,6 +1,6 @@
 <!-- clients.html — the Clients page: Today, Tasks, Clients, Invoices, Assistants and Advice (view fragment, loaded by
      workspace.html's router). Controller: clients.js (window.initClients). In the side menu only where the
-     client_work feature flag is on. Nothing here emails a client, raises an invoice or takes a payment. -->
+     client_work feature flag is on. A client is emailed only when the user presses Send on an invoice or a reminder. -->
 <style>
   .cw-tabs { display:flex; gap:.25rem; border-bottom:1px solid #e5e7eb; margin-bottom:1.5rem; overflow-x:auto; }
   .cw-tab { padding:.625rem 1rem; min-height:44px; font-size:.875rem; font-weight:700; color:#5c564b; border-bottom:2px solid transparent; white-space:nowrap; cursor:pointer; }
@@ -35,6 +35,15 @@
   .cw-field input, .cw-field select, .cw-field textarea { display:block; width:100%; margin-top:.25rem; padding:.5rem .75rem; min-height:44px; font-size:1rem; font-weight:400; color:#111827; background:#fff; border:1px solid #9ca3af; border-radius:.5rem; }
   .cw-actions { display:flex; gap:.5rem; margin-top:1.25rem; align-items:center; }
   .cw-actions .cw-btn { min-height:44px; padding:.5rem 1rem; font-size:.875rem; }
+  .cw-btns { display:flex; flex-wrap:wrap; gap:.5rem; justify-content:flex-end; }
+  .cw-inv { flex-wrap:wrap; }
+  .cw-inv .cw-main { flex:1 1 12rem; }
+  .cw-wide { max-width:42rem; }
+  .cw-lines { border:0; padding:0; margin:.875rem 0 0; min-width:0; }
+  .cw-line { display:grid; grid-template-columns:1fr 1fr; gap:0 .75rem; align-items:end; padding-bottom:.75rem; border-bottom:1px solid #f3f4f6; margin-bottom:.5rem; }
+  .cw-line-what { grid-column:1 / -1; }
+  .cw-line .cw-btn { min-height:44px; margin-top:.875rem; }
+  @media (min-width:640px) { .cw-line { grid-template-columns:repeat(4,minmax(0,1fr)); } }
   @media (pointer:coarse) { .cw-btn { min-height:44px; } }
 </style>
 <div class="page-wide py-10 pb-20">

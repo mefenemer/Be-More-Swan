@@ -10,6 +10,8 @@ import {
     CLIENT_WORK_FLAG, ClientWorkError, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
 } from '../config/client-work';
+import { readLines, totalsOf } from '../config/client-invoice';
+import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
 import { isFeatureEnabled } from './feature-flags';
 import { EMAIL_ASSISTANT_FLAG, listOwnMailboxes } from './mailboxes';
@@ -20,6 +22,8 @@ const DAY = 86_400_000;
 /** Finished tasks stay listed this long, and paid invoices this long. */
 const DONE_DAYS = 14;
 const PAID_DAYS = 90;
+/** Paid invoices before this are on the Invoices tab's Older list. */
+export const paidSince = (now = new Date()): Date => new Date(now.getTime() - PAID_DAYS * DAY);
 const MAX_ROWS = 1000;
 const MAX_EMAILS = 8;
 
@@ -28,7 +32,7 @@ export const isClientWorkEnabled = (orgId: number): Promise<boolean> => isFeatur
 /** Everything on the page. `access` hides tasks from meetings of an assistant this person can't use. */
 export async function loadClientWork(db: Db, orgId: number, access: AssistantAccess = null, now = new Date()): Promise<ClientWork> {
     const [clients, projects, tasks, invoices] = await Promise.all([
-        db.select({ id: workClients.id, name: workClients.name, contactName: workClients.contactName, email: workClients.email, notes: workClients.notes, status: workClients.status })
+        db.select({ id: workClients.id, name: workClients.name, contactName: workClients.contactName, email: workClients.email, notes: workClients.notes, status: workClients.status, billingAddress: workClients.billingAddress })
             .from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(MAX_ROWS),
         db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent })
             .from(workProjects).where(eq(workProjects.organisationId, orgId)).orderBy(workProjects.id).limit(MAX_ROWS),
@@ -39,8 +43,8 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
             .where(and(eq(workTasks.organisationId, orgId), or(eq(workTasks.status, 'open'), and(eq(workTasks.status, 'done'), gte(workTasks.completedAt, new Date(now.getTime() - DONE_DAYS * DAY))))))
             // Open first, so a long finished list can never push an open task past the limit.
             .orderBy(desc(workTasks.status), desc(workTasks.id)).limit(MAX_ROWS),
-        db.select({ id: workInvoices.id, clientId: workInvoices.clientId, projectId: workInvoices.projectId, reference: workInvoices.reference, amountPence: workInvoices.amountPence, status: workInvoices.status, sendOn: workInvoices.sendOn, dueDate: workInvoices.dueDate })
-            .from(workInvoices).where(and(eq(workInvoices.organisationId, orgId), or(ne(workInvoices.status, 'paid'), gte(workInvoices.paidAt, new Date(now.getTime() - PAID_DAYS * DAY)))))
+        db.select(INVOICE_COLUMNS)
+            .from(workInvoices).where(and(eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'), or(ne(workInvoices.status, 'paid'), gte(workInvoices.paidAt, paidSince(now)))))
             .orderBy(desc(workInvoices.id)).limit(MAX_ROWS),
     ]);
     return {
@@ -158,9 +162,10 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
         const saved = await upsert(tx, workProjects, orgId, id, { ...v, hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
         if (id) {
             // A project moved to another client takes its tasks and invoices with it.
-            for (const t of [workTasks, workInvoices] as any[]) {
-                await tx.update(t).set({ clientId: v.clientId }).where(and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`));
-            }
+            // An invoice already sent stays with the client it went to, and leaves the project instead.
+            const moved = (t: any) => and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`);
+            await tx.update(workInvoices).set({ projectId: null }).where(and(moved(workInvoices), sql`${workInvoices.issued} IS NOT NULL`));
+            for (const t of [workTasks, workInvoices] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
         }
         return saved;
     });
@@ -186,11 +191,30 @@ export async function setTaskDone(db: Db, orgId: number, b: Body, access: Assist
 
 export async function saveInvoice(db: Db, orgId: number, b: Body): Promise<number> {
     const id = cleanId(b.id);
-    const v = readInvoice(b);
+    const lines = b.lines === undefined || b.lines === null ? null : readLines(b.lines, !!(await loadInvoiceSettings(db, orgId))?.vatNumber);
+    const v = readInvoice(lines ? { ...b, amount: totalsOf(lines).totalPence / 100 } : b);
     const owner = await resolveOwner(db, orgId, v.clientId, v.projectId);
+    if (id) {
+        const [old] = await db.select({ ...INVOICE_COLUMNS }).from(workInvoices).where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId))).limit(1);
+        if (!old) throw new ClientWorkError(GONE, 404);
+        if (old.issued) {
+            // Sent from here: what the client has can't change, only whether it is paid.
+            const same = !lines && owner.clientId === old.clientId && owner.projectId === old.projectId && v.amountPence === old.amountPence && v.reference === old.reference && v.dueDate === old.dueDate && v.sendOn === old.sendOn;
+            if (!same || v.status === 'to_send') throw new ClientWorkError('This invoice has already been sent, so it can’t be changed. Cancel it and make a new one.', 409);
+            await setInvoiceStatus(db, orgId, { id, status: v.status });
+            return id;
+        }
+        if (!lines && old.lines && v.amountPence !== old.amountPence) throw new ClientWorkError('This invoice’s amount comes from its lines. Open it on the Invoices tab to change them.');
+    }
     // paid_at is when it was first marked paid; an edit afterwards keeps it.
     const paidAt = v.status === 'paid' ? (id ? sql`coalesce(${workInvoices.paidAt}, now())` : new Date()) : null;
-    return upsert(db, workInvoices, orgId, id, { ...v, ...owner, paidAt });
+    const values = { ...v, ...owner, paidAt, ...(lines ? { lines } : {}) };
+    if (!id) return upsert(db, workInvoices, orgId, null, values);
+    // Issued in the meantime (client-invoice.ts): leave it as the client got it.
+    const [row] = await db.update(workInvoices).set({ ...values, updatedAt: new Date() })
+        .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId), sql`${workInvoices.issued} IS NULL`)).returning({ id: workInvoices.id });
+    if (!row) throw new ClientWorkError('This invoice has just been sent, so it can’t be changed.', 409);
+    return row.id;
 }
 
 /** The Today view's "Mark as sent" and "Mark as paid". */
@@ -199,7 +223,7 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
     if (!id) throw new ClientWorkError(GONE, 404);
     if (b.status !== 'sent' && b.status !== 'paid') throw new ClientWorkError('That option isn’t one of the choices.');
     const [row] = await db.update(workInvoices).set({ status: b.status, paidAt: b.status === 'paid' ? new Date() : null, updatedAt: new Date() })
-        .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId))).returning({ id: workInvoices.id });
+        .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'))).returning({ id: workInvoices.id });
     if (!row) throw new ClientWorkError(GONE, 404);
 }
 
@@ -218,6 +242,13 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
         if (kept) return;
     }
     await db.transaction(async (tx: Db) => {
+        // A sent invoice is a business record: it is cancelled, never deleted, and its client is kept with it.
+        if (b.kind === 'client' || b.kind === 'invoice') {
+            // Locked first, so one being issued at this moment is seen.
+            const sent = (await tx.select({ issued: INVOICE_COLUMNS.issued }).from(workInvoices)
+                .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
+            if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
+        }
         // Its contacts stay in the Audience, without the Client tag.
         if (b.kind === 'client') await untagContacts(tx, orgId, await contactIdsOf(tx, orgId, id));
         const [row] = await tx.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });
