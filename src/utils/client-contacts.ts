@@ -67,6 +67,24 @@ export async function loadLinkedContacts(db: Db, orgId: number): Promise<LinkedC
     return rows.map((r: any) => ({ id: r.id, clientId: r.clientId, status: r.status, name: fullName(r) || r.email }));
 }
 
+/** Each address that belongs to one client, its own or a linked contact's. One used by two clients is left out. */
+export async function clientsByEmail(db: Db, orgId: number): Promise<Map<string, number>> {
+    const [own, linked] = await Promise.all([
+        db.select({ email: workClients.email, clientId: workClients.id }).from(workClients).where(eq(workClients.organisationId, orgId)),
+        db.select({ email: audienceContacts.email, clientId: workClientContacts.clientId }).from(workClientContacts).innerJoin(audienceContacts, eq(audienceContacts.id, workClientContacts.contactId))
+            .where(and(eq(workClientContacts.organisationId, orgId), eq(audienceContacts.organisationId, orgId))),
+    ]);
+    const out = new Map<string, number>(); const shared = new Set<string>();
+    for (const r of [...own, ...linked]) {
+        const email = normaliseEmail(r.email);
+        if (!email) continue;
+        if (out.has(email) && out.get(email) !== r.clientId) shared.add(email);
+        out.set(email, r.clientId);
+    }
+    shared.forEach((e) => out.delete(e));
+    return out;
+}
+
 async function readContact(db: Db, orgId: number, contactId: unknown, lock = false) {
     const id = cleanId(contactId);
     if (!id) throw new ClientWorkError(NO_CONTACT, 404);

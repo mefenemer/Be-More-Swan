@@ -96,7 +96,7 @@
   function eventRow(e, withDay) {
     const when = [withDay ? day(e.date) : '', !e.start ? 'All day' : e.source === 'notes' ? clock(e.start) : `${clock(e.start)} to ${clock(e.end)}`].filter(Boolean).join(', ');
     const link = /^https:\/\//i.test(e.joinUrl || '') ? `<a class="btn-secondary cw-btn" href="${esc(e.joinUrl)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(`Join: ${e.title}`)}">Join</a>` : '';
-    return `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(e.title)}</span><p class="cw-meta">${esc([when, FROM[e.source], e.place, e.noteTaker ? 'Note Taker is joining' : ''].filter(Boolean).join(' · '))}</p></div>${link}</div>`;
+    return `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(e.title)}</span><p class="cw-meta">${esc([when, FROM[e.source], (client(e.clientId) || {}).name, e.place, e.noteTaker ? 'Note Taker is joining' : ''].filter(Boolean).join(' · '))}</p></div>${link}</div>`;
   }
 
   function calendarBody() {
@@ -124,6 +124,7 @@
     } catch { calendar = { state: 'failed' }; }
     const el = document.getElementById('cw-calendar');
     if (el) el.innerHTML = calendarBody();
+    if (tab === 'clients' && data && !document.querySelector('.cw-back')) render();
   }
 
   function feedbackCard() {
@@ -139,6 +140,18 @@
   function audience(clientId) {
     return (data.contacts || []).filter((p) => p.clientId === clientId).map((p) => `<div class="cw-row"><div class="cw-main"><p class="cw-meta">${esc(`In your Audience: ${p.name}, ${STATE[p.status] || 'can’t be emailed'}`)}</p></div>${
       p.status === 'unsubscribed' ? btn('Ask to re-subscribe', `data-cw-again="${p.id}" aria-label="${esc(`Ask ${p.name} to re-subscribe`)}"`) : ''}</div>`).join('');
+  }
+
+  /** Coming up with this client: a booking by them, or an event with their name in it. Matched here, never saved. */
+  function meetings(c) {
+    if (!calendar || !calendar.today) return '';
+    const theirs = [...calendar.today, ...calendar.week].filter((e) => (e.clientId ? e.clientId === c.id : e.source !== 'busy' && inWords(e.title).some((x) => x.id === c.id)));
+    return theirs.length ? `<h3 class="cw-sub">Meetings in the next 7 days</h3>${theirs.map((e) => eventRow(e, true)).join('')}` : '';
+  }
+  function linkedWork(c) {
+    const all = (data.linked || []).filter((l) => l.clientId === c.id);
+    return all.length ? `<h3 class="cw-sub">From your assistants</h3>${all.slice(0, 5).map((l) => `<div class="cw-row"><div class="cw-main"><span class="cw-title">${esc(l.title)}</span><p class="cw-meta">${esc(stamp(l.at))}</p></div>${data.canEdit ? btn('Unlink', `data-cw-unlink="${esc(l.key)}" aria-label="${esc(`Unlink: ${l.title}`)}"`) : ''}</div>`).join('')}${
+      all.length > 5 ? `<p class="cw-meta">${all.length - 5} earlier. See them by month on the Reports tab.</p>` : ''}` : '';
   }
 
   const views = {
@@ -178,7 +191,7 @@
           const rate = p.feePence !== null && p.hoursSpent ? `${money(Math.round(p.feePence / p.hoursSpent))} an hour${p.status === 'done' ? '' : ' so far'}` : '';
           return `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc([PROJECT[p.status], p.dueDate ? `Due ${day(p.dueDate)}` : '', p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hours` : '', rate].filter(Boolean).join(' · '))}</p></div></div>`;
         }).join('');
-        return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}`,
+        return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${meetings(c)}${linkedWork(c)}`,
           `<div class="flex gap-2">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
       }).join('');
     },
@@ -201,16 +214,31 @@
   };
 
   // ── Assistants: what the team is doing, from the same three feeds as the dashboard ──────────
-  const TEAM_FEEDS = { stream: 'dashboard-action-stream', recent: 'dashboard-recent-work', booked: 'dashboard-agenda' };
+  const TEAM_FEEDS = { stream: 'dashboard-action-stream', recent: 'client-work?work=1', booked: 'dashboard-agenda' };
   const when = (iso) => `${day(new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }))}, ${clock(iso)}`;
-  /** Clients whose full name is in the words of the item. Work carries no client, so this is the only link there is. */
-  function named(text) {
+  /** Clients whose full name is in the words of the item. A hint only: a link is what the user picks. */
+  function inWords(text) {
     const words = ` ${String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
     return data.clients.filter((c) => {
       const n = c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
       return n.length > 2 && words.includes(` ${n} `);
-    }).map((c) => `Mentions ${c.name}`);
+    });
   }
+  const named = (text) => inWords(text).map((c) => `Mentions ${c.name}`);
+  /** Finished work, with the client it is for. */
+  function doneRow(i) {
+    const pick = data.canEdit && data.clients.length ? `<select class="cw-pick" data-cw-link="${esc(i.key)}" data-assistant="${Number(i.assistantId)}" aria-label="${esc(`Client for: ${i.description}`)}">${[['', 'No client'], ...data.clients.map((c) => [c.id, c.name])].map(([v, l]) => `<option value="${v}" ${v === (i.clientId || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '';
+    const who = i.clientId ? (pick ? [] : [(client(i.clientId) || {}).name]) : named(i.description);
+    return `<div class="cw-row cw-inv"><div class="cw-main"><p class="cw-title">${esc(i.description)}</p><p class="cw-meta">${esc([i.assistantName, when(i.createdAt), ...who].filter(Boolean).join(' · '))}</p></div><div class="cw-btns">${pick}${openAssistant(i)}</div></div>`;
+  }
+  async function linkWork(key, assistantId, clientId, el) {
+    el.disabled = true;
+    try { await call({ action: 'link_work', key, assistantId, clientId }); window.showToast?.(clientId ? `Linked to ${(client(clientId) || {}).name}` : 'No longer linked to a client', { icon: '✓' }); }
+    catch (err) { window.alertModal?.(err.message); }
+    await refresh();
+    if (tab === 'assistants') { await loadTeam(); [...document.querySelectorAll('[data-cw-link]')].find((x) => x.dataset.cwLink === key)?.focus(); }
+  }
+  document.addEventListener('change', (e) => { const el = e.target; if (data && el.matches?.('[data-cw-link]')) linkWork(el.dataset.cwLink, Number(el.dataset.assistant), el.value ? Number(el.value) : null, el); });
   const workRow = (title, meta, text, action = '') => `<div class="cw-row"><div class="cw-main"><p class="cw-title">${esc(title)}</p><p class="cw-meta">${esc([...meta, ...named(text)].filter(Boolean).join(' · '))}</p></div>${action}</div>`;
   const openAssistant = (x) => (x.assistantId ? `<button type="button" class="btn-secondary cw-btn" data-cw-assistant="${Number(x.assistantId)}" aria-label="${esc(`Open ${x.assistantName || 'this assistant'}`)}">Open</button>` : '');
 
@@ -220,7 +248,7 @@
     return `<div class="cw-grid">${[
       card('Working on now', part('stream', (s) => s.working.map((w) => workRow(w.label, [w.assistantName, `Since ${when(w.since)}`], w.label)), 'Nothing in progress right now.')),
       card('Waiting for your OK', part('stream', (s) => s.attention.map((a) => workRow(a.title, [a.assistantName, a.when ? `Planned for ${when(a.when)}` : ''], `${a.title} ${a.preview || ''}`)), 'Nothing is waiting for you.'), '<button type="button" class="btn-secondary cw-btn" data-cw-review>Open Review</button>'),
-      card('Done in the last 7 days', part('recent', (r) => r.items.map((i) => workRow(i.description, [i.assistantName, when(i.createdAt)], i.description, openAssistant(i))), 'Nothing finished in the last 7 days.')),
+      card('Done in the last 14 days', part('recent', (r) => r.items.map(doneRow), 'Nothing finished in the last 14 days.') + (team.recent?.unread?.length ? empty(`Couldn’t be read just now: ${team.recent.unread.map(esc).join(', ')}.`) : '')),
       card('Booked for the next 7 days', part('booked', (b) => b.items.map((i) => workRow(i.label, [i.assistantName, when(i.at)], i.label)), 'Nothing is booked to go out.')
         + (team.booked && team.booked.total > team.booked.items.length ? `<p class="cw-meta">${team.booked.total - team.booked.items.length} more in your calendar.</p>` : ''), toCalendar),
     ].join('')}</div><div style="margin-top:1rem">${feedbackCard()}</div>`;
@@ -283,6 +311,7 @@
       const line = [c.tasks ? `${many(c.tasks, 'task')} done` : '', c.hoursLogged ? many(c.hours, 'hour') : '', c.inPence || c.payments.length ? `${money(c.inPence)} in` : '', c.owedPence ? `${money(c.owedPence)} owed now` : ''].filter(Boolean).join(' · ');
       const detail = list('Work done', c.done.filter((d) => !d.theirs).map((d) => [d.title, [d.project, day(d.on)].filter(Boolean).join(' · ')]))
         + list('Received from others', c.done.filter((d) => d.theirs).map((d) => [d.title, [d.project, day(d.on)].filter(Boolean).join(' · ')]))
+        + list('From your assistants', c.work.map((x) => [x.title, day(x.on)]))
         + list('Hours', c.projects.map((p) => [p.name, many(p.hours, 'hour')]))
         + list('Money in', c.payments.map((p) => [money(p.pence), [p.reference, day(p.on), p.refundedPence ? `after ${money(p.refundedPence)} refunded` : ''].filter(Boolean).join(' · ')]));
       const head = `<div class="cw-main"><h3 class="cw-title">${esc(c.name)}</h3><p class="cw-meta">${esc(line || 'Nothing finished')}${c.overduePence ? ` · <span class="cw-late">${esc(`${money(c.overduePence)} overdue`)}</span>` : ''}</p></div>`;
@@ -620,7 +649,7 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
@@ -631,6 +660,7 @@
     else if ('cwAdviceGet' in d) askAdvice(el);
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
+    else if (d.cwUnlink) linkWork(d.cwUnlink, null, null, el);
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
     else if (d.cwEdit) { const x = d.cwEdit === 'invoice' ? findInvoice(Number(d.id)) : FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');

@@ -40,6 +40,8 @@ export interface ReportRows {
     /** Finished tasks. */
     tasks: Array<{ id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; completedAt: Date | null }>;
     invoices: Array<{ id: number; clientId: number; reference: string | null; amountPence: number; status: string; dueDate: string | null; paidAt: Date | null; cardPayments: CardPayment[] }>;
+    /** Assistants' work linked to a client. */
+    work?: Array<{ clientId: number; title: string; at: string }>;
 }
 
 interface Payment { reference: string | null; pence: number; on: string; refundedPence: number }
@@ -59,6 +61,7 @@ export interface ClientReport extends Totals {
     done: Array<{ title: string; project: string | null; on: string; theirs: boolean }>;
     projects: Array<{ name: string; hours: number }>;
     payments: Payment[];
+    work: Array<{ title: string; on: string }>;
 }
 export interface MonthReport { month: string; total: Totals & { owedPence: number; overduePence: number }; before: Totals; clients: ClientReport[] }
 
@@ -74,9 +77,11 @@ export function buildReport(rows: ReportRows, month: string, today: string): Mon
             .filter((p) => p.changes.length).map((p) => ({ name: p.name, hours: round2(sum(p.changes, (h) => h.hours)) }));
         const invoices = rows.invoices.filter((i) => i.clientId === id);
         const payments = invoices.flatMap(paymentsOf).filter((p) => p.on.startsWith(m)).sort((a, b) => a.on.localeCompare(b.on));
+        const work = (rows.work ?? []).filter((w) => w.clientId === id).map((w) => ({ title: w.title, on: ukToday(new Date(w.at)) }))
+            .filter((w) => w.on.startsWith(m)).sort((a, b) => a.on.localeCompare(b.on));
         const owed = invoices.filter((i) => i.status === 'sent');
         return {
-            id, name, done, projects, payments,
+            id, name, done, projects, payments, work,
             tasks: done.filter((t) => !t.theirs).length, received: done.filter((t) => t.theirs).length,
             hours: round2(sum(projects, (p) => p.hours)), hoursLogged: projects.length > 0, inPence: sum(payments, (p) => p.pence),
             owedPence: sum(owed, (i) => i.amountPence), overduePence: sum(owed.filter((i) => i.dueDate && i.dueDate < today), (i) => i.amountPence),
@@ -92,7 +97,7 @@ export function buildReport(rows: ReportRows, month: string, today: string): Mon
         month, before: totals(everyone(addMonths(month, -1))),
         total: { ...totals(all), owedPence: sum(all, (c) => c.owedPence), overduePence: sum(all, (c) => c.overduePence) },
         // Anyone with something to show, the most money in first.
-        clients: all.filter((c) => c.done.length || c.projects.length || c.payments.length || c.owedPence)
+        clients: all.filter((c) => c.done.length || c.projects.length || c.payments.length || c.work.length || c.owedPence)
             .sort((a, b) => Number(a.id === null) - Number(b.id === null) || b.inPence - a.inPence || b.hours - a.hours || a.name.localeCompare(b.name)),
     };
 }

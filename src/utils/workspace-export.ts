@@ -96,6 +96,7 @@ export const WORKSPACE_TABLES: Record<string, any> = {
     // The Clients page: their own clients, projects, tasks and invoices to send or chase.
     clients: s.workClients,
     clientContacts: s.workClientContacts,
+    clientLinkedWork: s.workClientItems,
     clientProjects: s.workProjects,
     clientTasks: s.workTasks,
     clientInvoices: s.workInvoices,

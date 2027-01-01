@@ -17,6 +17,8 @@ import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, 
 import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { ukToday } from '../src/config/client-work';
+import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
+import { clientsByEmail } from '../src/utils/client-contacts';
 import { loadReport } from '../src/utils/client-report';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
@@ -42,7 +44,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -349,6 +351,55 @@ async function main() {
             const old = await loadReport(db, D, null, r.months[3]);
             assert.deepStrictEqual([old.total.inPence, old.total.tasks, old.total.owedPence], [0, 0, 8_000]);
             assert.strictEqual((await loadReport(db, E, null, month)).clients.length, 0);
+        });
+        await check('work is linked to one client, moved, unlinked, and kept to its workspace and assistant', async () => {
+            const at = new Date();
+            const deps = {
+                loadTeam: async () => [{ id: 7, name: 'Nia' }, { id: 8, name: 'Sol' }],
+                recentWorkFor: async (_d: any, org: number, a: any) => (org === A && a.id === 7 ? [
+                    { id: `rec-ok-${rec.id}`, description: 'You approved the meeting: Kick-off.', createdAt: at }, { id: `rec-${rec.id}`, description: 'Wrote up a meeting: Kick-off.', createdAt: new Date(at.getTime() - 9e5) },
+                ] : []),
+            } as any;
+            const key = `rec-${rec.id}`; const go = (b: any, org = A, access: any = null) => linkWork(db, org, { key, assistantId: 7, ...b }, access, deps);
+            const [t] = await sql`INSERT INTO work_tasks (organisation_id, title, source, meeting_record_id, meeting_text) VALUES (${A}, 'Link me', 'meeting', ${rec.id}, 'Link me') RETURNING id`;
+            const taskClient = async () => (await sql`SELECT client_id FROM work_tasks WHERE id = ${t.id}`)[0].client_id;
+            await assert.rejects(go({ clientId: client }, B), /could not be found/);
+            await assert.rejects(go({ clientId: client }, A, [8]), /could not be found/);
+            await assert.rejects(go({ clientId: client, key: 'rec-999999' }), /could not be found/);
+            await go({ clientId: client });
+            assert.strictEqual(await taskClient(), client, 'the meeting’s task goes with it');
+            const w = await loadWork(db, A, null, deps);
+            assert.deepStrictEqual(w.items.map((i) => [i.key, i.clientId, i.description]), [[key, client, 'You approved the meeting: Kick-off.']]);
+            await go({ clientId: other });
+            assert.deepStrictEqual([await taskClient(), (await loadLinkedItems(db, A, null)).map((l) => l.clientId)], [other, [other]]);
+            assert.strictEqual((await loadLinkedItems(db, A, [8])).length, 0);
+            assert.strictEqual((await loadReport(db, A, null, ukToday().slice(0, 7))).clients.find((c) => c.id === other)!.work.length, 1);
+            await assert.rejects(go({ clientId: null }, A, [8]), /could not be found/);
+            await go({ clientId: null }, B);
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1);
+            await go({ clientId: null });
+            assert.deepStrictEqual([(await loadLinkedItems(db, A, null)).length, await taskClient()], [0, null]);
+            await go({ clientId: client });
+            assert.strictEqual(await taskClient(), client, 'it can be linked again');
+            await go({ clientId: null });
+        });
+        await check('an approved meeting named after one client is theirs, with its tasks', async () => {
+            const cl = await saveClient(db, A, { name: 'Quayside Yoga', email: 'Hi@Quay.test' });
+            const [m] = await sql`INSERT INTO assistant_records (organisation_id, ai_assistant_id, record_type, title, data) VALUES (${A}, 7, 'meeting', 'Quayside Yoga: monthly call', '{}') RETURNING id`;
+            assert.strictEqual(await addMeetingTasks(db, A, m.id, [{ description: 'Send timetable' }]), 1);
+            assert.strictEqual((await loadClientWork(db, A)).tasks.find((t) => t.title === 'Send timetable')!.clientId, cl);
+            assert.deepStrictEqual((await loadLinkedItems(db, A, null)).map((l) => [l.key, l.clientId]), [[`rec-${m.id}`, cl]]);
+            assert.strictEqual((await clientsByEmail(db, A)).get('hi@quay.test'), cl);
+            // Unlinked by hand: sending the meeting again leaves it so.
+            await linkWork(db, A, { key: `rec-${m.id}`, clientId: null }, null);
+            await addMeetingTasks(db, A, m.id, [{ description: 'Send timetable' }, { description: 'Book hall' }]);
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 0);
+            assert.deepStrictEqual((await loadClientWork(db, A)).tasks.filter((t) => ['Send timetable', 'Book hall'].includes(t.title)).map((t) => t.clientId), [null, null]);
+            const [q] = await sql`INSERT INTO assistant_records (organisation_id, ai_assistant_id, record_type, title, data) VALUES (${A}, 7, 'meeting', 'Quayside Yoga hello', '{}') RETURNING id`;
+            await addMeetingTasks(db, A, q.id, []);
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1, 'a meeting with no tasks is linked too');
+            await saveClient(db, A, { name: 'Quayside Two', email: 'hi@quay.test' });
+            assert.ok(!(await clientsByEmail(db, A)).has('hi@quay.test'));
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

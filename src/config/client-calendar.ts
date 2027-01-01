@@ -13,9 +13,11 @@ export interface CalendarItem {
     place: string | null; joinUrl: string | null; source: CalendarSource;
     /** The Note Taker is booked to join this call. */
     noteTaker: boolean;
+    /** A booking by someone who is a client. */
+    clientId?: number;
 }
 /** One thing before it is placed on a day. Dates (all-day) are first and last day, both included. */
-export interface CalendarEntry { title: string; start: Date | null; end: Date | null; firstDay: string; lastDay: string; place: string | null; joinUrl: string | null; source: CalendarSource; noteTaker?: boolean }
+export interface CalendarEntry { title: string; start: Date | null; end: Date | null; firstDay: string; lastDay: string; place: string | null; joinUrl: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number }
 
 export const CALENDAR_DAYS = 7;
 const DAY = 86_400_000;
@@ -59,7 +61,7 @@ const text = (v: unknown, max: number): string | null => (typeof v === 'string' 
 const placeOf = (v: unknown): string | null => { const t = text(v, 200); return t && !/^https?:\/\//i.test(t) ? t : null; };
 
 /** An entry with a start and end time. Ending at midnight doesn't count as the next day. */
-export function timed(e: { title: string; start: Date; end: Date; place?: string | null; joinUrl?: string | null; source: CalendarSource; noteTaker?: boolean }): CalendarEntry | null {
+export function timed(e: { title: string; start: Date; end: Date; place?: string | null; joinUrl?: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number }): CalendarEntry | null {
     if (!Number.isFinite(e.start.getTime()) || !Number.isFinite(e.end.getTime())) return null;
     const last = e.end > e.start ? new Date(e.end.getTime() - 1) : e.start;
     return { place: null, joinUrl: null, ...e, firstDay: ukDate(e.start), lastDay: ukDate(last) };
@@ -128,7 +130,7 @@ function withVisits(entries: CalendarEntry[]): CalendarEntry[] {
 
 const itemOn = (e: CalendarEntry, date: string): CalendarItem => ({
     title: e.title, start: e.start?.toISOString() ?? null, end: e.end?.toISOString() ?? null, date,
-    place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker || e.source === 'notes',
+    place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker || e.source === 'notes', ...(e.clientId ? { clientId: e.clientId } : {}),
 });
 /** By day, all-day first, then by time. */
 const inOrder = (a: CalendarItem, b: CalendarItem): number => a.date.localeCompare(b.date) || (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title);

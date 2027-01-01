@@ -118,6 +118,7 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('never', 'Note Taker bot bookkeeping (meeting-bot-db.ts): which calls a bot was sent to, its state and charge. The minutes themselves are meeting records the Note Taker owns', ['meeting_bots']),
     ...group('never', 'Which Audience contacts belong to which client (client-contacts.ts): people\'s details, shown only on the Audience and Clients pages', ['work_client_contacts']),
     ...group('never', 'What the business prints on its own invoices: its address, VAT number and how to pay, with the bank details (client-invoice.ts)', ['work_invoice_settings']),
+    ...group('never', 'Which client a piece of assistants\' work is for (client-items.ts): the Mentor reads the work itself from the activity feed', ['work_client_items']),
     ...group('never', 'LinkedIn Company Page comments: words typed by people outside the workspace (no names are kept). Read only by the Social Media assistant\'s own chat and Engagement tab (Replies) (page-comments.ts)', ['page_comments']),
     ...group('never', 'Secrets and connection credentials', [
         'vault_secrets', 'api_keys', 'system_connections', 'workspace_integrations', 'stripe_connect_accounts',
