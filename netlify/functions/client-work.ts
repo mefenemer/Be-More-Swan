@@ -3,7 +3,7 @@
 // off for the workspace → 404 { code: 'off' }, so the side-menu item stays hidden.
 //
 //   GET  ?check=1                       → { on: true }
-//   GET                                 → { clients, projects, tasks, invoices, today, email, feedback, canEdit }
+//   GET                                 → { clients, projects, tasks, invoices, today, email, feedback, mentor, canEdit }
 //   POST { action: 'save_client' | 'save_project' | 'save_task' | 'save_invoice', id?, … } → { id }
 //   POST { action: 'task_done', id, done }                 → { ok }
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
@@ -12,6 +12,7 @@
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
 //   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
+//   POST { action: 'apply_chat', items }                   → { ok }   (the Business Mentor's card; src/utils/client-chat.ts)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //
 // Nothing here emails a client, raises an invoice or takes a payment.
@@ -24,6 +25,8 @@ import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
+import { applyClientCard } from '../../src/utils/client-chat';
+import { findMentor } from '../../src/utils/mentor-provision';
 import { NOTHING_TO_ADVISE_ON } from '../../src/utils/client-advice';
 import { loadMentorJobs, queueMentorJob, type MentorJobView } from '../../src/utils/mentor-jobs';
 import {
@@ -36,7 +39,7 @@ const WRITE_ROLES = ['owner', 'admin', 'member'];
 
 const ACTIONS: Record<string, (db: any, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number | void>> = {
     save_client: saveClient, save_project: saveProject, save_task: saveTask, save_invoice: saveInvoice,
-    task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem,
+    task_done: setTaskDone, invoice_status: setInvoiceStatus, delete: deleteItem, apply_chat: applyClientCard,
 };
 
 /** The newest advice, whether more is being written, and why the last try failed (only if nothing newer worked). */
@@ -72,7 +75,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback] = await Promise.all([
+            const [work, email, feedback, mentor] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -80,8 +83,12 @@ export default withLambda(async (event) => {
                 ['owner', 'admin'].includes(ctx.role)
                     ? loadFeedbackToday(db, orgId).catch((err) => { console.error('[client-work] review unreadable (non-fatal)', err); return null; })
                     : null,
+                // Its chat sits beside the page. The page works without it.
+                findMentor(db, orgId).catch(() => null),
             ]);
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback,
+                mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
+                canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
         }
 
         if (!WRITE_ROLES.includes(ctx.role)) return json(403, { error: 'You can view this page but not change it.' });

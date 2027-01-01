@@ -3707,6 +3707,21 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     });
   });
 
+  // Clients, projects, tasks and invoices (src/config/client-chat.ts), rebuilt by the server from the rows.
+  register('client_work_proposal', (ui, esc) => {
+    const items = Array.isArray(ui.items) ? ui.items : [];
+    if (!items.length) return null;
+    const rows = items.map((i) => `<li class="break-words"><p class="text-xs font-bold text-gray-900">${i.op === 'change' ? 'Change' : 'Add'} ${esc(String(i.kind))}: ${esc(String(i.title || ''))}</p>${
+      (Array.isArray(i.lines) ? i.lines : []).map((l) => `<p class="text-xs text-gray-700 mt-0.5"><span class="font-semibold">${esc(String(l.label))}:</span> ${esc(String(l.to))}${l.from ? ` <span class="text-gray-500">(was ${esc(String(l.from))})</span>` : ''}</p>`).join('')}</li>`).join('');
+    return mentorCard(esc, {
+      eyebrow: 'Clients', summary: ui.summary, why: null, bodyHtml: `<ul class="mt-2 space-y-2">${rows}</ul>`,
+      goLabel: items.length > 1 ? `Save these ${items.length}` : 'Save this', eventName: 'mentor:clientWork',
+      detail: { items: items.map(({ op, kind, id, fields }) => ({ op, kind, id, fields })) },
+      doneText: 'Saved to your Clients page.',
+      note: items.some((i) => i.kind === 'invoice') ? 'This only keeps a record. No invoice or email is sent to your client.' : '',
+    });
+  });
+
   // Both chat windows a card can sit in: workspace.html's #chat-modal and assistant-chat-modal.js.
   function closeChatWindows() {
     window.closeAssistantChatModal?.();

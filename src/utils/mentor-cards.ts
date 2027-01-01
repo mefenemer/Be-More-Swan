@@ -26,7 +26,7 @@
 //                             "close" card is rebuilt from the row (closeCommitmentCard).
 //   mentor_draft_request (Phase 3) → generate-post.ts, as "Create a Post" does (src/utils/mentor-draft-request.ts)
 // The clicks are window.MentorApply (src/components/mentor-apply.js), shared by chat, the Suggestions tab and
-// Inbox "Needs you". Every gap card carries a "why" — the evidence it's based on (§3.13). A gap card
+// Inbox "Needs you". The Clients page's card (client_work_proposal) is src/config/client-chat.ts. Every gap card carries a "why" — the evidence it's based on (§3.13). A gap card
 // without one is dropped.
 
 import { mentorSetupFieldPromptLine } from './chat-setup-field';

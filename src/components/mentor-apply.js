@@ -22,6 +22,7 @@
  *   mentor_commitments      → mentor.ts commitments_add / commitment_close — the Results tab's Commitments list (Phase 3)
  *   mentor_draft_request    → generate-post.ts, exactly as "Create a Post" on that assistant's Posts tab, with the
  *                             suggestion's id so the draft carries "Requested by" the Mentor (Phase 3)
+ *   client_work_proposal    → client-work.ts apply_chat — the Clients page's own saves, all of the card or none
  *   reviewNow               → mentor.ts review_now — "Review my week now" on the Results tab
  *
  * Every function resolves to nothing or throws an Error whose message is for the user. After a write it
@@ -164,6 +165,11 @@
     document.dispatchEvent(new CustomEvent('assistant:postsChanged', { detail: { assistantId: Number(assistantId) } }));
     return { jobId: r && r.jobId };
   }
+  async function clientWork(items) {
+    await post('/.netlify/functions/client-work', { action: 'apply_chat', items });
+    window._calForget?.(); // the menu Calendar shows these too
+    document.dispatchEvent(new CustomEvent('clients:changed'));
+  }
   async function reviewNow() {
     const r = await post('/.netlify/functions/mentor', { action: 'review_now' });
     document.dispatchEvent(new CustomEvent('mentor:changed', { detail: { op: 'review_now' } }));
@@ -183,5 +189,5 @@
     throw new Error('This suggestion has nothing to apply here.');
   }
 
-  window.MentorApply = { businessProfile, products, removeProducts, updateProduct, setupAnswer, support, decide, applyCard, strategySave, strategyApprove, strategyDraft, research, jobStatus, commitmentsAdd, commitmentClose, draftRequest, reviewNow };
+  window.MentorApply = { businessProfile, products, removeProducts, updateProduct, setupAnswer, support, decide, applyCard, strategySave, strategyApprove, strategyDraft, research, jobStatus, commitmentsAdd, commitmentClose, draftRequest, clientWork, reviewNow };
 })();

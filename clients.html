@@ -7,7 +7,8 @@
   .cw-tab[aria-selected="true"] { color:#1f1e1b; border-bottom-color:#d6006b; }
   .cw-tab:focus-visible, .cw-link:focus-visible { outline:2px solid #047857; outline-offset:-2px; }
   .cw-grid { display:grid; gap:1rem; grid-template-columns:minmax(0,1fr); }
-  @media (min-width:1024px) { .cw-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; } }
+  #cw-work { container-type:inline-size; }
+  @container (min-width:720px) { .cw-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; } }
   .cw-card { background:#fff; border:1px solid #e5e7eb; border-radius:.75rem; padding:1rem 1.25rem; min-width:0; }
   .cw-head { display:flex; justify-content:space-between; align-items:center; gap:.75rem; margin-bottom:.5rem; }
   .cw-h { font-size:1rem; font-weight:800; color:#111827; }
@@ -44,6 +45,8 @@
     </div>
     <div id="cw-add" class="flex flex-wrap gap-2"></div>
   </div>
+  <div id="cw-work">
   <div id="cw-tabs" class="cw-tabs" role="tablist" aria-label="Clients page"></div>
   <div id="cw-root" role="tabpanel" aria-labelledby="cw-tab-today"><p class="cw-empty">Loading…</p></div>
+  </div>
 </div>

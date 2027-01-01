@@ -275,9 +275,9 @@
     if (!root || !data) return;
     document.getElementById('cw-tabs').innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" id="cw-tab-${k}" aria-controls="cw-root" class="cw-tab" data-cw-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${label}</button>`).join('');
     root.setAttribute('aria-labelledby', `cw-tab-${tab}`);
-    document.getElementById('cw-add').innerHTML = data.clients.length
+    document.getElementById('cw-add').innerHTML = (data.mentor && window.ChatPane?.available?.() ? '<button type="button" class="btn-secondary cw-btn" data-cw-chat>Ask your Mentor</button>' : '') + (data.clients.length
       ? [['client', 'Add client'], ['invoice', 'Add invoice'], ['task', 'Add task']].map(([k, label]) => addBtn(k, label, '', k === MAIN_ADD[tab] ? 'btn-primary' : undefined)).join('')
-      : '';
+      : '');
     root.innerHTML = views[tab]();
   }
 
@@ -334,8 +334,27 @@
     });
   }
 
+  // The Business Mentor's chat beside the page, as on the other assistants' tabs: the same conversation as its
+  // own page's. What it adds or changes comes as a card, and saving one refreshes the page (clients:changed).
+  let dock = null;
+  function dockChat() {
+    const work = document.getElementById('cw-work');
+    if (!work || !data.mentor || !window.ChatPane?.available?.() || dock?.connected()) return;
+    const m = data.mentor;
+    dock = window.ChatPane.dock(work, {
+      prefix: 'clients', storageKey: 'bms-clients-chat-on',
+      pane: () => ({
+        assistantId: m.id, assistantName: m.name || 'Business Mentor', roleKey: 'business_mentor', rememberKey: `bms-mentorplan-chat:${m.id}`, collapseKey: 'bms-chatpane-folded:bms-clients-chat',
+        placeholder: data.canEdit ? 'Ask, or say “Add a task…”' : 'Ask your Mentor…',
+        starterPrompts: ['What should I do first today?', 'Who should I chase this week?', ...(data.canEdit ? ['Help me add a task'] : [])],
+      }),
+    });
+    if (dock.wanted()) dock.setOn(true);
+  }
+  document.addEventListener('clients:changed', () => { if (document.getElementById('cw-root')) refresh(); });
+
   async function refresh() {
-    try { data = await call(); render(); if (tab === 'advice') await loadAdvice(); }
+    try { data = await call(); render(); dockChat(); if (tab === 'advice') await loadAdvice(); }
     catch (err) {
       const root = document.getElementById('cw-root');
       if (root) root.innerHTML = `<p class="cw-empty cw-late">${esc(err.message)}</p>`;
@@ -351,10 +370,11 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task]');
+    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
+    else if ('cwChat' in d) { dockChat(); dock?.setOn(true, true); }
     else if ('cwReview' in d) window.loadView?.('review-queue');
     else if (d.cwAssistant) window.routeToAssistantDetail?.(d.cwAssistant);
     else if ('cwCalendar' in d) window.loadView?.('calendar');
@@ -380,6 +400,7 @@
   window.initClients = async function initClients() {
     const first = window._clientsInitial; window._clientsInitial = null;
     tab = first ? { task: 'tasks', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
+    dock?.destroy(); dock = null;
     advice = null; calendar = null; team = null; loadCalendar();
     await refresh();
     const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
