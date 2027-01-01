@@ -257,6 +257,10 @@
       unsubscribed: (state.counts.unsubscribed || 0) + (state.counts.complained || 0) + (state.counts.bounced || 0),
       total: state.total,
     };
+    // Only a workspace whose own website adds people has any of these, so the tile appears with the first.
+    host.querySelector('[data-kpi-filter="not_opted_in"]')?.classList.toggle('hidden', !map.not_opted_in);
+    host.classList.toggle('lg:grid-cols-5', !!map.not_opted_in);
+    host.classList.toggle('lg:grid-cols-4', !map.not_opted_in);
     host.querySelectorAll('[data-kpi]').forEach((el) => {
       el.textContent = Number(map[el.getAttribute('data-kpi')] || 0).toLocaleString();
     });
