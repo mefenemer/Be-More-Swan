@@ -93,7 +93,7 @@ export default withLambda(async (event) => {
                     : null,
                 // Its chat sits beside the page. The page works without it.
                 findMentor(db, orgId).catch(() => null),
-                loadLinkedContacts(db, orgId),
+                loadLinkedContacts(db, orgId).catch((err) => { console.error('[client-work] linked contacts unreadable (non-fatal)', err); return []; }),
             ]);
             return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts,
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,

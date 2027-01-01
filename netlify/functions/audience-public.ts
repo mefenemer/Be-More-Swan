@@ -402,7 +402,8 @@ export default withLambda(async (event: HandlerEvent) => {
                 event: row.status === 'unsubscribed' ? 'resubscribed' : 'confirmed',
                 channel: row.sentCount === 0 ? 'resubscribe_link' : 'email_link',
                 formId: row.formId,
-                evidence: row.sentCount === 0 ? 'Subscribed again from a private link the business gave them as a client.' : 'Confirmed by clicking the link in the double opt-in email.',
+                ...(row.sentCount === 0 ? { ipHash: pseudonymiseIp(getClientIp((event.headers || {}) as Record<string, string | undefined>)), userAgent: event.headers?.['user-agent'] || null } : {}),
+                evidence: row.sentCount === 0 ? 'Subscribed again by pressing the button on a private link the business made for this client. The link is handed over by the business, so it is not proof of the inbox.' : 'Confirmed by clicking the link in the double opt-in email.',
             });
 
             await db.update(audienceConfirmations)

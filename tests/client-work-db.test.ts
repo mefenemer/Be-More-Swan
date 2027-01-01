@@ -137,6 +137,9 @@ async function main() {
             const deal = { name: 'Gull Ltd', contactName: 'Gia', email: 'gia@gull.test', projectName: 'First project', valueGbp: 4800.5 };
             assert.deepStrictEqual(await clientFromWonDeal(db, A, deal), { result: 'created', name: 'Gull Ltd', project: true });
             assert.deepStrictEqual(await clientFromWonDeal(db, A, deal), { result: 'existing', name: 'Gull Ltd', project: false });
+            assert.strictEqual((await clientFromWonDeal(db, A, { ...deal, name: 'Harbour Bakery', email: 'other@harbour.test' })).result, 'existing', 'a client with no email is matched by name');
+            await saveClient(db, A, { name: 'Ivy', email: 'ivy@one.test' });
+            assert.strictEqual((await clientFromWonDeal(db, A, { ...deal, name: 'Ivy', email: 'ivy@two.test' })).result, 'created', 'same name, different email: somebody else');
             const w = await loadClientWork(db, A); const g = w.clients.filter((c) => c.name === 'Gull Ltd');
             assert.strictEqual(g.length, 1);
             assert.deepStrictEqual(w.projects.filter((p) => p.clientId === g[0].id).map((p) => p.feePence), [480_050]);

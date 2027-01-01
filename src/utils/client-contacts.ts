@@ -85,14 +85,17 @@ async function clientOf(db: Db, orgId: number, contactId: number): Promise<{ id:
     return c ?? null;
 }
 
-/** The client this person most likely already is: the same email first, then the same company name. */
-async function likelyClient(db: Db, orgId: number, email: string, company: string | null): Promise<number | null> {
+/**
+ * The client this person most likely already is: the same email first, then the same company name. `sure`: nobody
+ * is asked, so a same-named client with a different email counts as somebody else.
+ */
+async function likelyClient(db: Db, orgId: number, email: string, company: string | null, sure = false): Promise<number | null> {
     const name = cleanText(company, 160)?.toLowerCase();
     if (!email && !name) return null;
     const rows = await db.select({ id: workClients.id, email: workClients.email }).from(workClients)
         .where(and(eq(workClients.organisationId, orgId), or(email ? sql`lower(${workClients.email}) = ${email}` : undefined, name ? sql`lower(${workClients.name}) = ${name}` : undefined)))
         .orderBy(workClients.id).limit(50);
-    return (rows.find((r: any) => email && r.email?.toLowerCase() === email) ?? rows[0])?.id ?? null;
+    return (rows.find((r: any) => email && r.email?.toLowerCase() === email) ?? rows.find((r: any) => !sure || !email || !r.email))?.id ?? null;
 }
 
 /** What the Audience contact panel needs: the client they are, or what "Make a client" starts with. */
@@ -144,7 +147,7 @@ export async function clientFromWonDeal(db: Db, orgId: number, x: { name: unknow
         const [contact] = x.email ? await tx.select({ id: audienceContacts.id }).from(audienceContacts)
             .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, x.email))).limit(1) : [];
         const linked = contact ? await clientOf(tx, orgId, contact.id) : null;
-        const existing = linked?.id ?? await likelyClient(tx, orgId, x.email, cleanText(x.name, 160));
+        const existing = linked?.id ?? await likelyClient(tx, orgId, x.email, cleanText(x.name, 160), true);
         const id = existing ?? await saveClient(tx, orgId, { name: x.name, contactName: x.contactName, email: x.email });
         if (existing && contact) await link(tx, orgId, contact.id, existing);
         const projectName = cleanText(x.projectName, 160);
