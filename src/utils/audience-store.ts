@@ -11,7 +11,7 @@
 // ⚠️ Reads are NOT here. "May we email this person" is src/utils/audience-consent.ts, and it is the
 // only thing allowed to answer that question.
 
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import {
     audienceConfirmations, audienceConsentEvents, audienceContactSegments, audienceContacts, audienceSegments,
@@ -333,6 +333,10 @@ export async function applyFreshOptIn(db: Db, args: FreshOptIn): Promise<{ conta
         if (!c) return null;
         const refusal = await audienceRefusal(t, args.organisationId, email);
         if (refusal && refusal.status !== 'unsubscribed') return null;
+        // Any other block would still stop every send, so they must not be told they are subscribed.
+        const [otherBlock] = await t.select({ id: leadOptOuts.id }).from(leadOptOuts).where(and(
+            eq(leadOptOuts.organisationId, args.organisationId), eq(leadOptOuts.email, email), ne(leadOptOuts.reason, 'audience_unsubscribed'))).limit(1);
+        if (otherBlock) return null;
 
         const now = new Date();
         await t.update(audienceContacts).set({
