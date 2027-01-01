@@ -22,13 +22,13 @@
 
 import { signupConfirmBlocked } from '../../src/utils/business-email';
 import { HandlerEvent } from '@netlify/functions';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import {
     audienceConfirmations, audienceContacts, audienceFormSubmissions, audienceForms, organisations,
 } from '../../db/schema';
 import { looksLikeEmail, normaliseEmail, cleanName } from '../../src/utils/audience-contacts';
-import { addToSegment, applyTagsByName, recordConsentEvent, setContactStatus, upsertContact } from '../../src/utils/audience-store';
+import { addToSegment, applyTagsByName, acceptFreshOptIn, audienceRefusal, recordConsentEvent, upsertContact } from '../../src/utils/audience-store';
 import { bindConversion } from '../../src/utils/campaign-attribution-store';
 import { creditOfferSignup } from '../../src/utils/outreach-offer';
 import { enrolAfterSignup } from '../../src/utils/newsletter-sequence';
@@ -37,10 +37,7 @@ import {
     FORM_KEY_RE, MIN_FILL_MS, originAllowed,
     DEFAULT_CONSENT_TEXT, DEFAULT_SUCCESS_MESSAGE, SINGLE_OPT_IN_SUCCESS_MESSAGE,
 } from '../../src/utils/audience-forms';
-import {
-    CONFIRM_RESEND_COOLDOWN_MS, CONFIRM_TTL_DAYS, MAX_CONFIRM_SENDS,
-    hashConfirmToken, mintConfirmToken, sendConfirmationEmail,
-} from '../../src/utils/audience-email';
+import { CONFIRM_TTL_DAYS, hashConfirmToken, requestConfirmation } from '../../src/utils/audience-email';
 import { checkRateLimit, getClientIp } from '../../src/utils/rate-limit';
 import { pseudonymiseIp } from '../../src/utils/ip-pseudonymise';
 import { resolveBaseUrl } from '../../src/utils/base-url';
@@ -392,19 +389,23 @@ export default withLambda(async (event: HandlerEvent) => {
                     '<p>This address is not able to receive these emails. If that is a mistake, contact the sender directly.</p>', 'ℹ️');
             }
 
-            await setContactStatus(db, {
+            // New consent in place of the old, and it lifts an unsubscribe, even one kept after the owner
+            // removed them. Recorded as 'resubscribed' when it does, which tells a later reader that the
+            // person reversed it themselves. A link we didn't email proves less, so it isn't double opt-in.
+            const accepted = await acceptFreshOptIn(db, {
                 organisationId: row.organisationId,
                 email: row.email,
-                status: 'subscribed',
-                // 'resubscribed' when they had previously opted out and chose to come back; the
-                // distinction is what tells a later reader that an opt-out was reversed by the
-                // person themselves rather than by an import.
-                event: row.status === 'unsubscribed' ? 'resubscribed' : 'confirmed',
+                consentBasis: row.sentCount === 0 ? 'single_opt_in' : 'double_opt_in',
                 channel: row.sentCount === 0 ? 'resubscribe_link' : 'email_link',
                 formId: row.formId,
                 ...(row.sentCount === 0 ? { ipHash: pseudonymiseIp(getClientIp((event.headers || {}) as Record<string, string | undefined>)), userAgent: event.headers?.['user-agent'] || null } : {}),
                 evidence: row.sentCount === 0 ? 'Subscribed again by pressing the button on a private link the business made for this client. The link is handed over by the business, so it is not proof of the inbox.' : 'Confirmed by clicking the link in the double opt-in email.',
             });
+
+            if (!accepted) {
+                return page(200, 'Thanks — nothing to confirm',
+                    '<p>This address is not able to receive these emails. If that is a mistake, contact the sender directly.</p>', 'ℹ️');
+            }
 
             await db.update(audienceConfirmations)
                 .set({ confirmedAt: new Date() })
@@ -638,28 +639,33 @@ export default withLambda(async (event: HandlerEvent) => {
             .from(audienceContacts)
             .where(and(eq(audienceContacts.organisationId, orgId), eq(audienceContacts.email, email)))
             .limit(1);
+        // Their own status, or the one kept on record when the owner removed them.
+        const refusal = await audienceRefusal(db, orgId, email);
 
         // ⚠️ TERMINAL STATES. A hard bounce or a spam complaint is not reversible by a form
         // submission — anyone can type anyone's address into a form, and "they signed up again" is
         // exactly what a resubscribe attack looks like. Answer with the normal success body so the
         // page behaves identically and reveals nothing, and write nothing.
-        if (existing && (existing.status === 'bounced' || existing.status === 'complained' || existing.status === 'suppressed')) {
+        if (refusal && refusal.status !== 'unsubscribed') {
             return json(200, successBody, origin);
         }
 
         // An UNSUBSCRIBED address may come back — but only through the confirmation email, which
-        // only the person holding the inbox can act on. The contact row is left untouched here;
+        // only the person holding the inbox can act on. An unsubscribed row is left untouched here;
         // the POST /confirm handler is the only thing that flips it, and it records 'resubscribed'.
-        const returning = !!existing && existing.status === 'unsubscribed';
-        if (returning && !form.doubleOptIn) {
-            // Without double opt-in there is nothing that proves the person asked, so an opt-out
-            // stands. Same silent success.
+        // A form without double opt-in asks for it from these people alone: otherwise nothing proves
+        // the person asked, and anyone could undo anyone's unsubscribe by typing their address.
+        const returning = !!refusal;
+        const mustConfirm = form.doubleOptIn || returning;
+        if (returning && !form.doubleOptIn && await signupConfirmBlocked(db, orgId)) {
+            // No address of the business's own to ask from. Same silent success.
+            console.error('[audience-public] someone who unsubscribed signed up again, but there is no address to send their confirmation from', { orgId, formId: form.id });
             return json(200, successBody, origin);
         }
 
         let contactId: number;
-        if (returning) {
-            contactId = existing!.id;
+        if (existing?.status === 'unsubscribed') {
+            contactId = existing.id;
         } else {
             const res = await upsertContact(db, {
                 organisationId: orgId,
@@ -669,10 +675,10 @@ export default withLambda(async (event: HandlerEvent) => {
                 company: cleanName(answers.contact.company),
                 phone: cleanName(answers.contact.phone),
                 customFields: answers.custom,
-                status: form.doubleOptIn ? 'pending' : 'subscribed',
+                status: mustConfirm ? 'pending' : 'subscribed',
                 source: 'web_form',
-                consentBasis: form.doubleOptIn ? 'double_opt_in' : 'single_opt_in',
-                confirmedAt: form.doubleOptIn ? null : new Date(),
+                consentBasis: mustConfirm ? 'double_opt_in' : 'single_opt_in',
+                confirmedAt: mustConfirm ? null : new Date(),
                 sourceDetail: { formId: form.id, page: sourceUrl },
                 // ⚠️ The subscriber's own zone, as their BROWSER reports it — validated here, not
                 // trusted: anyone can post anything to this endpoint, and an unknown zone reaching
@@ -750,7 +756,7 @@ export default withLambda(async (event: HandlerEvent) => {
         // contract as the binding above — awaited, never throws, and the sign-up never depends on it.
         await creditOfferSignup(db, { organisationId: orgId, formId: form.id, contactId, pageUrl });
 
-        if (!form.doubleOptIn) {
+        if (!mustConfirm) {
             // Single opt-in: no email to wait for, so the segment is applied now.
             if (form.segmentId) {
                 try { await addToSegment(db, contactId, form.segmentId, null); }
@@ -776,69 +782,21 @@ export default withLambda(async (event: HandlerEvent) => {
             return json(200, successBody, origin);
         }
 
-        // ── Double opt-in: mint, store the HASH, send ───────────────────────
-        // The NEWEST outstanding confirmation for this contact. Newest, not oldest: it carries the
-        // live throttle state, and it is the row a resend has to replace.
-        const [pending] = await db
-            .select({
-                id: audienceConfirmations.id,
-                sentCount: audienceConfirmations.sentCount,
-                lastSentAt: audienceConfirmations.lastSentAt,
-                confirmedAt: audienceConfirmations.confirmedAt,
-            })
-            .from(audienceConfirmations)
-            .where(eq(audienceConfirmations.contactId, contactId))
-            .orderBy(desc(audienceConfirmations.id))
-            .limit(1);
-
-        if (pending && !pending.confirmedAt) {
-            // Throttle. An unthrottled "send it again" keyed on an arbitrary address is an
-            // email-bombing tool aimed at strangers, from our own sending domain. Answered with the
-            // ordinary success body: the person who genuinely signed up twice should see the same
-            // thing either way, and be looking in their inbox for the mail we already sent.
-            const tooSoon = Date.now() - (pending.lastSentAt?.getTime() ?? 0) < CONFIRM_RESEND_COOLDOWN_MS;
-            const tooMany = (pending.sentCount ?? 0) >= MAX_CONFIRM_SENDS;
-            if (tooSoon || tooMany) return json(200, successBody, origin);
-        }
-
+        // ── Ask them to confirm by email ────────────────────────────────────
         const baseUrl = resolveBaseUrl((event.headers || {}) as Record<string, string | undefined>);
         if (!baseUrl) {
             console.error('[audience-public] no base URL — cannot build a confirmation link', { orgId });
             return json(500, { error: 'We could not send the confirmation email. Please try again shortly.' }, origin);
         }
-
-        const token = mintConfirmToken();
-        const expires = new Date(Date.now() + CONFIRM_TTL_DAYS * 24 * 60 * 60 * 1000);
-
-        // One live link per contact. A resend REPLACES the outstanding row rather than adding a
-        // second: two valid tokens for one subscription is a credential we did not need to mint,
-        // and it makes the throttle count meaningless.
-        if (pending && !pending.confirmedAt) {
-            await db.update(audienceConfirmations).set({
-                tokenHash: hashConfirmToken(token),
-                formId: form.id,
-                expiresAt: expires,
-                sentCount: (pending.sentCount ?? 0) + 1,
-                lastSentAt: new Date(),
-            }).where(eq(audienceConfirmations.id, pending.id));
-        } else {
-            await db.insert(audienceConfirmations).values({
-                organisationId: orgId,
-                contactId,
-                formId: form.id,
-                tokenHash: hashConfirmToken(token),
-                expiresAt: expires,
-            });
-        }
-
         try {
-            await sendConfirmationEmail(db, orgId, {
-                to: email,
+            // Throttled is answered like sent: the person who genuinely signed up twice should see the same
+            // thing either way, and be looking in their inbox for the mail we already sent.
+            await requestConfirmation(db, {
+                organisationId: orgId, contactId, formId: form.id, to: email,
                 firstName: cleanName(answers.contact.first_name),
                 senderName: form.senderName || 'the sender',
                 sourceUrl,
                 baseUrl,
-                token,
             });
         } catch (err) {
             // The contact stays 'pending', which is unmailable — safe, but the visitor thinks they

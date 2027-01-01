@@ -72,7 +72,8 @@ check('a caller cannot announce a status only the world can cause', () => {
 check('the index says the rule out loud, before anybody integrates', () => {
     // Anchored on the comment that introduces the branch — a regex literal makes a brittle marker.
     const fn = API.slice(landmark(API, 'The index answers without a key'), landmark(API, 'const auth = await authenticateApiKey'));
-    assert.match(fn, /can never move somebody out of unsubscribed/);
+    assert.match(fn, /can never move somebody out of bounced, complained or suppressed/);
+    assert.match(fn, /unsubscribed comes back only by opting in again themselves/);
 });
 
 // ── 2. Consent is declared per call ─────────────────────────────────────────
@@ -91,7 +92,7 @@ check('the basis comes from a closed list', () => {
 });
 
 check('every write records a consent event, with the key on it', () => {
-    const fn = API.slice(landmark(API, 'await recordConsentEvent'), landmark(API, 'THE STATUS WE RETURN'));
+    const fn = API.slice(landmark(API, 'const evidence ='), landmark(API, 'THE STATUS WE RETURN'));
     assert.match(fn, /channel: 'api'/);
     assert.match(fn, /key #\$\{auth\.keyId\}/);
     // The event names what happened, not what was asked for.

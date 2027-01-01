@@ -380,6 +380,10 @@ jobs:
       # address stays blocked, and queued emails and campaigns follow the person — only Postgres proves it.
       - name: Editing an Audience contact
         run: npx tsx tests/audience-edit-contact-db.test.ts
+      # Somebody who unsubscribed, and was then removed by the owner, signs up again: back on their new consent and really
+      # emailable, but only by their own click — through the real delete, sign-up and confirm handlers on Postgres.
+      - name: Removed contacts can sign up again
+        run: npx tsx tests/audience-come-back-db.test.ts
       - name: Shop first-order email flows
         run: npx tsx tests/shop-first-order-flow-db.test.ts
       # Email flows for one segment or tag (src/utils/newsletter-segment-flow.ts): who starts, who never does (already there,

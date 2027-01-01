@@ -125,7 +125,7 @@ check('the subscribe reply carries the result to the visitor — words only, and
     const src = read('netlify/functions/audience-public.ts');
     const at = src.indexOf('const quizResult = answers.quizResult ? publicQuizResult(answers.quizResult) : null;');
     assert.ok(at > 0, 'the reply is built from publicQuizResult (no tag)');
-    assert.ok(at < src.indexOf("existing.status === 'bounced'"), 'set before the silent-success branches, so they look the same');
+    assert.ok(at < src.indexOf("refusal && refusal.status !== 'unsubscribed'"), 'set before the silent-success branches, so they look the same');
     const pub = read('src/utils/form-definition.ts');
     assert.ok(/export function publicQuizResult[\s\S]{0,200}id: x\.id, title: x\.title, body: x\.body, ctaLabel: x\.ctaLabel, ctaUrl: x\.ctaUrl/.test(pub));
 });

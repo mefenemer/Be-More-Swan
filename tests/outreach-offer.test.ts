@@ -87,7 +87,7 @@ check('a sign-up through the link credits the lead and stops its follow-ups', ()
     const bind = pub.indexOf('await bindConversion(db, {');
     const credit = pub.indexOf('await creditOfferSignup(db, { organisationId: orgId, formId: form.id, contactId, pageUrl });');
     assert.ok(bind > 0 && credit > bind, 'after the campaign binding, before either opt-in branch');
-    assert.ok(credit < pub.indexOf('if (!form.doubleOptIn) {', bind));
+    assert.ok(credit < pub.indexOf('if (!mustConfirm) {', bind));
     const src = read('src/utils/outreach-offer.ts');
     assert.ok(src.includes("t.organisationId !== input.organisationId") && src.includes("haltEnrolment(db, e, 'signed_up')"));
     assert.ok((EVENT_TYPES as readonly string[]).includes('offer_signed_up'));

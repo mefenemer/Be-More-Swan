@@ -1429,10 +1429,11 @@
   async function deleteContact(id) {
     const data = await api(`${CONTACTS_API}?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     // Saying so matters: the tenant asked to remove a row and we also kept a block. Silence here
-    // reads as "they're gone", and the next capture-form submission would surprise them.
-    window.showToast(data.optOutRetained
-      ? 'Contact removed. Their unsubscribe is still on record, so they cannot be re-added by a form.'
-      : 'Contact removed.');
+    // reads as "they're gone", and an import that leaves them unsent would surprise them.
+    window.showToast(!data.optOutRetained ? 'Contact removed.'
+      : data.status === 'unsubscribed'
+        ? 'Contact removed. We’ve kept their unsubscribe on record, so they won’t be emailed unless they sign up again themselves.'
+        : 'Contact removed. Their address can’t be emailed, so we’ve kept that on record.');
     hide($('aud-detail'));
     await loadContacts();
     await loadSegments();
@@ -2449,7 +2450,7 @@
         const del = e.target.closest('[data-aud-delete]');
         if (del) {
           const ok = await window.confirmModal(
-            'Remove this contact from your audience? If they had unsubscribed, we keep that on record so they cannot be re-added by a sign-up form.',
+            'If they unsubscribed, we keep that on record, so adding or importing them again won’t start their emails. They can sign up again themselves at any time, and we’ll record their new consent.',
             { title: 'Remove this contact?', confirmLabel: 'Remove' },
           );
           if (ok) await deleteContact(Number(del.getAttribute('data-aud-delete')));

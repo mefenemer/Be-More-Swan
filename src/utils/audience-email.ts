@@ -18,7 +18,9 @@
 // that POSTs. lead-unsubscribe.ts solved the mirror-image problem (HEAD must not opt anyone out).
 
 import { createHash, randomBytes } from 'crypto';
+import { desc, eq } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
+import { audienceConfirmations } from '../../db/schema';
 import { sendBusinessEmail, type BusinessEmailDeps } from './business-email';
 
 /** How long a confirmation link lives. Long enough for a weekend and an inbox backlog. */
@@ -110,4 +112,55 @@ export async function sendConfirmationEmail(db: ReturnType<typeof getDb>, orgId:
     const r = await sendBusinessEmail(db, orgId, { business: String(input.senderName || 'Our newsletter').replace(/["<>\r\n]/g, '').slice(0, 60), to: input.to, subject, html, text }, deps);
     // 'slow' may still arrive, and the visitor can ask again; anything else is a confirmation that never went.
     if (r !== 'sent' && r !== 'slow') throw new Error(r === 'no_route' ? 'No own address to send the confirmation from.' : 'The confirmation email could not be sent.');
+}
+
+/**
+ * Ask one contact to confirm: mint a link, store its HASH, send it. Throws when the email could not go.
+ *
+ * Throttled: an unthrottled "send it again" keyed on an arbitrary address is an email-bombing tool aimed
+ * at strangers, from the tenant's own sending domain.
+ */
+export async function requestConfirmation(db: ReturnType<typeof getDb>, x: Omit<ConfirmationEmailInput, 'token'> & {
+    organisationId: number; contactId: number; formId: number | null;
+}, deps: BusinessEmailDeps = {}): Promise<'sent' | 'throttled'> {
+    // The NEWEST outstanding confirmation for this contact. Newest, not oldest: it carries the
+    // live throttle state, and it is the row a resend has to replace.
+    const [latest] = await db
+        .select({
+            id: audienceConfirmations.id,
+            sentCount: audienceConfirmations.sentCount,
+            lastSentAt: audienceConfirmations.lastSentAt,
+            confirmedAt: audienceConfirmations.confirmedAt,
+        })
+        .from(audienceConfirmations)
+        .where(eq(audienceConfirmations.contactId, x.contactId))
+        .orderBy(desc(audienceConfirmations.id))
+        .limit(1);
+    const pending = latest && !latest.confirmedAt ? latest : null;
+    if (pending) {
+        const tooSoon = Date.now() - (pending.lastSentAt?.getTime() ?? 0) < CONFIRM_RESEND_COOLDOWN_MS;
+        const tooMany = (pending.sentCount ?? 0) >= MAX_CONFIRM_SENDS;
+        if (tooSoon || tooMany) return 'throttled';
+    }
+
+    const token = mintConfirmToken();
+    const expiresAt = new Date(Date.now() + CONFIRM_TTL_DAYS * 24 * 60 * 60 * 1000);
+    // One live link per contact. A resend REPLACES the outstanding row rather than adding a
+    // second: two valid tokens for one subscription is a credential we did not need to mint,
+    // and it makes the throttle count meaningless.
+    if (pending) {
+        await db.update(audienceConfirmations).set({
+            tokenHash: hashConfirmToken(token),
+            formId: x.formId,
+            expiresAt,
+            sentCount: (pending.sentCount ?? 0) + 1,
+            lastSentAt: new Date(),
+        }).where(eq(audienceConfirmations.id, pending.id));
+    } else {
+        await db.insert(audienceConfirmations).values({
+            organisationId: x.organisationId, contactId: x.contactId, formId: x.formId, tokenHash: hashConfirmToken(token), expiresAt,
+        });
+    }
+    await sendConfirmationEmail(db, x.organisationId, { ...x, token }, deps);
+    return 'sent';
 }

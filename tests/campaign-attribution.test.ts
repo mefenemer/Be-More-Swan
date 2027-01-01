@@ -480,16 +480,16 @@ check('BOTH opt-in paths bind — the call sits above the doubleOptIn branch', (
     const callAt = landmark(subscribe, 'await bindConversion(db, {');
     assert.ok(callAt > landmark(subscribe, 'await recordConsentEvent(db, {'),
         'binding now runs before the consent record, which is the load-bearing write');
-    assert.ok(callAt < landmark(subscribe, 'if (!form.doubleOptIn) {'),
+    assert.ok(callAt < landmark(subscribe, 'if (!mustConfirm) {'),
         'binding moved inside a branch — one of the two opt-in paths now attributes nothing');
 });
 
-check('a terminal-state or returning address is never bound', () => {
+check('a terminal-state address, or a returning one we can\'t ask to confirm, is never bound', () => {
     // Those paths return the silent success body before a contact id exists. Binding them would
     // attribute a conversion that did not happen.
     const callAt = landmark(subscribe, 'await bindConversion(db, {');
-    assert.ok(landmark(subscribe, "existing.status === 'bounced'") < callAt);
-    assert.ok(landmark(subscribe, 'if (returning && !form.doubleOptIn) {') < callAt);
+    assert.ok(landmark(subscribe, "refusal && refusal.status !== 'unsubscribed'") < callAt);
+    assert.ok(landmark(subscribe, 'if (returning && !form.doubleOptIn && await signupConfirmBlocked(db, orgId)) {') < callAt);
 });
 
 check('the URL parsed for the click ref is capped longer than the consent copy', () => {

@@ -219,7 +219,7 @@ await check('the widget actually sends what those checks read', () => {
 
 await check('a terminal contact state is never resurrected by a public form post', () => {
     const sub = PUBLIC.slice(landmark(PUBLIC, 'const [existing] = await db'));
-    const terminal = sub.slice(landmark(sub, "existing.status === 'bounced'"), landmark(sub, 'let contactId'));
+    const terminal = sub.slice(landmark(sub, "refusal && refusal.status !== 'unsubscribed'"), landmark(sub, 'let contactId'));
     assert.ok(terminal.includes('return json(200, successBody, origin)'),
         'a bounced/complained/suppressed address gets the ordinary success body and no write');
     assert.ok(!terminal.includes('upsertContact'), 'and nothing is written for it');
@@ -227,12 +227,11 @@ await check('a terminal contact state is never resurrected by a public form post
 
 await check('an unsubscribed address can only return through the confirmation email', () => {
     const sub = PUBLIC.slice(landmark(PUBLIC, 'const returning ='));
-    const branch = sub.slice(0, landmark(sub, 'let contactId'));
-    assert.ok(branch.includes('!form.doubleOptIn'),
-        'without double opt-in there is nothing proving the person asked, so the opt-out stands');
+    assert.ok(sub.includes('const mustConfirm = form.doubleOptIn || returning;') && sub.includes("status: mustConfirm ? 'pending' : 'subscribed'"),
+        'whatever the form says, nothing else proves the person asked');
     // The contact row must NOT be flipped here — only POST /confirm may do that.
-    const after = sub.slice(landmark(sub, 'if (returning) {'), landmark(sub, 'await recordConsentEvent'));
-    assert.ok(!after.includes("status: 'subscribed'"),
+    const after = sub.slice(landmark(sub, "if (existing?.status === 'unsubscribed') {"), landmark(sub, 'await recordConsentEvent'));
+    assert.ok(!after.includes("status: 'subscribed'") && !after.includes('FreshOptIn'),
         'the sign-up path must never set subscribed for a returning opt-out — only the confirm click may');
 });
 
@@ -240,7 +239,7 @@ await check('the consent event is written before anything is sent', () => {
     // The evidence is the lawful basis. A subscription we cannot account for is one we should not
     // have taken, so the event lands before the confirmation email goes out.
     const sub = PUBLIC.slice(landmark(PUBLIC, 'const [existing] = await db'));
-    assert.ok(landmark(sub, 'await recordConsentEvent') < landmark(sub, 'await sendConfirmationEmail'));
+    assert.ok(landmark(sub, 'await recordConsentEvent') < landmark(sub, 'await requestConfirmation'));
 });
 
 await check('a rate-limiter outage does not take the customer\'s form down with it', () => {
