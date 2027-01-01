@@ -368,6 +368,10 @@ jobs:
       # recorded when they end up subscribed (pending → single opt-in / manual entry), refusals never lifted — on Postgres.
       - name: Website enquirers to Audience
         run: npx tsx tests/enquiry-audience-db.test.ts
+      # The tenant API (audience-api.ts): source and segments by name; a customer who did not agree is kept but never
+      # emailable, and re-sending somebody never stops the emails they agreed to — through the real handler on Postgres.
+      - name: Audience API source, segments and consent
+        run: npx tsx tests/audience-api-db.test.ts
       # Two-step sign-up forms (audience-public.ts saveSecondStep): step two adds to step one's sign-up — never a
       # second one, never a lifted opt-out — through the real handler on Postgres.
       - name: Two-step sign-up forms
