@@ -41,7 +41,7 @@ async function main() {
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
         for (const t of ['audience_contacts', 'audience_consent_events', 'audience_confirmations', 'lead_opt_outs',
             'newsletter_sends', 'newsletter_sequence_enrolments', 'webhook_endpoints', 'webhook_deliveries', 'newsletter_issues', 'organisations',
-            'user_organisations', 'audience_custom_fields']) {
+            'user_organisations', 'audience_custom_fields', 'audience_segments', 'audience_contact_segments']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}`);
@@ -196,6 +196,31 @@ async function main() {
             }), {});
             assert.strictEqual(again.status, 200);
             assert.deepStrictEqual(await stored(), { source: 'web_form', source_detail: { formId: 3, cameFrom: 'Instagram' } });
+        });
+
+        await check('somebody another website sent without their agreement reads as not opted in, not as awaiting confirmation', async () => {
+            await sql.unsafe('DELETE FROM audience_contacts WHERE organisation_id = 5');
+            await sql.unsafe(`INSERT INTO audience_contacts (organisation_id, email, status, source, consent_basis) VALUES
+                (5, 'player@x.com', 'pending', 'api', NULL), (5, 'asked@x.com', 'pending', 'api', 'double_opt_in'),
+                (5, 'form@x.com', 'pending', 'web_form', 'double_opt_in'), (5, 'imported@x.com', 'pending', 'csv_import', NULL),
+                (5, 'yes@x.com', 'subscribed', 'api', 'double_opt_in'), (5, 'gone@x.com', 'unsubscribed', 'api', NULL)`);
+            const { default: handler } = await import('../netlify/functions/audience-contacts');
+            const cookie = `aura_session=${jwt.sign({ userId: 9, activeOrganisationId: 5 }, process.env.JWT_SECRET!)}`;
+            const get = async (qs: string) => (await (handler as any)(new Request(`https://example.com/.netlify/functions/audience-contacts?${qs}`, { headers: { cookie } }), {})).json();
+            const emails = async (status: string) => ((await get(`status=${status}`)).contacts as { email: string }[]).map((c) => c.email).sort();
+
+            assert.deepStrictEqual(await emails('not_opted_in'), ['player@x.com']);
+            assert.deepStrictEqual(await emails('pending'), ['asked@x.com', 'form@x.com', 'imported@x.com']);
+            const counts = { pending: 3, not_opted_in: 1, subscribed: 1, unsubscribed: 1 };
+            for (const qs of ['', 'countsOnly=1']) {
+                const r = await get(qs);
+                assert.deepStrictEqual([r.counts, r.total], [counts, 6]);
+            }
+            // The stored status is untouched: it is what decides who may be emailed.
+            const player = (await get('status=not_opted_in')).contacts[0];
+            assert.deepStrictEqual([player.status, player.shownStatus], ['pending', 'not_opted_in']);
+            const { contact } = await get(`id=${player.id}`);
+            assert.deepStrictEqual([contact.status, contact.shownStatus], ['pending', 'not_opted_in']);
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

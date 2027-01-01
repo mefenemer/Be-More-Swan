@@ -109,7 +109,7 @@
       #aud-bulk button { min-height: 44px; }
       .aud-x { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
       /* Two count tiles, not four: Unsubscribed and Total stay one tap away in the status filter. */
-      #aud-kpis [data-kpi-filter="unsubscribed"], #aud-kpis [data-kpi-filter=""] { display: none; }
+      #aud-kpis [data-kpi-filter="not_opted_in"], #aud-kpis [data-kpi-filter="unsubscribed"], #aud-kpis [data-kpi-filter=""] { display: none; }
     }
     .aud-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 11rem; padding: .25rem;
       background: #fff; border: 1px solid #e5e7eb; border-radius: .75rem; box-shadow: 0 10px 25px rgba(0,0,0,.12); }
@@ -200,7 +200,7 @@
 
       <!-- Status counts. Computed over the WHOLE audience, never over the loaded page — see the cap
            note in netlify/functions/audience-contacts.ts. Each card is also a shortcut to that status. -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4" id="aud-kpis">
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4" id="aud-kpis">
         <button type="button" data-kpi-filter="subscribed" class="text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Subscribed</p>
           <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="subscribed">—</p>
@@ -210,6 +210,11 @@
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Awaiting confirmation</p>
           <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="pending">—</p>
           <p class="text-[11px] text-gray-400 mt-0.5">Signed up, not yet confirmed</p>
+        </button>
+        <button type="button" data-kpi-filter="not_opted_in" class="text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
+          <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Not opted in</p>
+          <p class="text-2xl font-extrabold text-gray-900 mt-1" data-kpi="not_opted_in">—</p>
+          <p class="text-[11px] text-gray-400 mt-0.5">Didn’t ask for emails</p>
         </button>
         <button type="button" data-kpi-filter="unsubscribed" class="text-left bg-white p-3 rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 cursor-pointer">
           <p class="text-xs font-bold text-gray-500 uppercase tracking-wide">Unsubscribed</p>
@@ -244,6 +249,7 @@
             <option value="">All statuses</option>
             <option value="subscribed">Subscribed</option>
             <option value="pending">Awaiting confirmation</option>
+            <option value="not_opted_in">Not opted in to emails</option>
             <option value="unsubscribed">Unsubscribed</option>
             <option value="bounced">Bounced</option>
             <option value="complained">Marked as spam</option>
