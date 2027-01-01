@@ -230,7 +230,7 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
             .where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'))).limit(1).for('update');
         if (!inv) throw new ClientWorkError(GONE, 404);
         if (inv.status === 'paid' && b.status === 'sent' && cardHeld(inv.payments) > 0) throw new ClientWorkError('This was paid by card. Refund it in your Stripe account first, then mark it as not paid.', 409);
-        await tx.update(workInvoices).set({ status: b.status, paidAt: b.status === 'paid' ? new Date() : null, ...(b.status === 'sent' ? { paySessionId: null } : {}), updatedAt: new Date() }).where(eq(workInvoices.id, id));
+        await tx.update(workInvoices).set({ status: b.status, paidAt: b.status === 'paid' ? new Date() : null, updatedAt: new Date() }).where(eq(workInvoices.id, id));
     });
 }
 

@@ -135,7 +135,8 @@ async function settleSession(db: Db, inv: Pick<Payable, 'id' | 'orgId' | 'sessio
     if (!account || !inv.sessionId) return 'closed';
     try {
         const s = await (stripe ?? await stripeClient()).checkout.sessions.retrieve(inv.sessionId, {}, { stripeAccount: account.stripeAccountId });
-        if (s.payment_status === 'paid') { await invoicePaid(db, account.stripeAccountId, s); return 'paid'; }
+        // Already on record: an old payment, since refunded, or the webhook got here first. Either way this page is finished.
+        if (s.payment_status === 'paid') return (await invoicePaid(db, account.stripeAccountId, s)) ? 'paid' : 'closed';
         if (s.status === 'open') return s.url ? { url: s.url } : 'open';
         return s.status === 'expired' ? 'closed' : 'unsure';
     } catch (err: any) {

@@ -177,6 +177,10 @@ async function main() {
             assert.strictEqual(await closePayPage(db, D, one, stripe), false);
             assert.strictEqual(pages.get('cs_2').status, 'expired');
             await sql`UPDATE work_invoices SET status = 'paid' WHERE id = ${one}`;
+            await setInvoiceStatus(db, D, { id: one, status: 'sent' }); // a slip, undone: they get a page that works
+            assert.strictEqual(((await startPayment(db, one, base, stripe)) as any).url, 'https://stripe.test/cs_3');
+            await closePayPage(db, D, one, stripe);
+            await sql`UPDATE work_invoices SET status = 'paid' WHERE id = ${one}`;
             pay('cs_2', 'pi_2');
             assert.strictEqual(await invoicePaid(db, 'acct_d', pages.get('cs_2')), true);
             r = await row(one);
@@ -184,13 +188,13 @@ async function main() {
 
             // Cancelling one the client has just paid is refused, and the payment recorded.
             const two = (await sent('50')).id;
-            await startPayment(db, two, base, stripe); pay('cs_3', 'pi_3');
+            await startPayment(db, two, base, stripe); pay('cs_4', 'pi_3');
             await assert.rejects(cancelInvoice(db, D, { id: two }, stripe), /just paid this by card/);
             assert.strictEqual((await row(two)).status, 'paid');
             const three = (await sent('50')).id;
             await startPayment(db, three, base, stripe);
             await cancelInvoice(db, D, { id: three }, stripe);
-            assert.ok(pages.get('cs_4').status === 'expired' && (await payView(db, three))!.state === 'cancelled');
+            assert.ok(pages.get('cs_5').status === 'expired' && (await payView(db, three))!.state === 'cancelled');
         });
         await check('another workspace can’t read, change, delete or attach to any of it', async () => {
             const tries = [
