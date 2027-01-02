@@ -45,15 +45,28 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await nav.click();
     const list = page.locator('#inbox-list');
     await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
-    await expect(list.locator('[data-mbx-row]')).toHaveCount(2);
+    // One list of everything, with what needs them on top.
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(3);
+    await expect(list.locator('.mbx-group')).toHaveText([/Needs you\s*2/, /Everything else\s*1/]);
     await expect(list.locator('[data-mbx-row="11"]')).toContainText('Client: Acme');
+    const pane = page.locator('[data-mbx-pane]');
+    await expect(pane).toHaveCount(0);
 
     // Opening reads it in the mailbox too.
     await list.locator('[data-mbx-open="11"]').click();
-    await expect(list).toContainText('Could we try the blue version?');
-    await expect(list).toContainText('Attached: brief.pdf');
+    await expect(pane).toContainText('Could we try the blue version?');
+    await expect(pane).toContainText('Attached: brief.pdf');
+    await expect(pane).toBeInViewport();
     await expect.poll(() => posts(api, 'mark_read').length).toBe(1);
-    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-open.png`, fullPage: true });
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-open.png`, animations: 'disabled' });
+
+    // Next and previous without going back to the list; Esc closes it, on the email it came from.
+    await pane.getByRole('button', { name: 'Next email' }).click();
+    await expect(pane.getByRole('heading', { name: 'Do you build websites?' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pane).toHaveCount(0);
+    await expect(list.locator('[data-mbx-open="12"]')).toBeFocused();
+    await list.locator('[data-mbx-open="11"]').click();
 
     // A reply in their own words: no AI draft is asked for.
     await list.getByRole('button', { name: 'Write a reply' }).click();
@@ -63,7 +76,8 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await expect.poll(() => posts(api, 'send_reply')[0]?.body).toBe('Yes, blue it is.');
     expect(posts(api, 'draft_reply')).toHaveLength(0);
     await expect(nav.locator('#nav-mail-badge')).toHaveText('1');
-    await expect(list.locator('[data-mbx-row="11"]')).toHaveCount(0);
+    await expect(pane).toHaveCount(0);
+    await expect(list.locator('.mbx-group')).toHaveText([/Needs you\s*1/, /Everything else\s*2/]);
 
     // A task from an email that is from no client.
     await list.locator('[data-mbx-open="12"]').click();
@@ -72,13 +86,23 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await page.locator('#apm-confirm').click();
     await expect.poll(() => api.called('client-work').find((c: any) => c.method === 'POST')?.body).toMatchObject({ action: 'save_task', title: 'Reply: Do you build websites?' });
 
-    await list.locator('[data-mbx-move="archive"]').click();
+    await pane.locator('[data-mbx-move="archive"]').click();
     await expect(page.locator('#aura-toast-container')).toContainText('Archived.');
     await expect(list).toContainText('Nothing needs you right now');
     expect(posts(api, 'cleanup')[0]).toMatchObject({ op: 'archive', messageIds: [12] });
 
+    // Filters and groups, all on the one list.
+    await list.getByLabel('Group by').selectOption('category');
+    await expect(list.locator('.mbx-group')).toHaveText([/Customers\s*1/, /Newsletters & offers\s*1/]);
+    await list.getByRole('button', { name: /^Customers/ }).click();
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(1);
+    await list.getByRole('button', { name: /^Clients/ }).click();
+    await expect(list.getByRole('button', { name: /^Clients/ })).toHaveAttribute('aria-pressed', 'true');
+    await list.getByRole('button', { name: /^All/ }).click();
+    await list.getByLabel('Group by').selectOption('needs');
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(2);
+
     // Search keeps its box while typing.
-    await list.getByRole('tab', { name: /^All/ }).click();
     await list.getByLabel('Search these emails').pressSequentially('acme');
     await expect(list.getByLabel('Search these emails')).toHaveValue('acme');
     await expect(list.locator('[data-mbx-row]')).toHaveCount(1);
@@ -88,7 +112,7 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await form.getByLabel('To').fill('jo@acme.test');
     await form.getByLabel('Subject').fill('Your new logo');
     await form.getByLabel('Message').fill('Here it is.');
-    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-new.png`, fullPage: true });
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-new.png`, animations: 'disabled' });
     await form.getByRole('button', { name: 'Send', exact: true }).click();
     expect(posts(api, 'send_new')).toHaveLength(0); // not before they confirm
     await page.locator('#aura-confirm-modal').getByRole('button', { name: 'Send' }).click();
@@ -106,7 +130,7 @@ test('the Clients page opens one email, or one client\'s email, in the Inbox', a
         invoicing: { ready: false, card: {} }, feedback: null, mentor: null, canEdit: true,
     }));
     await openWorkspace(page, 'clients');
-    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/clients-today.png`, fullPage: true });
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/clients-today.png`, animations: 'disabled' });
     await page.getByRole('button', { name: 'Can we change the logo?' }).click();
     await expect(page.locator('#inbox-list')).toContainText('Could we try the blue version?');
 
@@ -116,9 +140,9 @@ test('the Clients page opens one email, or one client\'s email, in the Inbox', a
     await expect(page.locator('#inbox-list')).toContainText('Emails from Acme');
     await expect(page.locator('#inbox-list [data-mbx-row]')).toHaveCount(1);
     await page.getByRole('button', { name: 'Show all email' }).click();
-    await expect(page.locator('#inbox-list [data-mbx-row]')).toHaveCount(2);
+    await expect(page.locator('#inbox-list [data-mbx-row]')).toHaveCount(3);
     await page.locator('#inbox-list [data-mbx-open="11"]').click();
-    await page.getByRole('button', { name: 'Open client' }).click();
+    await page.getByRole('button', { name: 'Open client: Acme' }).click();
     await expect(page.locator('#cw-client-5')).toBeVisible();
     expect(pageErrors).toEqual([]);
 });

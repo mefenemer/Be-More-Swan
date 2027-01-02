@@ -17,13 +17,22 @@
  * each after a confirm), clean-up batches (untick any; Archive or Move to trash after a confirm), and a
  * Done list with Undo. Nothing is sent or moved without the owner pressing the button for it.
  * Where the Clients page is on, each email shows the client it is from, and can become a task or a client.
+ * Laid out like a mail app: ONE list of every email, filtered by the buttons and grouped by the picker above it.
+ * An email (or a new one being written) opens in a pane that slides in from the right, beside the list.
  * Renders into the Data Hub's own hosts (#datahub-toolbar, #datahub-table-host), which this tab owns.
  */
 (function () {
   'use strict';
   const API = '/.netlify/functions/mailboxes';
   const state = {
-    assistantId: null, data: null, pill: 'needs', mailboxId: null, addOpen: false, loadSeq: 0, open: new Set(), bodies: new Map(), busy: false,
+    assistantId: null, data: null, mailboxId: null, addOpen: false, loadSeq: 0,
+    pill: 'all',              // which emails show (pillDefs)
+    group: 'needs',           // how the list is grouped (GROUPS); remembered in this browser
+    folded: new Set(),        // group keys folded shut
+    openId: null,             // the email in the side pane
+    composing: false,         // the side pane shows the new email instead
+    settingsOpen: false,
+    bodies: new Map(), busy: false,
     // Phase 2a
     actions: [], cleanup: [], undoDays: 30, cleanupChunk: 25, archiveRules: [], labelsOn: false,
     drafting: new Set(),      // message ids with a draft being written
@@ -38,6 +47,8 @@
     files: new Map(),         // message id → { attachments, hasAttachments }
     openDraftsAfterLoad: false, // the Review tab sent the user here to finish a draft
   };
+  const GROUP_KEY = 'bms.inboxGroup';
+  try { state.group = localStorage.getItem(GROUP_KEY) || 'needs'; } catch { /* the default */ }
   const GAP_RE = /\[check:[^\]]*\]/gi;
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -111,9 +122,10 @@
     if (ask) {
       const found = (data.messages || []).find((m) => (ask.messageId ? m.id === ask.messageId : ask.clientId && m.clientId === ask.clientId));
       state.mailboxId = found ? found.mailboxId : ask.mailboxId || state.mailboxId;
-      if (ask.clientId) { state.clientId = ask.clientId; state.pill = 'all'; }
+      state.pill = 'all';
+      if (ask.clientId) state.clientId = ask.clientId;
       if (ask.messageId) {
-        if (found) { state.open.add(found.id); state.pill = found.priority === 'now' || found.priority === 'today' ? 'needs' : 'all'; state.showId = found.id; loadBody(found.id).then(() => markRead(found.id, true)); }
+        if (found) { state.openId = found.id; state.showId = found.id; loadBody(found.id).then(() => markRead(found.id, true)); }
         else toast('That email is no longer in your inbox.');
       }
     }
@@ -185,6 +197,9 @@
     return (state.data.messages || []).filter((m) => m.mailboxId === mailboxId && (!state.clientId || m.clientId === state.clientId));
   }
 
+  const needsYou = (m) => m.priority === 'now' || m.priority === 'today';
+
+  /** What the list can show: the buttons (all … pending), the categories (a picker), and the two other views. */
   function pillDefs(msgs) {
     const cats = state.data.categories || [];
     const count = (fn) => msgs.filter(fn).length;
@@ -192,21 +207,24 @@
     const toClear = state.cleanup.reduce((n, b) => n + b.messageIds.length, 0);
     const done = state.actions.filter((a) => a.status !== 'waiting').length;
     return [
-      { key: 'needs', label: 'Needs you', n: count((m) => m.priority === 'now' || m.priority === 'today'), waiting: true },
-      { key: 'drafts', label: 'Drafts', n: drafts, waiting: true },
-      ...(toClear ? [{ key: 'cleanup', label: 'Clean-up', n: toClear }] : []),
       { key: 'all', label: 'All', n: msgs.length },
+      { key: 'needs', label: 'Needs you', n: count(needsYou), waiting: true },
+      { key: 'unread', label: 'Unread', n: count((m) => !m.isRead) },
+      { key: 'drafts', label: 'Drafts', n: drafts, waiting: true },
       ...(state.data.clients && !state.clientId ? [{ key: 'clients', label: 'Clients', n: count((m) => m.clientId) }] : []),
-      // Only categories that hold email: ten empty pills would bury the list, worst of all on a phone.
-      ...cats.map((c) => ({ key: `cat:${c.key}`, label: c.label, n: count((m) => m.category === c.key) })).filter((p) => p.n > 0),
       ...(count((m) => m.sortedBy === 'pending') ? [{ key: 'pending', label: 'Being sorted', n: count((m) => m.sortedBy === 'pending') }] : []),
+      // Only categories that hold email.
+      ...cats.map((c) => ({ key: `cat:${c.key}`, label: c.label, n: count((m) => m.category === c.key) })).filter((p) => p.n > 0),
+      ...(toClear ? [{ key: 'cleanup', label: 'Clean-up', n: toClear }] : []),
       ...(done ? [{ key: 'done', label: 'Done', n: done }] : []),
     ];
   }
 
   function filtered(msgs) {
-    if (state.pill === 'needs') return msgs.filter((m) => m.priority === 'now' || m.priority === 'today')
+    if (state.pill === 'needs') return msgs.filter(needsYou)
       .sort((a, b) => (a.priority === b.priority ? 0 : a.priority === 'now' ? -1 : 1));
+    // The one being read stays in Unread until it is closed, so the list doesn't jump.
+    if (state.pill === 'unread') return msgs.filter((m) => !m.isRead || m.id === state.openId);
     if (state.pill === 'clients') return msgs.filter((m) => m.clientId);
     if (state.pill === 'pending') return msgs.filter((m) => m.sortedBy === 'pending');
     if (state.pill === 'drafts') return msgs.filter((m) => waitingReplyFor(m.id));
@@ -214,44 +232,150 @@
     return msgs;
   }
 
+  /** The emails on show after the filter and the search, in the order they are listed. */
+  function shown(msgs) {
+    const q = state.search.trim().toLowerCase();
+    return filtered(msgs).filter((m) => !q || [m.fromName, m.fromAddress, m.subject, m.summary, (clientOf(m) || {}).name].some((x) => String(x || '').toLowerCase().includes(q)));
+  }
+
+  const groupDefs = () => [['needs', 'Needs you first'], ['category', 'Category'], ...(state.data.clients ? [['client', 'Client']] : []), ['date', 'Date'], ['none', 'No groups']];
+
+  function dayGroup(iso) {
+    const t = new Date(iso || 0); const day = new Date(); day.setHours(0, 0, 0, 0);
+    if (t >= day) return 'Today';
+    day.setDate(day.getDate() - 1); if (t >= day) return 'Yesterday';
+    day.setDate(day.getDate() - 5); return t >= day ? 'Earlier this week' : 'Older';
+  }
+
+  /** The list in groups: [{ key, label, items }]. An email is in exactly one. Pure but for `state`. */
+  function grouped(list) {
+    const by = groupDefs().some(([k]) => k === state.group) ? state.group : 'needs';
+    if (by === 'none') return [{ key: 'none', label: '', items: list }];
+    const catLabel = new Map((state.data.categories || []).map((c) => [c.key, c.label]));
+    const of = {
+      needs: (m) => (needsYou(m) ? 'Needs you' : 'Everything else'),
+      category: (m) => catLabel.get(m.category) || 'Being sorted',
+      client: (m) => (clientOf(m) ? clientOf(m).name : 'Not from a client'),
+      date: (m) => dayGroup(m.receivedAt),
+    }[by];
+    const groups = new Map();
+    for (const m of list) { const l = of(m); groups.has(l) ? groups.get(l).push(m) : groups.set(l, [m]); }
+    const order = { needs: ['Needs you', 'Everything else'], category: [...catLabel.values()], date: ['Today', 'Yesterday', 'Earlier this week', 'Older'] }[by];
+    const labels = [...groups.keys()].sort(order ? (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)
+      : (a, b) => (a === 'Not from a client') - (b === 'Not from a client') || a.localeCompare(b));
+    if (by === 'needs') groups.get('Needs you')?.sort((a, b) => (a.priority === b.priority ? 0 : a.priority === 'now' ? -1 : 1));
+    return labels.map((l) => ({ key: `${by}:${l}`, label: l, items: groups.get(l) }));
+  }
+
+  const ICON = {
+    archive: 'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4',
+    trash: 'M19 7l-.9 12.1A2 2 0 0116.1 21H7.9a2 2 0 01-2-1.9L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16',
+    close: 'M6 18L18 6M6 6l12 12', prev: 'M5 15l7-7 7 7', next: 'M19 9l-7 7-7-7', fold: 'M19 9l-7 7-7-7',
+  };
+  const svg = (k) => `<svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${ICON[k]}"/></svg>`;
+  const iconBtn = (k, label, attrs) => `<button type="button" class="mbx-icon" aria-label="${esc(label)}" title="${esc(label.split(':')[0])}" ${attrs}>${svg(k)}</button>`;
+
+  const CSS = `
+    .mbx-list{container-type:inline-size}
+    .mbx-filters{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem;border-bottom:1px solid #e5e7eb}
+    .mbx-chip{display:inline-flex;align-items:center;gap:.375rem;min-height:32px;padding:.25rem .75rem;border:1px solid #e5e7eb;border-radius:999px;background:#fff;font-size:.8125rem;font-weight:600;color:#4b5563;cursor:pointer}
+    .mbx-chip:hover{background:#f9fafb}
+    .mbx-chip[aria-pressed="true"]{background:#fdf2f8;border-color:#d6006b;color:#a80054}
+    .mbx-pick{font-size:.8125rem;border:1px solid #e5e7eb;border-radius:.5rem;padding:.3rem .5rem;background:#fff;min-height:32px;max-width:12rem}
+    .mbx-group{display:flex;align-items:center;gap:.5rem;width:100%;padding:.5rem 1rem;background:#f9fafb;border-bottom:1px solid #e5e7eb;font-size:.75rem;font-weight:700;color:#4b5563;cursor:pointer;text-align:left}
+    .mbx-group svg{transition:transform .15s}.mbx-group[aria-expanded="false"] svg{transform:rotate(-90deg)}
+    .mbx-row{position:relative;border-bottom:1px solid #f3f4f6}
+    .mbx-row:hover{background:#f9fafb}.mbx-row.is-open{background:#fdf2f8}
+    .mbx-line{display:grid;grid-template-columns:.5rem 11rem minmax(0,1fr) auto 4rem;align-items:center;gap:.75rem;width:100%;min-height:44px;padding:.5rem 1rem;text-align:left;cursor:pointer;font-size:.875rem;color:#374151}
+    .mbx-dot{width:.5rem;height:.5rem;border-radius:999px}.is-unread .mbx-dot{background:#d6006b}
+    .mbx-from,.mbx-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .mbx-sum{color:#6b7280}.is-unread .mbx-from,.is-unread .mbx-subj{font-weight:800;color:#111827}
+    .mbx-tags{display:flex;gap:.25rem;justify-content:flex-end}
+    .mbx-tag{display:inline-block;max-width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.125rem .5rem;border-radius:999px;font-size:.6875rem;font-weight:600}
+    .mbx-time{font-size:.75rem;color:#6b7280;text-align:right;white-space:nowrap}
+    .mbx-quick{position:absolute;right:.5rem;top:50%;transform:translateY(-50%);display:flex;gap:.25rem;padding-left:.5rem;background:inherit;opacity:0;pointer-events:none}
+    .mbx-row:hover .mbx-quick,.mbx-row:focus-within .mbx-quick{opacity:1;pointer-events:auto;background:#f9fafb}
+    @media (hover:none){.mbx-quick{display:none}}
+    .mbx-icon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:.5rem;color:#4b5563;cursor:pointer}
+    .mbx-icon:hover{background:#e5e7eb}.mbx-icon:disabled{opacity:.35;cursor:default}
+    .mbx-line:focus-visible,.mbx-icon:focus-visible,.mbx-chip:focus-visible,.mbx-group:focus-visible{outline:2px solid #d6006b;outline-offset:-2px}
+    @container (max-width:640px){
+      .mbx-line{grid-template-columns:.5rem minmax(0,1fr) auto;gap:.125rem .625rem}
+      .mbx-dot{grid-area:1/1}.mbx-from{grid-area:1/2}.mbx-time{grid-area:1/3}
+      .mbx-text{grid-area:2/2/3/4;white-space:normal}.mbx-subj,.mbx-sum{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mbx-dash{display:none}
+      .mbx-quick{display:none}
+      .mbx-tags{grid-area:3/2/4/4;justify-content:flex-start}
+    }
+    .mbx-pane{position:fixed;top:64px;right:0;bottom:0;width:min(36rem,100vw);z-index:45;display:flex;flex-direction:column;background:#fff;border-left:1px solid #e5e7eb;box-shadow:-12px 0 32px rgba(17,24,39,.12);outline:none}
+    .mbx-pane.mbx-in{animation:mbx-in .2s ease-out}
+    @keyframes mbx-in{from{transform:translateX(100%)}to{transform:none}}
+    .mbx-pane-bar{display:flex;align-items:center;gap:.25rem;padding:.5rem .75rem;border-bottom:1px solid #e5e7eb}
+    .mbx-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:1.25rem}
+    .mbx-pane-foot{flex:0 1 auto;max-height:60%;overflow-y:auto;border-top:1px solid #e5e7eb;padding:.75rem 1.25rem;background:#fff}
+    @media (max-width:767px){.mbx-pane{top:0;width:100vw;z-index:60;border-left:0}}
+    @media (min-width:1280px){.mbx-beside{margin-right:calc(36rem - 1.5rem)}}
+    @media (prefers-reduced-motion:reduce){.mbx-pane.mbx-in{animation:none}.mbx-group svg{transition:none}}`;
+
   function rowHtml(m) {
+    const pr = state.data.priorities || {};
+    const cat = (state.data.categories || []).find((c) => c.key === m.category);
+    const c = clientOf(m);
+    const tag = (cls, text, sr = '') => `<span class="mbx-tag ${cls}">${sr ? `<span class="sr-only">${sr}</span>` : ''}${esc(text)}</span>`;
+    const tags = [
+      !m.priority ? tag('bg-gray-100 text-gray-600', 'Sorting…') : needsYou(m) ? tag(PRIORITY_CHIP[m.priority], pr[m.priority] || m.priority) : '',
+      waitingReplyFor(m.id) ? tag('bg-gray-900 text-white', 'Draft') : '',
+      c && state.group !== 'client' ? tag('bg-blue-50 text-blue-800', c.name, 'Client: ') : '',
+      cat && state.group !== 'category' ? tag('bg-gray-100 text-gray-700', cat.label) : '',
+    ].join('');
+    const from = m.fromName || m.fromAddress || 'Unknown sender';
+    return `<li class="mbx-row${m.isRead ? '' : ' is-unread'}${m.id === state.openId && !state.composing ? ' is-open' : ''}" data-mbx-row="${m.id}">
+      <button type="button" class="mbx-line" data-mbx-open="${m.id}" aria-expanded="${m.id === state.openId && !state.composing}">
+        <span class="mbx-dot">${m.isRead ? '' : '<span class="sr-only">Unread</span>'}</span>
+        <span class="mbx-from">${esc(from)}</span>
+        <span class="mbx-text"><span class="mbx-subj">${esc(m.subject || '(no subject)')}</span>${m.summary ? `<span class="mbx-sum"><span class="mbx-dash"> · </span>${esc(m.summary)}</span>` : ''}</span>
+        <span class="mbx-tags">${tags}</span>
+        <span class="mbx-time">${esc(when(m.receivedAt))}</span>
+      </button>
+      <span class="mbx-quick">${iconBtn('archive', `Archive: ${m.subject || from}`, `data-mbx-move="archive" data-mbx-msg="${m.id}"`)}${iconBtn('trash', `Delete: ${m.subject || from}`, `data-mbx-move="trash" data-mbx-msg="${m.id}"`)}</span>
+    </li>`;
+  }
+
+  /** The email being read, in the side pane. */
+  function emailPane(m, prov, ids) {
     const cats = state.data.categories || [];
     const pr = state.data.priorities || {};
-    const chip = m.priority ? `<span class="inline-flex px-2 py-0.5 text-[11px] font-bold rounded-full ${PRIORITY_CHIP[m.priority] || ''}">${esc(pr[m.priority] || m.priority)}</span>` : '<span class="inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full bg-gray-100 text-gray-500">Sorting…</span>';
-    const open = state.open.has(m.id);
-    const prov = providerName(((state.data.mailboxes || []).find((b) => b.id === m.mailboxId) || {}).provider);
     const body = state.bodies.get(m.id);
-    const select = `<label class="sr-only" for="mbx-cat-${m.id}">Category</label>
-      <select id="mbx-cat-${m.id}" data-mbx-cat="${m.id}" class="text-xs border border-gray-200 rounded-md px-1.5 py-1 bg-white" style="max-width:11rem">
-        ${cats.filter((c) => c.key !== 'private').map((c) => `<option value="${esc(c.key)}"${c.key === m.category ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
-        ${m.category === 'private' ? '<option value="private" selected disabled>Private</option>' : ''}
-      </select>`;
-    return `<li class="border-b border-gray-100 last:border-0" data-mbx-row="${m.id}">
-      <div class="flex items-start gap-3 px-4 py-3">
-        <div class="pt-0.5 shrink-0 w-20">${chip}</div>
-        <button type="button" class="min-w-0 flex-1 text-left cursor-pointer" data-mbx-open="${m.id}" aria-expanded="${open}">
-          <span class="flex items-baseline gap-2">
-            <span class="truncate text-sm ${m.isRead ? 'font-semibold text-gray-700' : 'font-extrabold text-gray-900'}">${esc(m.fromName || m.fromAddress || 'Unknown sender')}</span>
-            <span class="ml-auto shrink-0 text-xs text-gray-500">${esc(when(m.receivedAt))}</span>
-          </span>
-          <span class="block truncate text-sm text-gray-800">${esc(m.subject || '(no subject)')}</span>
-          ${clientOf(m) ? `<span class="inline-flex px-2 py-0.5 mt-0.5 text-[11px] font-semibold rounded-full bg-gray-100 text-gray-700">Client: ${esc(clientOf(m).name)}</span>` : ''}
-          ${m.summary ? `<span class="block text-xs text-gray-600 mt-0.5">${esc(m.summary)}</span>` : ''}
-          ${m.reason && (m.priority === 'now' || m.priority === 'today') ? `<span class="block text-[11px] text-amber-700 mt-0.5">${esc(m.reason)}</span>` : ''}
-        </button>
-        <div class="shrink-0 hidden sm:block">${select}</div>
+    const at = ids.indexOf(m.id);
+    const small = (label, attrs) => `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" ${attrs}>${label}</button>`;
+    return `<section class="mbx-pane" role="dialog" aria-labelledby="mbx-pane-title" tabindex="-1" data-mbx-pane="${m.id}">
+      <div class="mbx-pane-bar">
+        ${iconBtn('close', 'Close', 'data-mbx-close')}
+        ${iconBtn('prev', 'Previous email', `data-mbx-step="${ids[at - 1] ?? ''}" ${at > 0 ? '' : 'disabled'}`)}
+        ${iconBtn('next', 'Next email', `data-mbx-step="${ids[at + 1] ?? ''}" ${at >= 0 && at < ids.length - 1 ? '' : 'disabled'}`)}
+        <span class="ml-auto"></span>
+        ${small('Archive', `data-mbx-move="archive" data-mbx-msg="${m.id}"`)}
+        ${small('Delete', `data-mbx-move="trash" data-mbx-msg="${m.id}"`)}
+        ${needsYou(m) || (m.sortedBy === 'pending' && !m.priority) ? small('Dealt with', `data-mbx-dealt="${m.id}"`) : ''}
       </div>
-      ${open ? `<div class="px-4 pb-4 space-y-2">
-        <div class="sm:hidden">${select}</div>
-        <div class="text-sm text-gray-800 whitespace-pre-wrap break-words bg-gray-50 border border-gray-100 rounded-lg p-3 max-h-64 overflow-y-auto">${body == null ? `Fetching this email from ${esc(prov)}…` : esc(body)}</div>
+      <div class="mbx-pane-body space-y-3" data-mbx-scroll>
+        <h2 id="mbx-pane-title" class="text-lg font-extrabold text-gray-900 break-words">${esc(m.subject || '(no subject)')}</h2>
+        <div class="text-sm text-gray-700 break-words"><span class="font-bold text-gray-900">${esc(m.fromName || m.fromAddress || 'Unknown sender')}</span>${m.fromName && m.fromAddress ? ` <span class="text-gray-500">${esc(m.fromAddress)}</span>` : ''}
+          <div class="text-xs text-gray-500 mt-0.5">${m.receivedAt ? esc(new Date(m.receivedAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : ''}</div></div>
+        ${m.summary || (m.reason && needsYou(m)) ? `<div class="text-sm bg-gray-50 border border-gray-100 rounded-lg p-3">
+          ${m.summary ? `<p class="text-gray-800"><span class="font-bold">In short:</span> ${esc(m.summary)}</p>` : ''}
+          ${m.reason && needsYou(m) ? `<p class="text-xs text-amber-700 mt-1">${esc(pr[m.priority] || '')}: ${esc(m.reason)}</p>` : ''}</div>` : ''}
+        <div class="text-sm text-gray-800 whitespace-pre-wrap break-words">${body == null ? `Fetching this email from ${esc(prov)}…` : esc(body)}</div>
         ${filesHtml(m, prov)}
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="archive" data-mbx-msg="${m.id}">Archive</button>
-          <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="trash" data-mbx-msg="${m.id}">Delete</button>
-          ${m.priority === 'now' || m.priority === 'today' || (m.sortedBy === 'pending' && !m.priority) ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-dealt="${m.id}">Dealt with</button>` : ''}
-          ${m.isRead ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-unread="${m.id}">Mark as unread</button>` : ''}
-          ${state.data.clients ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-task="${m.id}">Add a task</button>
-          ${clientOf(m) ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-client="${m.clientId}">Open client</button>` : m.fromAddress && window.ClientLink ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-makeclient="${m.id}">Make a client</button>` : ''}` : ''}
+        <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-gray-100">
+          <label class="sr-only" for="mbx-cat-${m.id}">Category</label>
+          <select id="mbx-cat-${m.id}" data-mbx-cat="${m.id}" class="mbx-pick">
+            ${!m.category ? '<option value="" selected disabled>Being sorted</option>' : ''}
+            ${cats.filter((c) => c.key !== 'private').map((c) => `<option value="${esc(c.key)}"${c.key === m.category ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
+            ${m.category === 'private' ? '<option value="private" selected disabled>Private</option>' : ''}
+          </select>
+          ${m.isRead ? small('Mark as unread', `data-mbx-unread="${m.id}"`) : ''}
+          ${state.data.clients ? `${small('Add a task', `data-mbx-task="${m.id}"`)}
+          ${clientOf(m) ? small(`Open client: ${esc(clientOf(m).name)}`, `data-mbx-client="${m.clientId}"`) : m.fromAddress && window.ClientLink ? small('Make a client', `data-mbx-makeclient="${m.id}"`) : ''}` : ''}
         </div>
         <div class="flex flex-wrap gap-3 text-xs">
           ${m.webLink ? `<a class="tab-link" href="${esc(m.webLink)}" target="_blank" rel="noopener noreferrer">Open in ${esc(prov)}</a>` : ''}
@@ -259,9 +383,9 @@
           ${m.fromAddress ? `<button type="button" class="tab-link" data-mbx-rule="${esc(m.fromAddress)}">Always archive from this sender…</button>` : ''}
           ${m.category === 'newsletters' ? `<button type="button" class="tab-link" data-mbx-unsub="${m.id}">Unsubscribe</button>` : ''}
         </div>
-        ${replyHtml(m, prov)}
-      </div>` : ''}
-    </li>`;
+      </div>
+      <div class="mbx-pane-foot">${replyHtml(m, prov)}</div>
+    </section>`;
   }
 
   function filesHtml(m, prov) {
@@ -305,22 +429,24 @@
   /** A new email: written here, sent from their own mailbox. Kept in this page's memory until then. */
   function composeHtml(prov) {
     const c = state.compose;
-    if (!c) return '';
+    if (!c || !state.composing) return '';
     const known = (state.data.clients || []).filter((x) => x.email);
     const field = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mt-1 font-normal bg-white';
-    return `<form class="tab-card p-5 mb-3 space-y-3" data-mbx-compose>
-      <h3 class="text-base font-bold text-gray-900">New email</h3>
+    return `<section class="mbx-pane" role="dialog" aria-labelledby="mbx-pane-title" tabindex="-1" data-mbx-pane="new">
+      <div class="mbx-pane-bar">${iconBtn('close', 'Close', 'data-mbx-composeclose')}<h2 id="mbx-pane-title" class="text-base font-bold text-gray-900">New email</h2></div>
+      <form class="mbx-pane-body space-y-3" data-mbx-compose data-mbx-scroll>
       <label class="block text-xs font-bold text-gray-700">To<input name="to" type="text" inputmode="email" autocomplete="off" ${known.length ? 'list="mbx-people"' : ''} value="${esc(c.to)}" class="${field}"></label>
       ${known.length ? `<datalist id="mbx-people">${known.map((x) => `<option value="${esc(x.email)}">${esc(x.name)}</option>`).join('')}</datalist>` : ''}
       <label class="block text-xs font-bold text-gray-700">Subject<input name="subject" type="text" maxlength="250" value="${esc(c.subject)}" class="${field}"></label>
-      <label class="block text-xs font-bold text-gray-700">Message<textarea name="body" rows="8" class="${field}">${esc(c.body)}</textarea></label>
+      <label class="block text-xs font-bold text-gray-700">Message<textarea name="body" rows="12" class="${field}">${esc(c.body)}</textarea></label>
       <p class="text-xs text-gray-500">Goes from your own ${esc(prov)} mailbox when you press Send. Files can't be attached here yet: save it to your drafts and add them in ${esc(prov)}.</p>
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-sendnew="send">Send</button>
         <button type="button" class="btn-secondary border px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-sendnew="drafts">Save to ${esc(prov)} drafts</button>
         <button type="button" class="tab-link" style="color:#6b7280" data-mbx-composeclose>Cancel</button>
       </div>
-    </form>`;
+      </form>
+    </section>`;
   }
 
   function cleanupHtml() {
@@ -377,20 +503,81 @@
     }).join('')}</ul>`;
   }
 
-  /** The emails on show, or what the chosen pill shows instead. Apart from render(), so typing a search keeps its box. */
+  /** The emails on show, or the Clean-up or Done view. Apart from render(), so typing a search keeps its box. */
   function contentHtml(msgs) {
     if (state.pill === 'cleanup') return cleanupHtml();
     if (state.pill === 'done') return doneHtml();
-    const q = state.search.trim().toLowerCase();
-    const list = filtered(msgs).filter((m) => !q || [m.fromName, m.fromAddress, m.subject, m.summary, (clientOf(m) || {}).name].some((x) => String(x || '').toLowerCase().includes(q)));
-    if (list.length) return `<ul class="mt-2">${list.map(rowHtml).join('')}</ul>`;
+    const q = state.search.trim();
+    const list = shown(msgs);
+    if (list.length) {
+      const groups = grouped(list);
+      const clear = state.group === 'needs' && state.pill === 'all' && !q && !list.some(needsYou)
+        ? '<p class="px-4 py-3 text-sm text-gray-600 border-b border-gray-100">Nothing needs you right now. 🎉</p>' : '';
+      return clear + groups.map((g) => {
+        const open = !state.folded.has(g.key);
+        // One group is no group: a heading over the whole list says nothing.
+        const headed = g.label && (groups.length > 1 || state.group !== 'needs');
+        return `${headed ? `<button type="button" class="mbx-group" data-mbx-fold="${esc(g.key)}" aria-expanded="${open}">${svg('fold')}<span>${esc(g.label)}</span><span class="font-semibold text-gray-500">${g.items.length}</span></button>` : ''}
+          ${open || !headed ? `<ul>${g.items.map(rowHtml).join('')}</ul>` : ''}`;
+      }).join('');
+    }
     const only = state.clientId && (state.data.clients || []).find((c) => c.id === state.clientId);
     const empty = q ? 'No emails match that here. Older email is in your own mailbox.'
       : only && !msgs.length ? `No emails from ${esc(only.name)} in this inbox. They are matched by the email address saved for the client.`
       : state.pill === 'needs' ? 'Nothing needs you right now. 🎉'
+      : state.pill === 'unread' ? 'You have read everything here. 🎉'
       : state.pill === 'drafts' ? 'No drafts. Open an email and press "Draft a reply".'
       : msgs.length ? 'No emails here.' : 'No emails yet — your first sort is on its way.';
     return `<p class="px-4 py-8 text-sm text-gray-600 text-center">${empty}</p>`;
+  }
+
+  /** The ids on screen, top to bottom, for the pane's previous and next. */
+  function order(msgs) {
+    if (['cleanup', 'done'].includes(state.pill)) return [];
+    return grouped(shown(msgs)).filter((g) => !state.folded.has(g.key)).flatMap((g) => g.items.map((m) => m.id));
+  }
+
+  /** Put the page's two parts in place. The pane is its own part, so a redraw of the list never slides it in again. */
+  function paint(main, pane) {
+    const h = host();
+    const slot = h.querySelector?.('[data-mbx-paneslot]');
+    if (!slot) {
+      h.innerHTML = `<div data-mbx-main>${main}</div><div data-mbx-paneslot>${pane}</div>`;
+      const first = h.querySelector?.('[data-mbx-pane]');
+      if (first) { first.classList.add('mbx-in'); first.focus(); }
+      return;
+    }
+    const active = document.activeElement;
+    const inMain = h.querySelector('[data-mbx-main]').contains(active) && ['data-mbx-pill', 'data-mbx-open', 'data-mbx-fold'].find((a) => active.hasAttribute(a));
+    const again = inMain ? `[${inMain}="${CSS_ESC(active.getAttribute(inMain))}"]` : null;
+    h.querySelector('[data-mbx-main]').innerHTML = main;
+    if (again) h.querySelector(again)?.focus({ preventScroll: true });
+    paintPane(slot, pane);
+  }
+  const CSS_ESC = (v) => String(v).replace(/["\\]/g, '\\$&');
+
+  function paintPane(slot, html) {
+    if (slot._html === html) return;
+    slot._html = html;
+    const old = slot.querySelector('[data-mbx-pane]');
+    const was = old && old.dataset.mbxPane;
+    const active = old && old.contains(document.activeElement) ? document.activeElement : null;
+    const keep = { top: old?.querySelector('[data-mbx-scroll]')?.scrollTop || 0, id: active?.id, from: active?.selectionStart, to: active?.selectionEnd, note: old?.querySelector('[data-mbx-note]')?.value };
+    slot.innerHTML = html;
+    const now = slot.querySelector('[data-mbx-pane]');
+    if (!now) { // closed: back to the email it was opened from
+      if (was && active) host().querySelector(`[data-mbx-open="${was}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    if (!old) now.classList.add('mbx-in');
+    if (was !== now.dataset.mbxPane) { now.focus({ preventScroll: true }); return; }
+    now.querySelector('[data-mbx-scroll]').scrollTop = keep.top;
+    const note = now.querySelector('[data-mbx-note]');
+    if (note && keep.note) note.value = keep.note;
+    if (!active) return;
+    const el = keep.id && document.getElementById(keep.id);
+    (el || now).focus({ preventScroll: true });
+    if (el && typeof keep.from === 'number') { try { el.setSelectionRange(keep.from, keep.to); } catch { /* not a text box */ } }
   }
 
   function render() {
@@ -399,16 +586,16 @@
     if (!d || !d.available) return renderUnavailable();
     if (!(d.mailboxes || []).length) return renderConnect();
     const box = d.mailboxes.find((m) => m.id === state.mailboxId) || d.mailboxes[0];
+    const prov = providerName(box.provider);
     const msgs = messagesFor(box.id);
     const statusChip = box.status === 'active'
       ? `<span class="tab-head-chip">${esc(box.address)}</span>`
       : `<span class="tab-head-chip" style="background:#fee2e2;color:#991b1b">${esc(box.address)} — needs reconnecting</span>`;
     const isOwner = !d.access || d.access === 'owner';
     const right = isOwner ? [
-      '<button type="button" data-mbx-new class="tab-head-new btn-primary px-4 py-2 text-sm font-bold rounded-lg">New email</button>',
+      `<button type="button" data-mbx-new class="tab-head-new btn-primary px-4 py-2 text-sm font-bold rounded-lg">${state.compose && !state.composing ? 'Back to your new email' : 'New email'}</button>`,
       window._tabSecBtn ? window._tabSecBtn('Refresh', 'data-mbx-refresh') : '',
-      window._tabSecBtn ? window._tabSecBtn('Private senders', 'data-mbx-privlist') : '',
-      window._tabSecBtn ? window._tabSecBtn('Add another mailbox', `data-mbx-add aria-expanded="${state.addOpen}"`) : '',
+      window._tabSecBtn ? window._tabSecBtn('Settings', `data-mbx-settings aria-expanded="${state.settingsOpen}"`) : '',
     ].join('') : '';
     bar().innerHTML = head({ chip: statusChip, right });
     if (!isOwner) {
@@ -417,10 +604,12 @@
       return;
     }
     const pills = pillDefs(msgs);
-    if (!pills.some((p) => p.key === state.pill)) state.pill = 'needs';
+    if (!pills.some((p) => p.key === state.pill)) state.pill = 'all';
+    const open = msgs.find((m) => m.id === state.openId);
+    if (!open) state.openId = null;
     const lastRead = box.lastSyncAt ? `Last read ${when(box.lastSyncAt)}.` : 'Reading your inbox for the first time…';
     const problem = box.status !== 'active'
-      ? `<div class="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">${esc(providerName(box.provider))} asked for this mailbox to be connected again. <a class="font-bold underline" href="${esc(connectUrl(box.provider))}">Reconnect</a></div>`
+      ? `<div class="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">${esc(prov)} asked for this mailbox to be connected again. <a class="font-bold underline" href="${esc(connectUrl(box.provider))}">Reconnect</a></div>`
       : box.lastError ? `<p class="tab-help text-amber-700">${esc(box.lastError)}</p>` : '';
     const only = state.clientId && (d.clients || []).find((c) => c.id === state.clientId);
     const onlyBar = only ? `<div class="flex flex-wrap items-center gap-3 mb-3 text-sm text-gray-800"><span class="font-bold">Emails from ${esc(only.name)}</span><button type="button" class="tab-link" data-mbx-everyone>Show all email</button></div>` : '';
@@ -433,29 +622,45 @@
           ${d.mailboxes.map((m) => `<option value="${m.id}"${m.id === box.id ? ' selected' : ''}>${esc(m.address)} (${esc(providerName(m.provider))})${m.status !== 'active' ? ' — needs reconnecting' : ''}</option>`).join('')}
         </select>
       </div>` : '';
-    const addPanel = state.addOpen ? `
-      <div class="tab-card p-5 mb-3 space-y-3">
-        <h3 class="text-base font-bold text-gray-900">Add another mailbox</h3>
-        <p class="text-sm text-gray-700">Connect another inbox you work from. Each mailbox is sorted on its own, and you switch between them here.</p>
-        <div class="flex flex-wrap items-center gap-3">${connectButtons()}</div>
-      </div>` : '';
-    host().innerHTML = `${switcher}${addPanel}${composeHtml(providerName(box.provider))}${onlyBar}
-      <div class="tab-card">
-        <div class="tab-pillbar">
-          <div class="stage-pills" role="tablist" aria-label="Email categories">
-            ${pills.map((p) => `<button type="button" role="tab" aria-selected="${p.key === state.pill}" data-mbx-pill="${esc(p.key)}">${esc(p.label)}${window._tabPillCount ? window._tabPillCount(p.n, !!p.waiting) : ` (${p.n})`}</button>`).join('')}
-          </div>
-          <div class="tab-pillbar-actions">
-            <button type="button" class="tab-link" data-mbx-labels aria-pressed="${state.labelsOn}">Labels in ${esc(providerName(box.provider))}: ${state.labelsOn ? 'on' : 'off'}</button>
-            <button type="button" class="tab-link" data-mbx-rules>Rules (${state.archiveRules.length})</button>
-            <button type="button" class="tab-link" data-mbx-disconnect>Disconnect</button>
-          </div>
+    const settings = `
+      <div class="tab-card p-5 mb-3 space-y-3"${state.settingsOpen ? '' : ' hidden'}>
+        <div class="flex flex-wrap gap-4">
+          <button type="button" class="tab-link" data-mbx-privlist>Private senders</button>
+          <button type="button" class="tab-link" data-mbx-rules>Rules (${state.archiveRules.length})</button>
+          <button type="button" class="tab-link" data-mbx-labels aria-pressed="${state.labelsOn}">Labels in ${esc(prov)}: ${state.labelsOn ? 'on' : 'off'}</button>
+          <button type="button" class="tab-link" data-mbx-add aria-expanded="${state.addOpen}">Add another mailbox</button>
+          <button type="button" class="tab-link" data-mbx-disconnect>Disconnect</button>
         </div>
-        <p class="tab-help">${esc(lastRead)} Nothing in your ${esc(providerName(box.provider))} mailbox is sent, moved or deleted unless you press the button for it (or set a rule)${state.labelsOn ? `; each email gets a "Swan" ${box.provider === 'gmail' ? 'label' : 'category'} showing where it was sorted` : ''}.</p>
-        ${problem}
-        ${['cleanup', 'done'].includes(state.pill) ? '' : `<div class="px-4 pt-3"><label class="sr-only" for="mbx-search">Search these emails</label><input id="mbx-search" data-mbx-search type="search" value="${esc(state.search)}" placeholder="Search by name, address or subject" class="w-full sm:w-80 text-sm border border-gray-200 rounded-lg px-3 py-1.5"></div>`}
-        <div data-mbx-content>${contentHtml(msgs)}</div>
+        <p class="text-xs text-gray-600">Nothing in your ${esc(prov)} mailbox is sent, moved or deleted unless you press the button for it (or set a rule)${state.labelsOn ? `; each email gets a "Swan" ${box.provider === 'gmail' ? 'label' : 'category'} showing where it was sorted` : ''}.</p>
+        ${state.addOpen ? `<div class="pt-3 border-t border-gray-100 space-y-3">
+          <p class="text-sm text-gray-700">Connect another inbox you work from. Each mailbox is sorted on its own, and you switch between them here.</p>
+          <div class="flex flex-wrap items-center gap-3">${connectButtons()}</div></div>` : ''}
       </div>`;
+    const chip = (p) => `<button type="button" class="mbx-chip" aria-pressed="${p.key === state.pill}" data-mbx-pill="${esc(p.key)}">${esc(p.label)}${window._tabPillCount ? window._tabPillCount(p.n, !!p.waiting) : ` (${p.n})`}</button>`;
+    const cats = pills.filter((p) => p.key.startsWith('cat:'));
+    const views = pills.filter((p) => p.key === 'cleanup' || p.key === 'done');
+    const isList = !views.some((p) => p.key === state.pill);
+    const beside = state.inbox && (open || state.composing); // the list makes room, so nothing is hidden behind the pane
+    bar().classList?.toggle('mbx-beside', Boolean(beside));
+    const main = `<div class="${beside ? 'mbx-beside' : ''}">${switcher}${settings}${onlyBar}
+      <div class="tab-card mbx-list">
+        <div class="mbx-filters">
+          <label class="sr-only" for="mbx-search">Search these emails</label>
+          <input id="mbx-search" data-mbx-search type="search" value="${esc(state.search)}" placeholder="Search by name, address or subject" class="flex-1 text-sm border border-gray-200 rounded-lg px-3 py-1.5" style="min-width:12rem"${isList ? '' : ' disabled'}>
+          <span class="inline-flex items-center gap-2 whitespace-nowrap"><label class="text-xs font-semibold text-gray-600" for="mbx-group">Group by</label>
+          <select id="mbx-group" data-mbx-group class="mbx-pick"${isList ? '' : ' disabled'}>${groupDefs().map(([k, l]) => `<option value="${k}"${k === state.group ? ' selected' : ''}>${l}</option>`).join('')}</select></span>
+        </div>
+        <div class="mbx-filters" role="group" aria-label="Show">
+          ${pills.filter((p) => !cats.includes(p) && !views.includes(p)).map(chip).join('')}
+          ${cats.length ? `<label class="sr-only" for="mbx-catpick">Show one category</label>
+          <select id="mbx-catpick" data-mbx-catpick class="mbx-pick"><option value="all">Any category</option>${cats.map((p) => `<option value="${esc(p.key)}"${p.key === state.pill ? ' selected' : ''}>${esc(p.label)} (${p.n})</option>`).join('')}</select>` : ''}
+          <span class="ml-auto"></span>${views.map(chip).join('')}
+        </div>
+        ${problem}
+        <div data-mbx-content>${contentHtml(msgs)}</div>
+        <p class="tab-help">${esc(lastRead)}</p>
+      </div></div>`;
+    paint(main, state.composing ? composeHtml(prov) : open ? emailPane(open, prov, order(msgs)) : '');
   }
 
   async function post(body) {
@@ -465,12 +670,22 @@
     return data;
   }
 
+  /** Show an email in the side pane; pressing the one that is open closes it. */
   async function openEmail(id) {
-    if (state.open.has(id)) { state.open.delete(id); render(); return; }
-    state.open.add(id); render();
+    if (state.openId === id && !state.composing) { closePane(); return; }
+    state.openId = id; state.composing = false; render();
     // Kept in this page's memory only, for this visit.
     await loadBody(id);
     await markRead(id, true);
+  }
+
+  function closePane() { state.openId = null; render(); }
+
+  /** Close the new email. Anything written is only thrown away when they say so. */
+  async function closeCompose() {
+    const c = state.compose;
+    if (c && c.body.trim() && !(await window.confirmModal('What you have written will be lost.', { title: 'Throw this email away?', confirmLabel: 'Throw away', tone: 'destructive' }))) return;
+    state.compose = null; state.composing = false; render();
   }
 
   /** Read here is read in their mailbox too. Quiet when opening: the email is on screen either way. */
@@ -488,7 +703,7 @@
     try {
       const out = await post({ action: 'cleanup', mailboxId, op, label: 'One email', messageIds: [id] });
       if (!out.moved) throw new Error('Your email provider didn’t move it. Try again in a moment.');
-      state.open.delete(id);
+      if (state.openId === id) state.openId = null;
       const done = op === 'trash' ? 'Moved to trash.' : 'Archived.';
       const undo = async () => { try { toast(await undoAll(out.actionId, mailboxId)); await refresh(); } catch (err) { toast(err.message, 'error'); } };
       if (window.showToast) window.showToast(done, { icon: '✅', action: { label: 'Undo', onClick: undo } });
@@ -519,7 +734,7 @@
     state.busy = true;
     try {
       const out = await post({ action: 'send_new', mailboxId: box.id, to: c.to, subject: c.subject, body: c.body, how });
-      state.compose = null; toast(out.message); await refresh();
+      state.compose = null; state.composing = false; toast(out.message); await refresh();
     } catch (err) { toast(err.message, 'error'); }
     finally { state.busy = false; }
   }
@@ -590,6 +805,7 @@
     try {
       const out = await post({ action: 'send_reply', mailboxId: state.mailboxId, actionId, body: text, how });
       state.draftText.delete(actionId);
+      if (state.openId === a.messageId) state.openId = null; // answered: back to the list
       toast(out.message);
       await refresh();
     } catch (err) { toast(err.message, 'error'); }
@@ -697,21 +913,29 @@
     const root = host(); const top = bar();
     if (!root || root.dataset.mbxBound) return;
     root.dataset.mbxBound = '1';
+    if (document.head && !document.getElementById('mbx-style')) {
+      const st = document.createElement('style'); st.id = 'mbx-style'; st.textContent = CSS; document.head.appendChild(st);
+      // Esc closes the pane. A confirm or prompt on top holds the focus, so its own Esc is never ours.
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || state.busy || !host() || !(e.target === document.body || host().contains(e.target))) return;
+        if (state.composing) closeCompose(); else if (state.openId) closePane();
+      });
+    }
     const onClick = async (e) => {
-      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add]');
+      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add],[data-mbx-close],[data-mbx-step],[data-mbx-fold],[data-mbx-settings]');
       if (!t || state.busy) return;
-      if (t.hasAttribute('data-mbx-new')) { state.compose = state.compose || { to: '', subject: '', body: '' }; render(); host().querySelector?.('[data-mbx-compose] [name=to]')?.focus(); return; }
-      if (t.hasAttribute('data-mbx-composeclose')) {
-        const c = state.compose;
-        if (c && c.body.trim() && !(await window.confirmModal('What you have written will be lost.', { title: 'Throw this email away?', confirmLabel: 'Throw away', tone: 'destructive' }))) return;
-        state.compose = null; render(); return;
-      }
+      if (t.hasAttribute('data-mbx-new')) { state.compose = state.compose || { to: '', subject: '', body: '' }; state.composing = true; render(); host().querySelector?.('[data-mbx-compose] [name=to]')?.focus(); return; }
+      if (t.hasAttribute('data-mbx-composeclose')) { await closeCompose(); return; }
+      if (t.hasAttribute('data-mbx-close')) { closePane(); return; }
+      if (t.dataset.mbxStep) { openEmail(Number(t.dataset.mbxStep)); return; }
+      if (t.hasAttribute('data-mbx-settings')) { state.settingsOpen = !state.settingsOpen; state.addOpen = false; render(); return; }
+      if (t.dataset.mbxFold) { const k = t.dataset.mbxFold; state.folded.has(k) ? state.folded.delete(k) : state.folded.add(k); render(); return; }
       if (t.dataset.mbxSendnew) { await sendNew(t.dataset.mbxSendnew); return; }
       if (t.dataset.mbxWrite) { await startReply(Number(t.dataset.mbxWrite)); return; }
       if (t.dataset.mbxMove) { await moveOne(Number(t.dataset.mbxMsg), t.dataset.mbxMove); return; }
       if (t.dataset.mbxUnread) { await markRead(Number(t.dataset.mbxUnread), false); return; }
       if (t.dataset.mbxDealt) {
-        try { const out = await post({ action: 'dealt_with', mailboxId: state.mailboxId, messageId: Number(t.dataset.mbxDealt) }); state.open.delete(Number(t.dataset.mbxDealt)); toast(out.message); await refresh(); }
+        try { const out = await post({ action: 'dealt_with', mailboxId: state.mailboxId, messageId: Number(t.dataset.mbxDealt) }); state.openId = null; toast(out.message); await refresh(); }
         catch (err) { toast(err.message, 'error'); }
         return;
       }
@@ -722,11 +946,10 @@
         if (m) window.ClientLink.fromPerson({ name: m.fromName || '', email: m.fromAddress }, () => refresh());
         return;
       }
-      if (t.hasAttribute('data-mbx-everyone')) { state.clientId = null; state.pill = 'needs'; render(); return; }
+      if (t.hasAttribute('data-mbx-everyone')) { state.clientId = null; state.pill = 'all'; render(); return; }
       if (t.dataset.mbxPill) {
-        state.pill = t.dataset.mbxPill;
-        // In Drafts, every draft is open and editable straight away.
-        if (state.pill === 'drafts') openWaitingDrafts();
+        // Pressing the filter that is on takes it off.
+        state.pill = state.pill === t.dataset.mbxPill ? 'all' : t.dataset.mbxPill;
         render(); return;
       }
       if (t.dataset.mbxDraftnew || t.dataset.mbxRedraft) { await draft(Number(t.dataset.mbxDraftnew || t.dataset.mbxMsg), t.dataset.mbxRedraft || 'new'); return; }
@@ -764,7 +987,7 @@
       }
       if (t.dataset.mbxOpen) { openEmail(Number(t.dataset.mbxOpen)); return; }
       if (t.hasAttribute('data-mbx-privlist')) { managePrivate(); return; }
-      if (t.hasAttribute('data-mbx-add')) { state.addOpen = !state.addOpen; render(); return; }
+      if (t.hasAttribute('data-mbx-add')) { state.addOpen = !state.addOpen; state.settingsOpen = true; render(); return; }
       if (t.dataset.mbxPrivate) {
         try { const out = await post({ action: 'private_senders', mailboxId: state.mailboxId, add: t.dataset.mbxPrivate }); toast(out.message); await refresh(); }
         catch (err) { toast(err.message, 'error'); }
@@ -780,7 +1003,7 @@
         const ok = window.confirmModal ? await window.confirmModal(`Disconnect ${box ? box.address : 'this mailbox'}? Your Email Assistant stops reading it, and everything Be More Swan stored from it is deleted straight away. Your emails in ${box ? providerName(box.provider) : 'your mailbox'} are not touched.`, { title: 'Disconnect mailbox', confirmLabel: 'Disconnect', tone: 'destructive' }) : window.confirm('Disconnect this mailbox?');
         if (!ok) return;
         state.busy = true;
-        try { const out = await post({ action: 'disconnect', mailboxId: state.mailboxId }); state.mailboxId = null; state.open.clear(); state.bodies.clear(); await refresh(); if (window.alertModal) window.alertModal(out.message, { title: 'Mailbox disconnected' }); }
+        try { const out = await post({ action: 'disconnect', mailboxId: state.mailboxId }); state.mailboxId = null; state.openId = null; state.settingsOpen = false; state.bodies.clear(); await refresh(); if (window.alertModal) window.alertModal(out.message, { title: 'Mailbox disconnected' }); }
         catch (err) { toast(err.message, 'error'); }
         finally { state.busy = false; }
       }
@@ -821,10 +1044,18 @@
         // A clean-up or undo is running chunk by chunk against state.mailboxId: finish it on this mailbox first.
         if (state.busy) { sw.value = String(state.mailboxId); toast('Please wait until the current action finishes.'); return; }
         // Drafts, clean-up and rules are per mailbox (actions=1 is fetched for the selected one), so reload.
-        state.mailboxId = Number(sw.value); state.pill = state.clientId ? 'all' : 'needs'; state.addOpen = false;
-        state.open.clear(); state.bodies.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear();
+        state.mailboxId = Number(sw.value); state.pill = 'all'; state.addOpen = false;
+        state.openId = null; state.bodies.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear();
         await refresh(); return;
       }
+      const by = e.target.closest('[data-mbx-group]');
+      if (by) {
+        state.group = by.value; state.folded.clear();
+        try { localStorage.setItem(GROUP_KEY, state.group); } catch { /* for this visit only */ }
+        render(); document.getElementById('mbx-group')?.focus(); return;
+      }
+      const pick = e.target.closest('[data-mbx-catpick]');
+      if (pick) { state.pill = pick.value; render(); document.getElementById('mbx-catpick')?.focus(); return; }
       const tick = e.target.closest('[data-mbx-cleanuptick]');
       if (tick) {
         const set = state.cleanupSel.get(tick.dataset.mbxCleanuptick) || new Set();
@@ -843,9 +1074,10 @@
     });
   }
 
-  /** Drafts pill: every waiting draft open and editable straight away. */
+  /** Sent here to finish a draft: the first one is open and editable straight away. */
   function openWaitingDrafts() {
-    state.actions.filter((a) => a.kind === 'reply' && a.status === 'waiting' && a.messageId).forEach((a) => { state.open.add(a.messageId); loadBody(a.messageId); });
+    const a = state.actions.find((x) => x.kind === 'reply' && x.status === 'waiting' && x.messageId);
+    if (a) { state.openId = a.messageId; loadBody(a.messageId); }
   }
 
   // ── Review tab (docs/email-assistant-plan.md §5.3) ────────────────────────────────────────────
@@ -987,7 +1219,7 @@
     state.inbox = page === 'inbox';
     state.assistantId = assistantId || null;
     state.openAfterLoad = open || null; state.clientId = null; state.search = ''; state.files.clear();
-    state.pill = 'needs'; state.open.clear(); state.bodies.clear(); state.mailboxId = null; state.addOpen = false;
+    state.pill = 'all'; state.openId = null; state.composing = false; state.settingsOpen = false; state.folded.clear(); state.bodies.clear(); state.mailboxId = null; state.addOpen = false;
     state.draftText.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear(); state.drafting.clear();
     if (host()) host().innerHTML = '<p class="text-sm text-gray-500">Loading…</p>';
     bind();
@@ -996,7 +1228,7 @@
   }
 
   /** For inbox.js: is anything open or half-written that redrawing the list would disturb? */
-  const idle = () => !state.busy && !state.compose && !state.open.size && !state.drafting.size && !state.search && !state.addOpen;
+  const idle = () => !state.busy && !state.compose && !state.openId && !state.settingsOpen && !state.drafting.size && !state.search && !state.addOpen;
   /** Ask for new mail in any mailbox not read in the last two minutes. True if any was asked. */
   async function readNow() {
     const stale = ((state.data || {}).mailboxes || []).filter((m) => m.status === 'active' && (!m.lastSyncAt || Date.now() - new Date(m.lastSyncAt) > 120000));
@@ -1004,5 +1236,5 @@
     return stale.length > 0;
   }
 
-  window.AssistantMailbox = { init, refresh, idle, readNow, renderReview, reviewSummary, _test: { pillDefs, filtered, esc, gapsIn, reviewHtml } };
+  window.AssistantMailbox = { init, refresh, idle, readNow, renderReview, reviewSummary, _test: { pillDefs, filtered, grouped, esc, gapsIn, reviewHtml } };
 })();
