@@ -673,6 +673,7 @@
       if (projectId) openProjects.add(projectId);
       d.close(); window.showToast?.(ids.length > 1 ? 'Files added' : 'Added', { icon: '✓' }); await refresh();
     }, true);
+    d.form.find?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); // searching isn't adding
     d.form.find?.addEventListener('input', () => { const q = d.form.find.value.trim().toLowerCase(); d.form.querySelectorAll('[data-cw-name]').forEach((r) => { r.style.display = r.dataset.cwName.includes(q) ? '' : 'none'; }); });
   }
   async function copyToMine(el, id) {
