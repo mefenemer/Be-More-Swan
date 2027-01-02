@@ -581,6 +581,7 @@
 
   function render() {
     if (!host() || !bar()) return; // they have gone to another page
+    if (bar().style) bar().style.marginRight = ''; // makeRoom() sets it again if a pane is open
     const d = state.data;
     if (!d || !d.available) return renderUnavailable();
     if (!(d.mailboxes || []).length) return renderConnect();
