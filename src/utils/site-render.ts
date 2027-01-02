@@ -39,7 +39,9 @@ import { BLOG_MENU_ID, BLOG_PATH, blogOn, buttonInk, inkOnMain, cleanHref, menuO
 /** What a sign-up section needs to draw one Form Builder form (form-definition.ts publicDefinition). */
 export interface SiteSignupForm {
     content: { headline: string; intro: string; buttonLabel: string };
-    fields: Array<{ id: string; type: string; label: string; placeholder: string; help: string; required: boolean; options: Array<{ value: string; label: string }>; money?: FieldMoney }>;
+    fields: Array<{ id: string; type: string; label: string; placeholder: string; help: string; required: boolean; options: Array<{ value: string; label: string }>; money?: FieldMoney; fold?: true }>;
+    /** What its folded optional questions sit under (form-definition.ts foldLabel). */
+    foldLabel?: string;
     consent: { text: string; requireCheckbox: boolean };
     /** A two-step form (form-definition.ts secondStep): the page asks for the email; these come after. */
     secondStep?: { heading: string; intro: string; buttonLabel: string };
@@ -280,7 +282,7 @@ section{padding:var(--sp) 0}.alt{background:${tint ?? 'rgba(0,0,0,.035)'}}
 .hero.cover a.btn.s{color:#fff;border-color:#fff}.hero.cover video.bg{background:transparent}
 .grid{display:grid;gap:24px;margin-top:28px}@media(min-width:700px){.grid{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}}
 .card{--cp:22px;border:1px solid rgba(0,0,0,.08);border-radius:var(--r);padding:var(--cp);background:var(--b);overflow:hidden}.card>.more{display:inline-block;margin-top:6px;font-weight:700}.num{display:inline-flex;width:34px;height:34px;border-radius:50%;background:var(--p);color:var(--ink);align-items:center;justify-content:center;font-weight:800;margin-bottom:10px}
-.intro{max-width:680px;opacity:.85}details{border:1px solid rgba(0,0,0,.1);border-radius:var(--r);padding:14px 18px;margin:10px 0;background:var(--b)}summary{cursor:pointer;font-weight:700}details p{margin:.6em 0 0}
+.intro{max-width:680px;opacity:.85}details{border:1px solid rgba(0,0,0,.1);border-radius:var(--r);padding:14px 18px;margin:10px 0;background:var(--b)}summary{cursor:pointer;font-weight:700}.fo>div{display:grid;gap:14px;margin-top:14px}details p{margin:.6em 0 0}
 .cta{text-align:center}.cta .box{background:var(--p);color:var(--ink);border-radius:var(--r);padding:44px 24px}.cta .btn{background:var(--ink);color:var(--p)}${secondCss}${extra}
 .ft{border-top:1px solid rgba(0,0,0,.08);padding:28px 0;font-size:.85rem;opacity:.85}.ft .w{display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}.ft a{color:inherit}
 .pv{background:#111;color:#fff;text-align:center;font-size:.85rem;padding:8px}
@@ -450,7 +452,16 @@ export function pickedAnswer(fields: SignupField[], pick: string | null): { id: 
 }
 
 /** The questions of one step. One that follows a country (form-currency.ts) is drawn once per currency; currencyCss shows one. */
-function questionsHtml(fields: SignupField[], given: Given = nothingGiven): string {
+function questionsHtml(fields: SignupField[], given: Given = nothingGiven, foldLabel?: string): string {
+    const folded = fields.filter((f) => f.fold);
+    if (folded.length) {
+        // All of them in one place, where the first one sits. Open when one is answered already, so nothing they said is hidden.
+        const at = fields.indexOf(folded[0]);
+        const bare = folded.map(({ fold: _f, ...f }) => f);
+        const answered = bare.some((f) => [`a_${f.id}`, ...(f.money ? moneyVariants(f).map((v) => v.name) : [])].some((n) => given(n, f).some((x) => x.trim())));
+        const rest = (list: SignupField[]) => questionsHtml(list.filter((f) => !f.fold), given);
+        return [rest(fields.slice(0, at)), `<details class="fo"${answered ? ' open' : ''}><summary>${esc(foldLabel || 'Tell us more (optional)')}</summary><div>${questionsHtml(bare, given)}</div></details>`, rest(fields.slice(at))].filter(Boolean).join('\n');
+    }
     return fields.map((f) => {
         const sets = f.money ? moneyVariants(f) : [];
         if (!sets.length) return signupFieldHtml(f, given);
@@ -958,7 +969,7 @@ ${closed.length ? `<p class="fine">${closed.map((c) => `Closed ${esc(formatDate(
             const carried = picked ? `<input type="hidden" name="_pick" value="${esc(picked.value)}">${form.secondStep ? `<p class="picked">${esc(picked.question)}: <strong>${esc(picked.label)}</strong></p>` : ''}` : '';
             const inner = `${heading ? `<${H}>${esc(heading)}</${H}>` : ''}${intro ? paragraphs(intro) : ''}
 ${formOpen(s.id, 'signup')}${carried}
-${questionsHtml(form.secondStep ? form.fields.filter((f) => f.type === 'email') : form.fields, (_n, f) => (picked?.id === f.id ? [picked.value] : []))}
+${questionsHtml(form.secondStep ? form.fields.filter((f) => f.type === 'email') : form.fields, (_n, f) => (picked?.id === f.id ? [picked.value] : []), form.foldLabel)}
 ${consent}
 ${formButton(form.content.buttonLabel || 'Sign up')}
 </form>`;
@@ -1082,6 +1093,7 @@ function documentHtml(def: SiteDefinition, page: SitePageDef | null, ctx: Render
     const robots = ctx.preview || !indexable ? 'noindex, nofollow' : head?.robots ?? null;
     const current = head ? head.menuId : page?.id;
     const menu = menuOf(def);
+    const sharePicture = imageSrc(s.shareImage);
     const year = ctx.year ?? new Date().getUTCFullYear();
     const ld = head ? head.ld : page ? structuredData(def, page, ctx.origin) : [];
     return `<!doctype html>
@@ -1098,7 +1110,7 @@ ${canonical && !ctx.preview ? `<link rel="canonical" href="${esc(canonical)}">` 
 <meta property="og:title" content="${esc(title)}">
 ${description ? `<meta property="og:description" content="${esc(description)}">` : ''}
 ${pageUrl ? `<meta property="og:url" content="${esc(pageUrl)}">` : ''}
-${head?.image ? `<meta property="og:image" content="${esc(head.image)}">` : ''}
+${head?.image ? `<meta property="og:image" content="${esc(head.image)}">` : sharePicture ? `<meta property="og:image" content="${esc(sharePicture)}">\n<meta property="og:image:alt" content="${esc(s.shareImage!.alt)}">\n<meta name="twitter:card" content="summary_large_image">` : ''}
 <meta name="theme-color" content="${esc(def.theme.primaryColor)}">
 <style>${themeCss(def.theme)}${css}</style>
 ${ld.map((x) => `<script type="application/ld+json">${jsonLd(x)}</script>`).join('\n')}
@@ -1119,6 +1131,26 @@ ${body}
 </body>
 </html>`;
 }
+
+/**
+ * "Keep a button on screen" (SignupProps.stickyButton): a bar at the foot of a phone screen leading back to the
+ * form. No script — it is position:sticky at the end of a wrapper that starts after the last such form and ends
+ * before the closing call to action, so it shows only between the two. Null = nothing to keep on screen.
+ */
+function stickyButtons(page: SitePageDef): { from: number; to: number; html: string } | null {
+    const forms = page.sections.flatMap((s, i) => {
+        const form = s.type === 'signup' && s.props.stickyButton && s.props.formId ? formState.forms[s.props.formId] : undefined;
+        return form ? [{ s, i, form }] : [];
+    });
+    if (!forms.length) return null;
+    const from = forms[forms.length - 1].i + 1;
+    const end = page.sections.findIndex((s, i) => i >= from && s.type === 'cta');
+    const to = (end < 0 ? page.sections.length : end) - 1;
+    if (to < from) return null;
+    const html = forms.map(({ s, form }) => `<div${dataFor(s.look?.audiences)}><a class="btn" href="#${esc(s.id)}">${esc(form.content.buttonLabel || 'Sign up')}</a></div>`).join('');
+    return { from, to, html: `<div class="stk">${html}</div>` };
+}
+const STICKY_CSS = '.stk{display:none}@media(max-width:860px){.stk{display:block;position:sticky;bottom:0;z-index:5}.stk>div{padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--b);box-shadow:0 -4px 20px rgba(0,0,0,.2)}.stk .btn{display:block;text-align:center;margin:0}}';
 
 /** One page by path ('/', '/services'). An unknown path is a real 404 page in the site's own look. */
 export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderContext): RenderedPage {
@@ -1148,7 +1180,7 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
     const { beside, own } = placeTaps(page);
     let body = !h1At.size ? `<section><div class="w n"><h1>${esc(page.title)}</h1></div></section>` : '';
     let shade = false;
-    body += page.sections.map((s, i) => {
+    const drawn = page.sections.map((s, i) => {
         // Background: 'auto' keeps the gentle alternation pages have always had; the owner can choose
         // plain, the soft tint, or a band of their brand colour (look.background).
         const look = s.look;
@@ -1162,8 +1194,23 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
         if (look && look.columns !== 'auto') html = html.replace(/class="grid(?=[ "])/, `class="grid c${look.columns}`);
         const audiences = own.get(i) ?? look?.audiences;
         return audiences?.length ? html.replace('<section', `<section${dataFor(audiences)}`) : html;
-    }).join('\n');
-    return { status: 200, html: documentHtml(def, page, ctx, body, undefined, widgetCss(def, page) + page.sections.map((s) => { const f = s.type === 'signup' && s.props.formId ? formState.forms[s.props.formId] : undefined; return f && !f.secondStep ? currencyCss(f.fields) : ''; }).join('')) };
+    });
+    const stick = stickyButtons(page);
+    if (stick) {
+        drawn[stick.from] = `<div class="stw">${drawn[stick.from]}`;
+        drawn[stick.to] += `${stick.html}</div>`;
+    }
+    body += drawn.join('\n');
+    return { status: 200, html: documentHtml(def, page, ctx, body, undefined, widgetCss(def, page) + (stick ? STICKY_CSS : '') + page.sections.map((s) => { const f = s.type === 'signup' && s.props.formId ? formState.forms[s.props.formId] : undefined; return f && !f.secondStep ? currencyCss(f.fields) : ''; }).join('')) };
+}
+
+/** SignupProps.share, once they have signed up: the question, the page to pass on, and what it is called. */
+export interface ShareInvite { question: string; url: string; text: string; }
+/** Plain links — the site runs no script, so each opens the visitor's own app with the message written. */
+function shareHtml(v: ShareInvite): string {
+    const msg = encodeURIComponent(`${v.text} ${v.url}`);
+    const ways = [['WhatsApp', `https://wa.me/?text=${msg}`], ['Text message', `sms:?&body=${msg}`], ['Email', `mailto:?subject=${encodeURIComponent(v.text)}&body=${msg}`]];
+    return `<div class="card" style="margin-top:28px"><p><strong>${esc(v.question)}</strong></p><p>${ways.map(([l, u]) => `<a class="btn s" href="${esc(u)}" rel="noopener" style="margin:0 8px 8px 0">${l}</a>`).join('')}</p><p class="fine">Or copy this link: <span style="overflow-wrap:anywhere;user-select:all">${esc(v.url)}</span></p></div>`;
 }
 
 /** A plain page in the site's own look — what a visitor sees after sending a form, or when it fails. */
@@ -1171,12 +1218,12 @@ export function renderSitePage(def: SiteDefinition, path: string, ctx: RenderCon
  * `link`: an optional way on to another address (a quiz result's button) — only ever an http(s) URL
  * read from the stored form definition, never from the query string; drawn before the back button.
  */
-export function renderSiteNotice(def: SiteDefinition, ctx: RenderContext, title: string, message: string, back: { label: string; path: string }, link?: { label: string; url: string } | null): string {
+export function renderSiteNotice(def: SiteDefinition, ctx: RenderContext, title: string, message: string, back: { label: string; path: string }, link?: { label: string; url: string } | null, share?: ShareInvite | null): string {
     mapPath = ctx.pagePath ?? ((p) => p);
     setPagePaths(def);
     assetUrlOf = ctx.assetUrl ?? (() => null);
     const onward = link && /^https?:\/\//i.test(link.url) ? `<a class="btn" href="${esc(link.url)}">${esc(link.label)}</a> ` : '';
-    const body = `<section><div class="w n"><h1>${esc(title)}</h1>${paragraphs(message)}<p>${onward}<a class="btn${onward ? ' s' : ''}" href="${esc(href(back.path))}">${esc(back.label)}</a></p></div></section>`;
+    const body = `<section><div class="w n"><h1>${esc(title)}</h1>${paragraphs(message)}<p>${onward}<a class="btn${onward ? ' s' : ''}" href="${esc(href(back.path))}">${esc(back.label)}</a></p>${share ? shareHtml(share) : ''}</div></section>`;
     return documentHtml(def, null, { ...ctx }, body).replace('<title>Page not found |', `<title>${esc(title)} |`);
 }
 
@@ -1201,7 +1248,7 @@ export function renderSiteSecondStep(def: SiteDefinition, ctx: RenderContext, v:
     const body = `<section><div class="w n"><p class="saved" role="status">✓ Your email address is saved.${v.form.confirmByEmail ? ' Check your inbox for a link to confirm it.' : ''}</p>
 <h1>${esc(step.heading)}</h1>${step.intro ? paragraphs(step.intro) : ''}${v.error ? `<p role="alert"><strong>${esc(v.error)}</strong></p>` : ''}
 ${formOpen(v.sectionId, 'signup')}<input type="hidden" name="_c" value="${esc(v.token)}">
-${questionsHtml(v.form.fields.filter((f) => f.type !== 'email'), given)}
+${questionsHtml(v.form.fields.filter((f) => f.type !== 'email'), given, v.form.foldLabel)}
 ${formButton(step.buttonLabel)}
 </form></div></section>`;
     return documentHtml(def, null, { ...ctx }, body, undefined, `${audienceCss(def, v.sectionId)}.saved{font-weight:700}${currencyCss(v.form.fields)}`).replace('<title>Page not found |', `<title>${esc(step.heading)} |`);
