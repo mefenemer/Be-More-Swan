@@ -1018,15 +1018,38 @@ let _calPosters = null;
 
 async function _calResolveCreate() {
     _calPosters = null;
+    if (!_lockedAssistant) _calShowCreate('Add');
     // A records role's calendar (invoices, meetings, follow-ups) has nothing to post.
     if (_lockedAssistant && !_publishesContent) return;
     const list = typeof window.resolvePostingAssistants === 'function' ? await window.resolvePostingAssistants().catch(() => []) : [];
     _calPosters = Array.isArray(list) ? list : [];
-    if (!_calCreateAssistantId()) return;
-    const btn = document.getElementById('cal-new-post');
-    // Both: `hidden` alone loses to a display utility (memory: hidden-class-loses-to-inline-flex).
-    if (btn) { btn.classList.remove('hidden'); btn.classList.add('inline-flex'); }
+    if (_lockedAssistant && _calCreateAssistantId()) _calShowCreate('New post');
 }
+function _calShowCreate(words) {
+    const btn = document.getElementById('cal-new-post');
+    if (!btn) return;
+    const label = btn.querySelector('[data-cal-create-label]');
+    if (label) label.textContent = words;
+    // Both: `hidden` alone loses to a display utility (memory: hidden-class-loses-to-inline-flex).
+    btn.classList.remove('hidden'); btn.classList.add('inline-flex');
+}
+
+/**
+ * The toolbar's button, or a click on a day. The menu Calendar asks what to add (calendar-add.js); an assistant's own
+ * Calendar tab starts a post, which is all it can hold.
+ */
+window._calAdd = function (dateKey) {
+    if (_lockedAssistant || !window.CalendarAdd) {
+        if (_calCreateAssistantId() && !(dateKey && dateKey < _dateKey(new Date()))) window._calNewPost(dateKey);
+        return;
+    }
+    window.CalendarAdd.open({
+        date: dateKey || _dateKey(new Date()),
+        assistants: _liveAssistants().map((a) => ({ id: a.id, name: a.name, role: a.role, roleKey: a.roleKey })),
+        post: _calCreateAssistantId() ? window._calNewPost : null,
+        onSaved: () => { _rangeCache.clear(); if (document.getElementById('cal-main')) _loadAndRender(); },
+    });
+};
 
 /** Who a post started here belongs to: the assistant on screen, else the first that can post. */
 function _calCreateAssistantId() {
@@ -2507,17 +2530,12 @@ if (!window._calDelegatesBound) {
         e.preventDefault();
         window._calMove(kind, Number(id));
     });
-    // A click on the empty part of a future day starts a post for that day. Chips and buttons keep
-    // their own clicks; past days are ignored (a post can't be suggested for yesterday). Keyboard
-    // users have the toolbar's "New post", so cells stay out of the Tab order.
+    // A click on the empty part of a day adds something to it (_calAdd). Chips and buttons keep
+    // their own clicks. Keyboard users have the toolbar's button, so cells stay out of the Tab order.
     document.addEventListener('click', (e) => {
         const cell = e.target && e.target.closest ? e.target.closest('#cal-main [data-date]') : null;
         if (!cell || e.target.closest('button, a, [role="button"], [draggable="true"]')) return;
-        if (!_calCreateAssistantId()) return;
-        const [y, m, d] = cell.dataset.date.split('-').map(Number);
-        const today = new Date(); today.setHours(0, 0, 0, 0);
-        if (new Date(y, m - 1, d) < today) return;
-        window._calNewPost(cell.dataset.date);
+        window._calAdd(cell.dataset.date);
     });
     // Left/right between the List view's tabs. The list re-renders on a switch, so focus is put on
     // the new active tab by key afterwards.

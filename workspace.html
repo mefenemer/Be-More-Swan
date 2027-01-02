@@ -6543,6 +6543,7 @@ function formatCurrency(amount, currency) {
      email). Must load BEFORE calendar.js is USED, not before it is parsed — calendar.js only
      looks the component up inside a click handler — but keeping it above avoids the question. -->
 <script src="/src/components/lead-calendar-modal.js"></script>
+<script src="/src/components/calendar-add.js"></script>
 <script src="/calendar.js"></script>
 <!-- Per-assistant Calendar tab on assistant-detail.html — reuses calendar.js rendering
      scoped to the current assistant (scheduled posts + records with scheduled_for + task runs,
