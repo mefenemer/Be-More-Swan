@@ -401,6 +401,8 @@ check('Sent: recipients, both providers as one shape, and a page at a time', asy
     const g = normaliseGmailSent({ id: 'a1', internalDate: '1762934400000', labelIds: ['SENT'], payload: { headers: [{ name: 'To', value: 'Jo <jo@x.com>' }, { name: 'Subject', value: 'Hi' }] } }, 'me@x.com');
     const o = normaliseGraphSent({ id: 'a1', subject: 'Hi', sentDateTime: '2025-11-12T08:00:00Z', webLink: null, toRecipients: [{ emailAddress: { name: 'Jo', address: 'Jo@x.com' } }] });
     assert.deepStrictEqual({ ...g, webLink: null }, o);
+    const many = Array.from({ length: 40 }, (_, i) => `Person Number ${i} <p${i}@x.com>`).join(', ');
+    assert.strictEqual(normaliseGmailSent({ id: 'a', payload: { headers: [{ name: 'To', value: many }] } }, 'me@x.com').to[39].address, 'p39@x.com');
     const real = globalThis.fetch; const urls: string[] = [];
     try {
         globalThis.fetch = (async (u: string) => {

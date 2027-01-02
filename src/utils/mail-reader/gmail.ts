@@ -49,10 +49,10 @@ export function parseFromHeader(raw: string | undefined): { name: string | null;
 }
 
 /** Headers of a metadata message, lower-cased names. Pure. */
-export function gmailHeaders(m: Record<string, unknown>): Record<string, string> {
+export function gmailHeaders(m: Record<string, unknown>, max = 500): Record<string, string> {
     const out: Record<string, string> = {};
     const hs = ((m.payload as { headers?: { name?: string; value?: string }[] } | undefined)?.headers) ?? [];
-    for (const h of hs) if (h.name && typeof h.value === 'string') out[h.name.toLowerCase()] = h.value.slice(0, 500);
+    for (const h of hs) if (h.name && typeof h.value === 'string') out[h.name.toLowerCase()] = h.value.slice(0, max);
     return out;
 }
 
@@ -256,7 +256,7 @@ export function parseRecipientHeader(raw: string | undefined): MailPerson[] {
 
 /** A sent Gmail message (format=metadata) for the Sent view. Pure. */
 export function normaliseGmailSent(m: Record<string, unknown>, address: string): SentMail {
-    const h = gmailHeaders(m);
+    const h = gmailHeaders(m, 50_000); // a long To line must not be cut mid-address
     const base = normaliseGmailMessage(m, address);
     return { id: base.id, to: parseRecipientHeader(h['to']), cc: parseRecipientHeader(h['cc']), subject: base.subject, sentAt: base.receivedAt, webLink: base.webLink };
 }
