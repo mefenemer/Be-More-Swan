@@ -95,6 +95,7 @@ export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
             seen.add(`${kind}:${row.id}`);
             // The model never sees the notes, so it can't replace them.
             if (kind === 'client') delete fields.notes;
+            if (kind === 'task' && fields.repeat && (row as TaskRow).status === 'done') throw new ClientWorkError('That task is finished. Open it again first, then make it repeat.');
         }
         const before = row ? checked(kind, bodyOf(kind, row as never)) : {};
 

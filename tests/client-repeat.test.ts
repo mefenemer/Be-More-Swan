@@ -43,5 +43,8 @@ check('the Mentor can add one by chat, with a date', () => {
     const card = (fields: object) => clientCardFrom({ type: 'client_work_proposal', items: [{ op: 'add', kind: 'task', fields }] }, work) as any;
     assert.deepStrictEqual(card({ title: 'Invoices', dueDate: '2027-01-04', repeat: 'week' }).items[0].lines.at(-1), { label: 'Repeats', to: 'Every week', from: null });
     assert.match(card({ title: 'Invoices', repeat: 'week' }).error, /needs a due date/);
+    const done = { id: 7, clientId: null, projectId: null, title: 'Invoices', owedBy: 'me', waitingOn: null, priority: 'normal', dueDate: '2027-01-04', dueNote: null, status: 'done', source: 'manual' };
+    const late = clientCardFrom({ type: 'client_work_proposal', items: [{ op: 'change', kind: 'task', id: 7, fields: { repeat: 'week' } }] }, { ...work, tasks: [done] }) as any;
+    assert.match(late.error, /is finished/);
 });
 if (failed) { console.error(`${failed} failed`); process.exitCode = 1; }
