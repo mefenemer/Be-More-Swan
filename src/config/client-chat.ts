@@ -162,7 +162,7 @@ function pageItem(p: ProjectRow, fields: Body, work: ClientWork): ClientItem {
     const base = { op: 'change' as const, kind: 'page' as const, id: p.id, title: p.name, head };
     if (fields.on === false) {
         if (!p.shared) throw new ClientWorkError('That project has no client page to turn off.');
-        return { ...base, fields: { on: false }, body: { id: p.id, on: false }, lines: [line('Link', 'turned off for good. A new one can be made later, starting with no tasks on it')] };
+        return { ...base, fields: { on: false }, body: { id: p.id, on: false }, lines: [line('Link', 'turned off for good. A new one can be made later, starting with no tasks or files on it')] };
     }
     const tasks = (Array.isArray(fields.tasks) ? fields.tasks : []).map((x) => {
         const v = (x && typeof x === 'object' ? x : {}) as Body;

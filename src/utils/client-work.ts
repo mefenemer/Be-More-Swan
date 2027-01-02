@@ -178,6 +178,7 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
             const moved = (t: any) => and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`);
             await tx.update(workInvoices).set({ projectId: null }).where(and(moved(workInvoices), sql`${workInvoices.issued} IS NOT NULL`));
             if (unshare) await tx.update(workTasks).set({ clientView: null, clientAnswer: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
+            if (unshare) await tx.update(workFiles).set({ clientSees: false }).where(and(eq(workFiles.projectId, id), eq(workFiles.organisationId, orgId)));
             for (const t of [workTasks, workInvoices, workFiles] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
         }
         return saved;

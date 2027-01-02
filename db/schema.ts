@@ -8020,6 +8020,7 @@ export const workFiles = pgTable("work_files", {
   mimeType: text("mime_type"),
   sizeBytes: integer("size_bytes"),
   status: text("status").notNull().default("pending"),       // 'pending' | 'ready' | 'deleted' (until the nightly clean-up)
+  clientSees: boolean("client_sees").notNull().default(false), // db/z-client-share-files.sql: on its project's page for the client
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [

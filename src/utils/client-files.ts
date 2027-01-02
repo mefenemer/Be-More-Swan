@@ -1,7 +1,7 @@
 // src/utils/client-files.ts
 // Files and links on the Clients page, for a client or one of their projects (db/z-client-files.sql). Rules are in
 // src/config/client-files.ts. Kept in our own private storage and out of workspace_assets and content_assets, so no
-// assistant reads them. The browser uploads straight to storage with a short-lived address made here, then says so.
+// assistant reads them. The client opens only the ones the owner chose, through client-share.ts. The browser uploads straight to storage with a short-lived address made here, then says so.
 
 import { randomUUID } from 'node:crypto';
 import { S3Client, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -46,7 +46,7 @@ export function r2Store(): Store {
 }
 
 export async function loadFiles(db: Db, orgId: number): Promise<FileRow[]> {
-    return db.select({ id: workFiles.id, clientId: workFiles.clientId, projectId: workFiles.projectId, name: workFiles.name, url: workFiles.url, sizeBytes: workFiles.sizeBytes, createdAt: workFiles.createdAt })
+    return db.select({ id: workFiles.id, clientId: workFiles.clientId, projectId: workFiles.projectId, name: workFiles.name, url: workFiles.url, sizeBytes: workFiles.sizeBytes, createdAt: workFiles.createdAt, clientSees: workFiles.clientSees })
         .from(workFiles).where(and(eq(workFiles.organisationId, orgId), eq(workFiles.status, 'ready'))).orderBy(desc(workFiles.id)).limit(MAX_FILES);
 }
 
@@ -115,7 +115,9 @@ export async function saveFile(db: Db, orgId: number, b: Body, userId: number | 
     }
     const f = await own(db, orgId, b.id, 'ready');
     const url = f.url === null ? null : readUrl(b.url);
-    await db.update(workFiles).set({ ...owner, url, name: url ? linkName(b.name, url) : renamed(b.name, f.name), updatedAt: new Date() }).where(and(eq(workFiles.id, f.id), eq(workFiles.status, 'ready')));
+    // In another project now: off the client's page until it is chosen there.
+    const unshare = f.projectId !== owner.projectId ? { clientSees: false } : {};
+    await db.update(workFiles).set({ ...owner, ...unshare, url, name: url ? linkName(b.name, url) : renamed(b.name, f.name), updatedAt: new Date() }).where(and(eq(workFiles.id, f.id), eq(workFiles.status, 'ready')));
     return f.id;
 }
 
