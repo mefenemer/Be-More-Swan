@@ -180,3 +180,53 @@ test('the Email Assistant\'s Emails tab is the same list, and makes room for the
     if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/emails-tab.png`, animations: 'disabled' });
     expect(pageErrors).toEqual([]);
 });
+
+test('with no email connected yet, the Inbox asks them to connect it', async ({ page, api, signedIn, pageErrors }) => {
+    api.set('mailboxes', (route: any) => (new URL(route.request().url()).searchParams.get('nav')
+        ? { available: true, needsYou: 0 }
+        : { available: true, access: 'owner', providers: { outlook: true, gmail: true }, mailboxes: [], messages: [], privateSenders: {}, stats: {}, categories: [], priorities: {}, clients: [] }));
+    await openWorkspace(page);
+    await page.locator('#nav-mail').click();
+    const list = page.locator('#inbox-list');
+    await expect(list.getByRole('heading', { name: 'Connect your email to get started' })).toBeVisible();
+    await expect(list.getByRole('link', { name: 'Connect Gmail' })).toHaveAttribute('href', '/api/mailbox-oauth/gmail/connect?from=inbox');
+    await expect(list.getByRole('link', { name: 'Connect Outlook' })).toHaveAttribute('href', '/api/mailbox-oauth/outlook/connect?from=inbox');
+    // The buttons are on screen without scrolling.
+    await expect(list.getByRole('link', { name: 'Connect Gmail' })).toBeInViewport();
+});
+
+test('an AI draft asks for what it does not know, and is sent once finished', async ({ page, api, signedIn, pageErrors }) => {
+    const state = { messages: MESSAGES(), actions: [] as any[] };
+    stubMail(api, state);
+    const body = 'Hi Sam,\n\nYes, we build websites. A small one is [check: What is the price of a small website?] and takes [check: How long does it take?].\n\nBest wishes';
+    state.actions = [{ id: 95, kind: 'reply', status: 'waiting', messageId: 12, to: 'sam@new.test', subject: 'Re: Do you build websites?', body }];
+    const finished: any[] = [];
+    await openWorkspace(page);
+    await page.route('**/.netlify/functions/mailboxes', async (route) => {
+        const b = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+        if (b?.action === 'draft_reply' && b.mode === 'finish') {
+            finished.push(b); state.actions[0].body = 'Hi Sam,\n\nYes, we build websites. A small one is £900.\n\nBest wishes';
+            return route.fulfill({ json: { ok: true, actionId: 95, to: 'sam@new.test', subject: 'x', body: state.actions[0].body, gaps: [] } });
+        }
+        return route.fallback();
+    });
+    await page.locator('#nav-mail').click();
+    await page.locator('[data-mbx-open="12"]').click();
+    const pane = page.locator('[data-mbx-pane]');
+    await expect(pane).toContainText('2 things only you know');
+    // Send is never a dead button: it takes them to the first question.
+    await pane.getByRole('button', { name: 'Send', exact: true }).click();
+    const price = pane.getByLabel('What is the price of a small website?');
+    await expect(price).toBeFocused();
+    expect(posts(api, 'send_reply')).toHaveLength(0);
+    await price.fill('£900');
+    await pane.getByRole('button', { name: 'Finish my reply' }).click();
+    await expect(pane.locator('[data-mbx-draft]')).toHaveValue(/A small one is £900\./);
+    expect(finished[0].answers).toEqual([{ gap: 'What is the price of a small website?', answer: '£900' }, { gap: 'How long does it take?', answer: '' }]);
+    await expect(pane.locator('[data-mbx-answer]')).toHaveCount(0);
+    // Typing a gap back in asks again; deleting it clears the question.
+    await pane.locator('[data-mbx-draft]').fill('Hi [check: Name?]');
+    await expect(pane.getByLabel('Name?')).toBeVisible();
+    await pane.locator('[data-mbx-draft]').fill('Hi Sam');
+    await expect(pane).toContainText('Nothing is sent until you press Send.');
+});

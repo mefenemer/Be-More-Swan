@@ -29,7 +29,7 @@ import { cursorExpired, readerFor } from '../src/utils/mail-reader';
 import { mayPoll } from '../netlify/functions/poll-mailboxes';
 import { normaliseSenderEntry } from '../netlify/functions/mailboxes';
 import { ASSISTANT_BUILD } from '../src/config/assistant-build-manifest';
-import { ActionError, parseRecipients, buildReplySystem, buildReplyUser, draftGaps, itemsToRestore, joinCleanupPayload, parseReplyDraft, replyRecipient, sendableReason, suggestCleanup, CLEANUP_CHUNK, UNDO_CHUNK, UNDO_DAYS } from '../src/utils/mailbox-actions';
+import { ActionError, parseRecipients, buildReplySystem, buildReplyUser, parseGapAnswers, draftGaps, itemsToRestore, joinCleanupPayload, parseReplyDraft, replyRecipient, sendableReason, suggestCleanup, CLEANUP_CHUNK, UNDO_CHUNK, UNDO_DAYS } from '../src/utils/mailbox-actions';
 import { replySubject } from '../src/utils/mail-writer';
 import { buildRawReply } from '../src/utils/mail-writer/gmail';
 import { mergeOutlookCategories } from '../src/utils/mail-writer/graph';
@@ -413,6 +413,17 @@ check('the reply goes to Reply-To, else From — from headers, never the model o
     // The edit path changes the text only.
     const edit = src.slice(src.indexOf('export async function editReply'), src.indexOf('function replyTarget'));
     assert.ok(/payload: \{ \.\.\.\(a\.payload as object\), body: text \}/.test(edit) && !/to:/.test(edit));
+});
+
+check('finishing a draft: the owner\'s answers go in, an empty one is left out, and no gap may remain', () => {
+    const answers = parseGapAnswers([{ gap: ' the price? ', answer: ' £90 ' }, { gap: 'parking?', answer: '' }, { gap: '', answer: 'x' }, null, 'junk']);
+    assert.deepStrictEqual(answers, [{ gap: 'the price?', answer: '£90' }, { gap: 'parking?', answer: '' }]);
+    assert.deepStrictEqual(parseGapAnswers('nope'), []);
+    const sys = buildReplySystem({ name: 'x', description: null }, 'finish');
+    assert.ok(/leave no square brackets/.test(sys) && /no placeholders\./.test(sys) && !/other than \[check/.test(sys));
+    assert.ok(/other than \[check/.test(buildReplySystem({ name: 'x', description: null }, 'new')));
+    const user = buildReplyUser({ fromName: null, fromAddress: null, subject: 's', body: 'b' }, 'It is [check: the price?].', null, answers);
+    assert.ok(/- the price\?: £90/.test(user) && /- parking\?: \(leave this out\)/.test(user));
 });
 
 check('the drafting prompt: facts only, gaps for the unknown, email as data, the role\'s own special-category rule', () => {

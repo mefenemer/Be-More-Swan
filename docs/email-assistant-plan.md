@@ -545,7 +545,7 @@ Proposed task costs (new keys in `task-weights.ts`, set in Admin → Money → T
 
 - Nothing is sent, archived or trashed without a user action or an approved rule; a rule never trashes (v1).
 - Chat card **Send** calls the same action as the GUI; the reply text says "sent" only on provider success.
-- `[check: …]` gaps block Send.
+- `[check: …]` gaps block Send; the editor asks for each in a box, and "Finish my reply" (mode `finish`) writes the answers in and drops the empty ones.
 - Bulk/notification mail is sorted without an AI call; private senders never reach the model.
 - No email body appears in any stored row or log (assert on DB and log writes).
 - Personal mailbox data never appears in another member's Review, notifications, Team Chat or export.

@@ -54,7 +54,7 @@
       body: el.querySelector('[data-ea-body]'),
       buttons: el.querySelector('[data-ea-buttons]'),
       say(text, tone) { status.textContent = text; status.className = `mt-2 text-xs font-semibold ${tone === 'error' ? 'text-red-600' : 'text-indigo-700'}`; },
-      busy(b) { el.querySelectorAll('button, textarea').forEach((x) => { x.disabled = b; }); },
+      busy(b) { el.querySelectorAll('button, textarea, input').forEach((x) => { x.disabled = b; }); },
     };
   }
   const btn = (label, attr, primary) => `<button type="button" ${attr} class="${primary ? 'btn-primary' : 'btn-secondary border'} px-4 py-2 text-sm font-bold rounded-lg transition disabled:opacity-50">${label}</button>`;
@@ -65,25 +65,30 @@
     const f = frame(esc, 'Reply to an email', ui.summary);
     const { mailboxId, messageId } = ids(ui);
     let draft = null; // { actionId, to, subject, body }
+    const gapList = () => [...new Set((draft.body.match(GAP_RE) || []).map((g) => g.replace(/^\[check:\s*/i, '').replace(/\]$/, '').trim()).filter(Boolean))];
+    // A box per thing only the owner knows; an empty one is left out of the reply (same as the Inbox, assistant-mailbox.js).
+    const gapsHtml = () => (gapList().length
+      ? `<p class="text-xs font-semibold text-gray-700">Only you know these. Leave a box empty to leave that part out.</p>
+         ${gapList().map((g) => `<label class="block text-xs text-gray-700 mt-1">${esc(g.charAt(0).toUpperCase() + g.slice(1))}<input data-ea-answer="${esc(g)}" type="text" maxlength="600" class="w-full mt-1 text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white"></label>`).join('')}
+         <div class="mt-2">${btn('Finish my reply', 'data-ea-finish', true)}</div>`
+      : '<p class="text-xs text-gray-500">Nothing is sent until you press Send.</p>');
     const showDraft = () => {
-      const gaps = (draft.body.match(GAP_RE) || []).length;
       f.body.innerHTML = `
         <p class="text-xs text-gray-600"><span class="font-semibold">To:</span> ${esc(draft.to)} · <span class="font-semibold">Subject:</span> ${esc(draft.subject)}</p>
         <label class="sr-only" for="ea-draft-${draft.actionId}">Your reply</label>
         <textarea id="ea-draft-${draft.actionId}" data-ea-text rows="7" class="w-full mt-1 text-sm border border-gray-200 rounded-lg p-2 bg-white">${esc(draft.body)}</textarea>
-        <p data-ea-gaps class="text-xs ${gaps ? 'text-amber-700' : 'text-gray-500'}">${gaps ? 'Fill in the parts marked [check: …] before sending — only you know them.' : 'Nothing is sent until you press Send.'}</p>`;
-      f.buttons.innerHTML = btn('Send', 'data-ea-send', true) + btn('Save to drafts', 'data-ea-drafts') + btn('Throw away', 'data-ea-dismiss');
-      f.el.querySelector('[data-ea-send]').disabled = gaps > 0;
+        <div data-ea-gaps class="mt-1">${gapsHtml()}</div>`;
+      f.buttons.innerHTML = btn('Send', 'data-ea-send', !gapList().length) + btn('Save to drafts', 'data-ea-drafts') + btn('Throw away', 'data-ea-dismiss');
     };
     f.body.innerHTML = ui.note ? `<p class="text-xs text-gray-700">What it should say: ${esc(String(ui.note).slice(0, 400))}</p>` : '';
     f.buttons.innerHTML = btn('Draft the reply', 'data-ea-draft', true) + btn('Not now', 'data-ea-cancel');
     f.el.addEventListener('input', (e) => {
       if (!e.target.closest('[data-ea-text]') || !draft) return;
       draft.body = e.target.value;
-      const gaps = (draft.body.match(GAP_RE) || []).length;
-      const send = f.el.querySelector('[data-ea-send]'); if (send) send.disabled = gaps > 0;
-      const note = f.el.querySelector('[data-ea-gaps]');
-      if (note) { note.className = `text-xs ${gaps ? 'text-amber-700' : 'text-gray-500'}`; note.textContent = gaps ? 'Fill in the parts marked [check: …] before sending — only you know them.' : 'Nothing is sent until you press Send.'; }
+      const box = f.el.querySelector('[data-ea-gaps]');
+      const typed = new Map([...box.querySelectorAll('[data-ea-answer]')].map((i) => [i.dataset.eaAnswer, i.value]));
+      box.innerHTML = gapsHtml();
+      box.querySelectorAll('[data-ea-answer]').forEach((i) => { i.value = typed.get(i.dataset.eaAnswer) || ''; });
     });
     f.el.addEventListener('click', async (e) => {
       if (e.target.closest('[data-ea-cancel]')) { f.busy(true); f.say('No reply drafted.'); return; }
@@ -109,10 +114,21 @@
         catch (err) { f.busy(false); f.say(err.message, 'error'); }
         return;
       }
+      if (e.target.closest('[data-ea-finish]')) {
+        const answers = [...f.el.querySelectorAll('[data-ea-answer]')].map((i) => ({ gap: i.dataset.eaAnswer, answer: i.value.trim() }));
+        f.busy(true); f.say('Finishing your reply…');
+        try {
+          await post({ action: 'edit_reply', mailboxId, actionId: draft.actionId, body: draft.body }); // start from what is on screen
+          const out = await post({ action: 'draft_reply', mailboxId, messageId, mode: 'finish', answers });
+          draft = { actionId: out.actionId, to: out.to, subject: out.subject, body: out.body };
+          f.busy(false); showDraft(); f.say('Here is your finished reply. Read it, then send it.');
+        } catch (err) { f.busy(false); f.say(err.message, 'error'); }
+        return;
+      }
       const how = e.target.closest('[data-ea-send]') ? 'send' : e.target.closest('[data-ea-drafts]') ? 'drafts' : null;
       if (!how) return;
       if (how === 'send') {
-        if ((draft.body.match(GAP_RE) || []).length) { f.say('Fill in the parts marked [check: …] first.', 'error'); return; }
+        if ((draft.body.match(GAP_RE) || []).length) { f.say('Press “Finish my reply” first. Empty boxes are left out.', 'error'); return; }
         if (!(await confirmIt(`Send this reply to ${draft.to}? It goes from your own mailbox, in the same conversation.`, { title: 'Send reply', confirmLabel: 'Send', tone: 'primary' }))) return;
       }
       f.busy(true); f.say(how === 'send' ? 'Sending…' : 'Saving…');
