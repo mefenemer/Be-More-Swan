@@ -9,7 +9,7 @@ import { assistantRecords, organisations, userOrganisations, workClients, workIn
 import { buildClientPage, readAnswer, readViews, type ClientAnswer, type ClientPage, type SharedTask } from '../config/client-share';
 import { cleanId, ClientWorkError } from '../config/client-work';
 import type { AssistantAccess } from './assistant-access';
-import { finishTask, GONE, isClientWorkEnabled, reachableTask } from './client-work';
+import { closeChangeRequests, finishTask, GONE, isClientWorkEnabled, reachableTask } from './client-work';
 import { createNotifications } from './notify';
 
 type Db = any;
@@ -115,6 +115,7 @@ export async function answerTask(db: Db, p: Shared, b: Record<string, unknown>):
         const answer: ClientAnswer = { ...v, at: new Date().toISOString(), title: t.title };
         // updatedAt also keeps a repeating task from being taken back when the one before it is un-ticked.
         await tx.update(workTasks).set({ clientAnswer: answer, updatedAt: new Date() }).where(eq(workTasks.id, id!));
+        if (last?.answer === 'changes') await closeChangeRequests(tx, p.orgId, [id!]);
         if (v.answer === 'approved') await finishTask(tx, p.orgId, id!);
         return answer;
     });
@@ -125,10 +126,11 @@ async function tellOwners(db: Db, p: Shared, taskId: number, a: ClientAnswer): P
     const people = await db.select({ id: userOrganisations.userId }).from(userOrganisations)
         .where(and(eq(userOrganisations.organisationId, p.orgId), inArray(userOrganisations.role, ['owner', 'admin'])));
     const approved = a.answer === 'approved';
-    await createNotifications(db, 'client_project_answer', [...new Set<number>(people.map((u: any) => u.id))], {
+    // Two types: what needs doing and what is only news go to different tabs, by type.
+    await createNotifications(db, approved ? 'client_project_answer' : 'client_change_requested', [...new Set<number>(people.map((u: any) => u.id))], {
         category: approved ? 'state_change' : 'suggested_action',
         context: { answer: {
-            client: p.client.name, project: p.name, task: a.title, did: approved ? 'approved' : 'asked for a change to',
+            client: p.client.name, project: p.name, task: a.title,
             detail: [`${a.by} answered from the project’s client page.`, a.note ? `They wrote: ${a.note}` : '', approved ? 'The task is ticked off.' : 'The task is still open.'].filter(Boolean).join(' '),
         } },
         metadata: { organisationId: p.orgId, projectId: p.id, taskId },

@@ -5,7 +5,7 @@
 // from the page is checked against the workspace before it is saved.
 
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
-import { assistantRecords, mailboxMessages, mentorReviews, userOrganisations, users, workClients, workInvoices, workProjects, workTasks } from '../../db/schema';
+import { assistantRecords, mailboxMessages, mentorReviews, notifications, userOrganisations, users, workClients, workInvoices, workProjects, workTasks } from '../../db/schema';
 import {
     CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask, ukToday,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
@@ -42,7 +42,7 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
             .from(workProjects).where(eq(workProjects.organisationId, orgId)).orderBy(workProjects.id).limit(MAX_ROWS),
         db.select({
             id: workTasks.id, clientId: workTasks.clientId, projectId: workTasks.projectId, title: workTasks.title, owedBy: workTasks.owedBy, waitingOn: workTasks.waitingOn,
-            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, repeat: workTasks.repeat, clientView: workTasks.clientView, clientAnswer: workTasks.clientAnswer, assistantId: assistantRecords.aiAssistantId,
+            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, repeat: workTasks.repeat, notes: workTasks.notes, clientView: workTasks.clientView, clientAnswer: workTasks.clientAnswer, assistantId: assistantRecords.aiAssistantId,
         }).from(workTasks).leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
             .where(and(eq(workTasks.organisationId, orgId), or(eq(workTasks.status, 'open'), and(eq(workTasks.status, 'done'), gte(workTasks.completedAt, new Date(now.getTime() - DONE_DAYS * DAY))))))
             // Open first, so a long finished list can never push an open task past the limit.
@@ -205,19 +205,31 @@ export async function setTaskDone(db: Db, orgId: number, b: Body, access: Assist
     await (b.done ? finishTask : reopenTask)(db, orgId, id);
 }
 
+/** A client's change request stops needing the owners: the task is finished or gone, or the client has answered again. */
+export async function closeChangeRequests(db: Db, orgId: number, taskIds: number[]): Promise<void> {
+    if (!taskIds.length) return;
+    const now = new Date();
+    await db.update(notifications).set({ isRead: true, readAt: now, resolvedAt: now }).where(and(
+        inArray(notifications.userId, db.select({ id: userOrganisations.userId }).from(userOrganisations).where(eq(userOrganisations.organisationId, orgId))),
+        eq(notifications.type, 'client_change_requested'), sql`${notifications.resolvedAt} IS NULL`, inArray(sql`${notifications.metadata}->>'taskId'`, taskIds.map(String)),
+    ));
+}
+
 /** Finish an open task. A repeating one makes the next, once, and hands its repeat on to it. */
 export async function finishTask(db: Db, orgId: number, id: number, today = ukToday()): Promise<void> {
     await db.transaction(async (tx: Db) => {
         const now = new Date();
         const [t] = await tx.update(workTasks).set({ status: 'done', completedAt: now, updatedAt: now })
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), eq(workTasks.status, 'open'))).returning();
+        // Whatever its answer says now: a task moved to another project loses the answer, not the request.
+        if (t) await closeChangeRequests(tx, orgId, [id]);
         if (!t?.repeat || !t.dueDate) return;
         const repeatDay = t.repeatDay ?? Number(t.dueDate.slice(8));
         await tx.update(workTasks).set({ repeat: null }).where(eq(workTasks.id, id));
         // It stays tied to its meeting, so the same people can see it, but is not one of the meeting's own items.
         await tx.insert(workTasks).values({
             organisationId: orgId, clientId: t.clientId, projectId: t.projectId, title: t.title, owedBy: t.owedBy, waitingOn: t.waitingOn, priority: t.priority,
-            dueDate: nextDue(t.dueDate, t.repeat as Repeat, today, repeatDay), repeat: t.repeat, repeatDay, repeatOf: t.id, clientView: t.clientView,
+            dueDate: nextDue(t.dueDate, t.repeat as Repeat, today, repeatDay), repeat: t.repeat, repeatDay, repeatOf: t.id, clientView: t.clientView, notes: t.notes,
             source: t.source, meetingRecordId: t.meetingRecordId, createdAt: now, updatedAt: now,
         });
     });
@@ -288,6 +300,7 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
     if (!table || !id) throw new ClientWorkError(GONE, 404);
     if (b.kind === 'task') {
         await reachableTask(db, orgId, id, access);
+        await closeChangeRequests(db, orgId, [id]);
         // A meeting's task is kept as 'dropped', or sending the meeting again would bring it back.
         const [kept] = await db.update(workTasks).set({ status: 'dropped', updatedAt: new Date() })
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), sql`${workTasks.meetingRecordId} IS NOT NULL`)).returning({ id: workTasks.id });
@@ -301,6 +314,9 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
                 .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
             if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
         }
+        // Its tasks go with it, so nothing they asked for is left to open.
+        if (b.kind === 'client') await closeChangeRequests(tx, orgId, (await tx.select({ id: workTasks.id }).from(workTasks)
+            .where(and(eq(workTasks.clientId, id), eq(workTasks.organisationId, orgId)))).map((t: any) => t.id));
         // Its contacts stay in the Audience, without the Client tag.
         if (b.kind === 'client') await untagContacts(tx, orgId, await contactIdsOf(tx, orgId, id));
         const [row] = await tx.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });

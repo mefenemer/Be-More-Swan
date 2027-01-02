@@ -22,7 +22,7 @@ export interface ClientRow { id: number; name: string; contactName: string | nul
 export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null; notes?: string | null;
     /** The client has a private link to it (client-share.ts). */
     shared?: boolean }
-export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string; boardColumn?: string | null; repeat?: string | null; clientView?: string | null; clientAnswer?: unknown }
+export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string; boardColumn?: string | null; repeat?: string | null; clientView?: string | null; clientAnswer?: unknown; notes?: string | null }
 /** A card payment for an invoice. `extra`: it came after the invoice was already paid or cancelled. */
 export interface CardPayment { id: string; pence: number; at: string; refundedPence: number; extra?: boolean }
 /** Card money the business still holds for an invoice. */
@@ -129,8 +129,8 @@ export function readTask(b: Body) {
         clientId: cleanId(b.clientId), projectId: cleanId(b.projectId), title: required(b.title, MAX_TITLE, 'The task'),
         owedBy, waitingOn: owedBy === 'them' ? cleanText(b.waitingOn, MAX_NAME) : null,
         priority: oneOf(b.priority, PRIORITIES, 'normal'), dueDate,
-        // Left alone when it wasn't sent.
-        ...(repeat === undefined ? {} : { repeat }),
+        // Left alone when they weren't sent.
+        ...(repeat === undefined ? {} : { repeat }), ...(b.notes === undefined ? {} : { notes: cleanText(b.notes, MAX_NOTES) }),
     };
 }
 

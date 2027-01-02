@@ -221,8 +221,8 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
     site_payments_ready: 'state_change',
     // A client paid an invoice by card (client-invoice-pay.ts). News, not a task.
     client_invoice_paid: 'state_change',
-    // A client answered on their project page (client-share.ts). The call site says suggested_action for a change asked for.
-    client_project_answer: 'state_change',
+    // A client answered on their project page (client-share.ts): approving is news, a change asked for is work.
+    client_project_answer: 'state_change', client_change_requested: 'suggested_action',
     // Issue #191 follow-up — confirms a reinstate actually took effect.
     assistant_reinstated: 'state_change',
     goal_autonomous_adjustment: 'state_change', // SMART Goals AC3.3.3 — autonomous brief change FYI
@@ -307,6 +307,8 @@ const COMPLETION_RESOLVED_TYPES = new Set<string>([
     // chance to act on it. This item now only resolves once the assistant is actually
     // reinstated (or permanently purged), same as the other completion-driven types above.
     'assistant_archived',
+    // Done when the task is finished or the client answers again (client-work.ts closeChangeRequests), not when it is opened.
+    'client_change_requested',
 ]);
 
 /** True when clicking the CTA should immediately resolve the item (no completion hook exists). */

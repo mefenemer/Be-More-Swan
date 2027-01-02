@@ -294,7 +294,7 @@ window.NotifKit = (function () {
             email_needs_you: ['Open emails', 'datahub'], email_morning_digest: ['Open emails', 'datahub'],
         };
         // A client's answer opens on its task (clients.js reads _clientsInitial).
-        if (notif.type === 'client_project_answer' && meta.taskId) {
+        if ((notif.type === 'client_project_answer' || notif.type === 'client_change_requested') && meta.taskId) {
             return { label: 'Open task', run: () => {
                 window._clientsInitial = { kind: 'task', id: Number(meta.taskId) };
                 window.loadView?.('clients');
@@ -491,6 +491,7 @@ window.NotifKit = (function () {
         'subscription_paused', 'assistants_paused_downgrade', 'social_oauth_revoked',
         'instagram_token_refresh_failed', 'integration_alert', 'post_publish_failed', 'post_missed',
         'post_generation_failed', 'task_limit_reached',
+        'client_change_requested',
         'task_limit_warning', 'run_budget_suspended', 'run_cost_warning', 'security', 'agent_anomaly',
         'risk_assessment_submitted',
     ]);
@@ -505,6 +506,7 @@ window.NotifKit = (function () {
         'billing_payment_failed', 'missing_stripe_sub', 'stripe_cancelled_but_db_active', 'subscription_paused',
         'tier_mismatch', 'assistants_paused_downgrade',
         'task_limit_reached', 'task_limit_warning',
+        'client_change_requested',
         'social_oauth_revoked', 'instagram_token_refresh_failed', 'integration_alert',
         // Issue #191 follow-up: mirrors src/utils/notification-actions.ts's COMPLETION_RESOLVED_TYPES —
         // reinstating is a separate action, so viewing the notification must not resolve it.
