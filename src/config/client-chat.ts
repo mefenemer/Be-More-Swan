@@ -21,8 +21,8 @@ import {
 export const CLIENT_CARD_TYPE = 'client_work_proposal';
 /** Items on one card. */
 export const MAX_CARD_ITEMS = 10;
-/** Notes longer than this are cut short for the model, so it may add to them but not rewrite them. */
-export const NOTES_SHOWN = 600;
+/** Notes longer than this are cut short for the model, so it may add to them but not rewrite them. Shorter on a big page, which is sent every turn. */
+export const notesShown = (w: Pick<ClientWork, 'clients' | 'projects'>): number => ([...w.clients, ...w.projects].filter((x) => x.notes).length > 30 ? 120 : 600);
 
 /** A row of its own, with an id. */
 export type WorkKind = 'client' | 'project' | 'task' | 'invoice';
@@ -115,7 +115,7 @@ function deletion(kind: ItemKind, row: ClientRow & ProjectRow & TaskRow & Invoic
         if (work.invoices.some((i) => i.clientId === row.id && i.issued)) throw new ClientWorkError('You have sent this client an invoice from here, and it needs keeping for your records. I can change their status to Past client instead.');
         const has = [[work.projects, 'project'], [work.tasks, 'task'], [work.invoices, 'invoice']] as const;
         const now = has.map(([rows, what]) => [rows.filter((r) => r.clientId === row.id).length, what] as const).filter(([n]) => n).map(([n, what]) => some(n, what));
-        lines.push(line('Also deleted', `all their projects, tasks and invoices${now.length ? ` (${now.join(', ')} on the page now)` : ''}`));
+        lines.push(line('Also deleted', `all their projects, tasks and invoices${now.length ? ` (${now.join(', ')} that you can see)` : ''}`));
     } else if (kind === 'project') {
         lines.push(line('Kept', 'its tasks and invoices stay with the client'));
         if (row.shared) lines.push(line('Client’s page', 'the client’s private link stops working'));
@@ -243,7 +243,7 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
             if (typeof asked.addNote === 'string' && asked.addNote.trim()) fields.notes = old ? `${old}\n${asked.addNote.trim()}` : asked.addNote;
             if (typeof fields.notes === 'string' && [...fields.notes].length > MAX_NOTES) throw new ClientWorkError('There isn’t room for that in the notes.');
             // It was only shown the start of them.
-            if (fields.notes !== undefined && old.length > NOTES_SHOWN && !String(fields.notes ?? '').startsWith(old)) throw new ClientWorkError('Those notes are too long for me to rewrite safely. I can add to them, or you can edit them on the page.');
+            if (fields.notes !== undefined && old.length > notesShown(work) && !String(fields.notes ?? '').startsWith(old)) throw new ClientWorkError('Those notes are too long for me to rewrite safely. I can add to them, or you can edit them on the page.');
         }
         if (kind === 'invoice' && !fields.lines) {
             delete fields.lines;

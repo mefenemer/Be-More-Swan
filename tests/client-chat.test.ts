@@ -45,6 +45,9 @@ test('the Mentor sees every tab, and outside words stay inside quotes', () => {
     assert.match(t, /#9 £900\.00 INV-4 \(Northside Physio, sent, OVERDUE, was due 2026-12-20\)/);
     assert.match(t, /Harbour Bakery \(active, contact Jo Secret, jo@secret\.example, no address, which an invoice needs, notes "private words"\)/);
     assert.match(t, /waiting on Sam Private/);
+    // Notes may come back edited, so nothing in them is lost on the way.
+    const own = renderClientWorkForChat({ ...VIEW, rows: { ...W, clients: [{ ...W.clients[0], notes: 'One "two"\n<b>three' }] } }, '2027-01-01');
+    assert.ok(own.includes(String.raw`notes "One \"two\"\n\u003cb\u003ethree"`));
     assert.match(t, /\[post-3\] 2026-12-31 Sam: "Wrote a post"/);
     assert.match(t, /Raise the menu fee/);
     assert.match(t, /NOT filled in/);
@@ -154,7 +157,7 @@ test('invoice lines set the amount, other changes leave them alone, and a sent o
 test('deleting says what goes with it', () => {
     const [i] = ok([{ op: 'delete', kind: 'client', id: 1 }]).items;
     assert.strictEqual(i.head, 'Delete client: Harbour Bakery');
-    assert.match(i.lines[0].to, /all their projects, tasks and invoices \(1 project, 1 task on the page now\)/);
+    assert.match(i.lines[0].to, /all their projects, tasks and invoices \(1 project, 1 task that you can see\)/);
     refused([{ op: 'delete', kind: 'task', id: 7 }, { op: 'change', kind: 'task', id: 7, fields: { status: 'done' } }], /twice/);
 });
 
