@@ -31,7 +31,7 @@ import {
 import { cleanName, looksLikeEmail, normaliseEmail } from '../../src/utils/audience-contacts';
 import {
     addToSegment, bulkUpsertContacts, changeContactEmail, recordConsentEvent, recordConsentEvents, removeFromSegment,
-    setContactStatus, upsertContact, type BulkUpsertRow, type ContactStatus,
+    keptBlocks, setContactStatus, upsertContact, type BulkUpsertRow, type ContactStatus,
 } from '../../src/utils/audience-store';
 import { applyPreference, parseChoice } from '../../src/utils/audience-preferences';
 import { isValidTimezone } from '../../src/utils/newsletter-schedule';
@@ -630,6 +630,8 @@ export default withLambda(async (event: HandlerEvent) => {
         // A hand-added contact is 'subscribed' on the tenant's own say-so — they are asserting they
         // have a relationship with this person. That assertion is recorded as 'manual_entry', which
         // is deliberately NOT the same basis as a confirmed double opt-in.
+        // Unless they were removed after opting out: only they can undo that, by signing up again.
+        const block = (await keptBlocks(db, orgId, [email])).get(email);
         const res = await upsertContact(db, {
             organisationId: orgId,
             email,
@@ -637,10 +639,11 @@ export default withLambda(async (event: HandlerEvent) => {
             lastName: body.lastName,
             company: body.company,
             phone: body.phone,
-            status: 'subscribed',
+            status: block?.status ?? 'subscribed',
             source: 'manual',
-            consentBasis: 'manual_entry',
-            confirmedAt: new Date(),
+            consentBasis: block ? null : 'manual_entry',
+            confirmedAt: block ? null : new Date(),
+            unsubscribedAt: block?.status === 'unsubscribed' ? block.since : null,
             sourceDetail: {
                 addedBy: ctx.userId,
                 ...(body.via === 'chat' ? { via: 'chat' } : {}),
@@ -659,13 +662,14 @@ export default withLambda(async (event: HandlerEvent) => {
             organisationId: orgId,
             contactId: res.id,
             email,
-            event: res.created ? 'manual_added' : 'resubscribed',
+            event: res.created || res.status !== 'subscribed' ? 'manual_added' : 'resubscribed',
             channel: 'admin',
             // The Email Marketing chat's contact card (src/utils/chat-audience.ts) says where it came
             // from: the consent record must not claim a page the person never opened.
-            evidence: body.via === 'chat'
+            evidence: (body.via === 'chat'
                 ? `Added by user ${ctx.userId} from the Email Marketing chat, after confirming the person agreed to hear from them.`
-                : `Added by user ${ctx.userId} from the Audience page.`,
+                : `Added by user ${ctx.userId} from the Audience page.`)
+                + (res.status === 'subscribed' ? '' : ` Still ${res.status}, so they will not be emailed.`),
         });
 
         const segId = Number(body.segmentId || '');
@@ -759,8 +763,14 @@ export default withLambda(async (event: HandlerEvent) => {
         if (!emails.length) return json(400, { error: 'No contacts selected.' });
         if (emails.length > IMPORT_CHUNK_MAX) return json(400, { error: `Change at most ${IMPORT_CHUNK_MAX} contacts at a time.` });
 
+        // Marking somebody subscribed cannot lift the block kept when they were removed, so it must not
+        // say it did: no email would reach them.
+        const blocks = status === 'subscribed' ? await keptBlocks(db, orgId, emails) : new Map();
+
         let changed = 0;
+        let blocked = 0;
         for (const raw of emails) {
+            if (blocks.has(normaliseEmail(raw))) { blocked++; continue; }
             const res = await setContactStatus(db, {
                 organisationId: orgId,
                 email: raw,
@@ -784,7 +794,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 });
             }
         }
-        return json(200, { changed });
+        return json(200, { changed, blocked });
     }
 
     if (action === 'segment') {
@@ -943,7 +953,7 @@ export default withLambda(async (event: HandlerEvent) => {
                 channel: 'admin',
                 evidence: optedOut
                     ? `CSV import #${jobId}: this address was already ${rowStatus} in the file it came from, and will not be emailed.`
-                    : `CSV import #${jobId} by user ${ctx.userId}; the importer declared they hold consent.`,
+                    : `CSV import #${jobId} by user ${ctx.userId}; the importer declared they hold consent.${c.status === 'subscribed' ? '' : ` Still ${c.status} here, so they will not be emailed.`}`,
             };
         }));
 

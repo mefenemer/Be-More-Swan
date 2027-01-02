@@ -1320,7 +1320,8 @@
       }
       // Before the tags: a tag can start emails, and somebody being unsubscribed must not get them.
       if (status) {
-        await post({ action: 'status', emails: [state.detail.contact.email], status });
+        const res = await post({ action: 'status', emails: [state.detail.contact.email], status });
+        if (res.blocked) throw new Error(REMOVED_OPT_OUT);
         state.detail.contact.status = status;
       }
       for (const s of segments) {
@@ -1408,13 +1409,16 @@
     }).join('')}</ol>`;
   }
 
+  // Their opt-out was kept when they were removed, so no email would reach them.
+  const REMOVED_OPT_OUT = 'This person opted out before you removed them, so you can’t mark them as subscribed. If they unsubscribed, they can sign up again themselves.';
+
   async function setStatus(emails, status) {
-    await api(CONTACTS_API, {
+    const res = await api(CONTACTS_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'status', emails, status }),
     });
-    window.showToast(status === 'unsubscribed'
+    window.showToast(res.blocked ? REMOVED_OPT_OUT : status === 'unsubscribed'
       ? `Unsubscribed ${emails.length} ${emails.length === 1 ? 'contact' : 'contacts'}.`
       : 'Marked as subscribed.');
     hide($('aud-detail'));
@@ -2472,7 +2476,7 @@
       const email = ($('aud-add-email')?.value || '').trim();
       if (!email) { window.showToast('Enter an email address.'); return; }
       try {
-        await api(CONTACTS_API, {
+        const { contact } = await api(CONTACTS_API, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2486,7 +2490,9 @@
           }),
         });
         hide($('aud-add-modal'));
-        window.showToast('Contact added.');
+        window.showToast(contact.status === 'subscribed' ? 'Contact added.'
+          : contact.status === 'unsubscribed' ? 'Contact added as unsubscribed, because they unsubscribed before. They won’t be emailed unless they sign up again themselves.'
+            : 'Contact added, but they won’t be emailed because of an earlier bounce, spam report or block.', { duration: 8000 });
         await loadContacts();
         await loadSegments();
       } catch (err) { window.showToast(err.message); }
