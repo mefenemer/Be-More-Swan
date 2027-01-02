@@ -34,7 +34,9 @@ Nothing is submitted yet.
    - `https://staging--bemoreswan.netlify.app/api/oauth/zoom/callback`
    - `https://bemoreswan.com/api/oauth/zoom/callback` (set on the Production tab, strict mode)
 4. **Scopes:** `user:read:token` (mint the OBF token) and `user:read:user` (show which account is connected, and match
-   a deauthorization to the right connection).
+   a deauthorization to the right connection). `meeting:write:meeting` (added 2 Jan 2027: make a Zoom link from the menu
+   Calendar's meeting form, `src/utils/client-meeting.ts`). Optional in the code: without it the bot still joins, and the
+   form asks them to connect Zoom again. Someone connected before it was added has to reconnect once.
 5. **Features → Embed → Meeting SDK: on**, with "Are you developing a meeting bot or AI notetaker use case?" ON (OBF
    only, no ZAK) and "Request anonymous join exception" OFF. Recall needed nothing uploaded (Phase 0).
 6. **Uninstall notice:** Zoom's event list has NO "app deauthorized" event for General apps. It is the **Production tab →
@@ -98,6 +100,8 @@ Development credentials reach only meetings on Be More Swan's own Zoom account, 
 |---|---|
 | `user:read:token` | When the user sends the Note Taker to a Zoom meeting they are in, we fetch a one-time on-behalf-of token for that one meeting, as Zoom's Meeting SDK rule requires. It is only requested when the bot joins, only for meetings the user sent it to, and never stored. |
 | `user:read:user` | Show which Zoom account is connected ("connected as …"), and remove that connection when Zoom tells us the app was uninstalled. |
+
+| `meeting:write:meeting` | When the user adds a meeting on their Be More Swan calendar and chooses Zoom, we create that one meeting on their own Zoom account so the invitation carries its link. We send only its name, time and length. We never read, change or delete their other meetings. |
 
 We don't read recordings, chat history, contacts, calendars or meetings the user didn't send the Note Taker to.
 

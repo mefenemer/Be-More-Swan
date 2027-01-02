@@ -95,7 +95,7 @@
     const s = await call(`${BOTS}?assistantId=${nt.id}`).catch(() => null);
     if (!s?.available) return null;
     return {
-      id: nt.id, name: nt.name || 'Your Note Taker', cost: window.MeetingBots?._costWords?.(s) || '',
+      id: nt.id, zoom: !!s.zoom?.connected, name: nt.name || 'Your Note Taker', cost: window.MeetingBots?._costWords?.(s) || '',
       why: !s.dpaAccepted ? 'An owner or admin needs to accept the updated Data Processing Agreement first.' : !s.termsAccepted ? 'Accept the updated Terms of Service first: reload the page to see them.' : '',
     };
   }
@@ -112,15 +112,17 @@
     if (cal.state !== 'ok') { needCalendar(cal.state); return; }
     const clients = active(work.clients);
     const [firstDate, firstTime] = firstSlot(o.date);
-    const where = [...(cal.video ? [['video', `Video call: make a ${cal.video} link`]] : []), ['link', 'Video call: use my own link'], ['place', cal.video ? 'In person, or by phone' : 'In person, or by phone, or decide later']];
+    const where = [...(cal.video ? [['video', `${cal.video}: the link is made for you`]] : []), ...(['off', 'private'].includes(cal.zoom) ? [] : [['zoom', 'Zoom: the link is made for you']]), ['link', 'Another video link of your own'], ['place', cal.video ? 'In person, or by phone' : 'In person, or by phone, or decide later']];
     const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const ui = dialog('Add a meeting', `${clients.length ? select('Client', 'clientId', [['', 'Not about a client'], ...clients.map((c) => [c.id, c.name])], '') : ''}
       ${field('Name of the meeting', 'title', '', 'maxlength="200"')}
       <div class="grid grid-cols-2 gap-3">${field('Date', 'date', firstDate, `type="date" min="${ukToday()}"`)}${field('Starts (UK time)', 'time', firstTime, 'type="time"')}</div>
       ${select('How long', 'minutes', [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']], 30)}
+      <div class="grid grid-cols-2 gap-3">${select('Repeats', 'repeat', [['', 'Doesn’t repeat'], ['weekdays', 'Every weekday'], ['week', 'Every week'], ['fortnight', 'Every 2 weeks'], ['month', 'Every month']], '')}<div data-ca-until>${field('Until (optional)', 'until', '', 'type="date"')}</div></div>
       <label class="${LABEL}">Invite people<textarea name="guests" rows="2" class="${INPUT} mt-1 font-normal" placeholder="Their email addresses, with commas between them"></textarea></label>
       ${select('Where', 'where', where, where[0][0])}
-      <div data-ca-where="link">${field('Your video link', 'link', '', 'type="url" maxlength="500" placeholder="https://"')}</div>
+      <div data-ca-where="zoom"><p class="text-xs text-gray-600" data-ca-zoom></p></div>
+      <div data-ca-where="link">${field('Your video link', 'link', '', 'type="url" maxlength="500" placeholder="https://"')}<p class="text-xs text-gray-600 mt-1">${cal.provider === 'google' ? 'A Teams link can only be made for you when a work Outlook calendar is connected.' : cal.video ? 'A Google Meet link can only be made for you when a Google calendar is connected.' : 'Your Outlook account can’t make Teams links: that needs a work or school account.'}</p></div>
       <div data-ca-where="place">${field('Place or phone number (optional)', 'place', '', 'maxlength="200"')}</div>
       <label class="${LABEL}">Message (optional)<textarea name="message" rows="2" maxlength="2000" class="${INPUT} mt-1 font-normal"></textarea></label>
       ${bot ? `<div class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5"><label class="flex items-start gap-2 text-sm font-bold text-gray-900 cursor-pointer"><input type="checkbox" name="noteTaker" class="mt-1"><span>Invite ${esc(bot.name)}, your Note Taker</span></label>
@@ -129,16 +131,30 @@
     const f = ui.form.elements;
     const count = () => new Set(f.guests.value.toLowerCase().split(/[\s,;]+/).filter(Boolean)).size;
     /** The words the page put in by itself are replaced when the client changes; words typed are kept. */
-    let gaveTitle = ''; let gaveGuest = '';
+    let gaveTitle = ''; let gaveGuest = ''; let zoomLink = null;
     const host = () => { try { return new URL(f.link.value.trim()).hostname; } catch { return ''; } };
-    const canJoin = () => !!bot && !bot.why && !tooFar(f.date.value) && (f.where.value === 'video' || (f.where.value === 'link' && BOT_HOSTS.test(host())));
+    const canJoin = () => !!bot && !bot.why && !tooFar(f.date.value) && (f.where.value === 'video' || (f.where.value === 'zoom' && cal.zoom === 'ok') || (f.where.value === 'link' && BOT_HOSTS.test(host()) && (bot.zoom || !/zoom\.us$/i.test(host()))));
+    /** Zoom's own sign-in opens in another tab, so nothing typed here is lost; coming back looks again. */
+    const zoomWords = () => (cal.zoom === 'ok' ? 'The link is made on your own Zoom account.'
+      : `${cal.zoom === 'reconnect' ? 'Connect Zoom again, so it can make links for you.' : 'Connect your Zoom account once.'} <a class="underline font-bold" href="/api/oauth/zoom/connect?returnTo=calendar" target="_blank" rel="noopener">Connect Zoom</a>, then come back to this tab.`);
+    const onFocus = async () => {
+      if (!ui.back.isConnected) { window.removeEventListener('focus', onFocus); return; }
+      if (cal.zoom === 'ok' || f.where.value !== 'zoom') return;
+      const now = await call(`${API}?meeting=1`).catch(() => null);
+      if (now?.zoom) { cal.zoom = now.zoom; if (bot && now.zoom === 'ok') bot.zoom = true; sync(); }
+    };
+    window.addEventListener('focus', onFocus);
     const sync = () => {
       ui.back.querySelectorAll('[data-ca-where]').forEach((d) => { d.style.display = d.dataset.caWhere === f.where.value ? '' : 'none'; });
+      ui.back.querySelector('[data-ca-until]').style.display = f.repeat.value ? '' : 'none';
+      f.until.min = f.date.value;
+      ui.back.querySelector('[data-ca-zoom]').innerHTML = zoomWords();
       if (bot) {
         const ok = canJoin();
         f.noteTaker.disabled = !ok; if (!ok) f.noteTaker.checked = false;
-        ui.back.querySelector('[data-ca-bot]').textContent = bot.why || (ok ? `It joins the call, records it and writes the minutes for you to approve. The invitation tells your guests. ${bot.cost}`
+        ui.back.querySelector('[data-ca-bot]').textContent = bot.why || (ok ? `It joins the call, records it and writes the minutes for you to approve. The invitation tells your guests.${f.repeat.value ? ' For a repeating meeting it’s booked for the next 60 days, up to the first 10 calls.' : ''}${f.where.value === 'zoom' || /zoom\.us$/i.test(host()) ? ' Zoom lets it in only while you’re in the call.' : ''} ${bot.cost}`
           : tooFar(f.date.value) ? 'It can be booked up to 60 days ahead, so choose an earlier date to invite it.'
+          : f.where.value === 'zoom' || (f.where.value === 'link' && /zoom\.us$/i.test(host())) ? 'Connect Zoom first, so it can join.'
           : 'It can join a Google Meet, Teams or Zoom call, so choose a video call to invite it.');
       }
       const n = count();
@@ -156,14 +172,29 @@
 
     ui.onSave(async (v) => {
       const wantsBot = !!bot && f.noteTaker.checked && canJoin();
-      const made = await call(API, { action: 'create_meeting', key, title: v.title, date: v.date, time: v.time, minutes: Number(v.minutes), guests: v.guests, where: v.where, link: v.link, place: v.place, message: v.message, noteTaker: wantsBot });
+      const body = { key, title: v.title, date: v.date, time: v.time, minutes: Number(v.minutes), repeat: v.repeat || null, until: v.repeat ? v.until || null : null, guests: v.guests, where: v.where, link: v.link, place: v.place, message: v.message, noteTaker: wantsBot };
+      if (v.where === 'zoom') {
+        if (cal.zoom !== 'ok') throw new Error('Connect Zoom first, or choose another way to meet.');
+        // Kept, so pressing again after a problem uses the same Zoom meeting.
+        const about = JSON.stringify([v.title, v.date, v.time, v.minutes, v.repeat]);
+        if (zoomLink?.about !== about) {
+          try { zoomLink = { about, url: (await call(API, { ...body, action: 'create_zoom_link' })).joinUrl }; } catch (err) { if (/Connect Zoom again/.test(err.message)) { cal.zoom = 'reconnect'; sync(); } throw err; }
+        }
+        body.where = 'link'; body.link = zoomLink.url;
+      }
+      const made = await call(API, { ...body, action: 'create_meeting' });
       // The meeting is made and its invitations have gone: from here nothing may look as if it failed.
       let trouble = made.warning || '';
       if (wantsBot) {
         try {
           if (!made.joinUrl) throw new Error('there was no video link to give it yet');
           const limit = [60, 120, 180, 240].find((m) => m >= Number(v.minutes) + 15) || 240;
-          await call(BOTS, { action: 'send', assistantId: bot.id, meetingUrl: made.joinUrl, title: v.title, joinAt: made.start, lengthLimitMinutes: limit, source: 'link' });
+          const send = (joinAt) => call(BOTS, { action: 'send', assistantId: bot.id, meetingUrl: made.joinUrl, title: v.title, joinAt, lengthLimitMinutes: limit, source: 'link' });
+          // The first by itself: whatever stops it would stop the others too.
+          await send(made.starts[0]);
+          const rest = await Promise.allSettled(made.starts.slice(1).map(send));
+          const missed = rest.filter((r) => r.status === 'rejected');
+          if (missed.length) trouble = `${trouble ? `${trouble} ` : ''}${bot.name} is booked for ${made.starts.length - missed.length} of the first ${made.starts.length} calls: ${missed[0].reason.message} Use “Send to a call” in its Inbox for the others.`;
         } catch (err) { trouble = `${trouble ? `${trouble} ` : ''}${bot.name} couldn’t be booked: ${err.message} Use “Send to a call” in its Inbox to try again.`; }
       }
       return () => {
