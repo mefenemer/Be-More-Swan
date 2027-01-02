@@ -112,6 +112,11 @@ test('anything made up, unchanged or unsafe is refused', () => {
 test('notes: added to without retyping them, and long ones are never rewritten from a cut-short copy', () => {
     const [i] = ok([{ op: 'change', kind: 'client', id: 1, fields: { addNote: 'Prefers calls' } }]).items;
     assert.deepStrictEqual([i.fields, i.lines], [{ notes: 'private words\nPrefers calls' }, [{ label: 'Added to the notes', to: 'Prefers calls', from: null }]]);
+    // A task's notes work the same way, and a change to anything else keeps them.
+    const noted = { ...W, tasks: [{ ...W.tasks[0], notes: 'Two proofs' }] };
+    assert.match(renderClientWorkForChat({ ...VIEW, rows: noted }, '2027-01-01'), /notes "Two proofs"/);
+    assert.deepStrictEqual((card([{ op: 'change', kind: 'task', id: 7, fields: { addNote: 'A4' } }], noted) as ClientCard).items[0].fields, { notes: 'Two proofs\nA4' });
+    assert.strictEqual(buildClientItems([{ op: 'change', kind: 'task', id: 7, fields: { priority: 'low' } }], noted, CTX)[0].body.notes, 'Two proofs');
     const long = { ...W, clients: [{ ...W.clients[0], notes: 'a'.repeat(700) }] };
     assert.match((card([{ op: 'change', kind: 'client', id: 1, fields: { notes: 'short' } }], long) as any).error, /too long/);
     const added = card([{ op: 'change', kind: 'client', id: 1, fields: { addNote: 'x' } }], long) as ClientCard;

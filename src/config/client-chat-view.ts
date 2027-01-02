@@ -58,7 +58,7 @@ export function renderClientWorkForChat(v: ClientPageView, today: string): strin
         x.status === 'open' && (x.dueDate ? `${x.dueDate < today ? 'OVERDUE, was due' : 'due'} ${x.dueDate}` : x.dueNote ? `due ${quote(x.dueNote, 60)}` : 'no date'),
         x.priority !== 'normal' && `${x.priority} priority`, x.repeat && `repeats ${REPEAT_WORDS[x.repeat as Repeat].toLowerCase()}`,
         x.status === 'open' && `column ${column.get(columnOf(x, v.columns))}`, x.source === 'meeting' && 'from a meeting',
-        x.clientView === 'approve' ? 'on the client\'s page to approve' : x.clientView === 'see' && 'shown on the client\'s page', answer(x),
+        x.clientView === 'approve' ? 'on the client\'s page to approve' : x.clientView === 'see' && 'shown on the client\'s page', answer(x), notes(x.notes, shown),
     ])})`;
     const invoice = (i: ClientWork['invoices'][number]) => `- #${i.id} ${money2(i.amountPence)}${i.reference ? ` ${line(i.reference)}` : ''} (${join([
         of(i), i.status === 'to_send' ? `to send${i.sendOn ? ` on ${i.sendOn}` : ''}` : i.status, i.dueDate && i.status !== 'paid' && `${i.status === 'sent' && i.dueDate < today ? 'OVERDUE, was due' : 'payment due'} ${i.dueDate}`,
@@ -93,13 +93,13 @@ TWO MORE CARDS besides those under CARDS. Everything on the page can be done wit
 1. Add, change or delete, up to ${MAX_CARD_ITEMS} items:
 {"type":"${CLIENT_CARD_TYPE}","summary":"<one short sentence>","items":[{"op":"add"|"change"|"delete","kind":"client"|"project"|"task"|"invoice"|"board"|"work"|"page","id":<#number, not when adding>,"fields":{...}}]}
 To change something send only the fields that change; null clears one. Dates are YYYY-MM-DD. Delete takes only the id. Fields:
-- task: title, owedBy ("me" = the user does it, "them" = they are waiting on someone), waitingOn, clientId, projectId, dueDate, repeat (${REPEATS.map((r) => `"${r}"`).join('|')}; needs a dueDate; ticking one off makes the next), priority ("high"|"normal"|"low"), column (a board column's [id]), status ("open"|"done")
+- task: title, owedBy ("me" = the user does it, "them" = they are waiting on someone), waitingOn, clientId, projectId, dueDate, repeat (${REPEATS.map((r) => `"${r}"`).join('|')}; needs a dueDate; ticking one off makes the next), priority ("high"|"normal"|"low"), column (a board column's [id]), status ("open"|"done"), notes, addNote
 - client: name, contactName, email, billingAddress, status ("active"|"past"), notes (replaces them all), addNote (adds to them)
 - project: clientId, name, fee (pounds, such as "1250"), hoursSpent (the new total, so add to the hours shown), dueDate, status ("active"|"on_hold"|"done"), notes, addNote
 - invoice: clientId, projectId, lines ([{"description","quantity","price" in pounds${v.vat ? ' before VAT,"vat":20|5|0|"exempt"' : ''}}], the whole list; they set the amount), amount (only for one kept track of without lines), reference (leave out for the next number), status ("to_send"|"sent"|"paid", or "cancelled" for one sent from here, on a card of its own), sendOn, dueDate, suppliedOn, note (printed on it)
 - board (op "change", no id): columns, the whole list in order: [{"id":"<id>","name":"…"}], with no id for a new one. The one for finished tasks stays last.
 - work (op "change", no id): key (from the Assistants tab list), clientId (null unlinks it)
-- page (op "change", id = the project): the private page its client opens without signing in. on (true|false), tasks ([{"id":<task>,"view":"see"|"approve"|"hide"}], only those that change). The client reads each task's own words, so point out any that look private. Turning it off ends the link for good.
+- page (op "change", id = the project): the private page its client opens without signing in. on (true|false), tasks ([{"id":<task>,"view":"see"|"approve"|"hide"}], only those that change). The client reads each task's title, never its notes, so point out any title that looks private. Turning it off ends the link for good.
 A number comes from the lists above, never guessed. For a client not listed, add the client first on the same card and use "clientId":"new" for its project, tasks and invoice. For a project added on the same card, put it before its tasks and invoice and use "projectId":"new" for them. If a name could mean two items, ask which. Never make up a fee, amount, date or email: leave it out, or ask when it is needed (an invoice needs a client and lines or an amount). Before a delete, be sure which item they mean; deleting can't be undone.
 
 2. Open the page for them, which changes nothing:

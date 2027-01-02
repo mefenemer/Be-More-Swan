@@ -22,7 +22,7 @@ export const CLIENT_CARD_TYPE = 'client_work_proposal';
 /** Items on one card. */
 export const MAX_CARD_ITEMS = 10;
 /** Notes longer than this are cut short for the model, so it may add to them but not rewrite them. Shorter on a big page, which is sent every turn. */
-export const notesShown = (w: Pick<ClientWork, 'clients' | 'projects'>): number => ([...w.clients, ...w.projects].filter((x) => x.notes).length > 30 ? 120 : 600);
+export const notesShown = (w: Pick<ClientWork, 'clients' | 'projects' | 'tasks'>): number => ([...w.clients, ...w.projects, ...w.tasks].filter((x) => x.notes).length > 30 ? 120 : 600);
 
 /** A row of its own, with an id. */
 export type WorkKind = 'client' | 'project' | 'task' | 'invoice';
@@ -58,7 +58,7 @@ export interface ClientCard {
 const LABELS: Record<WorkKind, Record<string, string>> = {
     client: { name: 'Name', contactName: 'Contact person', email: 'Email', billingAddress: 'Address', notes: 'Notes', status: 'Status' },
     project: { clientId: 'Client', name: 'Name', fee: 'Fee', hoursSpent: 'Hours spent', dueDate: 'Due', notes: 'Notes', status: 'Status' },
-    task: { title: 'Task', owedBy: 'Whose', waitingOn: 'Waiting on', clientId: 'Client', projectId: 'Project', dueDate: 'Due', repeat: 'Repeats', priority: 'Priority', column: 'Column', status: 'Status' },
+    task: { title: 'Task', owedBy: 'Whose', waitingOn: 'Waiting on', clientId: 'Client', projectId: 'Project', dueDate: 'Due', repeat: 'Repeats', priority: 'Priority', column: 'Column', notes: 'Notes', status: 'Status' },
     invoice: { clientId: 'Client', projectId: 'Project', lines: 'What it’s for', amount: 'Amount', reference: 'Invoice number', status: 'Status', sendOn: 'Send on', dueDate: 'Payment due', suppliedOn: 'Work done on', note: 'Note on the invoice' },
 };
 const WORDS: Record<string, string> = {
@@ -79,7 +79,7 @@ const fromPence = (p: number | null) => (p === null ? null : String(p / 100));
 function bodyOf(kind: WorkKind, row: ClientRow | ProjectRow | TaskRow | InvoiceRow, ctx: ChatContext): Body {
     if (kind === 'client') { const r = row as ClientRow; return { name: r.name, contactName: r.contactName, email: r.email, billingAddress: r.billingAddress ?? null, notes: r.notes, status: r.status }; }
     if (kind === 'project') { const r = row as ProjectRow; return { clientId: r.clientId, name: r.name, fee: fromPence(r.feePence), hoursSpent: r.hoursSpent, dueDate: r.dueDate, notes: r.notes ?? null, status: r.status }; }
-    if (kind === 'task') { const r = row as TaskRow; return { title: r.title, owedBy: r.owedBy, waitingOn: r.waitingOn, clientId: r.clientId, projectId: r.projectId, dueDate: r.dueDate, repeat: r.repeat ?? null, priority: r.priority, column: columnOf(r, ctx.columns), status: r.status }; }
+    if (kind === 'task') { const r = row as TaskRow; return { title: r.title, owedBy: r.owedBy, waitingOn: r.waitingOn, clientId: r.clientId, projectId: r.projectId, dueDate: r.dueDate, repeat: r.repeat ?? null, priority: r.priority, column: columnOf(r, ctx.columns), notes: r.notes ?? null, status: r.status }; }
     const r = row as InvoiceRow;
     return { clientId: r.clientId, projectId: r.projectId, amount: fromPence(r.amountPence), reference: r.reference, status: r.status, sendOn: r.sendOn, dueDate: r.dueDate, suppliedOn: r.suppliedOn ?? null, note: r.note ?? null, lines: formLines(r.lines) };
 }
@@ -238,7 +238,7 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
         const stored = row ? bodyOf(kind, row as never, ctx) : {};
         const before: Body = row ? { ...checked(kind, { ...stored, lines: null }, ctx), ...(inv ? { lines: stored.lines } : {}) } : {};
 
-        if ((kind === 'client' || kind === 'project')) {
+        if (kind !== 'invoice') {
             const old = typeof before.notes === 'string' ? before.notes : '';
             if (typeof asked.addNote === 'string' && asked.addNote.trim()) fields.notes = old ? `${old}\n${asked.addNote.trim()}` : asked.addNote;
             if (typeof fields.notes === 'string' && [...fields.notes].length > MAX_NOTES) throw new ClientWorkError('There isn’t room for that in the notes.');
