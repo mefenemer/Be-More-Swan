@@ -122,7 +122,7 @@
       try {
         const r = await fetch(`${API}?day=1`, { credentials: 'same-origin' });
         const j = r.ok ? await r.json() : null;
-        if (!j?.tasks) return false; // off here, or a server older than this page for a moment in a deploy
+        if (!Array.isArray(j?.tasks?.overdue)) return false; // off here, or a server older than this page for a moment in a deploy, which answers with the whole Clients page
         data = j;
       } catch { return false; }
       draw();
