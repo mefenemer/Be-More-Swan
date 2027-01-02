@@ -178,7 +178,7 @@ test('invoice lines set the amount, other changes leave them alone, and a sent o
 test('deleting says what goes with it', () => {
     const [i] = ok([{ op: 'delete', kind: 'client', id: 1 }]).items;
     assert.strictEqual(i.head, 'Delete client: Harbour Bakery');
-    assert.match(i.lines[0].to, /all their projects, tasks and invoices \(1 project, 1 task that you can see\)/);
+    assert.match(i.lines[0].to, /all their projects, tasks, quotes and invoices \(1 project, 1 task that you can see\)/);
     refused([{ op: 'delete', kind: 'task', id: 7 }, { op: 'change', kind: 'task', id: 7, fields: { status: 'done' } }], /twice/);
 });
 
@@ -193,6 +193,25 @@ test('linking assistants’ work, and a client’s page that names every task th
     assert.deepStrictEqual(buildClientItems([p], W, CTX)[0].body, { id: 5, on: true, tasks: [{ id: 7, view: 'approve' }] });
     refused([{ op: 'change', kind: 'page', id: 5, fields: { on: true, tasks: [{ id: 8, view: 'see' }] } }], /on that project/);
     refused([{ op: 'change', kind: 'page', id: 5, fields: { on: false } }], /no client page/);
+});
+
+test('quotes: drafted for a client or someone new, and only where they are on', () => {
+    const on = { ...CTX, quoting: true };
+    const sent = { id: 3, clientId: null, projectId: null, toName: 'Fern "x"', toContact: null, toEmail: null, toAddress: null, title: 'Logo', reference: 'QU-1', amountPence: 50_000, lines: [{ description: 'Logo', quantity: 1, unitPence: 50_000 }], note: null, validUntil: '2027-01-31', status: 'sent', issued: true, issuedOn: '2027-01-01', emailedAt: null, emailedTo: null, remindedAt: null, reminders: 0, answer: null, invoiceId: null, chaseOn: '2027-01-08' };
+    const w: ClientWork = { ...W, quotes: [sent, { ...sent, id: 4, status: 'draft', issued: false, reference: null }] };
+    const add = { op: 'add', kind: 'quote', fields: { toName: 'Fern & Co', toEmail: 'ana@fern.test', title: 'New website', lines: [{ description: 'Design', quantity: 2, price: '500' }] } };
+    const [q] = (card([add], w, on) as ClientCard).items;
+    assert.deepStrictEqual([q.head, q.lines.find((l) => l.label === 'Total')?.to], ['Add quote: New website', '£1,000.00']);
+    assert.match((card([add], w) as any).error, /switched off/);
+    assert.match((card([{ op: 'change', kind: 'quote', id: 3, fields: { title: 'x' } }], w, on) as any).error, /has been sent/);
+    const [c] = (card([{ op: 'change', kind: 'quote', id: 4, fields: { projectId: 5 } }], w, on) as ClientCard).items;
+    assert.strictEqual(c.fields.clientId, 1, 'a project decides the client');
+    assert.deepStrictEqual(buildClientItems([c], w, on)[0].body.toName, null);
+    assert.match((clientOpenFrom({ type: 'client_work_open', place: 'send_quote', id: 3 }, w) as any).error, /already been sent/);
+    const t = renderClientWorkForChat({ ...VIEW, rows: w, quoting: true }, '2027-01-10');
+    assert.match(t, /#3 £500\.00 "Logo" QU-1 \(for "Fern 'x'", not a client yet, no email, waiting for an answer, lasts until 2027-01-31\)/);
+    assert.match(t, /1 quotes to follow up/);
+    assert.ok(!/"quote"/.test(renderClientWorkForChat(VIEW, '2027-01-10')));
 });
 
 test('opening the page: only real places and rows, and the page knows every place', () => {

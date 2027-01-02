@@ -17,19 +17,20 @@ import { loadReport } from './client-report';
 import { saveShare } from './client-share';
 import { deleteItem, loadClientWork, loadEmailToday, saveClient, saveInvoice, saveProject, saveTask, setTaskDone } from './client-work';
 import { loadMentorJobs } from './mentor-jobs';
+import { loadQuoteSettings, saveQuote } from './client-quote';
 import { connectAccountFor } from './site-shop';
 
 type Db = any;
 const SAVE: Record<WorkKind, (db: Db, orgId: number, body: Record<string, unknown>, access: AssistantAccess) => Promise<number>> = {
-    client: saveClient, project: saveProject, task: saveTask, invoice: saveInvoice,
+    client: saveClient, project: saveProject, task: saveTask, invoice: saveInvoice, quote: saveQuote,
 };
 
 /** The page for one chat turn, for the person chatting. An extra that can't be read is left out, never the rows. */
 export async function loadClientPageForChat(db: Db, orgId: number, userId: number, access: AssistantAccess, today = ukToday()): Promise<ClientPageView> {
     const extra = <T>(what: string, p: Promise<T>, none: T) => p.catch((err): T => { console.error(`[client-chat] ${what} unreadable (non-fatal)`, err instanceof Error ? err.message : err); return none; });
     const month = today.slice(0, 7);
-    const [rows, columns, settings, goals] = await Promise.all([loadClientWork(db, orgId, access), loadBoard(db, orgId), loadInvoiceSettings(db, orgId), loadGoals(db, orgId)]);
-    const base = { rows, columns, goalPence: goalFor(goals, month), vat: !!settings?.vatNumber };
+    const [rows, columns, settings, goals, quotes] = await Promise.all([loadClientWork(db, orgId, access), loadBoard(db, orgId), loadInvoiceSettings(db, orgId), loadGoals(db, orgId), loadQuoteSettings(db, orgId)]);
+    const base = { rows, columns, goalPence: goalFor(goals, month), vat: !!settings?.vatNumber, quoting: quotes.enabled };
     // Nothing on the page yet, so there is nothing to report on or link.
     if (!rows.clients.length) return { ...base, work: [], invoicing: { ready: !!settings, card: false }, reports: [], advice: null, emails: null };
     const [made, reports, jobs, email, stripe] = await Promise.all([
@@ -53,7 +54,8 @@ export async function applyClientCard(db: Db, orgId: number, body: Record<string
         const needsWork = sent.some((i) => i?.kind === 'work');
         const goalPence = goalFor(await loadGoals(d, orgId), ukToday().slice(0, 7));
         const [rows, columns, settings, work] = [await loadClientWork(d, orgId, access), await loadBoard(d, orgId), await loadInvoiceSettings(d, orgId), needsWork ? (await deps.loadWork(d, orgId, access)).items : []];
-        return buildClientItems(body.items, rows, { columns, vat: !!settings?.vatNumber, goalPence, work } satisfies ChatContext);
+        const quoting = (await loadQuoteSettings(d, orgId)).enabled;
+        return buildClientItems(body.items, rows, { columns, quoting, vat: !!settings?.vatNumber, goalPence, work } satisfies ChatContext);
     };
     // On its own, outside the card's transaction: it may find the client has just paid, and that must be kept.
     if (sent.length === 1 && sent[0]?.fields?.status === 'cancelled') {

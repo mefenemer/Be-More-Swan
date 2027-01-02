@@ -223,6 +223,8 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
     client_invoice_paid: 'state_change',
     // A client answered on their project page (client-share.ts): approving is news, a change asked for is work.
     client_project_answer: 'state_change', client_change_requested: 'suggested_action',
+    // The same for a quote (client-quote.ts).
+    client_quote_answer: 'state_change', client_quote_change: 'suggested_action',
     // Issue #191 follow-up — confirms a reinstate actually took effect.
     assistant_reinstated: 'state_change',
     goal_autonomous_adjustment: 'state_change', // SMART Goals AC3.3.3 — autonomous brief change FYI
@@ -309,6 +311,8 @@ const COMPLETION_RESOLVED_TYPES = new Set<string>([
     'assistant_archived',
     // Done when the task is finished or the client answers again (client-work.ts closeChangeRequests), not when it is opened.
     'client_change_requested',
+    // Done when the quote is changed, withdrawn or answered again (client-quote.ts closeQuoteRequests).
+    'client_quote_change',
 ]);
 
 /** True when clicking the CTA should immediately resolve the item (no completion hook exists). */

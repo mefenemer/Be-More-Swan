@@ -44,6 +44,7 @@ check('files: a tick or not for each, and the page is given only what it shows',
 check('opening the page never changes anything, and it is never indexed or framed', () => {
     const fn = readFileSync('netlify/functions/client-project.ts', 'utf8');
     assert.ok(fn.indexOf("if (event.httpMethod === 'GET') {") < fn.indexOf('await answerTask('));
-    for (const h of ['noindex', "frame-ancestors 'none'", "'Referrer-Policy': 'no-referrer'"]) assert.ok(fn.includes(h), h);
+    const look = readFileSync('src/utils/client-public-page.ts', 'utf8');
+    for (const h of ['noindex', "frame-ancestors 'none'", "'Referrer-Policy': 'no-referrer'"]) assert.ok(look.includes(h), h);
 });
 if (failed) { console.error(`${failed} failed`); process.exitCode = 1; }

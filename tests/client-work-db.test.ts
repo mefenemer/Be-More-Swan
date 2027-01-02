@@ -16,6 +16,7 @@ import { closePayPage, invoicePaid, invoiceRefunded, payLinks, payPath, payView,
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../src/utils/client-invoice';
 import { applyClientCard, loadClientPageForChat } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
+import { answerQuote, invoiceFromQuote, loadQuotePdf, quoteLink, readQuotePath, reviewQuote, reviseQuote, saveQuote, saveQuoteSettings, sendQuote, sendQuoteReminder, versionOf, withdrawQuote } from '../src/utils/client-quote';
 import { ukToday } from '../src/config/client-work';
 import { addMonths } from '../src/config/client-report';
 import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
@@ -50,7 +51,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'meeting_bots', 'meeting_imports', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
+        for (const t of ['work_quotes', 'work_quote_settings', 'work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'meeting_bots', 'meeting_imports', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -404,7 +405,7 @@ async function main() {
                 () => setInvoiceStatus(db, B, { id: invoice, status: 'paid' }), ...['client', 'project', 'task', 'invoice'].map((kind) => () => deleteItem(db, B, { kind, id: { client, project, task, invoice }[kind] })),
             ];
             for (const t of tries) await assert.rejects(t(), /could not be found/);
-            assert.deepStrictEqual(await loadClientWork(db, B), { clients: [], projects: [], tasks: [], invoices: [] });
+            assert.deepStrictEqual(await loadClientWork(db, B), { clients: [], projects: [], tasks: [], invoices: [], quotes: [] });
         });
         await check('a project moved to another client takes its tasks with it', async () => {
             await saveProject(db, A, { id: project, clientId: other, name: 'Menu' });
@@ -447,6 +448,93 @@ async function main() {
             await assert.rejects(applyClientCard(db, A, { items: [{ op: 'add', kind: 'client', fields: { name: 'Nope' } }, { op: 'change', kind: 'task', id: 999_999, fields: { status: 'done' } }] }), /could not be found/);
             await assert.rejects(applyClientCard(db, B, { items: [{ op: 'change', kind: 'task', id: task, fields: { title: 'x' } }] }), /could not be found/);
             assert.strictEqual((await loadClientWork(db, A)).clients.length, before.clients.length + 1);
+        });
+        await check('a quote: sent once, answered on its page, and made into a client, a project and an invoice only when accepted', async () => {
+            process.env.JWT_SECRET ||= 'test-secret';
+            const Q = 990_006; const T = '2027-01-01'; const base = 'https://x.test';
+            const mails: any[] = [];
+            const resolveRoute = async () => ({ route: { provider: 'gmail', replyTo: null } }) as any;
+            const ok = { resolveRoute, deliver: (async (_d: any, _r: any, _o: any, m: any) => { mails.push(m); return null; }) as any };
+            const bad = { resolveRoute, deliver: (async () => { throw new Error('mailbox down'); }) as any };
+            const one = async (id: number) => (await loadClientWork(db, Q)).quotes!.find((q) => q.id === id)!;
+            const ana = { toName: 'Fern & Co', toContact: 'Ana Reed', toEmail: 'Ana@fern.test', toAddress: '2 Quay Road', title: 'New website', lines: [{ description: 'Design', quantity: '2', price: '500' }] };
+            const review = (id: number, kind?: string) => reviewQuote(db, Q, { id, kind }, base, T, resolveRoute);
+            const send = async (id: number, deps: any, over = {}) => sendQuote(db, Q, { ...await review(id), id, ...over }, base, deps, T);
+            const page = async (id: number) => (await readQuotePath(db, new URL((await quoteLink(db, Q, { id }, base)).url!).pathname, async () => true))!;
+            const answer = async (id: number, answer: string, over = {}, today = T) => { const q = await page(id); return answerQuote(db, q, { answer, by: 'Ana', note: 'Less please', version: versionOf(q), ...over }, today); };
+
+            await assert.rejects(saveQuote(db, Q, ana), /switched off/);
+            await saveQuoteSettings(db, Q, { enabled: true, nextNumber: '4', chaseDays: '7', terms: 'Half up front.' });
+            const id = await saveQuote(db, Q, ana);
+            await assert.rejects(review(id), /business details/);
+            await saveInvoiceSettings(db, Q, { businessName: 'Sample Studio', address: '1 Test Street', paymentDetails: 'Secret bank 12-34-56' });
+            await assert.rejects(send(id, bad), /Nothing has gone/);
+            assert.deepStrictEqual([(await one(id)).status, (await one(id)).reference, (await one(id)).validUntil], ['draft', 'QU-004', null]);
+            await assert.rejects(send(id, ok, { totalPence: 1 }), /changed since/);
+            const both = await Promise.allSettled([send(id, ok), send(id, ok)]);
+            assert.deepStrictEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+            const link = (await quoteLink(db, Q, { id }, base)).url!;
+            assert.ok(mails.length === 1 && mails[0].text.includes(link) && !mails[0].text.includes('[the link') && mails[0].attachments[0].filename === 'Quote-QU-004.pdf', 'the real link is in the words');
+            assert.strictEqual((await loadClientWork(db, Q)).clients.length, 0, 'not a client yet');
+            assert.ok(!JSON.stringify((await page(id)).issued).includes('12-34-56'), 'no bank details');
+            assert.strictEqual(await readQuotePath(db, new URL(link).pathname.replace(/.$/, (c) => (c === '0' ? '1' : '0')), async () => true), null);
+            assert.strictEqual(await readQuotePath(db, new URL(link).pathname, async () => false), null, 'the page is off there');
+            assert.strictEqual((await one(id)).chaseOn, [T, ukToday()].sort().at(-1) === T ? '2027-01-08' : (await one(id)).chaseOn);
+            await assert.rejects(loadQuotePdf(db, B, id, base), /could not be found/);
+            await assert.rejects(reviseQuote(db, B, { id }), /could not be found/);
+            await assert.rejects(saveQuote(db, Q, { ...ana, id }), /has been sent/);
+
+            // A change is asked for, and the quote goes again. The page they had open can't accept the new one.
+            const stale = await page(id);
+            await assert.rejects(answer(id, 'changes', { note: '' }), /what you would like changed/);
+            await answer(id, 'changes');
+            assert.deepStrictEqual([(await one(id)).status, (await one(id)).answer!.note], ['changes', 'Less please']);
+            await reviseQuote(db, Q, { id });
+            await assert.rejects(answerQuote(db, stale, { answer: 'accepted', by: 'Ana', version: versionOf(stale) }, T), /being changed/);
+            await saveQuote(db, Q, { ...ana, id, lines: [{ description: 'Design', quantity: '1', price: '800' }] });
+            await send(id, ok, { by: 'hand' });
+            assert.deepStrictEqual([(await one(id)).reference, (await quoteLink(db, Q, { id }, base)).url], ['QU-004', link], 'the same number and link');
+            await assert.rejects(answerQuote(db, stale, { answer: 'accepted', by: 'Ana', version: versionOf(stale) }, T), /changed since/);
+            await assert.rejects(answer(id, 'accepted', {}, '2099-01-01'), /run out/);
+            await sendQuoteReminder(db, Q, { id, to: 'ana@fern.test', subject: 'Hi', message: 'Hi' }, base, ok, T);
+            await assert.rejects(sendQuoteReminder(db, Q, { id, to: 'ana@fern.test', subject: 'Hi', message: 'Hi' }, base, ok, T), /only just/);
+            await assert.rejects(invoiceFromQuote(db, Q, { id }), /Only an accepted/);
+
+            // Two presses: one client, one project.
+            const open = await page(id); const yes = { answer: 'accepted', by: 'Ana', version: versionOf(open) };
+            await Promise.all([answerQuote(db, open, yes, T), answerQuote(db, open, yes, T)]);
+            let w = await loadClientWork(db, Q); const [c] = w.clients; const [p] = w.projects; const q = await one(id);
+            assert.deepStrictEqual([w.clients.length, c.name, c.email, c.billingAddress, w.projects.length, p.name, p.feePence, q.clientId, q.projectId], [1, 'Fern & Co', 'ana@fern.test', '2 Quay Road', 1, 'New website', 80_000, c.id, p.id]);
+            await assert.rejects(withdrawQuote(db, Q, { id }), /just been accepted/);
+            await assert.rejects(reviseQuote(db, Q, { id }), /accepted/);
+            await assert.rejects(deleteItem(db, Q, { kind: 'quote', id }), /records/);
+            await assert.rejects(deleteItem(db, Q, { kind: 'client', id: c.id }), /accepted a quote/);
+            // Registered for VAT since the quote: the agreed price stands, and no rate is made up.
+            await sql`UPDATE work_invoice_settings SET vat_number = 'GB123456789' WHERE organisation_id = ${Q}`;
+            const inv = await invoiceFromQuote(db, Q, { id });
+            assert.ok((await sql`SELECT lines FROM work_invoices WHERE id = ${inv}`)[0].lines.every((l: any) => !('vat' in l)));
+            await sql`UPDATE work_invoice_settings SET vat_number = NULL WHERE organisation_id = ${Q}`;
+            assert.strictEqual(await invoiceFromQuote(db, Q, { id }), inv, 'once');
+            w = await loadClientWork(db, Q);
+            assert.deepStrictEqual(w.invoices.map((i) => [i.id, i.status, i.amountPence, i.clientId, i.projectId]), [[inv, 'to_send', 80_000, c.id, p.id]]);
+
+            // Extra work on that project adds to its fee. A second quote to the same new person finds the same client.
+            const more = await saveQuote(db, Q, { clientId: c.id, projectId: p.id, title: 'Shop', lines: [{ description: 'Shop', price: '200' }] });
+            await send(more, ok, { by: 'hand' }); await answer(more, 'accepted');
+            const again = await saveQuote(db, Q, { ...ana, title: 'Logo' });
+            await send(again, ok, { by: 'hand' }); await answer(again, 'accepted');
+            w = await loadClientWork(db, Q);
+            assert.deepStrictEqual([w.clients.length, w.projects.map((x) => x.feePence).sort()], [1, [100_000, 100_000]]);
+
+            const no = await saveQuote(db, Q, { ...ana, title: 'Flyers' });
+            await send(no, ok, { by: 'hand' });
+            await assert.rejects(deleteItem(db, Q, { kind: 'quote', id: no }), /Withdraw it first/);
+            await answer(no, 'declined');
+            await assert.rejects(answer(no, 'accepted').catch((e) => { throw e; }), /closed|Invalid URL|null/);
+            await deleteItem(db, Q, { kind: 'quote', id: no });
+            assert.strictEqual(await one(no), undefined);
+            await saveQuoteSettings(db, Q, { enabled: false });
+            assert.strictEqual((await sql`SELECT terms FROM work_quote_settings WHERE organisation_id = ${Q}`)[0].terms, 'Half up front.', 'kept for next time');
         });
         await check('chat runs the rest of the page: columns, lines, a client page, linked work, cancelling and deleting', async () => {
             process.env.JWT_SECRET ||= 'test-secret';

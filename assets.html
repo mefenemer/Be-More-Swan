@@ -30,6 +30,8 @@
       <button type="button" class="bizinfo-tab hidden" data-tab="bookings">Bookings</button>
       <!-- Shown only for a business guests stay with (holiday lets, B&B rooms — offer "stays"). -->
       <button type="button" class="bizinfo-tab hidden" data-tab="stays">Stays</button>
+      <!-- Only where the Clients page is on (quotes-settings.js). -->
+      <button type="button" class="bizinfo-tab hidden" data-tab="quotes" id="bizinfo-tab-quotes">Quotes</button>
       <button type="button" class="bizinfo-tab" data-tab="sitepages">Website Pages</button>
       <button type="button" class="bizinfo-tab" data-tab="searchterms">What People Search</button>
       <button type="button" class="bizinfo-tab" data-tab="legal">Legal &amp; Billing</button>
@@ -719,6 +721,12 @@
     <section id="stays-root" class="mb-8"></section>
     <script src="/src/components/stays-editor.js?v=20261109"></script>
   </div><!-- /panel: stays -->
+
+  <!-- ══ Quotes: whether this business sends them, and how. Quotes are made on the Clients page. ══ -->
+  <div class="bizinfo-tab-panel hidden max-w-4xl" data-panel="quotes">
+    <section id="quotes-settings-root" class="mb-8" aria-live="polite"></section>
+    <script src="/src/components/quotes-settings.js"></script>
+  </div><!-- /panel: quotes -->
 
 
   <!-- ══ Legal & Billing ════════════════════════════════════════════════════ -->

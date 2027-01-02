@@ -5,7 +5,7 @@
 // from the page is checked against the workspace before it is saved.
 
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
-import { assistantRecords, mailboxMessages, mentorReviews, notifications, userOrganisations, users, workClients, workFiles, workInvoices, workProjects, workTasks } from '../../db/schema';
+import { assistantRecords, mailboxMessages, mentorReviews, notifications, userOrganisations, users, workClients, workFiles, workInvoices, workProjects, workQuotes, workTasks } from '../../db/schema';
 import {
     CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask, ukToday,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
@@ -15,6 +15,7 @@ import { nextDue, type Repeat } from '../config/client-repeat';
 import { logHours, type HoursChange } from '../config/client-report';
 import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { closePayPage } from './client-invoice-pay';
+import { closeQuoteRequests, deleteQuote, loadQuotes } from './client-quote';
 import { deleteFile, dropClientFiles } from './client-files';
 import { clientOfMeeting } from './client-items';
 import { clientsByEmail, contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
@@ -36,7 +37,7 @@ export const isClientWorkEnabled = (orgId: number): Promise<boolean> => isFeatur
 
 /** Everything on the page. `access` hides tasks from meetings of an assistant this person can't use. */
 export async function loadClientWork(db: Db, orgId: number, access: AssistantAccess = null, now = new Date()): Promise<ClientWork> {
-    const [clients, projects, tasks, invoices] = await Promise.all([
+    const [clients, projects, tasks, invoices, quotes] = await Promise.all([
         db.select({ id: workClients.id, name: workClients.name, contactName: workClients.contactName, email: workClients.email, notes: workClients.notes, status: workClients.status, billingAddress: workClients.billingAddress })
             .from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(MAX_ROWS),
         db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent, notes: workProjects.notes, shared: sql<boolean>`${workProjects.shareKey} IS NOT NULL` })
@@ -51,13 +52,14 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
         db.select(INVOICE_COLUMNS)
             .from(workInvoices).where(and(eq(workInvoices.organisationId, orgId), ne(workInvoices.status, 'cancelled'), or(ne(workInvoices.status, 'paid'), gte(workInvoices.paidAt, paidSince(now)))))
             .orderBy(desc(workInvoices.id)).limit(MAX_ROWS),
+        loadQuotes(db, orgId),
     ]);
     return {
         clients,
         projects: projects.map((p: any): ProjectRow => ({ ...p, hoursSpent: p.hoursSpent === null ? null : Number(p.hoursSpent) })),
         tasks: tasks.filter((t: any) => t.assistantId === null || access === null || access.includes(t.assistantId))
             .map(({ assistantId: _a, ...t }: any): TaskRow => t),
-        invoices: invoices as InvoiceRow[],
+        invoices: invoices as InvoiceRow[], quotes,
     };
 }
 
@@ -177,6 +179,8 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
             // An invoice already sent stays with the client it went to, and leaves the project instead.
             const moved = (t: any) => and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`);
             await tx.update(workInvoices).set({ projectId: null }).where(and(moved(workInvoices), sql`${workInvoices.issued} IS NOT NULL`));
+            // So does any quote: it is an offer to that client.
+            await tx.update(workQuotes).set({ projectId: null }).where(moved(workQuotes));
             if (unshare) await tx.update(workTasks).set({ clientView: null, clientAnswer: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
             if (unshare) await tx.update(workFiles).set({ clientSees: false }).where(and(eq(workFiles.projectId, id), eq(workFiles.organisationId, orgId)));
             for (const t of [workTasks, workInvoices, workFiles] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
@@ -296,11 +300,13 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
 
 const TABLES: Record<string, any> = { client: workClients, project: workProjects, task: workTasks, invoice: workInvoices };
 
-/** Delete one item. Deleting a client deletes its projects, tasks, files and invoices; a project's tasks, files and invoices stay with the client. */
+/** Delete one item. Deleting a client deletes its projects, tasks, files and invoices; a project's tasks, files and invoices stay with the client. A client's quotes go with it; a project's stay. */
+const KEEP_QUOTED = 'This client accepted a quote, and it needs keeping for your records. Change their status to Past client instead.';
 export async function deleteItem(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const table = Object.hasOwn(TABLES, String(b.kind)) ? TABLES[String(b.kind)] : null;
     const id = cleanId(b.id);
     if (b.kind === 'file' && id) { await deleteFile(db, orgId, id); return; }
+    if (b.kind === 'quote' && id) { await deleteQuote(db, orgId, id); return; }
     if (!table || !id) throw new ClientWorkError(GONE, 404);
     if (b.kind === 'task') {
         await reachableTask(db, orgId, id, access);
@@ -318,10 +324,14 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
                 .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
             if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
         }
+        if (b.kind === 'client' && (await tx.select({ status: workQuotes.status }).from(workQuotes)
+            .where(and(eq(workQuotes.clientId, id), eq(workQuotes.organisationId, orgId))).for('update')).some((q: any) => q.status === 'accepted')) throw new ClientWorkError(KEEP_QUOTED, 409);
         if (b.kind === 'client') await dropClientFiles(tx, orgId, id);
         // Its tasks go with it, so nothing they asked for is left to open.
         if (b.kind === 'client') await closeChangeRequests(tx, orgId, (await tx.select({ id: workTasks.id }).from(workTasks)
             .where(and(eq(workTasks.clientId, id), eq(workTasks.organisationId, orgId)))).map((t: any) => t.id));
+        if (b.kind === 'client') await closeQuoteRequests(tx, orgId, (await tx.select({ id: workQuotes.id }).from(workQuotes)
+            .where(and(eq(workQuotes.clientId, id), eq(workQuotes.organisationId, orgId)))).map((q: any) => q.id));
         // Its contacts stay in the Audience, without the Client tag.
         if (b.kind === 'client') await untagContacts(tx, orgId, await contactIdsOf(tx, orgId, id));
         const [row] = await tx.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });

@@ -223,6 +223,24 @@ export async function unlinkContact(db: Db, orgId: number, b: Body): Promise<voi
     });
 }
 
+/** An accepted quote: the client this person already is, by email, or a new one. Nobody is added to the Audience. */
+export async function clientForQuote(tx: Db, orgId: number, who: { name: string; contactName: string | null; address: string | null }, rawEmail: string | null): Promise<{ id: number; made: boolean }> {
+    const email = normaliseEmail(rawEmail ?? '');
+    if (email) {
+        // One at a time, so two quotes accepted together don't make two clients.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`client-person:${orgId}:${email}`}))`);
+        const contactId = await contactByEmail(tx, orgId, email);
+        const already = (contactId ? await clientOf(tx, orgId, contactId) : null) ?? await clientByEmail(tx, orgId, email);
+        if (already) {
+            if (contactId) await link(tx, orgId, contactId, already.id);
+            // An invoice needs an address: theirs is kept when the client has none.
+            if (who.address) await tx.update(workClients).set({ billingAddress: who.address }).where(and(eq(workClients.id, already.id), sql`${workClients.billingAddress} IS NULL`));
+            return { id: already.id, made: false };
+        }
+    }
+    return { id: await saveClient(tx, orgId, { name: who.name, contactName: who.contactName, email, billingAddress: who.address }), made: true };
+}
+
 export interface WonClientResult { result: 'created' | 'existing'; name: string; project: boolean }
 
 /** A deal marked Won, with "Make them a client" ticked: the client, unless they already are one, and a first project. */

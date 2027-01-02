@@ -12,6 +12,7 @@
 import { columnOf, DEFAULT_COLUMNS, DONE, readColumns, type BoardColumn } from './client-board';
 import { readGoal } from './client-goal';
 import { money2, readLines, totalsOf, type InvoiceLine } from './client-invoice';
+import { readQuote, type QuoteRow } from './client-quote';
 import { CLIENT_VIEWS } from './client-share';
 import { REPEAT_WORDS, type Repeat } from './client-repeat';
 import {
@@ -26,7 +27,7 @@ export const MAX_CARD_ITEMS = 10;
 export const notesShown = (w: Pick<ClientWork, 'clients' | 'projects' | 'tasks'>): number => ([...w.clients, ...w.projects, ...w.tasks].filter((x) => x.notes).length > 30 ? 120 : 600);
 
 /** A row of its own, with an id. */
-export type WorkKind = 'client' | 'project' | 'task' | 'invoice';
+export type WorkKind = 'client' | 'project' | 'task' | 'invoice' | 'quote';
 /** board = the task board's columns. work = one thing an assistant did, and its client. page = a project's private page for its client. goal = the monthly income goal. */
 export type ItemKind = WorkKind | 'board' | 'goal' | 'work' | 'page';
 type Body = Record<string, unknown>;
@@ -36,6 +37,8 @@ export interface ChatContext {
     columns: readonly BoardColumn[];
     /** VAT registered, so an invoice line needs a rate. */
     vat: boolean;
+    /** Quotes are turned on in Business Information. */
+    quoting?: boolean;
     /** This month's income goal. */
     goalPence?: number | null;
     work: ReadonlyArray<{ key: string; assistantId: number; description: string; clientId: number | null }>;
@@ -63,12 +66,13 @@ const LABELS: Record<WorkKind, Record<string, string>> = {
     project: { clientId: 'Client', name: 'Name', fee: 'Fee', hoursSpent: 'Hours spent', dueDate: 'Due', notes: 'Notes', status: 'Status' },
     task: { title: 'Task', owedBy: 'Whose', waitingOn: 'Waiting on', clientId: 'Client', projectId: 'Project', dueDate: 'Due', repeat: 'Repeats', priority: 'Priority', column: 'Column', notes: 'Notes', status: 'Status' },
     invoice: { clientId: 'Client', projectId: 'Project', lines: 'What it’s for', amount: 'Amount', reference: 'Invoice number', status: 'Status', sendOn: 'Send on', dueDate: 'Payment due', suppliedOn: 'Work done on', note: 'Note on the invoice' },
+    quote: { clientId: 'Client', toName: 'For', toContact: 'Contact person', toEmail: 'Email', toAddress: 'Address', projectId: 'Adds to project', title: 'Quote', lines: 'What it’s for', validUntil: 'Lasts until', note: 'Notes on the quote' },
 };
 const WORDS: Record<string, string> = {
     me: 'Yours to do', them: 'Waiting on someone else', high: 'High', normal: 'Normal', low: 'Low', open: 'To do', done: 'Done',
     active: 'Active', past: 'Past client', on_hold: 'On hold', to_send: 'To send', sent: 'Sent', paid: 'Paid', cancelled: 'Cancelled',
 };
-const TITLE_KEY: Record<WorkKind, string> = { client: 'name', project: 'name', task: 'title', invoice: '' };
+const TITLE_KEY: Record<WorkKind, string> = { client: 'name', project: 'name', task: 'title', invoice: '', quote: 'title' };
 
 const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 /** An invoice line as its form sends it. */
@@ -79,10 +83,11 @@ const formLines = (v: unknown): FormLine[] | null => (Array.isArray(v) && v.leng
 const fromPence = (p: number | null) => (p === null ? null : String(p / 100));
 
 /** A row as the page's form sends it. */
-function bodyOf(kind: WorkKind, row: ClientRow | ProjectRow | TaskRow | InvoiceRow, ctx: ChatContext): Body {
+function bodyOf(kind: WorkKind, row: ClientRow | ProjectRow | TaskRow | InvoiceRow | QuoteRow, ctx: ChatContext): Body {
     if (kind === 'client') { const r = row as ClientRow; return { name: r.name, contactName: r.contactName, email: r.email, billingAddress: r.billingAddress ?? null, notes: r.notes, status: r.status }; }
     if (kind === 'project') { const r = row as ProjectRow; return { clientId: r.clientId, name: r.name, fee: fromPence(r.feePence), hoursSpent: r.hoursSpent, dueDate: r.dueDate, notes: r.notes ?? null, status: r.status }; }
     if (kind === 'task') { const r = row as TaskRow; return { title: r.title, owedBy: r.owedBy, waitingOn: r.waitingOn, clientId: r.clientId, projectId: r.projectId, dueDate: r.dueDate, repeat: r.repeat ?? null, priority: r.priority, column: columnOf(r, ctx.columns), notes: r.notes ?? null, status: r.status }; }
+    if (kind === 'quote') { const r = row as QuoteRow; return { clientId: r.clientId, toName: r.toName, toContact: r.toContact, toEmail: r.toEmail, toAddress: r.toAddress, projectId: r.projectId, title: r.title, lines: formLines(r.lines), validUntil: r.validUntil, note: r.note }; }
     const r = row as InvoiceRow;
     return { clientId: r.clientId, projectId: r.projectId, amount: fromPence(r.amountPence), reference: r.reference, status: r.status, sendOn: r.sendOn, dueDate: r.dueDate, suppliedOn: r.suppliedOn ?? null, note: r.note ?? null, lines: formLines(r.lines) };
 }
@@ -99,6 +104,7 @@ function checked(kind: WorkKind, body: Body, ctx: ChatContext): Body {
         if (column === undefined) throw new ClientWorkError('That column isn’t on the board.');
         return { ...readTask(body), status, column };
     }
+    if (kind === 'quote') { const { amountPence: _a, lines, ...v } = readQuote(body, ctx.vat); return { ...v, lines: formLines(lines) }; }
     const lines = body.lines ? readLines(body.lines, ctx.vat) : null;
     const { amountPence, ...v } = readInvoice(lines ? { ...body, amount: totalsOf(lines).totalPence / 100 } : body);
     return { ...v, amount: fromPence(amountPence), lines: formLines(lines) };
@@ -116,15 +122,21 @@ function deletion(kind: ItemKind, row: ClientRow & ProjectRow & TaskRow & Invoic
     const lines: Line[] = [];
     if (kind === 'client') {
         if (work.invoices.some((i) => i.clientId === row.id && i.issued)) throw new ClientWorkError('You have sent this client an invoice from here, and it needs keeping for your records. I can change their status to Past client instead.');
-        const has = [[work.projects, 'project'], [work.tasks, 'task'], [work.invoices, 'invoice']] as const;
-        const now = has.map(([rows, what]) => [rows.filter((r) => r.clientId === row.id).length, what] as const).filter(([n]) => n).map(([n, what]) => some(n, what));
-        lines.push(line('Also deleted', `all their projects, tasks and invoices${now.length ? ` (${now.join(', ')} that you can see)` : ''}`));
+        if (work.quotes?.some((q) => q.clientId === row.id && q.status === 'accepted')) throw new ClientWorkError('This client accepted a quote, and it needs keeping for your records. I can change their status to Past client instead.');
+        const has = [[work.projects, 'project'], [work.tasks, 'task'], [work.quotes ?? [], 'quote'], [work.invoices, 'invoice']] as const;
+        const now = has.map(([rows, what]) => [(rows as ReadonlyArray<{ clientId: number | null }>).filter((r) => r.clientId === row.id).length, what] as const).filter(([n]) => n).map(([n, what]) => some(n, what));
+        lines.push(line('Also deleted', `all their projects, tasks, quotes and invoices${now.length ? ` (${now.join(', ')} that you can see)` : ''}`));
     } else if (kind === 'project') {
-        lines.push(line('Kept', 'its tasks and invoices stay with the client'));
+        lines.push(line('Kept', 'its tasks, quotes and invoices stay with the client'));
         if (row.shared) lines.push(line('Client’s page', 'the client’s private link stops working'));
     } else if (kind === 'task' && row.repeat) lines.push(line('Repeats', 'it stops repeating', REPEAT_WORDS[row.repeat as Repeat]));
     else if (kind === 'invoice' && row.issued) throw new ClientWorkError('This invoice has been sent, so it needs keeping for your records. I can cancel it instead.');
-    const title = kind === 'invoice' ? invoiceTitle(row) : kind === 'task' ? row.title : row.name;
+    else if (kind === 'quote') {
+        if ((row.status as string) === 'accepted') throw new ClientWorkError('That quote was accepted, so it needs keeping for your records.');
+        if (['sent', 'changes'].includes(row.status as string)) throw new ClientWorkError('That quote is waiting for an answer. Withdraw it on the Quotes & invoices tab first, then it can be deleted.');
+        if (row.reference) lines.push(line('Its link', 'stops working'));
+    }
+    const title = kind === 'invoice' ? invoiceTitle(row) : kind === 'task' || kind === 'quote' ? row.title : row.name;
     return { op: 'delete', kind, id: row.id, fields: {}, body: { kind, id: row.id }, title, head: `Delete ${kind}: ${title}`, lines };
 }
 
@@ -231,12 +243,14 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
         if (typeof kind !== 'string' || !Object.hasOwn(LABELS, kind) || !['add', 'change', 'delete'].includes(op)) throw new ClientWorkError('It didn’t say what to change.');
         const fields: Body = Object.fromEntries(Object.keys(LABELS[kind]).filter((k) => asked[k] !== undefined).map((k) => [k, asked[k]]));
 
-        const rows = { client: work.clients, project: work.projects, task: work.tasks, invoice: work.invoices }[kind] as Array<{ id: number }>;
+        const rows = { client: work.clients, project: work.projects, task: work.tasks, invoice: work.invoices, quote: work.quotes ?? [] }[kind] as Array<{ id: number }>;
         const row = op === 'add' ? undefined : rows.find((r) => r.id === Number(e.id));
         if (op !== 'add') {
             if (!row) throw new ClientWorkError(`That ${kind} could not be found. It may have been deleted.`, 404);
             once(`${kind}:${row.id}`, kind);
         }
+        if (kind === 'quote' && op !== 'delete' && !ctx.quoting) throw new ClientWorkError('Quotes are switched off. Turn them on in Business Information ▸ Quotes.');
+        if (kind === 'quote' && op === 'change' && (row as unknown as QuoteRow).status !== 'draft') throw new ClientWorkError('That quote has been sent. Open it and choose “Change and send again” first.', 409);
         if (op === 'delete') return deletion(kind, row as never, work);
 
         const inv = kind === 'invoice' ? row as InvoiceRow | undefined : undefined;
@@ -252,9 +266,10 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
             };
         }
         const stored = row ? bodyOf(kind, row as never, ctx) : {};
-        const before: Body = row ? { ...checked(kind, { ...stored, lines: null }, ctx), ...(inv ? { lines: stored.lines } : {}) } : {};
+        // A quote can't be read without its lines, and its row is already in the form's words.
+        const before: Body = row && kind === 'quote' ? stored : row ? { ...checked(kind, { ...stored, lines: null }, ctx), ...(inv ? { lines: stored.lines } : {}) } : {};
 
-        if (kind !== 'invoice') {
+        if (kind !== 'invoice' && kind !== 'quote') {
             const old = typeof before.notes === 'string' ? before.notes : '';
             if (typeof asked.addNote === 'string' && asked.addNote.trim()) fields.notes = old ? `${old}\n${asked.addNote.trim()}` : asked.addNote;
             if (typeof fields.notes === 'string' && [...fields.notes].length > MAX_NOTES) throw new ClientWorkError('There isn’t room for that in the notes.');
@@ -275,7 +290,7 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
         const usesNew = fields.clientId === 'new';
         if (usesNew && !newClient) throw new ClientWorkError('Add the client first.');
         const projectOf = (id: unknown) => work.projects.find((p) => p.id === Number(id));
-        if ((kind === 'task' || kind === 'invoice') && !onNewProject) {
+        if ((kind === 'task' || kind === 'invoice' || kind === 'quote') && !onNewProject) {
             // A project decides its client, and a new client has only the projects on this card.
             if (fields.projectId && !projectOf(fields.projectId)) throw new ClientWorkError('That project could not be found.', 404);
             if (fields.projectId && fields.clientId === undefined) fields.clientId = projectOf(fields.projectId)!.clientId;
@@ -307,7 +322,7 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
             if (k === 'clientId') return v === 'new' ? added : work.clients.find((c) => c.id === Number(v))?.name ?? null;
             if (k === 'projectId') return v === 'new' ? newProjects[0].name : projectOf(v)?.name ?? null;
             if (k === 'fee' || k === 'amount') return pounds(Math.round(Number(v) * 100));
-            if (k === 'dueDate' || k === 'sendOn' || k === 'suppliedOn') return longDay(String(v));
+            if (k === 'dueDate' || k === 'validUntil' || k === 'sendOn' || k === 'suppliedOn') return longDay(String(v));
             if (k === 'status' || k === 'owedBy' || k === 'priority') return WORDS[String(v)] ?? String(v);
             if (k === 'repeat') return REPEAT_WORDS[v as Repeat];
             if (k === 'column') return ctx.columns.find((c) => c.id === v)?.name ?? null;
@@ -327,6 +342,10 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
             .map((k) => (k === 'notes' && oldNotes && String(after.notes ?? '').startsWith(`${oldNotes}\n`) ? line('Added to the notes', String(after.notes).slice(oldNotes.length + 1))
                 : line(LABELS[kind][k], say(k, after[k], newClient) ?? 'None', row ? say(k, before[k], null) : null)));
 
+        if (kind === 'quote' && changed.includes('lines')) {
+            const total = (v: unknown) => money2(totalsOf(readLines(v, ctx.vat)!).totalPence);
+            lines.push(line('Total', `${total(after.lines)}${ctx.vat ? ' including VAT' : ''}`, row ? money2((row as unknown as QuoteRow).amountPence) : null));
+        }
         if (kind === 'client' && !row) {
             if (newClient) throw new ClientWorkError('Add one new client at a time.');
             newClient = String(after.name);
@@ -368,6 +387,7 @@ export const OPEN_PLACES: Record<string, { label: string; row?: WorkKind }> = {
     assistants: { label: 'Open Assistants' }, reports: { label: 'Open Reports' }, advice: { label: 'Open Advice' },
     client: { label: 'Open this client', row: 'client' }, project: { label: 'Open this project', row: 'project' }, task: { label: 'Open this task', row: 'task' }, invoice: { label: 'Open this invoice', row: 'invoice' },
     send_invoice: { label: 'Review and send', row: 'invoice' }, send_reminder: { label: 'Review the reminder', row: 'invoice' },
+    quote: { label: 'Open this quote', row: 'quote' }, send_quote: { label: 'Review and send', row: 'quote' }, send_quote_reminder: { label: 'Review the follow-up', row: 'quote' },
     client_page: { label: 'Open the client’s page settings', row: 'project' }, invoice_details: { label: 'Open invoice details' },
 };
 export interface OpenCard { type: typeof CLIENT_OPEN_TYPE; summary: string; place: string; id: number | null; title: string | null; label: string }
@@ -379,12 +399,14 @@ export function clientOpenFrom(ui: unknown, work: ClientWork): OpenCard | { erro
     if (!place) return { error: 'I couldn’t tell which part of the page to open.' };
     let title: string | null = null;
     if (place.row) {
-        const rows = { client: work.clients, project: work.projects, task: work.tasks, invoice: work.invoices }[place.row] as Array<ClientRow & TaskRow & InvoiceRow>;
+        const rows = { client: work.clients, project: work.projects, task: work.tasks, invoice: work.invoices, quote: work.quotes ?? [] }[place.row] as unknown as Array<ClientRow & TaskRow & InvoiceRow>;
         const row = rows.find((r) => r.id === Number(u.id));
         if (!row) return { error: `That ${place.row} could not be found.` };
         if (u.place === 'send_invoice' && row.status !== 'to_send') return { error: 'That invoice has already been sent.' };
         if (u.place === 'send_reminder' && row.status !== 'sent') return { error: 'A reminder is only for an invoice that is sent and unpaid.' };
-        title = place.row === 'invoice' ? [invoiceTitle(row), work.clients.find((c) => c.id === row.clientId)?.name].filter(Boolean).join(' · ') : place.row === 'task' ? row.title : row.name;
+        if (u.place === 'send_quote' && (row.status as string) !== 'draft') return { error: 'That quote has already been sent.' };
+        if (u.place === 'send_quote_reminder' && row.status !== 'sent') return { error: 'A follow-up is only for a quote that is waiting for an answer.' };
+        title = place.row === 'invoice' ? [invoiceTitle(row), work.clients.find((c) => c.id === row.clientId)?.name].filter(Boolean).join(' · ')  : place.row === 'task' || place.row === 'quote' ? row.title : row.name;
     }
     return { type: CLIENT_OPEN_TYPE, summary: typeof u.summary === 'string' ? u.summary.trim().slice(0, 300) : '', place: String(u.place), id: place.row ? Number(u.id) : null, title, label: place.label };
 }

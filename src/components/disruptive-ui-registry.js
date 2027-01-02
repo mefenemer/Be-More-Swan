@@ -3720,7 +3720,7 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       goLabel: cancel ? 'Cancel the invoice' : gone === items.length ? (gone > 1 ? `Delete these ${gone}` : 'Delete this') : items.length > 1 ? `Save these ${items.length}` : 'Save this', eventName: 'mentor:clientWork',
       detail: { items: items.map(({ op, kind, id, fields }) => ({ op, kind, id, fields })) },
       doneText: 'Saved to your Clients page.',
-      note: [gone ? 'Deleting can’t be undone.' : '', !cancel && items.some((i) => i.kind === 'invoice' && i.op !== 'delete') ? 'No invoice or email is sent to your client by this.' : ''].filter(Boolean).join(' '),
+      note: [gone ? 'Deleting can’t be undone.' : '', !cancel && items.some((i) => i.kind === 'invoice' && i.op !== 'delete') ? 'No invoice or email is sent to your client by this.' : items.some((i) => i.kind === 'quote' && i.op !== 'delete') ? 'The quote isn’t sent by this. You check it and send it from your Clients page.' : ''].filter(Boolean).join(' '),
       ...(cancel ? { cancelLabel: 'Keep it' } : {}),
     });
   });

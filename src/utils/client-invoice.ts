@@ -25,8 +25,8 @@ const GONE = 'That invoice could not be found. It may have been deleted.';
 /** Paid invoices older than the page's 90 days, and cancelled ones. */
 const MAX_OLDER = 500;
 /** The same invoice or reminder can't go twice within this long: a double press, or two people at once. */
-const EMAIL_GAP_MS = 60_000;
-const PDF_EMAIL_BUDGET_MS = 8000;
+export const EMAIL_GAP_MS = 60_000;
+export const PDF_EMAIL_BUDGET_MS = 8000;
 
 export const INVOICE_COLUMNS = {
     id: workInvoices.id, clientId: workInvoices.clientId, projectId: workInvoices.projectId, reference: workInvoices.reference, amountPence: workInvoices.amountPence,
@@ -144,7 +144,7 @@ async function issue(db: Db, orgId: number, b: Body, today: string, link: PayLin
     });
 }
 
-function readEmail(b: Body): { to: string; subject: string; message: string } {
+export function readEmail(b: Body): { to: string; subject: string; message: string } {
     const to = cleanText(b.to, 254) ?? '';
     if (!isEmail(to)) throw new ClientWorkError('Enter the one email address this should go to.');
     const subject = cleanText(typeof b.subject === 'string' ? b.subject.replace(/[\r\n]+/g, ' ') : '', 200);
@@ -153,11 +153,10 @@ function readEmail(b: Body): { to: string; subject: string; message: string } {
     return { to, subject, message };
 }
 
-const NOT_SENT: Record<Exclude<BusinessEmailResult, 'sent' | 'slow'>, string> = {
-    no_route: 'It wasn’t sent: invoices go only from your own email address, and none is connected. Verify a sending domain or connect your Gmail or Outlook in Email Studio ▸ Sending, or download the invoice and send it yourself.',
-    failed: 'Your email account couldn’t send it. Nothing has gone to your client. Please try again, or download the invoice and send it yourself.',
-};
-const SLOW = 'Your email account was slow to answer, so we can’t be sure it went. Check your sent mail before sending it again.';
+export const notSent = (r: Exclude<BusinessEmailResult, 'sent' | 'slow'>, what: 'invoice' | 'quote' = 'invoice'): string => (r === 'no_route'
+    ? `It wasn’t sent: ${what}s go only from your own email address, and none is connected. Verify a sending domain or connect your Gmail or Outlook in Email Studio ▸ Sending, or download the ${what} and send it yourself.`
+    : `Your email account couldn’t send it. Nothing has gone to your client. Please try again, or download the ${what} and send it yourself.`);
+export const SLOW = 'Your email account was slow to answer, so we can’t be sure it went. Check your sent mail before sending it again.';
 
 async function deliver(db: Db, orgId: number, issued: IssuedInvoice | null, mail: ReturnType<typeof readEmail>, from: { businessName: string; email: string | null }, deps: BusinessEmailDeps): Promise<BusinessEmailResult> {
     const attachments = issued ? [{ filename: fileName(issued.number), content: (await invoicePdf(issued)).toString('base64'), contentType: 'application/pdf' }] : undefined;
@@ -206,7 +205,7 @@ export async function sendInvoice(db: Db, orgId: number, b: Body, deps: Business
 }
 
 async function finish(db: Db, orgId: number, id: number, number: string | null, to: string, r: BusinessEmailResult): Promise<SendResult> {
-    if (r === 'failed' || r === 'no_route') throw new ClientWorkError(NOT_SENT[r]);
+    if (r === 'failed' || r === 'no_route') throw new ClientWorkError(notSent(r));
     if (r === 'slow') return { ok: true, number, warning: SLOW };
     await db.update(workInvoices).set({ emailedAt: new Date(), emailedTo: to }).where(and(eq(workInvoices.id, id), eq(workInvoices.organisationId, orgId)));
     return { ok: true, number };
@@ -235,7 +234,7 @@ export async function sendReminder(db: Db, orgId: number, b: Body, deps: Busines
             await db.update(workInvoices).set({ remindedAt: inv.remindedAt, reminders: sql`${workInvoices.reminders} - 1` }).where(and(mine, eq(workInvoices.remindedAt, at)));
         }
     }
-    if (r === 'failed' || r === 'no_route') throw new ClientWorkError(NOT_SENT[r]);
+    if (r === 'failed' || r === 'no_route') throw new ClientWorkError(notSent(r));
     return { ok: true, number: inv.issued?.number ?? inv.reference, ...(r === 'slow' ? { warning: SLOW } : {}) };
 }
 
