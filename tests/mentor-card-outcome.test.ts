@@ -31,6 +31,9 @@ test('the request: a real message id and a known outcome; the note is trimmed an
 test('the line the model reads: applied, failed, Not now, dismissed, unanswered — and none without a card', () => {
     const card = { type: 'mentor_products_remove', summary: 'Remove "TEST — remove me"' };
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'applied', note: 'Removed from Products & Services.' } })!, /clicked it and it was saved \(Removed from Products & Services\.\)\. That change has been made\./);
+    // Staging 2027-01-02: told of the save, it still apologised for the figure it gave before the save. Only a saved change says this.
+    assert.match(cardOutcomeLine({ ...card, outcome: { status: 'applied', note: null } })!, /came after this reply.*not a mistake, so don't correct it or apologise/);
+    assert.doesNotMatch(cardOutcomeLine({ ...card, outcome: { status: 'failed', note: null } })!, /not a mistake/);
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'failed', note: 'HTTP 500' } })!, /failed \(HTTP 500\), so nothing changed/);
     assert.match(cardOutcomeLine({ ...card, outcome: { status: 'not_now', note: null } })!, /"Not now", so nothing changed/);
     // FR#71: the report card's "Don't send" carries its own words, and the model is told nothing was sent.

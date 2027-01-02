@@ -128,6 +128,8 @@ test('notes: added to without retyping them, and long ones are never rewritten f
     // A task's notes work the same way, and a change to anything else keeps them.
     const noted = { ...W, tasks: [{ ...W.tasks[0], notes: 'Two proofs' }] };
     assert.match(renderClientWorkForChat(VIEW, '2027-01-01'), /win over anything earlier in this chat/);
+    // Staging 2027-01-02: after a saved card changed the goal, it called its own earlier, right answer wrong.
+    assert.match(renderClientWorkForChat(VIEW, '2027-01-01'), /card saved since then explains .* never call it wrong or apologise for it\. When nothing here explains the difference/);
     assert.match(renderClientWorkForChat({ ...VIEW, rows: noted }, '2027-01-01'), /notes "Two proofs"/);
     assert.deepStrictEqual((card([{ op: 'change', kind: 'task', id: 7, fields: { addNote: 'A4' } }], noted) as ClientCard).items[0].fields, { notes: 'Two proofs\nA4' });
     assert.strictEqual(buildClientItems([{ op: 'change', kind: 'task', id: 7, fields: { priority: 'low' } }], noted, CTX)[0].body.notes, 'Two proofs');

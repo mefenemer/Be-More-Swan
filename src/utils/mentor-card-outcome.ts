@@ -81,7 +81,7 @@ export function cardOutcomeLine(uiElement: unknown): string | null {
     const what = typeof ui.summary === 'string' && ui.summary.trim() ? `"${ui.summary.trim().slice(0, 200)}"` : `a ${ui.type} card`;
     const note = ui.outcome?.note ? ` (${ui.outcome.note})` : '';
     const status = ui.outcome?.status ?? (ui.answered === 'accepted' ? 'applied' : ui.answered === 'dismissed' ? 'dismissed' : null);
-    const said = status === 'applied' ? `the user clicked it and it was saved${note}. That change has been made.`
+    const said = status === 'applied' ? `the user clicked it and it was saved${note}. That change has been made. It came after this reply, so anything you said before it described things as they were then: that was not a mistake, so don't correct it or apologise for it.`
         : status === 'failed' ? `the user clicked it but it failed${note}, so nothing changed.`
             : status === 'not_now' ? (note ? `the user declined it${note}, so nothing changed.` : 'the user chose "Not now", so nothing changed.')
                 : status === 'dismissed' ? 'the user dismissed it, so nothing changed.'
