@@ -254,6 +254,7 @@
         const off = full || (CONTACT_LABELS[p.key] && usedCols.has(p.key));
         return `<button type="button" data-fb-add="${p.key}" ${off ? 'disabled' : ''} class="btn-secondary px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">+ ${p.label}</button>`;
       }).join('')}</div>
+      ${S.def.fields.some((f) => f.fold) ? `<div class="mt-5">${label('Folded questions sit under', 'form-fold-label')}${input('data-fb-fold-label maxlength="80" placeholder="Tell us more (optional)"', S.def.foldLabel || '')}</div>` : ''}
       ${panelSteps()}`;
   }
 
@@ -284,7 +285,8 @@
         ${label('Question', 'form-q-label')}${input(`data-fb-f="${i}" data-k="label" maxlength="80"`, f.label)}
         ${f.type === 'checkbox' && (f.options || []).length <= 1 ? '' : `${label('Placeholder', 'form-q-placeholder')}${input(`data-fb-f="${i}" data-k="placeholder" maxlength="120"`, f.placeholder)}`}
         ${label('Help text', 'form-q-help')}${input(`data-fb-f="${i}" data-k="help" maxlength="200"`, f.help)}
-        ${f.type === 'email' ? '' : `<label class="flex items-center gap-2 text-sm text-gray-700 mb-4 cursor-pointer"><input type="checkbox" data-fb-f="${i}" data-k="required" ${f.required ? 'checked' : ''}> <span data-explain="form-q-required">Required</span></label>`}
+        ${f.type === 'email' ? '' : `<label class="flex items-center gap-2 text-sm text-gray-700 mb-4 cursor-pointer"><input type="checkbox" data-fb-f="${i}" data-k="required" ${f.required ? 'checked' : ''}> <span data-explain="form-q-required">Required</span></label>
+        ${f.required ? '' : `<label class="flex items-center gap-2 text-sm text-gray-700 mb-4 cursor-pointer"><input type="checkbox" data-fb-f="${i}" data-k="fold" ${f.fold ? 'checked' : ''}> <span data-explain="form-q-fold">Fold away with other optional questions</span></label>`}`}
         ${f.type === 'number' ? `<div class="grid grid-cols-2 gap-x-3">
           <div>${label('Lowest allowed', 'form-q-number-min')}${input(`type="number" step="any" data-fb-range="${i}" data-k="min" placeholder="No limit"`, f.range && f.range.min != null ? f.range.min : '')}</div>
           <div>${label('Highest allowed', 'form-q-number-max')}${input(`type="number" step="any" data-fb-range="${i}" data-k="max" placeholder="No limit"`, f.range && f.range.max != null ? f.range.max : '')}</div>
@@ -600,7 +602,7 @@
         ? 'Your sign-up page — the page we host for this form, with its own address. Submitting here sends nothing.'
         : 'On your website — the form appears wherever you paste the code, in your page\'s own font if you choose "My website\'s font". Submitting here sends nothing.';
       window.BmsForm.render({
-        content: d.content, fields: d.fields, consent: d.consent, secondStep: d.secondStep || null,
+        content: d.content, fields: d.fields, consent: d.consent, secondStep: d.secondStep || null, foldLabel: d.foldLabel,
         style: { ...d.style, logoUrl: null }, senderName: 'Your business',
       }, $('fb-preview'), {
         surface: 'preview', previewAs: S.previewAs, preview: true,
@@ -768,13 +770,15 @@
           });
       }
       else if (k === 'where') { f.target = t.value === 'tag' ? { kind: 'tag' } : { kind: 'custom', key: keyFrom(f.label) }; touched(); renderPanel(); renderPreview(); return; }
+      else if (k === 'fold') { if (t.checked) f.fold = true; else delete f.fold; }
       else if (k === 'currencyFrom') { if (t.value) f.currencyFrom = t.value; else delete f.currencyFrom; }
       else f[k] = t.value;
+      if (f.required) delete f.fold;   // a question everyone must answer is never folded away
       // A custom field's key follows the label until the form is saved once — renaming the
       // question should not leave it saving to "your_question".
       if (k === 'label' && f.target && f.target.kind === 'custom' && !S.formId) f.target.key = keyFrom(t.value);
       touched(); renderPreview();
-      if (e.type === 'change' && (k === 'label' || k === 'required')) renderPanel();
+      if (e.type === 'change' && (k === 'label' || k === 'required' || k === 'fold')) renderPanel();
       return;
     }
     if (t.hasAttribute('data-fb-result') && d.quiz) {
@@ -789,6 +793,7 @@
       if (e.type === 'change' && k === 'title') renderPanel();
       return;
     }
+    if (t.hasAttribute('data-fb-fold-label')) { d.foldLabel = t.value; touched(); renderPreview(); return; }
     if (t.hasAttribute('data-fb-two-step')) {
       if (e.type !== 'change') return;
       d.secondStep = t.checked ? { heading: 'A few quick questions', intro: '', buttonLabel: 'Finish' } : null;
