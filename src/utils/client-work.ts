@@ -38,11 +38,11 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
     const [clients, projects, tasks, invoices] = await Promise.all([
         db.select({ id: workClients.id, name: workClients.name, contactName: workClients.contactName, email: workClients.email, notes: workClients.notes, status: workClients.status, billingAddress: workClients.billingAddress })
             .from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(MAX_ROWS),
-        db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent, notes: workProjects.notes })
+        db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent, notes: workProjects.notes, shared: sql<boolean>`${workProjects.shareKey} IS NOT NULL` })
             .from(workProjects).where(eq(workProjects.organisationId, orgId)).orderBy(workProjects.id).limit(MAX_ROWS),
         db.select({
             id: workTasks.id, clientId: workTasks.clientId, projectId: workTasks.projectId, title: workTasks.title, owedBy: workTasks.owedBy, waitingOn: workTasks.waitingOn,
-            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, repeat: workTasks.repeat, assistantId: assistantRecords.aiAssistantId,
+            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, repeat: workTasks.repeat, clientView: workTasks.clientView, clientAnswer: workTasks.clientAnswer, assistantId: assistantRecords.aiAssistantId,
         }).from(workTasks).leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
             .where(and(eq(workTasks.organisationId, orgId), or(eq(workTasks.status, 'open'), and(eq(workTasks.status, 'done'), gte(workTasks.completedAt, new Date(now.getTime() - DONE_DAYS * DAY))))))
             // Open first, so a long finished list can never push an open task past the limit.
@@ -164,15 +164,18 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
     await ownClient(db, orgId, v.clientId);
     return db.transaction(async (tx: Db) => {
         // What changed, and when, for the monthly report. A new project's hours may be from earlier months, so they aren't logged.
-        const [old] = id ? await tx.select({ hours: workProjects.hoursSpent, log: workProjects.hoursLog }).from(workProjects)
+        const [old] = id ? await tx.select({ clientId: workProjects.clientId, hours: workProjects.hoursSpent, log: workProjects.hoursLog }).from(workProjects)
             .where(and(eq(workProjects.id, id), eq(workProjects.organisationId, orgId))).for('update') : [];
         const hoursLog = old ? { hoursLog: logHours(old.log as HoursChange[], old.hours === null ? null : Number(old.hours), v.hoursSpent, ukToday()) } : {};
-        const saved = await upsert(tx, workProjects, orgId, id, { ...v, ...hoursLog, hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
+        // Another client's project now: the first client's link stops, and nothing is on the new one's page until it is chosen.
+        const unshare = old && old.clientId !== v.clientId;
+        const saved = await upsert(tx, workProjects, orgId, id, { ...v, ...hoursLog, ...(unshare ? { shareKey: null } : {}), hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
         if (id) {
             // A project moved to another client takes its tasks and invoices with it.
             // An invoice already sent stays with the client it went to, and leaves the project instead.
             const moved = (t: any) => and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`);
             await tx.update(workInvoices).set({ projectId: null }).where(and(moved(workInvoices), sql`${workInvoices.issued} IS NOT NULL`));
+            if (unshare) await tx.update(workTasks).set({ clientView: null, clientAnswer: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
             for (const t of [workTasks, workInvoices] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
         }
         return saved;
@@ -185,12 +188,14 @@ export async function saveTask(db: Db, orgId: number, b: Body, access: Assistant
     const v = readTask(b);
     const owner = await resolveOwner(db, orgId, v.clientId, v.projectId);
     // A date the user sets replaces the meeting's own words ("by Friday").
-    const [old] = id ? await db.select({ dueDate: workTasks.dueDate, status: workTasks.status }).from(workTasks).where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId))).limit(1) : [];
+    const [old] = id ? await db.select({ dueDate: workTasks.dueDate, status: workTasks.status, projectId: workTasks.projectId }).from(workTasks).where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId))).limit(1) : [];
     // A finished task has already handed its repeat on to the next one.
     if (old?.status === 'done') delete v.repeat;
     // The day they chose, kept while the date is: 28 February may stand for the 31st.
     const repeatDay = v.dueDate && v.dueDate !== old?.dueDate ? { repeatDay: Number(v.dueDate.slice(8)) } : {};
-    return upsert(db, workTasks, orgId, id, { ...v, ...owner, ...repeatDay, ...(v.dueDate ? { dueNote: null } : {}) });
+    // Shown to one project's client, it isn't shown to the next one's.
+    const unshare = old && old.projectId !== owner.projectId ? { clientView: null, clientAnswer: null } : {};
+    return upsert(db, workTasks, orgId, id, { ...v, ...owner, ...repeatDay, ...unshare, ...(v.dueDate ? { dueNote: null } : {}) });
 }
 
 export async function setTaskDone(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
@@ -212,7 +217,7 @@ export async function finishTask(db: Db, orgId: number, id: number, today = ukTo
         // It stays tied to its meeting, so the same people can see it, but is not one of the meeting's own items.
         await tx.insert(workTasks).values({
             organisationId: orgId, clientId: t.clientId, projectId: t.projectId, title: t.title, owedBy: t.owedBy, waitingOn: t.waitingOn, priority: t.priority,
-            dueDate: nextDue(t.dueDate, t.repeat as Repeat, today, repeatDay), repeat: t.repeat, repeatDay, repeatOf: t.id,
+            dueDate: nextDue(t.dueDate, t.repeat as Repeat, today, repeatDay), repeat: t.repeat, repeatDay, repeatOf: t.id, clientView: t.clientView,
             source: t.source, meetingRecordId: t.meetingRecordId, createdAt: now, updatedAt: now,
         });
     });

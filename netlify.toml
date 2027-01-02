@@ -466,6 +466,12 @@
   to = "/.netlify/functions/invoice-pay"
   status = 200
 
+# A client's private page for one project: /client/<project>-<signature> (src/utils/client-share.ts).
+[[redirects]]
+  from = "/client/*"
+  to = "/.netlify/functions/client-project"
+  status = 200
+
 # The HOSTED sign-up page, for tenants with no website to embed the form in: /s/<public_key>.
 # Same function as the API above — it holds the one description of what a form says, and a second
 # copy of the consent text is the copy that would drift from the one people actually agreed to.

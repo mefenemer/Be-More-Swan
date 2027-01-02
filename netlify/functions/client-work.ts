@@ -25,6 +25,8 @@
 //   POST { action: 'unlink_contact', contactId }           → { ok }
 //   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
+//   POST { action: 'share_link', id }                      → { url | null, done }   (a project's private link for its client; src/utils/client-share.ts)
+//   POST { action: 'save_share', id, on, tasks: [{ id, view }] } → { url | null }   (on or off, and which tasks it shows)
 //   GET  ?older=1                       → { invoices }     (paid over 90 days ago, or cancelled)
 //   GET  ?invoice_pdf=id                → the PDF          (a draft is marked as one)
 //   POST { action: 'invoice_settings', … }                 → { ok }   (owner or admin: what every invoice shows)
@@ -46,6 +48,7 @@ import { users } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { loadBoard, moveTask, saveBoard } from '../../src/utils/client-board';
+import { saveShare, shareLink } from '../../src/utils/client-share';
 import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-items';
 import { loadAssistantWork, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
@@ -203,6 +206,13 @@ export default withLambda(async (event) => {
             if (body.action === 'invoice_cancel') { await cancelInvoice(db, orgId, body); return json(200, { ok: true }); }
         }
         if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
+        if (body.action === 'share_link' || body.action === 'save_share') {
+            // A public link to a client's project: the business's to make, not support's.
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            const home = base();
+            if (!home) return json(500, { error: 'The link couldn’t be made. Please try again.' });
+            return json(200, body.action === 'share_link' ? await shareLink(db, orgId, body, ctx.assistantAccess, home) : await saveShare(db, orgId, body, ctx.assistantAccess, home));
+        }
         if (body.action === 'resubscribe_link') {
             // Made for the business itself, not for support looking in.
             if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
@@ -216,7 +226,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql or db/z-client-items.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql db/z-client-items.sql or db/z-client-share.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

@@ -293,6 +293,13 @@ window.NotifKit = (function () {
             // The Email Assistant (mailbox-notify.ts): its Emails tab.
             email_needs_you: ['Open emails', 'datahub'], email_morning_digest: ['Open emails', 'datahub'],
         };
+        // A client's answer opens on its task (clients.js reads _clientsInitial).
+        if (notif.type === 'client_project_answer' && meta.taskId) {
+            return { label: 'Open task', run: () => {
+                window._clientsInitial = { kind: 'task', id: Number(meta.taskId) };
+                window.loadView?.('clients');
+            } };
+        }
         if (SITE_TABS[notif.type] && meta.assistantId) {
             const [label, tab] = SITE_TABS[notif.type];
             return { label, run: () => {

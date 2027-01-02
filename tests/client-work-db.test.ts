@@ -18,6 +18,7 @@ import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { ukToday } from '../src/config/client-work';
 import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
+import { answerTask, loadClientPage, readSharePath, saveShare, shareLink, sharePath } from '../src/utils/client-share';
 import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
 import { loadReport } from '../src/utils/client-report';
@@ -45,7 +46,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -452,6 +453,62 @@ async function main() {
             assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1, 'a meeting with no tasks is linked too');
             await saveClient(db, A, { name: 'Quayside Two', email: 'hi@quay.test' });
             assert.ok(!(await clientsByEmail(db, A)).has('hi@quay.test'));
+        });
+        await check('the client page: only chosen tasks, one answer each, and the link dies when it is turned off', async () => {
+            process.env.JWT_SECRET ??= 'test-secret';
+            await sql`INSERT INTO organisations (id, name, slug) VALUES (${A}, 'Marmalade', 'marmalade')`;
+            await sql`INSERT INTO user_organisations (user_id, organisation_id, role) VALUES (1, ${A}, 'owner')`;
+            const open = (url: string) => readSharePath(db, new URL(url).pathname, async () => true);
+            const cl = await saveClient(db, A, { name: 'Lime Cafe', contactName: 'Ana Lima' });
+            const pr = await saveProject(db, A, { clientId: cl, name: 'Spring menu', fee: '1200', hoursSpent: '16', notes: 'Slow payer' });
+            const hidden = await saveTask(db, A, { title: 'Chase Ana', projectId: pr });
+            const see = await saveTask(db, A, { title: 'Photos', projectId: pr, owedBy: 'them', waitingOn: 'Ana' });
+            const ok = await saveTask(db, A, { title: 'Second\ndraft', projectId: pr, dueDate: '2098-01-04', repeat: 'week' });
+            const elsewhere = await saveTask(db, A, { title: 'Other project', projectId: project });
+            const tasks = [{ id: hidden, view: '' }, { id: see, view: 'see' }, { id: ok, view: 'approve' }, { id: elsewhere, view: 'see' }];
+            await assert.rejects(saveShare(db, B, { id: pr, on: true, tasks: [] }, null, 'https://x.test'), /could not be found/);
+            await assert.rejects(saveShare(db, B, { id: pr, on: true, tasks }, null, 'https://x.test'), /could not be found/);
+            assert.strictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).url, null);
+            const url = (await saveShare(db, A, { id: pr, on: true, tasks }, null, 'https://x.test/')).url!;
+            assert.strictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).url, url);
+            const p = (await open(url))!;
+            assert.strictEqual(await readSharePath(db, new URL(url).pathname, async () => false), null, 'the Clients page is off');
+            assert.strictEqual(await open(url.slice(0, -1) + (url.endsWith('0') ? '1' : '0')), null);
+            const page = await loadClientPage(db, p);
+            assert.deepStrictEqual([page.approve, page.needed, page.doing, page.done].map((l) => l.map((t) => t.id)), [[ok], [see], [], []]);
+            assert.ok(!/Slow payer|Chase|1200|120000|Other project/.test(JSON.stringify(page)));
+            const say = (x: object) => answerTask(db, p, { task: String(ok), title: 'Second\r\ndraft', by: 'Ana', ...x });
+            const row = async (id: number) => (await loadClientWork(db, A)).tasks.find((t) => t.id === id) as any;
+            await assert.rejects(say({ answer: 'changes' }), /like changed/);
+            await assert.rejects(say({ answer: 'approved', title: 'First draft' }), /has been changed/);
+            for (const task of [hidden, see, elsewhere, 'x']) await assert.rejects(say({ answer: 'approved', task: String(task) }), /no longer waiting|could not be found/);
+            await say({ answer: 'changes', note: 'Bigger prices' });
+            assert.deepStrictEqual([(await row(ok)).status, (await row(ok)).clientAnswer.note], ['open', 'Bigger prices']);
+            await say({ answer: 'approved' });
+            await say({ answer: 'approved' });
+            assert.deepStrictEqual([(await row(ok)).status, (await row(ok)).clientAnswer.answer], ['done', 'approved']);
+            const next = (await loadClientWork(db, A)).tasks.filter((t) => t.title === 'Second\ndraft' && t.status === 'open') as any[];
+            assert.deepStrictEqual(next.map((t) => [t.clientView, t.clientAnswer]), [['approve', null]], 'one more, unanswered');
+            // Moved to another project, a task leaves the page.
+            await saveTask(db, A, { id: see, title: 'Photos', projectId: project });
+            assert.strictEqual((await row(see)).clientView, null);
+            // Finished long ago: off the Clients page, still on the client's, and still the owner's to take off.
+            await sql`UPDATE work_tasks SET completed_at = now() - interval '30 days' WHERE id = ${ok}`;
+            assert.strictEqual(await row(ok), undefined);
+            assert.deepStrictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).done.map((t) => t.id), [ok]);
+            await saveShare(db, A, { id: pr, on: true, tasks: [{ id: ok, view: '' }] }, null, 'https://x.test');
+            assert.strictEqual((await loadClientPage(db, p)).done.length, 0);
+            await saveShare(db, A, { id: pr, on: false }, null, 'https://x.test');
+            assert.strictEqual(await open(url), null);
+            await assert.rejects(answerTask(db, p, { task: String(next[0].id), title: 'Second draft', by: 'Ana', answer: 'approved' }), /no longer waiting/, 'the page was still open');
+            const again = (await saveShare(db, A, { id: pr, on: true, tasks: [] }, null, 'https://x.test')).url!;
+            assert.strictEqual((await loadClientPage(db, (await open(again))!)).approve.length, 0, 'a new link starts empty');
+            assert.ok(again !== url && !(await open(url)) && await open(again));
+            // Another client's project: the first client's link stops and nothing is shown.
+            await saveProject(db, A, { id: pr, clientId: other, name: 'Spring menu' });
+            assert.strictEqual(await open(again), null);
+            assert.ok((await loadClientWork(db, A)).tasks.filter((t) => t.projectId === pr).every((t) => !t.clientView));
+            assert.ok(sharePath(1, 'a') !== sharePath(1, 'b'));
         });
     } finally {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
