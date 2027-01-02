@@ -16,7 +16,7 @@ import { buildTenantKey, keyBelongsToOrg } from './storage-keys';
 
 type Db = any;
 type Body = Record<string, unknown>;
-const MAX_FILES = 1000;
+const MAX_FILES = 5000;
 const DAY = 86_400_000;
 
 /** The storage calls, so tests can stand in for them. */

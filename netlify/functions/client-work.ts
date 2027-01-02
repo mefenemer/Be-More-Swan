@@ -181,7 +181,8 @@ export default withLambda(async (event) => {
                 loadBoard(db, orgId),
                 loadInvoiceSettings(db, orgId),
                 connectAccountFor(db, orgId).catch(() => null),
-                loadFiles(db, orgId),
+                // Not even their names for support looking in: a link can open the document itself.
+                ctx.impersonation ? [] : loadFiles(db, orgId),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
             return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board, files,
