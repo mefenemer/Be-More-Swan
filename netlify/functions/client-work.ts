@@ -15,6 +15,7 @@
 //   GET  ?work=1                        → { items, unread }   (what the assistants did lately, each with its client; src/utils/client-items.ts)
 //   POST { action: 'link_work', key, assistantId, clientId | null } → { ok }   (link, move or unlink one of them)
 //   GET  ?report=1&month=YYYY-MM        → { month, months, total, before, clients, assistants }   (the Reports tab; rules in src/config/client-report.ts)
+//   GET  ?day=1                         → { tasks, email, clients, canEdit }   (the Dashboard: what is due today and this week)
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
 //   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
@@ -65,7 +66,7 @@ import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-item
 import { saveGoal } from '../../src/utils/client-goal';
 import { loadAssistantWork, loadIncome, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
-import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
+import { buildToday, ClientWorkError, datedWork, dayTasks, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
 import { createMeeting, createZoomLink, meetingOptions } from '../../src/utils/client-meeting';
@@ -168,6 +169,16 @@ export default withLambda(async (event) => {
             const range = q.from || q.to ? readRange(q.from, q.to) : null;
             if ((q.from || q.to || q.dates) && !range) return json(400, { error: 'Those dates aren’t valid.' });
             if (q.dates) return json(200, { items: datedWork(await loadClientWork(db, orgId, ctx.assistantAccess), range!.first, range!.last, ukToday()) });
+            if (q.day) {
+                const [work, email] = await Promise.all([
+                    loadClientWork(db, orgId, ctx.assistantAccess),
+                    loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
+                ]);
+                return json(200, {
+                    tasks: dayTasks(work, ukToday()), email, clients: work.clients.map((c) => ({ id: c.id, name: c.name })),
+                    canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation,
+                });
+            }
             if (q.calendar) {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));

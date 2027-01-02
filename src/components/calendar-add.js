@@ -1,6 +1,6 @@
 // src/components/calendar-add.js
 // "Add" on the menu Calendar: click any day, or the Add button, and choose what to put there.
-//   window.CalendarAdd.open({ date: 'YYYY-MM-DD', assistants, post?, onSaved })
+//   window.CalendarAdd.open({ date: 'YYYY-MM-DD', assistants, post?, onSaved, pick? })   pick: 'task' | 'meeting' goes straight to that form
 // Tasks go to the Clients page (netlify/functions/client-work.ts). A meeting goes in the person's own connected Google or
 // Outlook calendar, which sends the invitations; the Note Taker is then sent through meeting-bots.ts, as from its own Inbox.
 // Tasks and meetings are offered only where the Clients page is on. All server values are escaped.
@@ -61,8 +61,8 @@
 
   function addTask(o, work, forClient) {
     const clients = active(work.clients);
-    const ui = dialog(forClient ? 'Add a client task' : 'Add a task', `${field('What needs doing', 'title', '', 'maxlength="300"')}
-      ${forClient ? `${select('Client', 'clientId', [['', 'Choose a client'], ...clients.map((c) => [c.id, c.name])], '')}<div data-ca-projects></div>` : ''}
+    const ui = dialog(forClient && !o.pick ? 'Add a client task' : 'Add a task', `${field('What needs doing', 'title', '', 'maxlength="300"')}
+      ${forClient ? `${select('Client', 'clientId', [['', o.pick ? 'No client' : 'Choose a client'], ...clients.map((c) => [c.id, c.name])], '')}<div data-ca-projects></div>` : ''}
       <div class="grid grid-cols-2 gap-3">${field('Due', 'dueDate', o.date, 'type="date"')}${select('Priority', 'priority', [['high', 'High'], ['normal', 'Normal'], ['low', 'Low']], 'normal')}</div>
       <p class="text-xs text-gray-600">It also shows on the Clients page, under Tasks.</p>`);
     if (forClient) {
@@ -73,7 +73,7 @@
     }
     ui.onSave(async (v) => {
       if (!v.title.trim()) throw new Error('Say what needs doing.');
-      if (forClient && !v.clientId) throw new Error('Choose a client.');
+      if (forClient && !o.pick && !v.clientId) throw new Error('Choose a client.');
       await call(API, { action: 'save_task', title: v.title, owedBy: 'me', clientId: v.clientId || null, projectId: v.projectId || null, dueDate: v.dueDate || null, priority: v.priority });
       return () => { window.showToast?.('Task added.', { icon: '✓' }); o.onSaved?.(); };
     });
@@ -223,6 +223,13 @@
     let work = null; let failed = '';
     try { work = await loadWork(); } catch { failed = 'Tasks and meetings couldn’t be loaded just now. Try again in a minute.'; }
     opening = false;
+    if (o.pick) {
+      if (!work) { window.alertModal?.(failed || 'You can’t add to this workspace.'); return; }
+      try {
+        if (o.pick === 'task') addTask(o, work, active(work.clients).length > 0); else await addMeeting(o, work);
+      } catch (err) { window.alertModal?.(esc(err.message)); }
+      return;
+    }
     const past = o.date < ukToday();
     const options = [
       ...(work ? [{ value: 'task', label: 'My own task', description: 'Something for you to do' }] : []),

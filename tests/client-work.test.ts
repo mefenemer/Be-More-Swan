@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-    buildToday, cleanDate, cleanId, hasClientWork, meetingTaskDue, meetingTaskOwner, poundsToPence, readClient, readInvoice, readProject, readTask, renderClientWorkForMentor,
+    buildToday, dayTasks, cleanDate, cleanId, hasClientWork, meetingTaskDue, meetingTaskOwner, poundsToPence, readClient, readInvoice, readProject, readTask, renderClientWorkForMentor,
     type ClientWork, type InvoiceRow, type TaskRow,
 } from '../src/config/client-work';
 
@@ -31,6 +31,20 @@ check('Today splits tasks by date, high priority first, across the year end', ()
     assert.deepStrictEqual([ids(t.overdue), ids(t.today), ids(t.week), ids(t.waiting)], [[1], [3, 2], [4], [8]]);
 });
 
+check('the Dashboard: dated work of their own, named with its client or none; nothing owed by others', () => {
+    const base = { projectId: null, waitingOn: null, priority: 'normal', dueNote: null, status: 'open', source: 'manual', owedBy: 'me' };
+    const d = dayTasks({ clients: [{ id: 1, name: 'Harbour Bakery' }], projects: [{ id: 7, name: 'Website' }], invoices: [], tasks: [
+        { ...base, id: 1, title: 'Late', clientId: 1, projectId: 7, dueDate: '2027-01-01', source: 'meeting' },
+        { ...base, id: 2, title: 'Mine', clientId: null, dueDate: '2027-01-02' },
+        { ...base, id: 3, title: 'Later', clientId: null, dueDate: '2027-01-09' },
+        { ...base, id: 4, title: 'Theirs', clientId: 1, dueDate: '2027-01-02', owedBy: 'them' },
+        { ...base, id: 5, title: 'Some day', clientId: null, dueDate: null },
+        { ...base, id: 6, title: 'Done', clientId: null, dueDate: null, status: 'done' },
+    ] } as any, '2027-01-02');
+    assert.deepStrictEqual(d.overdue, [{ id: 1, title: 'Late', dueDate: '2027-01-01', priority: 'normal', fromMeeting: true, client: 'Harbour Bakery', project: 'Website' }]);
+    assert.deepStrictEqual([d.today, d.week].map((l) => l.map((t) => [t.id, t.client])), [[[2, null]], [[3, null]]]);
+    assert.strictEqual(d.undated, 1);
+});
 check('invoices: ready to send, and sent ones past their due date', () => {
     const t = buildToday({ tasks: [], invoices: [
         inv(1), inv(2, { sendOn: '2027-01-01' }), inv(3, { sendOn: TODAY }), inv(4, { status: 'sent', dueDate: '2026-12-30' }), inv(5, { status: 'sent', dueDate: TODAY }), inv(6, { status: 'paid', dueDate: '2026-12-01' }),

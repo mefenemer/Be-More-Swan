@@ -55,13 +55,19 @@
     <div id="platform-status-banner" class="ps-banner" style="display:none" role="status"></div>
 
     <!-- ════════════════════════════════════════════════════════════════════
-         "Needs you" (dashboard review 2026-10-09). COUNTS ONLY, each linking to where the work lives.
+         "Needs you" (dashboard review 2026-10-09). COUNTS for the assistants' work, each linking to where
+         it lives. Meeting minutes and emails are named (owner, 2027-01-02), because each opens right here
+         or in the Inbox; they are never also counted in a chip.
          ⚠️ Not a list: a "Requires your attention" list used to sit on this page and was removed
          because it duplicated the Review Queue and disagreed with it whenever one was stale. These
          counts come from the SAME get-assistants response the cards below render (opSignals
          .pendingReview), so the strip and the cards cannot disagree.
          ════════════════════════════════════════════════════════════════════ -->
     <section id="needs-you" class="ny-wrap" style="display:none" aria-label="Waiting for you"></section>
+
+    <!-- The person's own meetings and tasks, today or this week, for a client or not (owner, 2027-01-02).
+         src/components/dashboard-day.js; hidden where the Clients page is off. -->
+    <div id="dash-day" style="display:none"></div>
 
     <!-- ════════════════════════════════════════════════════════════════════
          US-DASH-1: "Wow" Metrics + Activity Heatmap (Swan Command Center)
@@ -531,6 +537,11 @@
   .ny-n { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px;
     border-radius: 999px; background: #f59e0b; color: #fff; font-size: 12px; font-weight: 800; }
   .ny-clear { font-size: 13px; color: #64748b; }
+  .ny-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #f3f4f6; }
+  .ny-item:last-of-type { margin-bottom: 4px; }
+  .ny-item p { font-size: 12px; color: #5c564b; }
+  .ny-item strong { display: block; font-size: 14px; font-weight: 600; color: #111827; overflow-wrap: anywhere; }
+  .ny-open { flex: none; margin-left: auto; padding: 8px 12px; min-height: 40px; font-size: 12px; font-weight: 700; border-radius: 8px; border-width: 1px; cursor: pointer; }
 </style>
 
 <script>
@@ -551,31 +562,79 @@
       if (reg && reg.hideReviewQueue && reg.videosTab) return { tab: 'videos', label: reg.videosTab.label || 'Videos' };
       return { tab: 'review-queue', label: (reg && reg.reviewQueue && reg.reviewQueue.label) || 'Review' };
     };
-    async function render() {
-      try {
-        const res = await (window.bmsCachedFetch ? window.bmsCachedFetch.assistants() : fetch('/.netlify/functions/get-assistants'));
-        const d = await res.json();
-        const team = (d.assistants || []).filter((a) => a.lifecycleStatus !== 'archived');
-        if (!team.length) { host.style.display = 'none'; return; }
-        const waiting = team.map((a) => ({ a, n: Number(a.opSignals && a.opSignals.pendingReview) || 0 })).filter((x) => x.n > 0)
-          .sort((x, y) => y.n - x.n);
-        const total = waiting.reduce((t, x) => t + x.n, 0);
-        host.innerHTML = total
-          ? `<div class="ny-head"><h3 class="ny-title">${total} thing${total === 1 ? '' : 's'} waiting for you</h3>
-               <span class="ny-sub">Nothing goes out until you approve it. Tap one to open it.</span></div>
-             <div class="ny-row">${waiting.map(({ a, n }) => {
-               const t = tabFor(a);
-               return `<button type="button" class="ny-chip" data-ny-id="${esc(a.id)}" data-ny-tab="${esc(t.tab)}" title="Open ${esc(a.name)}'s ${esc(t.label)}">
-                 <span class="ny-n">${n}</span>${esc(a.name)} · ${esc(t.label)}</button>`;
-             }).join('')}</div>`
-          : `<div class="ny-head"><h3 class="ny-title">Nothing waiting for you</h3><span class="ny-clear">Your assistants will put anything that needs a decision here.</span></div>`;
-        host.style.display = '';
-        host.querySelectorAll('[data-ny-id]').forEach((b) => b.addEventListener('click', () => {
-          window._assistantDetailInitialTab = b.dataset.nyTab;
-          window.routeToAssistantDetail && window.routeToAssistantDetail(b.dataset.nyId);
-        }));
-      } catch (_) { host.style.display = 'none'; }
+    let team = null;          // null until get-assistants has answered
+    let minutes = null;       // review-waiting's groups of meeting minutes
+    let day = null;           // dashboard-day.js: the emails that need them
+    function draw() {
+      if (!host.isConnected) return;
+      const mail = day && day.email && day.email.state === 'ok' ? day.email : { items: [], total: 0 };
+      const mailTotal = Math.max(Number(mail.total) || 0, (mail.items || []).length);
+      if (!(team || []).length && !mailTotal) { host.style.display = 'none'; return; }
+      // Named minutes come off their assistant's count, so nothing is counted twice.
+      const named = new Map((minutes || []).map((g) => [Number(g.assistantId), g.items.length]));
+      const waiting = (team || []).map((a) => ({ a, n: (Number(a.opSignals && a.opSignals.pendingReview) || 0) - (named.get(Number(a.id)) || 0) })).filter((x) => x.n > 0)
+        .sort((x, y) => y.n - x.n);
+      const calls = (minutes || []).flatMap((g) => g.items);
+      const total = waiting.reduce((t, x) => t + x.n, 0) + calls.length + mailTotal;
+      const item = (title, meta, attrs, label) => `<div class="ny-item"><div style="min-width:0"><strong>${esc(title)}</strong><p>${esc(meta)}</p></div>
+        <button type="button" class="ny-open btn-secondary" ${attrs} aria-label="${esc(`${label}: ${title}`)}">${label}</button></div>`;
+      const more = mailTotal - (mail.items || []).length;
+      host.innerHTML = total
+        ? `<div class="ny-head"><h3 class="ny-title">${total} thing${total === 1 ? '' : 's'} waiting for you</h3>
+             <span class="ny-sub">Nothing goes out until you approve it.</span></div>
+           ${calls.map((m) => item(m.title, 'Meeting minutes to approve', `data-ny-minutes="${Number(m.id)}"`, 'Review minutes')).join('')}
+           ${(mail.items || []).map((m) => item(m.subject, `Email from ${m.from}`, `data-ny-mail="${Number(m.id)}" data-box="${Number(m.mailboxId)}"`, 'Open email')).join('')}
+           ${waiting.length || more > 0 ? `<div class="ny-row">${waiting.map(({ a, n }) => {
+             const t = tabFor(a);
+             return `<button type="button" class="ny-chip" data-ny-id="${esc(a.id)}" data-ny-tab="${esc(t.tab)}" title="Open ${esc(a.name)}'s ${esc(t.label)}">
+               <span class="ny-n">${n}</span>${esc(a.name)} · ${esc(t.label)}</button>`;
+           }).join('')}${more > 0 ? `<button type="button" class="ny-chip" data-ny-mail=""><span class="ny-n">${more}</span>More emails · Inbox</button>` : ''}</div>` : ''}`
+        : `<div class="ny-head"><h3 class="ny-title">Nothing waiting for you</h3><span class="ny-clear">Your assistants will put anything that needs a decision here.</span></div>`;
+      host.style.display = '';
     }
+    host.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ny-id],[data-ny-minutes],[data-ny-mail]');
+      if (!b) return;
+      if (b.dataset.nyMinutes) window.MeetingPanel && window.MeetingPanel.open({ recordId: Number(b.dataset.nyMinutes), onChange: changed });
+      else if (b.dataset.nyId) {
+        window._assistantDetailInitialTab = b.dataset.nyTab;
+        window.routeToAssistantDetail && window.routeToAssistantDetail(b.dataset.nyId);
+      } else {
+        window._inboxInitial = { messageId: Number(b.dataset.nyMail) || null, mailboxId: Number(b.dataset.box) || null, clientId: null };
+        window.loadView && window.loadView('inbox');
+      }
+    });
+    let latest = 0;           // a slower, older answer never replaces a newer one
+    async function render(fresh) {
+      const mine = ++latest;
+      let who = null; let named = null;
+      try {
+        const res = await (window.bmsCachedFetch && !fresh ? window.bmsCachedFetch.assistants() : fetch('/.netlify/functions/get-assistants'));
+        const d = await res.json();
+        who = (d.assistants || []).filter((a) => a.lifecycleStatus !== 'archived');
+        // Only the Note Taker's minutes are named, and only when it has some waiting.
+        const takers = who.filter((a) => a.roleKey === 'meeting_note_taker' && a.opSignals && Number(a.opSignals.pendingReview) > 0).map((a) => Number(a.id));
+        if (takers.length) {
+          try {
+            const r = await fetch('/.netlify/functions/review-waiting');
+            if (r.ok) named = ((await r.json()).groups || []).filter((g) => String(g.key).startsWith('meeting-') && takers.includes(Number(g.assistantId)));
+          } catch (_) { /* the count still shows */ }
+        }
+      } catch (_) { /* keep what is shown */ }
+      if (mine !== latest) return;
+      if (who) { team = who; minutes = named; }
+      draw();
+    }
+    const changed = () => { render(true); mountDay(); if (typeof refreshPendingBadge === 'function') refreshPendingBadge(); };
+    const mountDay = () => {
+      const box = document.getElementById('dash-day');
+      if (box && window.DashboardDay) window.DashboardDay.mount(box, { onDay: (d) => {
+        day = d; draw();
+        const sub = document.querySelector('.dash-sub-team');
+        if (sub) sub.textContent = 'Here’s your day, and what your digital team has been up to.';
+      }, onChange: () => { render(true); if (typeof refreshPendingBadge === 'function') refreshPendingBadge(); } });
+    };
+    mountDay();
     render();
 
     // ── Platform status: an AI outage that is OURS, said plainly (platform-status.ts) ───────────
@@ -809,7 +868,7 @@
       'team-status':   { title: 'Your assistants', icon: '👥', desc: 'Who is working right now', render: renderTeamStatus },
       'notifications': { title: 'Latest updates', icon: '🔔', desc: 'Your most recent activity', render: renderNotifications },
       'recent-work':   { title: 'Recent work', icon: '✅', desc: 'What every assistant did this week', render: renderRecentWork },
-      'agenda':        { title: 'Next 7 days', icon: '📅', desc: 'Everything booked to go out', render: renderAgenda },
+      'agenda':        { title: 'Going out in the next 7 days', icon: '📅', desc: 'Everything booked to go out', render: renderAgenda },
       'tips':          { title: 'Tip', icon: '💡', desc: 'Get more from your team', render: renderTips },
       'referral':      { title: 'Refer a business', icon: '🎁', desc: 'Give a month, get a month', render: renderReferral },
     };
