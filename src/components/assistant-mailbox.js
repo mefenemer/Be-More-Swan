@@ -307,6 +307,8 @@
       .mbx-tags{grid-area:3/2/4/4;justify-content:flex-start}
     }
     .mbx-pane{position:fixed;top:64px;right:0;bottom:0;width:min(36rem,100vw);z-index:45;display:flex;flex-direction:column;background:#fff;border-left:1px solid #e5e7eb;box-shadow:-12px 0 32px rgba(17,24,39,.12);outline:none}
+    /* The floating "Resume setup" button sits top-centre, over the pane's own close and next buttons. */
+    body:has(.mbx-pane) #setup-wizard-fab{visibility:hidden}
     .mbx-pane.mbx-in{animation:mbx-in .2s ease-out}
     @keyframes mbx-in{from{transform:translateX(100%)}to{transform:none}}
     .mbx-pane-bar{display:flex;align-items:center;gap:.25rem;padding:.5rem .75rem;border-bottom:1px solid #e5e7eb}
