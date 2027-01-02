@@ -115,7 +115,7 @@ export async function answerTask(db: Db, p: Shared, b: Record<string, unknown>):
         const answer: ClientAnswer = { ...v, at: new Date().toISOString(), title: t.title };
         // updatedAt also keeps a repeating task from being taken back when the one before it is un-ticked.
         await tx.update(workTasks).set({ clientAnswer: answer, updatedAt: new Date() }).where(eq(workTasks.id, id!));
-        if (last?.answer === 'changes') await closeChangeRequests(tx, p.orgId, id!);
+        if (last?.answer === 'changes') await closeChangeRequests(tx, p.orgId, [id!]);
         if (v.answer === 'approved') await finishTask(tx, p.orgId, id!);
         return answer;
     });

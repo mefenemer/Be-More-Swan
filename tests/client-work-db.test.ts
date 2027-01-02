@@ -505,10 +505,19 @@ async function main() {
                 await saveShare(db, A, { id: pr, on: true, tasks: [{ id, view: 'approve' }] }, null, 'https://x.test');
                 await say({ task: String(id), title: 'Flyer', answer: 'changes', note: 'Smaller' });
                 assert.deepStrictEqual((await asked()).at(-1), ['client_change_requested', false]);
+                // Moved first, it has lost the client's answer but still needs doing.
+                if (done) await saveTask(db, A, { id, title: 'Flyer', projectId: project });
+                assert.deepStrictEqual((await asked()).at(-1), ['client_change_requested', false]);
                 await (done ? setTaskDone(db, A, { id, done: true }) : deleteItem(db, A, { kind: 'task', id }));
                 assert.deepStrictEqual((await asked()).at(-1), ['client_change_requested', true]);
                 if (done) await deleteItem(db, A, { kind: 'task', id });
             }
+            // So does deleting the client, and only for that client's tasks.
+            const gone = await saveClient(db, A, { name: 'Gone Ltd' });
+            const lost = await saveTask(db, A, { title: 'Lost', clientId: gone });
+            await sql`INSERT INTO notifications (user_id, type, title, message, metadata) SELECT user_id, 'client_change_requested', 't', 'm', jsonb_build_object('taskId', x) FROM (SELECT user_id FROM notifications LIMIT 1) n, unnest(ARRAY[${lost}::int, ${see}::int]) WITH ORDINALITY AS u(x, o) ORDER BY o`;
+            await deleteItem(db, A, { kind: 'client', id: gone });
+            assert.deepStrictEqual((await asked()).slice(-2), [['client_change_requested', true], ['client_change_requested', false]]);
             // Moved to another project, a task leaves the page.
             await saveTask(db, A, { id: see, title: 'Photos', projectId: project });
             assert.strictEqual((await row(see)).clientView, null);

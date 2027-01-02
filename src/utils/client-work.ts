@@ -206,11 +206,12 @@ export async function setTaskDone(db: Db, orgId: number, b: Body, access: Assist
 }
 
 /** A client's change request stops needing the owners: the task is finished or gone, or the client has answered again. */
-export async function closeChangeRequests(db: Db, orgId: number, taskId: number): Promise<void> {
+export async function closeChangeRequests(db: Db, orgId: number, taskIds: number[]): Promise<void> {
+    if (!taskIds.length) return;
     const now = new Date();
     await db.update(notifications).set({ isRead: true, readAt: now, resolvedAt: now }).where(and(
         inArray(notifications.userId, db.select({ id: userOrganisations.userId }).from(userOrganisations).where(eq(userOrganisations.organisationId, orgId))),
-        eq(notifications.type, 'client_change_requested'), sql`${notifications.resolvedAt} IS NULL`, sql`${notifications.metadata}->>'taskId' = ${String(taskId)}`,
+        eq(notifications.type, 'client_change_requested'), sql`${notifications.resolvedAt} IS NULL`, inArray(sql`${notifications.metadata}->>'taskId'`, taskIds.map(String)),
     ));
 }
 
@@ -220,7 +221,8 @@ export async function finishTask(db: Db, orgId: number, id: number, today = ukTo
         const now = new Date();
         const [t] = await tx.update(workTasks).set({ status: 'done', completedAt: now, updatedAt: now })
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), eq(workTasks.status, 'open'))).returning();
-        if (t?.clientAnswer?.answer === 'changes') await closeChangeRequests(tx, orgId, id);
+        // Whatever its answer says now: a task moved to another project loses the answer, not the request.
+        if (t) await closeChangeRequests(tx, orgId, [id]);
         if (!t?.repeat || !t.dueDate) return;
         const repeatDay = t.repeatDay ?? Number(t.dueDate.slice(8));
         await tx.update(workTasks).set({ repeat: null }).where(eq(workTasks.id, id));
@@ -298,7 +300,7 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
     if (!table || !id) throw new ClientWorkError(GONE, 404);
     if (b.kind === 'task') {
         await reachableTask(db, orgId, id, access);
-        await closeChangeRequests(db, orgId, id);
+        await closeChangeRequests(db, orgId, [id]);
         // A meeting's task is kept as 'dropped', or sending the meeting again would bring it back.
         const [kept] = await db.update(workTasks).set({ status: 'dropped', updatedAt: new Date() })
             .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), sql`${workTasks.meetingRecordId} IS NOT NULL`)).returning({ id: workTasks.id });
@@ -312,6 +314,9 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
                 .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
             if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
         }
+        // Its tasks go with it, so nothing they asked for is left to open.
+        if (b.kind === 'client') await closeChangeRequests(tx, orgId, (await tx.select({ id: workTasks.id }).from(workTasks)
+            .where(and(eq(workTasks.clientId, id), eq(workTasks.organisationId, orgId)))).map((t: any) => t.id));
         // Its contacts stay in the Audience, without the Client tag.
         if (b.kind === 'client') await untagContacts(tx, orgId, await contactIdsOf(tx, orgId, id));
         const [row] = await tx.delete(table).where(and(eq(table.id, id), eq(table.organisationId, orgId))).returning({ id: table.id });
