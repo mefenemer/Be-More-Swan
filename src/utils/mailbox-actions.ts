@@ -132,10 +132,11 @@ async function ownMessage(db: Db, box: MailboxRow, messageId: number): Promise<M
     return m;
 }
 
+/** AI drafts only: replies and new emails the owner writes themselves are `reply` rows too, and cost nothing. */
 async function draftsToday(db: Db, mailboxId: number): Promise<number> {
     const midnight = new Date(); midnight.setUTCHours(0, 0, 0, 0);
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(mailboxActions)
-        .where(and(eq(mailboxActions.mailboxId, mailboxId), eq(mailboxActions.kind, 'reply'), gte(mailboxActions.updatedAt, midnight)));
+        .where(and(eq(mailboxActions.mailboxId, mailboxId), eq(mailboxActions.kind, 'reply'), sql`${mailboxActions.payload}->>'ai' = 'true'`, gte(mailboxActions.updatedAt, midnight)));
     return row?.n ?? 0;
 }
 
@@ -147,6 +148,8 @@ export interface ReplyPayload {
     inReplyTo: string | null;
     references: string | null;
     note: string | null;
+    /** AI wrote (or rewrote) it: counts towards DRAFTS_DAILY_CAP. */
+    ai?: boolean;
 }
 
 /**
@@ -155,7 +158,7 @@ export interface ReplyPayload {
  */
 export async function draftReply(db: Db, box: MailboxRow, messageId: number, mode: DraftMode, note: string | null, opts: { urgentMeans?: string | null } = {}): Promise<ActionRow> {
     const msg = await ownMessage(db, box, messageId);
-    if (msg.category === 'private') throw new ActionError(400, 'This sender is private, so their email is never sent to AI. Reply to it in your mail app.', 'private');
+    if (msg.category === 'private') throw new ActionError(400, 'This sender is private, so their email is never sent to AI. Press Write a reply to answer it yourself.', 'private');
     const reader = readerFor(box.provider);
     if (!reader) throw new ActionError(400, 'This kind of mailbox can\'t be read.');
     if (await draftsToday(db, box.id) >= DRAFTS_DAILY_CAP) throw new ActionError(429, `That's ${DRAFTS_DAILY_CAP} drafts today for this mailbox, the most for now. Try again tomorrow.`, 'cap');
@@ -185,7 +188,7 @@ export async function draftReply(db: Db, box: MailboxRow, messageId: number, mod
     const draft = parseReplyDraft(res.text);
     if (!draft) throw new ActionError(502, 'The draft didn\'t come out right. Please try again.', 'bad_draft');
 
-    const payload = replyPayload(msg, to, headers, draft, note ?? (existing?.payload as ReplyPayload | undefined)?.note ?? null);
+    const payload = { ...replyPayload(msg, to, headers, draft, note ?? (existing?.payload as ReplyPayload | undefined)?.note ?? null), ai: true };
     if (existing) {
         const [row] = await db.update(mailboxActions).set({ payload, updatedAt: new Date() }).where(eq(mailboxActions.id, existing.id)).returning();
         return row;
@@ -273,10 +276,12 @@ export async function setMessageRead(db: Db, box: MailboxRow, messageId: number,
     await db.update(mailboxMessages).set({ isRead, updatedAt: new Date() }).where(eq(mailboxMessages.id, msg.id));
 }
 
-/** The owner has dealt with it: off "Needs you" here, on the Clients page and in the chat. Nothing changes in the mailbox. */
+/** The owner has dealt with it: off "Needs you" here, on the Clients page and in the chat. Nothing changes in the
+ *  mailbox. One still waiting to be sorted counts too: the sort keeps a priority that is already there (mailbox-sync.ts). */
 export async function markDealtWith(db: Db, box: MailboxRow, messageId: number, reason = 'You marked this as dealt with.'): Promise<void> {
     await db.update(mailboxMessages).set({ priority: 'whenever', reason, updatedAt: new Date() })
-        .where(and(eq(mailboxMessages.id, messageId), eq(mailboxMessages.mailboxId, box.id), inArray(mailboxMessages.priority, ['now', 'today', 'week'])));
+        .where(and(eq(mailboxMessages.id, messageId), eq(mailboxMessages.mailboxId, box.id),
+            or(inArray(mailboxMessages.priority, ['now', 'today', 'week']), eq(mailboxMessages.sortedBy, 'pending'))));
 }
 
 async function ownWaitingReply(db: Db, box: MailboxRow, actionId: number): Promise<ActionRow> {

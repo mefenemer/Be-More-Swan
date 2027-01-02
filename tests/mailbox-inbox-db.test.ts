@@ -13,8 +13,10 @@ import { randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
+import { runMailboxSync } from '../src/utils/mailbox-sync';
+import { encodeGmailCursor } from '../src/utils/mail-reader/gmail';
 import { storeSecret } from '../src/utils/vault';
-import { listActions, markDealtWith, sendNewEmail, sendReply, setMessageRead, startReply } from '../src/utils/mailbox-actions';
+import { draftReply, listActions, markDealtWith, sendNewEmail, sendReply, setMessageRead, startReply } from '../src/utils/mailbox-actions';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
     try { await fn(); console.log(`  ✓ ${name}`); }
@@ -45,7 +47,12 @@ async function main() {
             { name: 'Message-ID', value: '<m1@acme.test>' }, { name: 'From', value: 'Jo <jo@acme.test>' },
             { name: 'Reply-To', value: '<img src=x>@evil' }] } });
     }) as typeof fetch;
+    // The sync reads the flag through db/client (the public schema), so it is on there for a workspace id nothing else uses.
+    const ORG = 990_003;
+    const [before] = await sql`SELECT allowed_workspace_ids AS ids FROM public.feature_flags WHERE key = 'email_assistant'`;
     try {
+        if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[ORG]} WHERE key = 'email_assistant'`;
+        else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('email_assistant', false, 0, ${[ORG]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
         for (const t of ['mailboxes', 'mailbox_messages', 'mailbox_actions', 'vault_secrets']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
@@ -54,11 +61,11 @@ async function main() {
         const db = drizzle({ client: sql }) as any;
         const box = async (id: number) => {
             await storeSecret(db, `test/${id}`, { accessToken: 'fake', expiresAt: Date.now() + 3600_000 });
-            const [b] = await sql`INSERT INTO mailboxes (organisation_id, user_id, provider, address, vault_ref_key) VALUES (1, ${id}, 'gmail', ${`me${id}@biz.test`}, ${`test/${id}`}) RETURNING id`;
-            return { id: b.id, organisationId: 1, userId: id, provider: 'gmail', address: `me${id}@biz.test`, vaultRefKey: `test/${id}`, settings: {} } as any;
+            const [b] = await sql`INSERT INTO mailboxes (organisation_id, user_id, provider, address, vault_ref_key) VALUES (${ORG}, ${id}, 'gmail', ${`me${id}@biz.test`}, ${`test/${id}`}) RETURNING id`;
+            return { id: b.id, organisationId: ORG, userId: id, provider: 'gmail', address: `me${id}@biz.test`, vaultRefKey: `test/${id}`, settings: {} } as any;
         };
         const mine = await box(1); const other = await box(2);
-        const email = async (pid: string) => (await sql`INSERT INTO mailbox_messages (mailbox_id, organisation_id, provider_message_id, thread_id, from_address, subject, priority) VALUES (${mine.id}, 1, ${pid}, 't1', 'jo@acme.test', 'Logo?', 'now') RETURNING id`)[0].id as number;
+        const email = async (pid: string) => (await sql`INSERT INTO mailbox_messages (mailbox_id, organisation_id, provider_message_id, thread_id, from_address, subject, priority) VALUES (${mine.id}, ${ORG}, ${pid}, 't1', 'jo@acme.test', 'Logo?', 'now') RETURNING id`)[0].id as number;
         const row = async (id: number) => (await sql`SELECT priority, is_read FROM mailbox_messages WHERE id = ${id}`)[0];
         const first = await email('p1');
 
@@ -85,12 +92,29 @@ async function main() {
             assert.deepStrictEqual([a.status, a.messageId, (a.payload as any).to], ['sent', null, 'sam@new.test']);
             assert.ok(!JSON.stringify(a).includes('Secret words'));
         });
+        await check('the daily limit on AI drafts doesn\'t count what the owner writes', async () => {
+            const id = await email('p6');
+            await sql`INSERT INTO mailbox_actions (mailbox_id, organisation_id, user_id, kind, status, payload) SELECT ${mine.id}, ${ORG}, 1, 'reply', 'sent', '{"isNew":true}' FROM generate_series(1, 60)`;
+            await assert.rejects(draftReply(db, mine, id, 'new', null), (e: any) => e.code !== 'cap');
+            await sql`UPDATE mailbox_actions SET payload = '{"ai":true}' WHERE payload->>'isNew' = 'true'`;
+            await assert.rejects(draftReply(db, mine, id, 'new', null), (e: any) => e.code === 'cap');
+        });
         await check('read, and dealt with', async () => {
             const id = await email('p2');
             await setMessageRead(db, mine, id, true);
             assert.strictEqual((await row(id)).is_read, true);
             await markDealtWith(db, mine, id);
             assert.strictEqual((await row(id)).priority, 'whenever');
+        });
+        await check('dealt with before it is sorted: the sort doesn\'t put it back on Needs you', async () => {
+            const done = await email('p4'); const fresh = await email('p5');
+            await sql`UPDATE mailbox_messages SET priority = NULL, category = NULL, sorted_by = 'pending', received_at = now() WHERE id IN (${done}, ${fresh})`;
+            await markDealtWith(db, mine, done);
+            await sql`UPDATE mailboxes SET settings = ${JSON.stringify({ privateSenders: ['jo@acme.test'], writeLabels: false })}::text::jsonb, sync_cursor = ${encodeGmailCursor({ historyId: '1' })} WHERE id = ${mine.id}`;
+            await runMailboxSync(db, mine.id);
+            const at = async (id: number) => (await sql`SELECT priority, sorted_by, reason FROM mailbox_messages WHERE id = ${id}`)[0];
+            assert.deepStrictEqual({ ...(await at(done)) }, { priority: 'whenever', sorted_by: 'private', reason: 'You marked this as dealt with.' });
+            assert.deepStrictEqual([(await at(fresh)).sorted_by, (await at(fresh)).reason === 'You marked this as dealt with.'], ['private', false]);
         });
         await check('another person\'s mailbox can\'t reach this email', async () => {
             const id = await email('p3');
@@ -101,6 +125,8 @@ async function main() {
         });
     } finally {
         globalThis.fetch = realFetch;
+        if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${before.ids} WHERE key = 'email_assistant'`;
+        else await sql`DELETE FROM public.feature_flags WHERE key = 'email_assistant'`;
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
         await sql.end();
     }

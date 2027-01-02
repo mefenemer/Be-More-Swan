@@ -248,7 +248,7 @@
         <div class="flex flex-wrap gap-2">
           <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="archive" data-mbx-msg="${m.id}">Archive</button>
           <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="trash" data-mbx-msg="${m.id}">Delete</button>
-          ${m.priority === 'now' || m.priority === 'today' ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-dealt="${m.id}">Dealt with</button>` : ''}
+          ${m.priority === 'now' || m.priority === 'today' || (m.sortedBy === 'pending' && !m.priority) ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-dealt="${m.id}">Dealt with</button>` : ''}
           ${m.isRead ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-unread="${m.id}">Mark as unread</button>` : ''}
           ${state.data.clients ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-task="${m.id}">Add a task</button>
           ${clientOf(m) ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-client="${m.clientId}">Open client</button>` : m.fromAddress && window.ClientLink ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-makeclient="${m.id}">Make a client</button>` : ''}` : ''}

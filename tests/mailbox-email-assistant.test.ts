@@ -753,7 +753,7 @@ check('no email notification for a workspace that can\'t open the assistant (fla
 check('"needs you now" counts only mail that arrived recently — a first 14-day read or a late AI sort is not news', () => {
     const src = code('src/utils/mailbox-sync.ts');
     assert.ok(/export const NOW_NOTIFY_MAX_AGE_MS = 6 \* 60 \* 60 \* 1000;/.test(src));
-    assert.ok(/if \(r\.priority === 'now' && at && Date\.now\(\) - at\.getTime\(\) <= NOW_NOTIFY_MAX_AGE_MS\) newNow\+\+;/.test(src));
+    assert.ok(/if \(saved\?\.priority === 'now' && at && Date\.now\(\) - at\.getTime\(\) <= NOW_NOTIFY_MAX_AGE_MS\) newNow\+\+;/.test(src));
 });
 
 // ── Review tab: the owner's drafted replies + clean-ups, run for real in a sandbox ──────────────────
