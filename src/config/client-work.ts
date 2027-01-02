@@ -2,6 +2,8 @@
 // The Clients page's rules: what a saved row may hold, what belongs in Today, and what the Business Mentor
 // is told. Pure — no database, no clock (callers pass today's date). src/utils/client-work.ts does the work.
 
+import { REPEATS } from './client-repeat';
+
 export const CLIENT_WORK_FLAG = 'client_work';
 
 export const CLIENT_STATUSES = ['active', 'past'] as const;
@@ -18,7 +20,7 @@ export const MAX_NOTES = 4000;
 
 export interface ClientRow { id: number; name: string; contactName: string | null; email: string | null; notes: string | null; status: string; billingAddress?: string | null }
 export interface ProjectRow { id: number; clientId: number; name: string; status: string; dueDate: string | null; feePence: number | null; hoursSpent: number | null; notes?: string | null }
-export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string; boardColumn?: string | null }
+export interface TaskRow { id: number; clientId: number | null; projectId: number | null; title: string; owedBy: string; waitingOn: string | null; priority: string; dueDate: string | null; dueNote: string | null; status: string; source: string; boardColumn?: string | null; repeat?: string | null }
 /** A card payment for an invoice. `extra`: it came after the invoice was already paid or cancelled. */
 export interface CardPayment { id: string; pence: number; at: string; refundedPence: number; extra?: boolean }
 /** Card money the business still holds for an invoice. */
@@ -118,10 +120,15 @@ export function readProject(b: Body) {
 
 export function readTask(b: Body) {
     const owedBy = oneOf(b.owedBy, ['me', 'them'] as const, 'me');
+    const dueDate = cleanDate(b.dueDate);
+    const repeat = b.repeat === null || b.repeat === '' ? null : b.repeat === undefined ? undefined : oneOf(b.repeat, REPEATS, 'week');
+    if (repeat && !dueDate) throw new ClientWorkError('A repeating task needs a due date, so the next one can be worked out.');
     return {
         clientId: cleanId(b.clientId), projectId: cleanId(b.projectId), title: required(b.title, MAX_TITLE, 'The task'),
         owedBy, waitingOn: owedBy === 'them' ? cleanText(b.waitingOn, MAX_NAME) : null,
-        priority: oneOf(b.priority, PRIORITIES, 'normal'), dueDate: cleanDate(b.dueDate),
+        priority: oneOf(b.priority, PRIORITIES, 'normal'), dueDate,
+        // Left alone when it wasn't sent.
+        ...(repeat === undefined ? {} : { repeat }),
     };
 }
 

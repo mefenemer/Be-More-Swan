@@ -11,6 +11,7 @@ import {
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
 } from '../config/client-work';
 import { readLines, totalsOf } from '../config/client-invoice';
+import { nextDue, type Repeat } from '../config/client-repeat';
 import { logHours, type HoursChange } from '../config/client-report';
 import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { closePayPage } from './client-invoice-pay';
@@ -41,7 +42,7 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
             .from(workProjects).where(eq(workProjects.organisationId, orgId)).orderBy(workProjects.id).limit(MAX_ROWS),
         db.select({
             id: workTasks.id, clientId: workTasks.clientId, projectId: workTasks.projectId, title: workTasks.title, owedBy: workTasks.owedBy, waitingOn: workTasks.waitingOn,
-            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, assistantId: assistantRecords.aiAssistantId,
+            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, repeat: workTasks.repeat, assistantId: assistantRecords.aiAssistantId,
         }).from(workTasks).leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
             .where(and(eq(workTasks.organisationId, orgId), or(eq(workTasks.status, 'open'), and(eq(workTasks.status, 'done'), gte(workTasks.completedAt, new Date(now.getTime() - DONE_DAYS * DAY))))))
             // Open first, so a long finished list can never push an open task past the limit.
@@ -184,16 +185,49 @@ export async function saveTask(db: Db, orgId: number, b: Body, access: Assistant
     const v = readTask(b);
     const owner = await resolveOwner(db, orgId, v.clientId, v.projectId);
     // A date the user sets replaces the meeting's own words ("by Friday").
-    return upsert(db, workTasks, orgId, id, { ...v, ...owner, ...(v.dueDate ? { dueNote: null } : {}) });
+    const [old] = id ? await db.select({ dueDate: workTasks.dueDate, status: workTasks.status }).from(workTasks).where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId))).limit(1) : [];
+    // A finished task has already handed its repeat on to the next one.
+    if (old?.status === 'done') delete v.repeat;
+    // The day they chose, kept while the date is: 28 February may stand for the 31st.
+    const repeatDay = v.dueDate && v.dueDate !== old?.dueDate ? { repeatDay: Number(v.dueDate.slice(8)) } : {};
+    return upsert(db, workTasks, orgId, id, { ...v, ...owner, ...repeatDay, ...(v.dueDate ? { dueNote: null } : {}) });
 }
 
 export async function setTaskDone(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const id = cleanId(b.id);
     if (!id) throw new ClientWorkError(GONE, 404);
     await reachableTask(db, orgId, id, access);
-    const [row] = await db.update(workTasks).set({ status: b.done ? 'done' : 'open', completedAt: b.done ? new Date() : null, updatedAt: new Date() })
-        .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), ne(workTasks.status, 'dropped'))).returning({ id: workTasks.id });
-    if (!row) throw new ClientWorkError(GONE, 404);
+    await (b.done ? finishTask : reopenTask)(db, orgId, id);
+}
+
+/** Finish an open task. A repeating one makes the next, once, and hands its repeat on to it. */
+export async function finishTask(db: Db, orgId: number, id: number, today = ukToday()): Promise<void> {
+    await db.transaction(async (tx: Db) => {
+        const now = new Date();
+        const [t] = await tx.update(workTasks).set({ status: 'done', completedAt: now, updatedAt: now })
+            .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), eq(workTasks.status, 'open'))).returning();
+        if (!t?.repeat || !t.dueDate) return;
+        const repeatDay = t.repeatDay ?? Number(t.dueDate.slice(8));
+        await tx.update(workTasks).set({ repeat: null }).where(eq(workTasks.id, id));
+        // It stays tied to its meeting, so the same people can see it, but is not one of the meeting's own items.
+        await tx.insert(workTasks).values({
+            organisationId: orgId, clientId: t.clientId, projectId: t.projectId, title: t.title, owedBy: t.owedBy, waitingOn: t.waitingOn, priority: t.priority,
+            dueDate: nextDue(t.dueDate, t.repeat as Repeat, today, repeatDay), repeat: t.repeat, repeatDay, repeatOf: t.id,
+            source: t.source, meetingRecordId: t.meetingRecordId, createdAt: now, updatedAt: now,
+        });
+    });
+}
+
+/** Open a finished task again. The one that followed it goes, unless it has been changed or finished since. */
+export async function reopenTask(db: Db, orgId: number, id: number, values: Record<string, unknown> = {}): Promise<void> {
+    await db.transaction(async (tx: Db) => {
+        const [was] = await tx.select({ status: workTasks.status }).from(workTasks).where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId))).for('update');
+        const [next] = was?.status === 'done' ? await tx.delete(workTasks).where(and(
+            eq(workTasks.organisationId, orgId), eq(workTasks.repeatOf, id), eq(workTasks.status, 'open'), eq(workTasks.updatedAt, workTasks.createdAt),
+        )).returning({ repeat: workTasks.repeat }) : [];
+        await tx.update(workTasks).set({ ...values, status: 'open', completedAt: null, updatedAt: new Date(), ...(next ? { repeat: next.repeat } : {}) })
+            .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), ne(workTasks.status, 'dropped')));
+    });
 }
 
 export async function saveInvoice(db: Db, orgId: number, b: Body): Promise<number> {

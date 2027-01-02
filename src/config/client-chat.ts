@@ -5,6 +5,7 @@
 // items to client-work.ts (action 'apply_chat'), which builds them again from the rows as they are then
 // (src/utils/client-chat.ts) and saves them through the page's own saves. Chat never deletes.
 
+import { REPEAT_WORDS, REPEATS, type Repeat } from './client-repeat';
 import {
     addDays, byPriority, ClientWorkError, pounds, readClient, readInvoice, readProject, readTask,
     type ClientRow, type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
@@ -33,7 +34,7 @@ export interface ClientCard {
 const LABELS: Record<WorkKind, Record<string, string>> = {
     client: { name: 'Name', contactName: 'Contact person', email: 'Email', notes: 'Notes', status: 'Status' },
     project: { clientId: 'Client', name: 'Name', fee: 'Fee', hoursSpent: 'Hours spent', dueDate: 'Due', status: 'Status' },
-    task: { title: 'Task', owedBy: 'Whose', waitingOn: 'Waiting on', clientId: 'Client', projectId: 'Project', dueDate: 'Due', priority: 'Priority', status: 'Status' },
+    task: { title: 'Task', owedBy: 'Whose', waitingOn: 'Waiting on', clientId: 'Client', projectId: 'Project', dueDate: 'Due', repeat: 'Repeats', priority: 'Priority', status: 'Status' },
     invoice: { clientId: 'Client', projectId: 'Project', amount: 'Amount', reference: 'Invoice number', status: 'Status', sendOn: 'Send on', dueDate: 'Payment due' },
 };
 const WORDS: Record<string, string> = {
@@ -49,7 +50,7 @@ const fromPence = (p: number | null) => (p === null ? null : String(p / 100));
 function bodyOf(kind: WorkKind, row: ClientRow | ProjectRow | TaskRow | InvoiceRow): Body {
     if (kind === 'client') { const r = row as ClientRow; return { name: r.name, contactName: r.contactName, email: r.email, notes: r.notes, status: r.status }; }
     if (kind === 'project') { const r = row as ProjectRow; return { clientId: r.clientId, name: r.name, fee: fromPence(r.feePence), hoursSpent: r.hoursSpent, dueDate: r.dueDate, status: r.status }; }
-    if (kind === 'task') { const r = row as TaskRow; return { title: r.title, owedBy: r.owedBy, waitingOn: r.waitingOn, clientId: r.clientId, projectId: r.projectId, dueDate: r.dueDate, priority: r.priority, status: r.status }; }
+    if (kind === 'task') { const r = row as TaskRow; return { title: r.title, owedBy: r.owedBy, waitingOn: r.waitingOn, clientId: r.clientId, projectId: r.projectId, dueDate: r.dueDate, repeat: r.repeat ?? null, priority: r.priority, status: r.status }; }
     const r = row as InvoiceRow;
     return { clientId: r.clientId, projectId: r.projectId, amount: fromPence(r.amountPence), reference: r.reference, status: r.status, sendOn: r.sendOn, dueDate: r.dueDate };
 }
@@ -129,6 +130,7 @@ export function buildClientItems(raw: unknown, work: ClientWork): ClientItem[] {
             if (k === 'fee' || k === 'amount') return pounds(Math.round(Number(v) * 100));
             if (k === 'dueDate' || k === 'sendOn') return longDay(String(v));
             if (k === 'status' || k === 'owedBy' || k === 'priority') return WORDS[String(v)] ?? String(v);
+            if (k === 'repeat') return REPEAT_WORDS[v as Repeat];
             return String(v);
         };
         const quiet = (k: string) => !row && ((k === 'status' && ['active', 'open'].includes(String(after[k]))) || (k === 'priority' && after[k] === 'normal') || (k === 'owedBy' && after[k] === 'me'));
@@ -186,13 +188,13 @@ export function renderClientWorkForChat(w: ClientWork, today: string): string {
         `Today is ${longDay(today)}. The next two weeks: ${Array.from({ length: 14 }, (_, i) => addDays(today, i + 1)).map((d) => `${longDay(d).slice(0, 3)} ${d}`).join(', ')}.`,
         ...block('Clients', w.clients.map((c) => `- #${c.id} ${line(c.name)}${c.status === 'past' ? ' (past client)' : ''}`), 100, 'none yet'),
         ...block('Projects', w.projects.filter((p) => p.status !== 'done').map((p) => `- #${p.id} ${line(p.name)} (${name.get(p.clientId) ?? 'unknown client'}${p.status === 'on_hold' ? ', on hold' : ''}${p.dueDate ? `, due ${p.dueDate}` : ''})`), MAX_LISTED.projects, 'none open'),
-        ...block('Open tasks, most important first', open.map((t) => `- #${t.id} "${line(t.title)}" (${[of(t), t.owedBy === 'them' ? 'waiting on someone else' : '', t.dueDate ? `${t.dueDate < today ? 'OVERDUE, was due' : 'due'} ${t.dueDate}` : 'no date', t.priority !== 'normal' ? `${t.priority} priority` : ''].filter(Boolean).join(', ')})`), MAX_LISTED.tasks, 'none'),
+        ...block('Open tasks, most important first', open.map((t) => `- #${t.id} "${line(t.title)}" (${[of(t), t.owedBy === 'them' ? 'waiting on someone else' : '', t.dueDate ? `${t.dueDate < today ? 'OVERDUE, was due' : 'due'} ${t.dueDate}` : 'no date', t.priority !== 'normal' ? `${t.priority} priority` : '', t.repeat ? `repeats ${REPEAT_WORDS[t.repeat as Repeat].toLowerCase()}` : ''].filter(Boolean).join(', ')})`), MAX_LISTED.tasks, 'none'),
         ...block('Invoices not yet paid', unpaid.map((i) => `- #${i.id} ${pounds(i.amountPence)}${i.reference ? ` ${line(i.reference)}` : ''} (${[of(i), i.status === 'to_send' ? `to send${i.sendOn ? ` on ${i.sendOn}` : ''}` : 'sent', i.dueDate ? `${i.status === 'sent' && i.dueDate < today ? 'OVERDUE, was due' : 'payment due'} ${i.dueDate}` : '', i.issued ? 'sent from here, so only its status can change' : ''].filter(Boolean).join(', ')})`), MAX_LISTED.invoices, 'none'),
         `
 ONE MORE CARD besides those under CARDS: add or change clients, projects, tasks and invoices on their Clients page. Draw it whenever their latest message asks you to add, change, move, tick off or mark something there, including "remind me to…". Never volunteer it: suggest in words first. Nothing is saved until they click, so say what the card will do, never that it is done:
 {"type":"${CLIENT_CARD_TYPE}","summary":"<one short sentence>","items":[{"op":"add"|"change","kind":"client"|"project"|"task"|"invoice","id":<#number, only to change>,"fields":{...}}]}
 Up to ${MAX_CARD_ITEMS} items. To change something send only the fields that change; null clears one. Dates are YYYY-MM-DD. Fields:
-- task: title, owedBy ("me" = the user does it, "them" = they are waiting on someone), waitingOn, clientId, projectId, dueDate, priority ("high"|"normal"|"low"), status ("open"|"done")
+- task: title, owedBy ("me" = the user does it, "them" = they are waiting on someone), waitingOn, clientId, projectId, dueDate, repeat (${REPEATS.map((r) => `"${r}"`).join('|')}; needs a dueDate; ticking one off makes the next), priority ("high"|"normal"|"low"), status ("open"|"done")
 - client: name, contactName, email, status ("active"|"past"), and notes only when adding
 - project: clientId, name, fee (pounds, such as "1250"), hoursSpent (the new total), dueDate, status ("active"|"on_hold"|"done")
 - invoice: clientId, projectId, amount (pounds), reference, status ("to_send"|"sent"|"paid"), sendOn, dueDate

@@ -7986,6 +7986,9 @@ export const workTasks = pgTable("work_tasks", {
   source: text("source").notNull().default("manual"),        // 'manual' | 'meeting'
   meetingRecordId: integer("meeting_record_id").references(() => assistantRecords.id, { onDelete: "set null" }),
   meetingText: text("meeting_text"),                         // the meeting's own wording; title may be edited
+  repeat: text("repeat"),                                    // db/z-client-repeat.sql: how often (src/config/client-repeat.ts); null = once
+  repeatDay: integer("repeat_day"),
+  repeatOf: integer("repeat_of"),                            // the finished task this one followed
   boardColumn: text("board_column"),                         // db/z-client-board.sql: where someone moved it; null = placed by the board
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
