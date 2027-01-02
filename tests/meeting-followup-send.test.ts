@@ -87,7 +87,7 @@ const msg = { recipients: ['ana@x.com', 'bo@y.com'], subject: 'Thanks', body: 'R
     assert.ok(handler.includes("followupNotSent: { reason: 'no_mailbox'") && handler.includes('return json(409, { error: err.message, code: err.code });'), 'no inbox → stamped not sent, 409');
     assert.ok(!/Resend|resend|FROM_DOMAIN|outbound\.bemoreswan/.test(sync), 'sync-action has no Be More Swan sender any more');
     const recs = read('netlify/functions/assistant-records.ts');
-    assert.ok(recs.includes('await enqueueHandoffOnApproval(db, orgId, liveRecord);') && !recs.includes('approverEmail'));
+    assert.ok(recs.includes('await enqueueHandoffOnApproval(db, orgId, liveRecord, undefined, body.holdFollowup === true') && !recs.includes('approverEmail'));
     assert.ok(recs.includes('if (body.sendFollowup === true) {') && recs.includes("await enqueueHandoffOnApproval(db, orgId, m, ['email_meeting_followup']);"), 'Send the follow-up now queues the follow-up alone');
     assert.ok(recs.includes("if (!(await connectedMailbox(db, orgId))) return json(409, { error: NO_MAILBOX_MESSAGE, code: 'no_mailbox' });"));
     assert.ok(read('netlify/functions/process-scenario-jobs.ts').includes('if (!subject.onlyActions.includes(matches[i].scenario.actionType ?? \'\')) matches.splice(i, 1);'));

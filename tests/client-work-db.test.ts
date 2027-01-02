@@ -20,7 +20,7 @@ import { ukToday } from '../src/config/client-work';
 import { addMonths } from '../src/config/client-report';
 import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
 import { answerTask, loadClientPage, openSharedFile, readSharePath, saveShare, shareLink, sharePath } from '../src/utils/client-share';
-import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
+import { clientsOfBots, linkWork, loadLinkedItems, loadWork, moveBotClient, peekMeetingClient, setMeetingClient } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
 import { saveGoal } from '../src/utils/client-goal';
 import { loadIncome, loadReport } from '../src/utils/client-report';
@@ -50,7 +50,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'meeting_bots', 'meeting_imports', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -652,6 +652,52 @@ async function main() {
             assert.strictEqual((await loadLinkedItems(db, A, null)).length, 1, 'a meeting with no tasks is linked too');
             await saveClient(db, A, { name: 'Quayside Two', email: 'hi@quay.test' });
             assert.ok(!(await clientsByEmail(db, A)).has('hi@quay.test'));
+        });
+        await check('the client chosen for a call goes with its minutes, "No client" included, and is never guessed over', async () => {
+            const cl = await saveClient(db, A, { name: 'Tidewater Books' });
+            let n = 0;
+            const booked = async (title: string) => {
+                const [b] = await sql`INSERT INTO meeting_bots (organisation_id, ai_assistant_id, source, platform, meeting_url, title, join_at, length_limit_minutes, recall_region, status) VALUES (${A}, 7, 'link', 'google_meet', ${`https://meet.google.com/a-${++n}`}, ${title}, now(), 60, 'eu', 'scheduled') RETURNING id`;
+                return b.id as number;
+            };
+            const writtenUp = async (bot: number, title: string) => {
+                const [r] = await sql`INSERT INTO assistant_records (organisation_id, ai_assistant_id, record_type, title, data) VALUES (${A}, 7, 'meeting', ${title}, '{}') RETURNING id`;
+                const [i] = await sql`INSERT INTO meeting_imports (organisation_id, ai_assistant_id, platform, external_id, record_id, status) VALUES (${A}, 7, 'google_meet', ${`x-${bot}`}, ${r.id}, 'written') RETURNING id`;
+                await sql`UPDATE meeting_bots SET import_id = ${i.id}, status = 'done' WHERE id = ${bot}`;
+                return r.id as number;
+            };
+            const clientOfTask = async (t: string) => (await loadClientWork(db, A)).tasks.find((x) => x.title === t)!.clientId;
+            const before = (await loadLinkedItems(db, A, null)).length;
+            // Chosen at booking; the minutes' own name says nothing about them.
+            const first = await booked('Catch-up');
+            await setMeetingClient(db, A, { botId: first, clientId: cl }, null);
+            const second = await booked('Catch-up');
+            await moveBotClient(db, A, first, second);
+            assert.deepStrictEqual([...await clientsOfBots(db, A, [first, second])], [[second, cl]], 'sent early: the client goes with it');
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, before, 'a call not written up is not finished work');
+            const rec1 = await writtenUp(second, 'Shop window plans');
+            assert.deepStrictEqual(await peekMeetingClient(db, A, rec1), { clientId: cl, chosen: true });
+            assert.strictEqual((await loadLinkedItems(db, A, null)).length, before, 'looking saves nothing');
+            await addMeetingTasks(db, A, rec1, [{ description: 'Measure window' }]);
+            assert.strictEqual(await clientOfTask('Measure window'), cl);
+            // "No client", though the name says otherwise.
+            const third = await booked('Tidewater Books');
+            await setMeetingClient(db, A, { botId: third, clientId: null }, null);
+            const rec2 = await writtenUp(third, 'Tidewater Books');
+            await addMeetingTasks(db, A, rec2, [{ description: 'Plan the year' }]);
+            assert.strictEqual(await clientOfTask('Plan the year'), null);
+            // Changed afterwards, its tasks move.
+            await setMeetingClient(db, A, { recordId: rec2, clientId: cl }, null);
+            assert.strictEqual(await clientOfTask('Plan the year'), cl);
+            await setMeetingClient(db, A, { recordId: rec2, clientId: null }, null);
+            assert.strictEqual(await clientOfTask('Plan the year'), null);
+            // Nothing chosen: by name, as before.
+            const rec3 = await writtenUp(await booked('Tidewater Books'), 'Spring');
+            assert.deepStrictEqual(await peekMeetingClient(db, A, rec3), { clientId: cl, chosen: false });
+            await assert.rejects(setMeetingClient(db, B, { recordId: rec3, clientId: null }, null), /could not be found/);
+            await assert.rejects(setMeetingClient(db, A, { recordId: rec3, clientId: cl }, [8]), /could not be found/);
+            const theirs = await saveClient(db, B, { name: 'Elsewhere' });
+            await assert.rejects(setMeetingClient(db, A, { recordId: rec3, clientId: theirs }, null), /could not be found/);
         });
         await check('the client page: only chosen tasks, one answer each, and the link dies when it is turned off', async () => {
             process.env.JWT_SECRET ??= 'test-secret';

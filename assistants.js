@@ -2694,8 +2694,10 @@ function _rqMeetingSendTo(r) {
     }
     const live = r.approvalStatus === 'approved' || r.approvalStatus === 'scheduled';
     if (!live) {
-        return r.approvalStatus === 'rejected' ? ''
-            : `<p class="rq-send-to mt-2 text-[11px] text-gray-600">Approving sends it to: ${targets.map((t) => _rqEsc(t.label)).join(', ')}.</p>`;
+        // With no address on the meeting the follow-up can't go, and the line above says so: don't promise it here.
+        const going = targets.filter((t) => t.actionType !== 'email_meeting_followup' || _rqMeetingRecipients(r.data || {}).to.length);
+        return r.approvalStatus === 'rejected' || !going.length ? ''
+            : `<p class="rq-send-to mt-2 text-[11px] text-gray-600">Approving sends it to: ${going.map((t) => _rqEsc(t.label)).join(', ')}.</p>`;
     }
     const d = r.data || {};
     const st = r.sendState || {};
@@ -3468,7 +3470,14 @@ function _rqRecipient(r, statusKey) {
  */
 function _rqCardChips(r) {
     const chips = [];
-    if (r.status) {
+    // Minutes waiting for a yes say so. Their own status ("no actions") is about tasks in the call, and read as
+    // "nothing for you to do" on the one card that needs the user (Mark, 2027-01-02).
+    const waiting = r.recordType === 'meeting' && r.approvalStatus === 'pending_approval';
+    if (waiting) {
+        chips.push('<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">Waiting for your approval</span>');
+    } else if (r.recordType === 'meeting' && r.status === 'no actions') {
+        chips.push('<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">No tasks</span>');
+    } else if (r.status) {
         const help = (window.LeadRating && typeof window.LeadRating.help === 'function')
             ? window.LeadRating.help(r.status) : '';
         chips.push(`<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200${help ? ' cursor-help' : ''}"${help ? ` title="${_rqEsc(help)}"` : ''}>${_rqEsc(r.status)}</span>`);
@@ -3688,6 +3697,7 @@ function _detailRqRecordCard(r, statusKey) {
             ${sched ? `<span class="text-[11px] font-semibold text-yellow-700">${_rqEsc(sched)}</span>` : ''}
           </span>
         </span>
+        ${r.recordType === 'meeting' && statusKey === 'review' ? `<span class="rq-card-review btn-secondary border shrink-0 px-3 py-1.5 text-xs font-bold rounded-lg" style="${open ? 'display:none' : ''}">Review</span>` : ''}
       </button>
       </div>
       <div class="rq-card-body ${open ? '' : 'hidden'} pl-7 pb-2">
@@ -3717,6 +3727,8 @@ window._rqToggleCard = function (btn) {
     body.style.display = open ? '' : 'none';
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     card.querySelector('.rq-card-chevron')?.classList.toggle('rotate-180', open);
+    const review = card.querySelector('.rq-card-review');
+    if (review) review.style.display = open ? 'none' : '';
     const id = Number(card.getAttribute('data-rq-record'));
     if (open) _rqExpanded.add(id); else _rqExpanded.delete(id);
     _rqSyncFoldAll();

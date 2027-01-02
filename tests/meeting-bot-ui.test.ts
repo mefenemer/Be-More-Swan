@@ -126,6 +126,34 @@ await test('the dialog: Meet and Teams only, the consent reminder, the DPA notic
     assert.ok(!/recall\.ai/i.test(src), 'never talks to Recall');
 });
 
+await test('a booking says when it joins, and can be sent early only in its last hour', () => {
+    const MB = loadComponent();
+    const row = (mins: number) => MB._rowHtml(bot({ status: 'scheduled', statusWords: 'Booked', joinAt: new Date(NOW + mins * 60_000).toISOString() }), NOW) as string;
+    assert.match(row(24), /Joins at [^<]*even if the call starts early/);
+    assert.match(row(24), /data-mb-send-now="1"[^>]*>Send it now<[\s\S]*>Cancel</);
+    assert.ok(!row(7 * 24 * 60).includes('data-mb-send-now'), 'next week\'s call is not this one');
+    const db = read('src/utils/meeting-bot-db.ts');
+    const fn = db.slice(db.indexOf('export async function sendBookedBotNow'), db.indexOf("// ── Recall's events"));
+    assert.ok(fn.indexOf('sendMeetingBot(') > 0 && fn.indexOf('sendMeetingBot(') < fn.indexOf('removeMeetingBot('), 'sent first, so a failed send keeps the booking');
+    assert.ok(fn.indexOf('sent.bot.id === row.id') < fn.indexOf('removeMeetingBot('), 'never drops the bot that is joining');
+    assert.ok(fn.indexOf('canAccessAssistant(') < fn.indexOf('sendMeetingBot('), 'access before anything is sent');
+});
+
+await test('minutes waiting for approval say so, with a Review button, and promise no email without an address', () => {
+    const a = read('assistants.js');
+    const grab = (n: string) => { const s = a.indexOf(`function ${n}(`); let i = a.indexOf('{', s), d = 0; for (; i < a.length; i++) { if (a[i] === '{') d++; else if (a[i] === '}' && --d === 0) break; } return a.slice(s, i + 1); };
+    const ctx: any = { window: {}, _rqEsc: String, _rqSendTargets: [{ actionType: 'email_meeting_followup', label: 'Follow-up email' }], _rqMeetingRecipients: (d: any) => ({ to: d.to || [], missing: 0 }) };
+    vm.runInNewContext(`${grab('_rqCardChips')}\n${grab('_rqMeetingSendTo')}\nthis.chips=_rqCardChips;this.sendTo=_rqMeetingSendTo;`, ctx);
+    const m = (over: object) => ({ recordType: 'meeting', status: 'no actions', approvalStatus: 'pending_approval', data: {}, ...over });
+    assert.match(ctx.chips(m({})), /Waiting for your approval/);
+    assert.ok(!/no actions/.test(ctx.chips(m({}))));
+    assert.match(ctx.chips(m({ approvalStatus: 'approved' })), /No tasks/);
+    assert.match(ctx.chips({ recordType: 'post', status: 'draft', approvalStatus: 'pending_approval' }), />draft</, 'other cards are unchanged');
+    assert.equal(ctx.sendTo(m({})), '');
+    assert.match(ctx.sendTo(m({ data: { to: ['a@b.co'] } })), /Follow-up email/);
+    assert.ok(a.includes('rq-card-review') && a.includes("review.style.display = open ? 'none' : ''"));
+});
+
 await test('the Inbox mounts it for the Note Taker only, and the GET hides everything while the flag is off', () => {
     const a = read('assistants.js');
     assert.ok(a.includes("if (data.roleKey === 'meeting_note_taker') window.MeetingBots?.mount({ assistantId: data.id, assistantName: data.name });"));

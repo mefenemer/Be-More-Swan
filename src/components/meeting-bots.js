@@ -51,6 +51,10 @@
   const el = (id) => document.getElementById(id);
   const show = (node, on) => { if (node) { node.classList.toggle('hidden', !on); node.style.display = on ? '' : 'none'; } };
 
+  /** "Send it now" is offered from an hour before: earlier than that, the booking is for another day's call. */
+  const SEND_NOW_MS = 60 * 60 * 1000;
+  const clockOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
   function whenWords(bot, now) {
     const t = new Date(bot.joinAt);
     if (Number.isNaN(t.getTime())) return '';
@@ -63,22 +67,28 @@
     return t.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
 
+  /** Why it ended, or where the minutes are. The meeting panel says the same (window.MeetingBots._reason). */
+  function reasonWords(bot) {
+    if (bot.status !== 'done') return (bot.statusReason && REASON_WORDS[bot.statusReason]) || STATUS_HINT[bot.status] || '';
+    // The minutes, not the call, are what the user is waiting for.
+    if (bot.writeUp === 'writing') return 'Writing the minutes…';
+    if (bot.writeUp === 'waiting_for_tasks') return WRITE_UP_WORDS.waiting_for_tasks;
+    return bot.writeUp === 'no_meeting' || bot.writeUp === 'not_written' ? WRITE_UP_WORDS[bot.writeUpReason] || 'The minutes couldn’t be written.' : '';
+  }
+
   /**
    * One strip row. Pure (tests read it through window.MeetingBots._rowHtml). The buttons' 44px touch size is inline:
    * the compiled style.css has no min-h-[44px] (e2e/meeting-bots.spec.ts measured 30px with the class).
    */
   function rowHtml(bot, now = Date.now()) {
     const live = LIVE.includes(bot.status);
-    let reason = (bot.statusReason && REASON_WORDS[bot.statusReason]) || STATUS_HINT[bot.status] || '';
-    if (bot.status === 'done') {
-      // The minutes, not the call, are what the user is waiting for.
-      if (bot.writeUp === 'writing') reason = 'Writing the minutes…';
-      else if (bot.writeUp === 'waiting_for_tasks') reason = WRITE_UP_WORDS.waiting_for_tasks;
-      else if (bot.writeUp === 'no_meeting' || bot.writeUp === 'not_written') reason = WRITE_UP_WORDS[bot.writeUpReason] || 'The minutes couldn’t be written.';
-      else reason = '';
-    }
+    let reason = reasonWords(bot);
+    // People join early and think it isn't coming (Mark, 2027-01-02): say when it will.
+    if (bot.status === 'scheduled') reason = `Joins at ${clockOf(bot.joinAt)}, even if the call starts early.`;
     let action = '';
-    if (bot.status === 'scheduled') action = `<button type="button" data-mb-remove="${bot.id}" style="min-height:44px" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap">Cancel</button>`;
+    const sendNow = bot.status === 'scheduled' && new Date(bot.joinAt).getTime() - now <= SEND_NOW_MS
+      ? `<button type="button" data-mb-send-now="${bot.id}" style="min-height:44px" class="btn-primary px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap">Send it now</button>` : '';
+    if (bot.status === 'scheduled') action = `${sendNow}<button type="button" data-mb-remove="${bot.id}" style="min-height:44px" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap">Cancel</button>`;
     else if (live) action = `<button type="button" data-mb-remove="${bot.id}" style="min-height:44px" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap">Remove from call</button>`;
     // There is no task top-up to buy (chat-plan-snapshot.ts): more tasks means a bigger plan, on the billing page.
     else if (bot.status === 'done' && bot.writeUp === 'waiting_for_tasks') action = '<a href="/workspace.html?view=billing" style="min-height:44px" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap inline-flex items-center">See plans</a>';
@@ -134,6 +144,7 @@
       strip.innerHTML = html;
       show(strip, !!html);
       strip.querySelectorAll('[data-mb-remove]').forEach((b) => b.addEventListener('click', () => removeBot(Number(b.getAttribute('data-mb-remove')))));
+      strip.querySelectorAll('[data-mb-send-now]').forEach((b) => b.addEventListener('click', () => sendNow(b)));
     }
   }
 
@@ -187,6 +198,24 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'That didn’t work. Try again.');
       window.showToast?.(live ? 'The Note Taker is leaving the call.' : 'Booking cancelled.', { icon: '✓' });
+    } catch (err) {
+      window.showToast?.(err.message, { icon: '⚠️' });
+    }
+    refresh();
+  }
+
+  /** The booked Note Taker joins straight away instead of at its time (the server sends one, then drops the booking). */
+  async function sendNow(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const res = await fetch('/.netlify/functions/meeting-bots', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify({ action: 'send_now', botId: Number(btn.getAttribute('data-mb-send-now')) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'That didn’t work. Try again.');
+      window.showToast?.(data.warning || 'The Note Taker is on its way. Let it in if the call asks.', { icon: data.warning ? '⚠️' : '✓' });
     } catch (err) {
       window.showToast?.(err.message, { icon: '⚠️' });
     }
@@ -376,5 +405,5 @@
     form.elements.meetingUrl.focus();
   }
 
-  window.MeetingBots = { mount, unmount, openDialog, refresh, _rowHtml: rowHtml, _stripHtml: stripHtml, _visibleBots: visibleBots, _costWords: costWords, _zoomHtml: zoomHtml };
+  window.MeetingBots = { mount, unmount, openDialog, refresh, _rowHtml: rowHtml, _stripHtml: stripHtml, _visibleBots: visibleBots, _costWords: costWords, _reason: reasonWords, _zoomHtml: zoomHtml };
 })();

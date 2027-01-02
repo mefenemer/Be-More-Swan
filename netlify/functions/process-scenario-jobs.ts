@@ -77,6 +77,11 @@ async function processJob(db: Db, job: typeof scenarioJobs.$inferSelect): Promis
             if (!subject.onlyActions.includes(matches[i].scenario.actionType ?? '')) matches.splice(i, 1);
         }
     }
+    if (Array.isArray(subject.exceptActions)) {
+        for (let i = matches.length - 1; i >= 0; i--) {
+            if (subject.exceptActions.includes(matches[i].scenario.actionType ?? '')) matches.splice(i, 1);
+        }
+    }
     const taskTools = matches.filter((m) => TASK_TOOL_RECIPES.includes(m.scenario.scenarioKey));
     if (taskTools.length > 1) {
         const keep = taskTools.reduce((a, b) => (new Date(b.active.updatedAt ?? 0).getTime() > new Date(a.active.updatedAt ?? 0).getTime() ? b : a));
