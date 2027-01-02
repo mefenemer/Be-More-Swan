@@ -646,7 +646,8 @@
     const r = await fetch('/.netlify/functions/content-assets', { credentials: 'same-origin' });
     if (!r.ok) throw new Error('My Content couldn’t be opened. Please try again.');
     const { pending = [], scheduled = [], posted = [] } = (await r.json()).assets || {};
-    const items = [...pending, ...scheduled, ...posted].sort((a, b) => b.id - a.id);
+    // Our shared music sits in the same list, but it belongs to everyone and can't be copied.
+    const items = [...pending, ...scheduled, ...posted].filter((a) => !String(a.storageKey || '').startsWith('library/')).sort((a, b) => b.id - a.id);
     if (!items.length) throw new Error('There’s nothing in My Content yet.');
     return items;
   }

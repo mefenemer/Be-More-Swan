@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { copiedName, COPY_TYPES, disposition, FILE_TYPES, linkName, MAX_FILE_BYTES, readUpload, readUrl, renamed, toMyContent } from '../src/config/client-files';
 import { ALLOWED_MIME_TYPES } from '../netlify/functions/content-upload-url';
+import { SHARED_LIBRARY_PREFIX } from '../src/lib/music-library';
 
 let failed = 0;
 function check(name: string, fn: () => void): void {
@@ -55,3 +56,12 @@ check('the page offers exactly the endings the server takes', () => {
     assert.deepStrictEqual(offered.sort(), Object.keys(FILE_TYPES).sort());
 });
 process.exitCode = failed ? 1 : 0;
+
+// The real loadMine from the page, given a list that mixes the person's own music with ours.
+const source = /async function loadMine\(\) \{[\s\S]*?\n  \}/.exec(readFileSync('clients.js', 'utf8'))![0];
+const list = { pending: [{ id: 1, storageKey: `${SHARED_LIBRARY_PREFIX}music/a.mp3` }, { id: 2, storageKey: 'content/org-1/user-1/b.mp3' }], posted: [{ id: 3, storageKey: null, externalUrl: 'https://example.com' }] };
+const loadMine = new Function('fetch', `return (${source})()`) as (f: unknown) => Promise<{ id: number }[]>;
+loadMine(async () => ({ ok: true, json: async () => ({ assets: list }) })).then((items) => {
+    assert.deepStrictEqual(items.map((i) => i.id), [3, 2]);
+    console.log('  ✓ shared music is left out when choosing from My Content');
+}).catch((err) => { console.error('  ✗ shared music is left out when choosing from My Content\n', err); process.exitCode = 1; });
