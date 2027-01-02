@@ -8076,6 +8076,53 @@ export const workInvoices = pgTable("work_invoices", {
   uniqueIndex("work_invoices_number_uq").on(t.organisationId, sql`lower(${t.reference})`).where(sql`${t.issued} IS NOT NULL`),
 ]);
 
+// Quotes, for a client or someone who isn't one yet, and how the business sends them (db/z-client-quotes.sql).
+export const workQuotes = pgTable("work_quotes", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").references(() => workClients.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => workProjects.id, { onDelete: "set null" }),
+  toName: text("to_name"),
+  toContact: text("to_contact"),
+  toEmail: text("to_email"),
+  toAddress: text("to_address"),
+  title: text("title").notNull(),
+  reference: text("reference"),
+  amountPence: integer("amount_pence").notNull(),
+  lines: jsonb("lines").notNull(),
+  note: text("note"),
+  validUntil: date("valid_until"),
+  status: text("status").notNull().default("draft"),         // QUOTE_STATUSES (src/config/client-quote.ts)
+  issued: jsonb("issued"),                                   // IssuedQuote, frozen; null = a draft or being changed
+  issuedAt: timestamp("issued_at"),
+  shareKey: text("share_key"),
+  emailedAt: timestamp("emailed_at"),
+  emailedTo: text("emailed_to"),
+  remindedAt: timestamp("reminded_at"),
+  reminders: integer("reminders").notNull().default(0),
+  answer: jsonb("answer"),
+  answeredAt: timestamp("answered_at"),
+  invoiceId: integer("invoice_id").references(() => workInvoices.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_quotes_org_idx").on(t.organisationId, t.status),
+  uniqueIndex("work_quotes_number_uq").on(t.organisationId, sql`lower(${t.reference})`).where(sql`${t.reference} IS NOT NULL`),
+  check("work_quotes_status_check", sql`${t.status} IN ('draft','sent','changes','accepted','declined','withdrawn')`),
+  check("work_quotes_to_check", sql`${t.clientId} IS NOT NULL OR ${t.toName} IS NOT NULL`),
+]);
+
+export const workQuoteSettings = pgTable("work_quote_settings", {
+  organisationId: integer("organisation_id").primaryKey().references(() => organisations.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(false),
+  validDays: integer("valid_days").notNull().default(30),
+  chaseDays: integer("chase_days").notNull().default(7),
+  numberPrefix: text("number_prefix").notNull().default("QU-"),
+  nextNumber: integer("next_number").notNull().default(1),
+  terms: text("terms"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 // What goes on every invoice the workspace sends its clients (db/z-client-invoicing.sql).
 export const workInvoiceSettings = pgTable("work_invoice_settings", {
   organisationId: integer("organisation_id").primaryKey().references(() => organisations.id, { onDelete: "cascade" }),

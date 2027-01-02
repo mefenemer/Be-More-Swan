@@ -2,6 +2,7 @@
 // An Audience contact who becomes a client (src/utils/client-contacts.ts, through netlify/functions/client-work.ts).
 //   window.ClientLink.mount(slot, contactId, onChange)   the "Client" line on the Audience contact panel
 //   window.ClientLink.fromPerson({ name, email }, onSaved)   "Make a client" on a website enquiry, a booking or an email
+//   "Send a quote" beside each, where quotes are on (window._quotesOn): opens a new quote on the Clients page
 //   window.ClientLink.askAgain(contactId)                the "Ask to re-subscribe" dialog, also used by clients.js
 // Shown only where the Clients page is on (window._clientsOn, set by clients.js). All server values are escaped.
 (function () {
@@ -33,6 +34,9 @@
 
   function openClient(id) { window._clientsInitial = { kind: 'client', id }; window.loadView?.('clients'); }
 
+  function quoteFor(person) { window._clientsInitial = { place: 'new_quote', person }; window.loadView?.('clients'); }
+  const personOf = (c) => ({ name: c.name, email: c.email, company: c.company });
+
   function makeClient(info, onSaved) {
     const { contact: c, clients, likelyId } = info;
     const field = (label, name, value, extra = '') => `<label class="block text-xs font-bold text-gray-700">${label}<input name="${name}" value="${esc(value)}" class="${INPUT} mt-1 font-normal" ${extra}></label>`;
@@ -42,8 +46,9 @@
       <div class="space-y-3" data-cl-new>${field('Client name', 'name', c.company || c.name || c.email, 'maxlength="160"')}${field('Contact person', 'contactName', c.name, 'maxlength="160"')}${field('Email', 'email', c.email, 'type="email" maxlength="254"')}</div>
       <p class="text-xs text-gray-600">${c.id ? 'They stay in your Audience with the tag “Client”. Whether they get your emails doesn’t change.' : 'They aren’t in your Audience, and this doesn’t add them.'}</p>
       <p class="text-sm text-red-700" role="alert" data-cl-error></p>
-      <div class="flex justify-end gap-2"><button type="button" data-cl-close class="btn-secondary ${BTN}">Cancel</button><button type="submit" class="btn-primary ${BTN}">Save</button></div></form>`);
+      <div class="flex justify-end gap-2">${window._quotesOn ? `<button type="button" data-cl-quote class="btn-secondary ${BTN}" style="margin-right:auto">Send a quote first</button>` : ''}<button type="button" data-cl-close class="btn-secondary ${BTN}">Cancel</button><button type="submit" class="btn-primary ${BTN}">Save</button></div></form>`);
     const form = back.querySelector('form');
+    back.querySelector('[data-cl-quote]')?.addEventListener('click', () => { close(); quoteFor({ ...personOf(c), clientId: Number(form.clientId?.value) || null }); });
     const sync = () => {
       const fresh = !form.clientId?.value;
       back.querySelector('[data-cl-new]').style.display = fresh ? '' : 'none';
@@ -92,13 +97,15 @@
     if (!slot.isConnected) return;
     const { client, contact, canEdit } = info;
     if (!client && !canEdit) return;
+    const quote = canEdit && window._quotesOn ? `<button type="button" data-cl="quote" class="btn-secondary ${BTN}">Send a quote</button>` : '';
     slot.innerHTML = client
       ? `<p class="text-xs font-bold text-gray-500 uppercase mb-2">Client</p><div class="flex flex-wrap items-center gap-2"><span class="text-sm font-bold text-gray-900 min-w-0 break-words">${esc(client.name)}</span>
-        <button type="button" data-cl="open" class="btn-secondary ${BTN}">Open client</button>${canEdit ? `${contact.status === 'unsubscribed' ? `<button type="button" data-cl="ask" class="btn-secondary ${BTN}">Ask to re-subscribe</button>` : ''}<button type="button" data-cl="unlink" class="btn-secondary ${BTN}">Unlink</button>` : ''}</div>`
-      : `<button type="button" data-cl="make" class="btn-secondary ${BTN}">Make a client</button>`;
+        <button type="button" data-cl="open" class="btn-secondary ${BTN}">Open client</button>${quote}${canEdit ? `${contact.status === 'unsubscribed' ? `<button type="button" data-cl="ask" class="btn-secondary ${BTN}">Ask to re-subscribe</button>` : ''}<button type="button" data-cl="unlink" class="btn-secondary ${BTN}">Unlink</button>` : ''}</div>`
+      : `<div class="flex flex-wrap gap-2"><button type="button" data-cl="make" class="btn-secondary ${BTN}">Make a client</button>${quote}</div>`;
     slot.onclick = async (e) => {
       const what = e.target.closest('[data-cl]')?.dataset.cl;
       if (what === 'open') openClient(client.id);
+      else if (what === 'quote') quoteFor({ ...personOf(contact), clientId: client?.id });
       else if (what === 'ask') askAgain(contactId);
       else if (what === 'make') makeClient(info, onChange);
       else if (what === 'unlink' && await window.confirmModal('The client and the contact both stay. Only the link between them goes.', { title: `Unlink from ${esc(client.name)}?`, confirmLabel: 'Unlink' })) {

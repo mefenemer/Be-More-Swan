@@ -160,6 +160,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     WHEN 'client_invoice_paid' THEN 'state_change'       -- a client paid an invoice by card (call site passes category)
     WHEN 'client_project_answer' THEN 'state_change'     -- a client approved something (call site passes category)
     WHEN 'client_change_requested' THEN 'suggested_action' -- a client asked for a change (call site passes category)
+    WHEN 'client_quote_answer' THEN 'state_change'       -- a quote was accepted or declined (call site passes category)
+    WHEN 'client_quote_change' THEN 'suggested_action'   -- a change to a quote was asked for (call site passes category)
     WHEN 'site_payments_ready' THEN 'state_change'       -- Stripe connected and able to take payments (call site passes category)
     -- celebratory
     WHEN 'setup_complete' THEN 'celebratory'

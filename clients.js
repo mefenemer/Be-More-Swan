@@ -1,4 +1,4 @@
-// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Projects, Invoices, Assistants, Reports and Advice.
+// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Projects, Invoices (with quotes, where they are on), Assistants, Reports and Advice.
 // Reads and saves through netlify/functions/client-work.ts, which decides what belongs in Today
 // (src/config/client-work.ts buildToday). Behind the client_work feature flag: bmsClientsNav shows the
 // side-menu item only where the server says it is on.
@@ -15,6 +15,7 @@
   const REPEAT = { weekday: 'Every weekday', week: 'Every week', fortnight: 'Every 2 weeks', month: 'Every month', quarter: 'Every 3 months', year: 'Every year' };
   const PROJECT = { active: 'Active', on_hold: 'On hold', done: 'Done' };
   const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid', cancelled: 'Cancelled' };
+  const QUOTE = { draft: 'Not sent yet', sent: 'Waiting for an answer', changes: 'Change asked for', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
   const VAT = [['20', '20%'], ['5', '5%'], ['0', '0%'], ['exempt', 'Exempt']];
   let data = null;
   let tab = 'today';
@@ -92,6 +93,43 @@
       : i.status === 'sent' && i.reminders ? `Reminded ${i.reminders === 1 ? 'once' : `${i.reminders} times`}, last ${stamp(i.remindedAt)}` : i.status === 'sent' && i.emailedAt ? `Emailed ${stamp(i.emailedAt)}` : '';
     return `<div class="cw-row cw-inv"><div class="cw-main">${opener('invoice', i.id, `${money(i.amountPence)}${i.reference ? ` · ${i.reference}` : ''}`)}
       <p class="cw-meta">${esc(where(i))}${dated && i.status !== 'paid' ? ` · <span class="${late ? 'cw-late' : ''}">${esc(dated)}</span>` : ''}${i.status === 'cancelled' ? ' · Cancelled' : ''}${told ? ` · ${esc(told)}` : ''}</p></div><div class="cw-btns">${next}</div></div>`;
+  }
+
+  // ── Quotes (rules: src/config/client-quote.ts). Turned on in Business Information ▸ Quotes ────────────
+  const canQuote = () => !!data.quoting?.on;
+  const allQuotes = () => data.quotes || [];
+  const showQuotes = () => canQuote() || allQuotes().length > 0;
+  const ranOut = (q) => (q.status === 'sent' || q.status === 'changes') && !!q.validUntil && q.validUntil < data.today.date;
+  const quoteFor = (q) => (q.clientId ? where(q) : `${q.toName} (not a client yet)`);
+  function quoteRow(q) {
+    const a = q.answer; const gone = ranOut(q); const chase = q.status === 'sent' && !gone && q.chaseOn && q.chaseOn <= data.today.date;
+    const called = esc(`${money(q.amountPence)} ${q.title}`);
+    const state = q.status === 'draft' ? (q.reference ? 'Being changed, so they can’t answer it' : QUOTE.draft)
+      : q.status === 'changes' ? `Change asked for by ${a?.by}: “${a?.note}”`
+      : q.status === 'accepted' || q.status === 'declined' ? `${QUOTE[q.status]} by ${a?.by}, ${stamp(a?.at)}${q.status === 'accepted' && q.invoiceId ? ', invoice made' : ''}`
+      : q.status === 'withdrawn' ? QUOTE.withdrawn : gone ? `Ran out ${day(q.validUntil)} with no answer` : `${chase ? 'No answer yet. ' : ''}Lasts until ${day(q.validUntil)}`;
+    const next = q.status === 'draft' ? btn('Review and send', `data-cw-quote-send="${q.id}" aria-label="Review and send quote: ${called}"`)
+      : q.status === 'changes' || gone ? btn('Change and send again', `data-cw-quote-change="${q.id}" aria-label="Change and send again: ${called}"`)
+      : chase ? btn('Send reminder', `data-cw-quote-remind="${q.id}" aria-label="Send reminder about quote: ${called}"`)
+      : q.status === 'accepted' && !q.invoiceId ? btn('Make invoice', `data-cw-quote-invoice="${q.id}" aria-label="Make invoice: ${called}"`) : '';
+    const told = q.status === 'sent' && q.reminders ? `Reminded ${q.reminders === 1 ? 'once' : `${q.reminders} times`}, last ${stamp(q.remindedAt)}` : '';
+    return `<div class="cw-row cw-inv"><div class="cw-main">${opener('quote', q.id, `${money(q.amountPence)} · ${q.title}`)}
+      <p class="cw-meta">${esc([quoteFor(q), q.reference].filter(Boolean).join(' · '))} · <span class="${q.status === 'changes' || gone || chase ? 'cw-late' : ''}">${esc(state)}</span>${told ? ` · ${esc(told)}` : ''}</p></div><div class="cw-btns">${next}</div></div>`;
+  }
+  function quotesPart() {
+    if (!showQuotes()) return '';
+    const q = allQuotes(); const pick = (...s) => q.filter((x) => s.includes(x.status));
+    const sum = (rows) => money(rows.reduce((n, x) => n + x.amountPence, 0));
+    const block = (title, rows, none) => card(rows.length ? `${title}: ${sum(rows)}` : title, rows.length ? rows.map(quoteRow).join('') : empty(none));
+    const waiting = q.filter((x) => x.status === 'sent' && !ranOut(x)); const act = q.filter((x) => x.status === 'draft' || x.status === 'changes');
+    const ready = pick('accepted').filter((x) => !x.invoiceId);
+    const rest = q.filter((x) => ![...waiting, ...act, ...ready].includes(x));
+    const off = canQuote() ? '' : '<p class="cw-empty">Quotes are switched off in Business Information, so no new ones can be added or sent.</p>';
+    return `<div class="cw-head"><h2 class="cw-h cw-state" style="margin:0">Quotes</h2>${data.quoting?.canSetUp ? btn('Quote settings', 'data-cw-quote-settings') : ''}</div>${off}
+      ${q.length ? `<div class="cw-grid">${block('To send', act, 'No quotes to send.')}${block('Waiting for an answer', waiting, 'No quotes are waiting for an answer.')}</div>
+      ${ready.length ? `<div style="margin-top:1rem">${block('Accepted, ready to invoice', ready, '')}</div>` : ''}${rest.length ? `<details class="cw-card cw-report" style="margin-top:1rem"><summary class="cw-title">Finished quotes (${rest.length})</summary>${rest.map(quoteRow).join('')}</details>` : ''}`
+        : card('No quotes yet', empty('Send a quote to a client, or to someone who isn’t one yet. They can accept it, ask for a change or say no from a private link, and a new person becomes a client when they accept.'), canQuote() ? addBtn('quote', 'Add a quote', '', 'btn-primary') : '')}
+      <h2 class="cw-h cw-state">Invoices</h2>`;
   }
 
   const group = (label, rows, draw, late) => (rows.length ? `<h3 class="cw-sub ${late ? 'cw-late' : ''}">${esc(label)} (${rows.length})</h3>${rows.map(draw).join('')}` : '');
@@ -220,8 +258,8 @@
   const views = {
     today() {
       const t = data.today;
-      if (!data.clients.length && !data.tasks.length) {
-        return card('Start with a client', empty(data.canEdit ? 'Add a client, then their projects, tasks and invoices. This page will show you what needs doing each morning.' : 'No clients have been added yet.'), addBtn('client', 'Add a client', '', 'btn-primary'));
+      if (!data.clients.length && !data.tasks.length && !allQuotes().length) {
+        return card('Start with a client', empty(data.canEdit ? 'Add a client, then their projects, tasks and invoices. This page will show you what needs doing each morning.' : 'No clients have been added yet.'), `<div class="cw-btns">${canQuote() ? addBtn('quote', 'Add a quote') : ''}${addBtn('client', 'Add a client', '', 'btn-primary')}</div>`);
       }
       const tasks = group('Overdue', t.overdue, taskRow, true) + group('Today', t.today, taskRow) + group('Next 7 days', t.week, taskRow);
       const inv = group('To chase', t.toChase, invoiceRow, true) + group('To send', t.toSend, invoiceRow);
@@ -230,6 +268,7 @@
         card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`, toCalendar),
         card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : ''), toCalendar),
         card('Invoices', inv || empty('Nothing to send or chase.')),
+        ...(showQuotes() ? [card('Quotes', (group('Change asked for', t.quotesToChange || [], quoteRow, true) + group('No answer yet', t.quotesToChase || [], quoteRow)) || empty('No quotes need you.'))] : []),
         card('Emails', emailBody(), ['ok', 'none'].includes((data.email || {}).state) ? '<button type="button" class="btn-secondary cw-btn" data-cw-mail>Open Inbox</button>' : ''),
         card('Waiting on others', t.waiting.length ? t.waiting.map(taskRow).join('') : empty('You’re not waiting on anyone.')),
       ].join('')}</div><div style="margin-top:1rem">${feedbackCard()}</div>`;
@@ -258,7 +297,7 @@
           return `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc([PROJECT[p.status], p.dueDate ? `Due ${day(p.dueDate)}` : '', p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hours` : '', rate].filter(Boolean).join(' · '))}</p></div></div>`;
         }).join('');
         return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${fileList((data.files || []).filter((f) => f.clientId === c.id), true)}${meetings(c)}${linkedWork(c)}`,
-          `<div class="cw-btns">${(data.email || {}).state === 'ok' ? `<button type="button" class="btn-secondary cw-btn" data-cw-mail data-client="${c.id}" aria-label="${esc(`Emails from ${c.name}`)}">Emails</button>` : ''}${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}${addBtn('file', 'Add file', ` data-client="${c.id}" aria-label="${esc(`Add file for ${c.name}`)}"`)}</div>`)}</div>`;
+          `<div class="cw-btns">${(data.email || {}).state === 'ok' ? `<button type="button" class="btn-secondary cw-btn" data-cw-mail data-client="${c.id}" aria-label="${esc(`Emails from ${c.name}`)}">Emails</button>` : ''}${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}${canQuote() ? addBtn('quote', 'Add quote', ` data-client="${c.id}" aria-label="${esc(`Add quote for ${c.name}`)}"`) : ''}${addBtn('file', 'Add file', ` data-client="${c.id}" aria-label="${esc(`Add file for ${c.name}`)}"`)}</div>`)}</div>`;
       }).join('');
     },
     projects() {
@@ -282,7 +321,7 @@
         k.on ? btn('Turn off card payments', 'data-cw-card="off"') : k.canTake ? btn('Turn on card payments', 'data-cw-card="on"') : btn(k.connected ? 'Finish setting up Stripe' : 'Set up card payments', 'data-cw-card="connect"')}</div>`;
       const old = !older ? '<button type="button" class="btn-secondary cw-btn" data-cw-older>Show older and cancelled invoices</button>'
         : card('Older and cancelled', older.length ? older.map(invoiceRow).join('') : empty('None yet.'));
-      return `${setUp}${cards}<div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
+      return `${quotesPart()}${setUp}${cards}<div class="cw-grid">${block('To send', by('to_send'), 'Nothing to send.')}${block('Sent, not paid', by('sent'), 'Nothing unpaid.')}</div>
         ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}<div style="margin-top:1rem">${old}</div>`;
     },
   };
@@ -300,8 +339,8 @@
     return `<details class="cw-card cw-report cw-client" data-cw-project="${p.id}" ${openProjects.has(p.id) ? 'open' : ''}><summary><div class="cw-main"><h3 class="cw-h">${esc(p.name)}</h3>
       <p class="cw-meta">${[esc(owner.name || ''), due, `${open.length} open task${open.length === 1 ? '' : 's'}`, esc(figures)].filter(Boolean).join(' · ')}</p></div></summary>
       ${p.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(p.notes)}</p>` : ''}
-      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}${addBtn('file', 'Add file', adds)}${btn(p.shared ? 'Client’s page: on' : 'Share with client', `data-cw-share="${p.id}" aria-label="${esc(`${p.shared ? 'Client’s page' : 'Share with client'}: ${p.name}`)}"`)}</div>
-      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}${fileList((data.files || []).filter((f) => f.projectId === p.id))}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
+      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${canQuote() ? addBtn('quote', 'Add quote', adds) : ''}${addBtn('invoice', 'Add invoice', adds)}${addBtn('file', 'Add file', adds)}${btn(p.shared ? 'Client’s page: on' : 'Share with client', `data-cw-share="${p.id}" aria-label="${esc(`${p.shared ? 'Client’s page' : 'Share with client'}: ${p.name}`)}"`)}</div>
+      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Quotes', allQuotes().filter((q) => q.projectId === p.id), quoteRow)}${group('Invoices', invoices, invoiceRow)}${fileList((data.files || []).filter((f) => f.projectId === p.id))}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
   }
 
   // ── A project's private page for its client. Its rules are in src/config/client-share.ts ─────────
@@ -568,11 +607,12 @@
   function render() {
     const root = document.getElementById('cw-root');
     if (!root || !data) return;
-    document.getElementById('cw-tabs').innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" id="cw-tab-${k}" aria-controls="cw-root" class="cw-tab" data-cw-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${label}</button>`).join('');
+    document.getElementById('cw-tabs').innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" id="cw-tab-${k}" aria-controls="cw-root" class="cw-tab" data-cw-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${k === 'invoices' && showQuotes() ? 'Quotes &amp; invoices' : label}</button>`).join('');
     root.setAttribute('aria-labelledby', `cw-tab-${tab}`);
+    const quoteToo = canQuote() && (tab === 'invoices' || !data.clients.length) ? addBtn('quote', 'Add quote') : '';
     document.getElementById('cw-add').innerHTML = (data.mentor && window.ChatPane?.available?.() ? '<button type="button" class="btn-secondary cw-btn" data-cw-chat>Ask your Mentor</button>' : '') + (data.clients.length
       ? [['client', 'Add client'], ['invoice', 'Add invoice'], ['task', 'Add task'], ...(tab === 'projects' ? [['project', 'Add project']] : [])].map(([k, label]) => addBtn(k, label, '', k === MAIN_ADD[tab] ? 'btn-primary' : undefined)).join('')
-      : '');
+      : '') + quoteToo;
     root.innerHTML = views[tab]();
   }
 
@@ -583,8 +623,27 @@
   const entries = (o) => Object.entries(o);
   const plain = (pence) => (pence == null ? '' : String(pence / 100));
   const clientOptions = (none) => [...(none ? [['', none]] : []), ...data.clients.map((c) => [c.id, c.name])];
-  const projectOptions = (clientId) => [['', 'No project'], ...data.projects.filter((p) => String(p.clientId) === String(clientId || '')).map((p) => [p.id, p.name])];
+  const projectOptions = (clientId, none = 'No project') => [['', none], ...data.projects.filter((p) => String(p.clientId) === String(clientId || '')).map((p) => [p.id, p.name])];
+  const linesField = (lines) => `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${lines.map(lineRow).join('')}</div>
+        <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`;
+  const NEW_WORK = 'A new project, made when they accept';
   const FORMS = {
+    quote: { noun: 'quote', action: 'quote_save', wide: true, noProject: NEW_WORK, list: allQuotes, body: (x) => select('Who is it for?', 'clientId', x.clientId, clientOptions('Someone who isn’t a client yet'))
+      + `<div data-cw-person>${input('Their name, or their business’s name', 'toName', x.toName, 'maxlength="160"')}${input('Contact person (optional)', 'toContact', x.toContact, 'maxlength="160"')}${input('Email', 'toEmail', x.toEmail, 'type="email" maxlength="254"')}${area('Address (optional)', 'toAddress', x.toAddress, 500)}<p class="cw-meta" style="margin-top:.25rem">They’re added to your clients only if they accept.</p></div>`
+      + `<div data-cw-work>${select('Which project is it for?', 'projectId', x.projectId, projectOptions(x.clientId, NEW_WORK))}<p class="cw-meta" style="margin-top:.25rem">If you choose a project, its fee goes up by this quote when they accept.</p></div>`
+      + input('What is the quote for?', 'title', x.title, 'required maxlength="160" placeholder="New website"') + linesField(x.lines?.length ? x.lines : [{}])
+      + input('Lasts until', 'validUntil', x.validUntil, `type="date" min="${data.today.date}"`) + `<p class="cw-meta" style="margin-top:.25rem">Leave blank for ${Number(data.quoting?.validDays) || 30} days from when you send it.</p>` + area('Notes on the quote, such as what isn’t included', 'note', x.note, 2000),
+      wire: (form, x) => {
+        wireLines(form, x);
+        const sync = () => {
+          const own = !form.elements.clientId.value;
+          form.querySelector('[data-cw-person]').style.display = own ? '' : 'none'; form.querySelector('[data-cw-work]').style.display = own ? 'none' : '';
+          form.elements.toName.required = own;
+        };
+        form.addEventListener('change', (e) => { if (e.target.name === 'clientId') sync(); }); sync();
+      },
+      // A single price needs no description of its own.
+      collect: (form) => { const lines = readRows(form); if (lines.length === 1 && !lines[0].description.trim() && lines[0].price.trim()) lines[0].description = form.elements.title.value; return { lines }; } },
     client: { noun: 'client', action: 'save_client', list: () => data.clients, body: (x) => input('Name', 'name', x.name, 'required maxlength="160"') + input('Contact person', 'contactName', x.contactName, 'maxlength="160"') + input('Email', 'email', x.email, 'type="email" maxlength="254"')
       + area('Address, for invoices', 'billingAddress', x.billingAddress, 500) + `<label class="cw-field">Notes<textarea name="notes" rows="3" maxlength="4000">${esc(x.notes)}</textarea></label>` + select('Status', 'status', x.status || 'active', [['active', 'Active'], ['past', 'Past client']]) },
     project: { noun: 'project', action: 'save_project', list: () => data.projects, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + input('Name', 'name', x.name, 'required maxlength="160"') + input('Fee (£)', 'fee', plain(x.feePence), 'inputmode="decimal"')
@@ -595,8 +654,7 @@
     file: { noun: 'file', action: 'save_file', list: () => data.files || [], body: (x) => input('Name', 'name', x.name, 'required maxlength="200"') + (x.url ? input('Link', 'url', x.url, 'required maxlength="2000"') : '')
       + select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId)) },
     invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
-      + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }]).map(lineRow).join('')}</div>
-        <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
+      + linesField(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }])
       + input('Invoice number', 'reference', x.reference, 'maxlength="80" placeholder="Leave blank for the next number"') + select('Status', 'status', x.status || 'to_send', [['to_send', 'To send'], ['sent', 'Already sent from another app'], ['paid', 'Paid']]) + input('Send on', 'sendOn', x.sendOn, 'type="date"')
       + input('Payment due', 'dueDate', x.dueDate, 'type="date"') + input('When the work was done, if not the day you send it', 'suppliedOn', x.suppliedOn, 'type="date"') + area('Note on the invoice, such as a purchase order number', 'note', x.note, 1000),
       wire: wireLines,
@@ -709,7 +767,7 @@
     form.addEventListener('change', (e) => {
       // A new invoice for a project starts with the project's name and fee.
       const first = readRows(form)[0]; const p = e.target.name === 'projectId' && project(Number(e.target.value));
-      if (!x.id && p && form.querySelectorAll('.cw-line').length === 1 && !first.description && !first.price) box.innerHTML = lineRow({ description: p.name, quantity: 1, unitPence: p.feePence });
+      if (!x.id && p && !form.elements.toName && form.querySelectorAll('.cw-line').length === 1 && !first.description && !first.price) box.innerHTML = lineRow({ description: p.name, quantity: 1, unitPence: p.feePence });
       total();
     });
     form.addEventListener('click', (e) => {
@@ -759,7 +817,7 @@
   function openSetup(then) {
     if (!data.invoicing.canSetUp) { window.alertModal?.('An owner or admin needs to add your business’s invoice details first.'); return; }
     const s = data.invoicing.settings || {};
-    const d = openDialog('Invoice details', `<p class="cw-empty">These are printed on every invoice you send.</p>${
+    const d = openDialog('Invoice details', `<p class="cw-empty">${canQuote() ? 'These are printed on every invoice and quote you send. How to pay you is only on invoices.' : 'These are printed on every invoice you send.'}</p>${
       input('Business name', 'businessName', s.businessName, 'required maxlength="160"')}${input('Your own name, or your company’s registered name, if different', 'legalName', s.legalName, 'maxlength="160"')}${area('Address', 'address', s.address, 500, 'required')
       }${input('Email for replies', 'email', s.email, 'type="email" maxlength="254"')}${input('Phone (optional)', 'phone', s.phone, 'maxlength="40"')}${input('Company number, if you’re a limited company', 'companyNumber', s.companyNumber, 'maxlength="20"')
       }${input('VAT number, only if you’re VAT registered', 'vatNumber', s.vatNumber, 'maxlength="20"')}${area('How to pay you', 'paymentDetails', s.paymentDetails, 600, 'required placeholder="Bank transfer: account name, sort code and account number"')
@@ -836,6 +894,81 @@
     });
   }
 
+  const quotePdf = (id, label) => pdfLink(id, label).replace('invoice_pdf=', 'quote_pdf=');
+  /** Check a quote, then send it, or a reminder about it. `again` emails one already sent. */
+  async function openSendQuote(id, remind, again) {
+    const q = allQuotes().find((x) => x.id === id);
+    if (!q) return;
+    if (!data.invoicing.ready && !q.issued) { openSetup(() => openSendQuote(id, remind, again)); return; }
+    let r;
+    try { r = await call({ action: 'quote_review', id, ...(remind ? { kind: 'reminder' } : {}) }); } catch (err) { window.alertModal?.(err.message); return; }
+    const first = !remind && !again;
+    const body = `<p class="cw-text">${esc([r.number, money(r.totalPence), `lasts until ${day(r.validUntil)}`].join(' · '))}</p><p style="margin-top:.5rem">${quotePdf(id, 'Check the PDF')}</p>
+      ${r.canEmail ? `${input('To', 'to', r.to, 'type="email" required maxlength="254"')}${input('Subject', 'subject', r.subject, 'required maxlength="200"')}${area('Message', 'message', r.message, 5000, 'required').replace('rows="3"', 'rows="10"')}
+        <p class="cw-meta" style="margin-top:.5rem">The PDF is attached.${first && !r.url ? ' The link is put in when you send it, and goes to the page where they can answer.' : ''}</p>`
+        : `<p class="cw-empty">To email it from here, verify a sending domain or connect your Gmail or Outlook in Email Studio ▸ Sending.${first ? ' Or get its link and pass that on yourself.' : ''}</p>`}`;
+    const d = openDialog(remind ? 'Follow up on this quote' : again ? 'Email this quote' : 'Send this quote', body, `${first ? '<button type="button" class="btn-secondary cw-btn" data-cw-hand>I’ll pass it on myself</button>' : ''}${spring}${cancelBtn()}${r.canEmail ? `<button type="submit" class="btn-primary cw-btn">${remind ? 'Send reminder' : 'Send quote'}</button>` : ''}`, async (form) => {
+      const sent = await call({ action: remind ? 'quote_remind' : 'quote_send', id, again: !!again, number: r.number, totalPence: r.totalPence, validUntil: r.validUntil, ...Object.fromEntries(new FormData(form)) });
+      d.close(); await done(remind ? 'Reminder sent' : 'Quote sent', sent.warning);
+    }, true);
+    d.form.querySelector('[data-cw-hand]')?.addEventListener('click', () => d.run(async () => {
+      await call({ action: 'quote_send', by: 'hand', id, number: r.number, totalPence: r.totalPence, validUntil: r.validUntil });
+      d.close(); await done(`${r.number} is ready. Copy its link to pass it on.`);
+      openQuote(id);
+    }));
+  }
+
+  /** A quote that has gone out: its link, and what can be done with it now. */
+  async function openQuote(id) {
+    const q = allQuotes().find((x) => x.id === id);
+    if (!q) return;
+    let url = null;
+    if (q.status === 'sent' || q.status === 'changes') { try { url = (await call({ action: 'quote_link', id })).url; } catch (err) { window.alertModal?.(err.message); return; } }
+    const gone = ranOut(q); const waiting = q.status === 'sent' && !gone; const a = q.answer;
+    const facts = [gone ? `Ran out ${day(q.validUntil)}` : QUOTE[q.status], quoteFor(q), q.issuedOn ? `Dated ${day(q.issuedOn)}` : '', waiting ? `Lasts until ${day(q.validUntil)}` : '', q.emailedAt ? `Emailed to ${q.emailedTo}, ${stamp(q.emailedAt)}` : '', q.reminders ? `Last reminder ${stamp(q.remindedAt)}` : '',
+      a ? `${a.by} answered ${stamp(a.at)}${a.note ? `: “${a.note}”` : ''}` : ''].filter(Boolean);
+    const b = (label, what, style = 'btn-secondary') => `<button type="button" class="${style} cw-btn" data-do="${what}">${label}</button>`;
+    const d = openDialog(`${q.reference}: ${q.title}, ${money(q.amountPence)}`, `${facts.map((f) => `<p class="cw-text">${esc(f)}</p>`).join('')}
+      ${url ? `<label class="cw-field">Private link to the quote<input readonly data-cw-url value="${esc(url)}"></label><p class="cw-meta" style="margin-top:.25rem">Anyone with this link can read the quote and answer it.</p>` : ''}
+      <div class="cw-actions" style="flex-wrap:wrap">${url ? b('Copy link', 'copy') : ''}${q.issued ? quotePdf(id, 'Open the PDF') : ''}${canQuote() && waiting ? b(q.emailedAt ? 'Email it again' : 'Email it', 'again') + b('Send reminder', 'remind') : ''}${canQuote() && q.status !== 'accepted' ? b('Change and send again', 'change') : ''}${q.status === 'accepted' ? (q.invoiceId ? (findInvoice(q.invoiceId) ? b('Open the invoice', 'see_invoice') : '') : b('Make invoice', 'invoice', 'btn-primary')) : ''}</div>`,
+    `${q.status === 'sent' || q.status === 'changes' ? b('Withdraw quote', 'withdraw', 'btn-destructive') : q.status === 'accepted' ? '' : b('Delete', 'delete', 'btn-destructive')}${spring}${cancelBtn('Close')}`);
+    d.form.addEventListener('click', async (e) => {
+      const what = e.target.closest('[data-do]')?.dataset.do;
+      if (!what) return;
+      if (what === 'copy') {
+        const box = d.form.querySelector('[data-cw-url]');
+        try { await navigator.clipboard.writeText(url); window.showToast?.('Link copied', { icon: '✓' }); } catch { box.focus(); box.select(); }
+        return;
+      }
+      if (what === 'again' || what === 'remind') { d.close(); openSendQuote(id, what === 'remind', what === 'again'); return; }
+      if (what === 'see_invoice') { d.close(); openForm('invoice', findInvoice(q.invoiceId)); return; }
+      if (what === 'change') { d.close(); changeQuote(id); return; }
+      if (what === 'invoice') { d.run(async () => { await invoiceQuote(id, d.close); }); return; }
+      const ask = what === 'withdraw' ? [`Withdraw ${q.reference}? They won’t be able to accept it. They aren’t told, so let them know.`, 'Withdraw quote'] : [`Delete ${q.reference}? Its link stops working. This can’t be undone.`, 'Delete quote'];
+      if (!(await window.confirmModal(ask[0], { title: ask[1], confirmLabel: what === 'withdraw' ? 'Withdraw' : 'Delete', cancelLabel: 'Keep it' }))) return;
+      d.run(async () => {
+        await call(what === 'withdraw' ? { action: 'quote_withdraw', id } : { action: 'delete', kind: 'quote', id });
+        d.close(); await done(what === 'withdraw' ? 'Quote withdrawn' : 'Deleted');
+      });
+    });
+  }
+  /** Back to a draft, open to edit, then on to sending. */
+  async function changeQuote(id) {
+    const q = allQuotes().find((x) => x.id === id);
+    if (q && q.status === 'sent' && !ranOut(q) && !(await window.confirmModal(`Change ${q.reference}? They can’t read or accept it until you send it again.`, { title: 'Change this quote', confirmLabel: 'Change it', cancelLabel: 'Cancel', tone: 'primary' }))) return;
+    try { await call({ action: 'quote_revise', id }); } catch (err) { window.alertModal?.(err.message); await refresh(); return; }
+    await refresh();
+    const now = allQuotes().find((x) => x.id === id);
+    if (now) openForm('quote', now, () => openSendQuote(id), q?.status === 'changes' && q.answer ? `${q.answer.by} asked: “${q.answer.note}”` : '');
+  }
+  async function invoiceQuote(id, then) {
+    const made = (await call({ action: 'quote_invoice', id })).id;
+    then?.(); await refresh();
+    if (tab !== 'invoices') openTab('invoices');
+    const i = findInvoice(made);
+    if (i) openForm('invoice', i);
+  }
+
   async function loadOlder(draw = true) {
     try {
       const r = await fetch(`${API}?older=1`, { credentials: 'same-origin' });
@@ -849,6 +982,7 @@
   function openForm(kind, item, then, why) {
     const f = FORMS[kind]; const x = item || {};
     if (kind === 'invoice' && x.issued) { openIssued(x.id); return; }
+    if (kind === 'quote' && x.id && x.status !== 'draft') { openQuote(x.id); return; }
     const back = document.createElement('div');
     back.className = 'cw-back';
     back.innerHTML = `<div class="cw-dialog${f.wide ? ' cw-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="cw-dlg-title"><h2 id="cw-dlg-title" class="cw-h">${x.id ? 'Edit' : 'Add'} ${f.noun}</h2>
@@ -865,7 +999,7 @@
     syncWaiting();
     form.addEventListener('change', (e) => {
       if (e.target.name === 'owedBy') syncWaiting();
-      if (e.target.name === 'clientId' && form.projectId) form.projectId.innerHTML = projectOptions(form.clientId.value).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+      if (e.target.name === 'clientId' && form.projectId) form.projectId.innerHTML = projectOptions(form.clientId.value, f.noProject).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
     });
     f.wire?.(form, x);
     const busy = (on) => form.querySelectorAll('button').forEach((b) => { b.disabled = on; });
@@ -878,7 +1012,7 @@
     back.querySelector('[data-cw-cancel]').addEventListener('click', close);
     form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form, x, !!then) || {}) }, 'Saved'); });
     back.querySelector('[data-cw-delete]')?.addEventListener('click', async () => {
-      const also = kind === 'client' ? ' Their projects, tasks, files and invoices will be deleted too.' : kind === 'project' ? ' Its tasks, files and invoices stay with the client.' : x.repeat ? ' It will stop repeating.' : '';
+      const also = kind === 'client' ? ' Their projects, tasks, files, quotes and invoices will be deleted too.' : kind === 'project' ? ' Its tasks, files, quotes and invoices stay with the client.' : kind === 'quote' ? (x.reference ? ' Its link stops working.' : '') : x.repeat ? ' It will stop repeating.' : '';
       if (await window.confirmModal(`Delete this ${f.noun}?${also} This can’t be undone.`, { title: `Delete ${f.noun}`, confirmLabel: 'Delete' })) send({ action: 'delete', kind, id: x.id }, 'Deleted');
     });
   }
@@ -919,12 +1053,17 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-goal],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail],[data-cw-copy]');
+    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-goal],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail],[data-cw-copy],[data-cw-quote-send],[data-cw-quote-remind],[data-cw-quote-change],[data-cw-quote-invoice],[data-cw-quote-settings]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
     else if ('cwBoard' in d) { asBoard = !!d.cwBoard; try { localStorage.setItem('bms-clients-board', d.cwBoard); } catch { /* not remembered */ } render(); document.querySelector(`[data-cw-board="${d.cwBoard}"]`)?.focus(); }
     else if (d.cwShare) openShare(Number(d.cwShare));
+    else if (d.cwQuoteSend) openSendQuote(Number(d.cwQuoteSend));
+    else if (d.cwQuoteRemind) openSendQuote(Number(d.cwQuoteRemind), true);
+    else if (d.cwQuoteChange) changeQuote(Number(d.cwQuoteChange));
+    else if (d.cwQuoteInvoice) { el.disabled = true; invoiceQuote(Number(d.cwQuoteInvoice)).catch((err) => { el.disabled = false; window.alertModal?.(err.message); }); }
+    else if ('cwQuoteSettings' in d) { window._bizinfoInitialTab = 'quotes'; window.loadView?.('assets'); }
     else if (d.cwCopy) copyToMine(el, Number(d.cwCopy));
     else if ('cwColumns' in d) editColumns();
     else if ('cwGoal' in d) openGoal();
@@ -968,7 +1107,7 @@
   }, true);
 
   /** One place on the page: a tab, an item, or one of its boxes. The places are OPEN_PLACES in src/config/client-chat.ts. */
-  function openAt({ place, id }) {
+  function openAt({ place, id, person }) {
     if (TABS.some(([k]) => k === place)) { openTab(place); return; }
     const on = (key) => { if (tab !== key) openTab(key); };
     if (place === 'client') { on('clients'); document.getElementById(`cw-client-${id}`)?.scrollIntoView({ block: 'start' }); }
@@ -977,7 +1116,16 @@
     else if (!data.canEdit) on(place === 'task' ? 'tasks' : place === 'client_page' ? 'projects' : 'invoices');
     else if (place === 'task') { on('tasks'); const t = data.tasks.find((x) => x.id === id); if (t) openForm('task', t); }
     else if (place === 'client_page') { on('projects'); openShare(id); }
-    else {
+    else if (place === 'new_quote') {
+      on('invoices');
+      if (!canQuote()) { window.alertModal?.('Quotes are switched off. Turn them on in Business Information ▸ Quotes.'); return; }
+      const p = person || {}; const email = (p.email || '').toLowerCase();
+      const known = client(p.clientId) || (email && data.clients.find((c) => (c.email || '').toLowerCase() === email));
+      openForm('quote', known ? { clientId: known.id } : { toName: p.company || p.name || p.email, toContact: p.company ? p.name : '', toEmail: p.email });
+    } else if (place === 'quote' || place === 'send_quote' || place === 'send_quote_reminder') {
+      on('invoices'); const q = allQuotes().find((x) => x.id === id);
+      if (q) { if (place === 'quote') openForm('quote', q); else openSendQuote(id, place === 'send_quote_reminder', place === 'send_quote' && q.status !== 'draft'); }
+    } else {
       on('invoices'); const i = findInvoice(id);
       if (!i) return;
       if (place === 'invoice') openForm('invoice', i); else openSend(id, place === 'send_reminder' ? 'reminder' : 'invoice');
@@ -1006,6 +1154,7 @@
     try {
       const r = await fetch(`${API}?check=1`, { credentials: 'same-origin' });
       const el = document.getElementById('nav-clients');
+      if (r.ok) window._quotesOn = !!(await r.json().catch(() => ({}))).quotes; // client-link.js offers quotes only then
       if (r.ok) window._clientsOn = true; // client-link.js and lead-outcome-modal.js offer clients only then
       if (el && r.ok) el.style.display = '';
     } catch { /* the item simply stays hidden */ }

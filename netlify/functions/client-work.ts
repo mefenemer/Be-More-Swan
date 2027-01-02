@@ -2,7 +2,7 @@
 // The Clients page's API (src/utils/client-work.ts does the work). Behind the `client_work` feature flag:
 // off for the workspace → 404 { code: 'off' }, so the side-menu item stays hidden.
 //
-//   GET  ?check=1                       → { on: true }
+//   GET  ?check=1                       → { on: true, quotes }
 //   GET                                 → { clients, projects, tasks, invoices, today, email, feedback, mentor, canEdit }
 //   POST { action: 'save_client' | 'save_project' | 'save_task' | 'save_invoice', id?, … } → { id }
 //   POST { action: 'task_done', id, done }                 → { ok }
@@ -44,11 +44,19 @@
 //   POST { action: 'invoice_send', id, number, totalPence, to, subject, message, by?, again? } → { number, warning? }
 //   POST { action: 'invoice_remind', id, to, subject, message } → { number, warning? }
 //   POST { action: 'invoice_cancel', id }                  → { ok }
+//   GET  ?quotes=1                      → { settings, canSetUp, ready }   (Business Information ▸ Quotes; src/utils/client-quote.ts)
+//   GET  ?quote_pdf=id                  → the PDF          (a draft is marked as one)
+//   POST { action: 'quote_settings', enabled, … }          → { ok }   (owner or admin)
+//   POST { action: 'quote_save', id?, clientId | toName, toEmail, …, title, lines } → { id }
+//   POST { action: 'quote_review', id, kind? } / 'quote_send' / 'quote_remind'   → as the invoice ones
+//   POST { action: 'quote_link', id }                      → { url | null }   (its private page, netlify/functions/client-quote.ts)
+//   POST { action: 'quote_revise' | 'quote_withdraw', id } → { ok }
+//   POST { action: 'quote_invoice', id }                   → { id }   (a draft invoice with an accepted quote's lines)
 //   POST { action: 'invoice_card', on }                    → { ok }   (owner or admin: clients may pay by card)
 //   POST { action: 'invoice_card_connect' }                → { url }  (owner or admin: Stripe's own set-up)
 //   POST { action: 'invoice_card_check' }                  → { ready }  (back from Stripe: turned on if it can take payments)
 //
-// create_meeting has Google or Outlook invite the guests the user typed. Otherwise a client is emailed only by invoice_send and invoice_remind (src/utils/client-invoice.ts), from the business's
+// create_meeting has Google or Outlook invite the guests the user typed. Otherwise a client is emailed only by invoice_send, invoice_remind, quote_send and quote_remind (src/utils/client-invoice.ts, client-quote.ts), from the business's
 // own address, when the user presses Send. A card payment is taken by netlify/functions/invoice-pay.ts.
 
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -71,6 +79,7 @@ import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-ca
 import { createMeeting, createZoomLink, meetingOptions } from '../../src/utils/client-meeting';
 import { loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../../src/utils/client-invoice';
+import { invoiceFromQuote, loadQuotePdf, loadQuoteSettings, quoteLink, reviewQuote, reviseQuote, saveQuote, saveQuoteSettings, sendQuote, sendQuoteReminder, withdrawQuote } from '../../src/utils/client-quote';
 import { payLinks, setCardPayments } from '../../src/utils/client-invoice-pay';
 import { connectAccountFor, connectOnboardingLink, refreshConnectAccount } from '../../src/utils/site-shop';
 import { resolveBaseUrl } from '../../src/utils/base-url';
@@ -137,7 +146,7 @@ export default withLambda(async (event) => {
 
     try {
         if (event.httpMethod === 'GET') {
-            if (event.queryStringParameters?.check) return json(200, { on: true });
+            if (event.queryStringParameters?.check) return json(200, { on: true, quotes: await loadQuoteSettings(db, orgId).then((s) => s.enabled).catch(() => false) });
             if (event.queryStringParameters?.advice) {
                 const [work, jobs] = await Promise.all([loadClientWork(db, orgId, ctx.assistantAccess), loadMentorJobs(db, orgId, 'client_advice', 5)]);
                 return json(200, { figures: adviceFigures(work), ...adviceState(jobs ?? []) });
@@ -156,10 +165,14 @@ export default withLambda(async (event) => {
                 if (ctx.impersonation) return json(403, { error: 'You can view this page but not its files.' });
                 return { statusCode: 302, headers: { Location: await openFile(db, orgId, q.file), 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } as Record<string, string>, body: '' };
             }
-            if (q.invoice_pdf) {
-                // It shows the business's bank details.
+            if (q.quotes) {
+                const [settings, details] = await Promise.all([loadQuoteSettings(db, orgId), loadInvoiceSettings(db, orgId)]);
+                return json(200, { settings, canSetUp: ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation, ready: !!details });
+            }
+            if (q.invoice_pdf || q.quote_pdf) {
+                // An invoice shows the business's bank details.
                 if (!WRITE_ROLES.includes(ctx.role) || ctx.impersonation) return json(403, { error: 'You can view this page but not its invoices.' });
-                const { filename, pdf } = await loadInvoicePdf(db, orgId, q.invoice_pdf, ukToday(), await payLinks(db, orgId, base()));
+                const { filename, pdf } = q.quote_pdf ? await loadQuotePdf(db, orgId, q.quote_pdf, base()) : await loadInvoicePdf(db, orgId, q.invoice_pdf, ukToday(), await payLinks(db, orgId, base()));
                 return {
                     statusCode: 200, isBase64Encoded: true, body: pdf.toString('base64'),
                     headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${q.download ? 'attachment' : 'inline'}; filename="${filename}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
@@ -172,7 +185,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts, linked, board, settings, stripe, files, income] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, linked, board, settings, stripe, files, income, quoting] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -190,9 +203,10 @@ export default withLambda(async (event) => {
                 // Not even their names for support looking in: a link can open the document itself.
                 ctx.impersonation ? [] : loadFiles(db, orgId),
                 loadIncome(db, orgId),
+                loadQuoteSettings(db, orgId),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board, files, income,
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board, files, income, quoting: { on: quoting.enabled, validDays: quoting.validDays, canSetUp },
                 invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null,
                     card: { on: !!settings?.cardPayments && !!stripe?.chargesEnabled, connected: !!stripe, canTake: !!stripe?.chargesEnabled } },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
@@ -228,6 +242,24 @@ export default withLambda(async (event) => {
             if (body.action === 'invoice_remind') return json(200, await sendReminder(db, orgId, body));
             if (body.action === 'invoice_cancel') { await cancelInvoice(db, orgId, body); return json(200, { ok: true }); }
         }
+        if (String(body.action).startsWith('quote_')) {
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            if (body.action === 'quote_settings') {
+                if (!['owner', 'admin'].includes(ctx.role)) return json(403, { error: 'Only an owner or admin can change how quotes are sent.' });
+                await saveQuoteSettings(db, orgId, body);
+                return json(200, { ok: true });
+            }
+            if (body.action === 'quote_save') return json(200, { id: await saveQuote(db, orgId, body) });
+            if (body.action === 'quote_revise') { await reviseQuote(db, orgId, body); return json(200, { ok: true }); }
+            if (body.action === 'quote_withdraw') { await withdrawQuote(db, orgId, body); return json(200, { ok: true }); }
+            if (body.action === 'quote_invoice') return json(200, { id: await invoiceFromQuote(db, orgId, body) });
+            const home = base();
+            if (!home) return json(500, { error: 'The quote’s link couldn’t be made. Please try again.' });
+            if (body.action === 'quote_link') return json(200, await quoteLink(db, orgId, body, home));
+            if (body.action === 'quote_review') return json(200, await reviewQuote(db, orgId, body, home));
+            if (body.action === 'quote_send') return json(200, await sendQuote(db, orgId, body, home));
+            if (body.action === 'quote_remind') return json(200, await sendQuoteReminder(db, orgId, body, home));
+        }
         // A card can turn a client's private page on or off, so it is the business's to press too.
         if (body.action === 'apply_chat' && ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
         if (['start_upload', 'file_uploaded', 'save_file', 'add_from_content', 'copy_to_content'].includes(String(body.action)) || (body.action === 'delete' && body.kind === 'file')) {
@@ -261,7 +293,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql, db/z-client-items.sql, db/z-client-files.sql, db/z-client-share-files.sql, db/z-client-goal.sql or db/z-client-share.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql, db/z-client-items.sql, db/z-client-files.sql, db/z-client-share-files.sql, db/z-client-goal.sql, db/z-client-quotes.sql or db/z-client-share.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

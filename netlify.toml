@@ -472,6 +472,12 @@
   to = "/.netlify/functions/client-project"
   status = 200
 
+# A quote's private page: /quote/<quote>-<signature> (src/utils/client-quote.ts).
+[[redirects]]
+  from = "/quote/*"
+  to = "/.netlify/functions/client-quote"
+  status = 200
+
 # The HOSTED sign-up page, for tenants with no website to embed the form in: /s/<public_key>.
 # Same function as the API above — it holds the one description of what a form says, and a second
 # copy of the consent text is the copy that would drift from the one people actually agreed to.

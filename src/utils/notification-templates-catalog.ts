@@ -482,6 +482,38 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         ],
     },
     {
+        // Someone accepted or declined a quote on its private page (client-quote.ts). Who and the note are typed by whoever has the link.
+        templateKey: 'client_quote_answer',
+        name: 'A quote was accepted or declined',
+        category: 'Assistants',
+        type: 'client_quote_answer',
+        title: '{{quote.client}} {{quote.said}} quote {{quote.number}}',
+        message: '{{quote.title}}: {{quote.detail}}',
+        variables: [
+            v('quote.client', 'Who the quote is for', 'Harbour Bakery'),
+            v('quote.said', 'accepted or declined', 'accepted'),
+            v('quote.number', 'Quote number', 'QU-004'),
+            v('quote.title', 'What the quote is for', 'Spring menu'),
+            v('quote.detail', 'Who answered and what happens next', 'Ana answered from the quote’s page. The work is on your Clients page, ready to invoice when you are.'),
+        ],
+    },
+    {
+        // They asked for a change instead. It needs the owner until the quote is changed, withdrawn or answered again
+        // (client-quote.ts closeQuoteRequests).
+        templateKey: 'client_quote_change',
+        name: 'A change to a quote was asked for',
+        category: 'Assistants',
+        type: 'client_quote_change',
+        title: '{{quote.client}} asked for a change to quote {{quote.number}}',
+        message: '{{quote.title}}: {{quote.detail}}',
+        variables: [
+            v('quote.client', 'Who the quote is for', 'Harbour Bakery'),
+            v('quote.number', 'Quote number', 'QU-004'),
+            v('quote.title', 'What the quote is for', 'Spring menu'),
+            v('quote.detail', 'Who answered and what they wrote', 'Ana answered from the quote’s page. They wrote: Could we leave out the photos? Change it and send it again when you’re ready.'),
+        ],
+    },
+    {
         // A visitor paid on a site's products section (site-shop.ts recordPaidCheckout, from the
         // Connect webhook). The owner is also emailed the order with the delivery address.
         templateKey: 'site_order_received',

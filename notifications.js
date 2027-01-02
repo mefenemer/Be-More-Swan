@@ -298,6 +298,12 @@ window.NotifKit = (function () {
                 window.loadView?.('clients');
             } };
         }
+        if ((notif.type === 'client_quote_answer' || notif.type === 'client_quote_change') && meta.quoteId) {
+            return { label: 'Open quote', run: () => {
+                window._clientsInitial = { place: 'quote', id: Number(meta.quoteId) };
+                window.loadView?.('clients');
+            } };
+        }
         // The person's own email (mailbox-notify.ts): the side-menu Inbox, on that mailbox.
         if (notif.type === 'email_needs_you' || notif.type === 'email_morning_digest') {
             return { label: 'Open Inbox', run: () => {
@@ -496,7 +502,7 @@ window.NotifKit = (function () {
         'subscription_paused', 'assistants_paused_downgrade', 'social_oauth_revoked',
         'instagram_token_refresh_failed', 'integration_alert', 'post_publish_failed', 'post_missed',
         'post_generation_failed', 'task_limit_reached',
-        'client_change_requested',
+        'client_change_requested', 'client_quote_change',
         'task_limit_warning', 'run_budget_suspended', 'run_cost_warning', 'security', 'agent_anomaly',
         'risk_assessment_submitted',
     ]);
@@ -511,7 +517,7 @@ window.NotifKit = (function () {
         'billing_payment_failed', 'missing_stripe_sub', 'stripe_cancelled_but_db_active', 'subscription_paused',
         'tier_mismatch', 'assistants_paused_downgrade',
         'task_limit_reached', 'task_limit_warning',
-        'client_change_requested',
+        'client_change_requested', 'client_quote_change',
         'social_oauth_revoked', 'instagram_token_refresh_failed', 'integration_alert',
         // Issue #191 follow-up: mirrors src/utils/notification-actions.ts's COMPLETION_RESOLVED_TYPES —
         // reinstating is a separate action, so viewing the notification must not resolve it.

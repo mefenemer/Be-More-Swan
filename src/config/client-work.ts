@@ -3,6 +3,7 @@
 // is told. Pure — no database, no clock (callers pass today's date). src/utils/client-work.ts does the work.
 
 import { REPEATS } from './client-repeat';
+import { quoteFigures, quotesToChase, type QuoteRow } from './client-quote';
 
 export const CLIENT_WORK_FLAG = 'client_work';
 
@@ -31,7 +32,9 @@ export interface InvoiceRow { id: number; clientId: number; projectId: number | 
     /** Made and numbered here (client-invoice.ts): only its status can change. */
     issued?: boolean; lines?: unknown; suppliedOn?: string | null; note?: string | null; issuedOn?: string | null;
     emailedAt?: Date | null; emailedTo?: string | null; remindedAt?: Date | null; reminders?: number; cardPayments?: CardPayment[] }
-export interface ClientWork { clients: ClientRow[]; projects: ProjectRow[]; tasks: TaskRow[]; invoices: InvoiceRow[] }
+export interface ClientWork { clients: ClientRow[]; projects: ProjectRow[]; tasks: TaskRow[]; invoices: InvoiceRow[];
+    /** The newest ones, for clients and for people who aren't clients yet. */
+    quotes?: QuoteRow[] }
 
 /** A refused save, said the way the page shows it. */
 export class ClientWorkError extends Error {
@@ -173,9 +176,11 @@ export interface TodayView {
     waiting: TaskRow[];
     /** Invoices ready to send (send date blank or reached), and sent ones past their due date. */
     toSend: InvoiceRow[]; toChase: InvoiceRow[];
+    /** Quotes with a change asked for, and ones unanswered for as long as the business set. */
+    quotesToChange: QuoteRow[]; quotesToChase: QuoteRow[];
 }
 
-export function buildToday(w: Pick<ClientWork, 'tasks' | 'invoices'>, date: string): TodayView {
+export function buildToday(w: Pick<ClientWork, 'tasks' | 'invoices' | 'quotes'>, date: string): TodayView {
     const open = w.tasks.filter((t) => t.status === 'open');
     const mine = open.filter((t) => t.owedBy === 'me' && t.dueDate).sort(byPriority);
     const end = addDays(date, WEEK_DAYS);
@@ -188,6 +193,7 @@ export function buildToday(w: Pick<ClientWork, 'tasks' | 'invoices'>, date: stri
         waiting: open.filter((t) => t.owedBy === 'them').sort(byPriority),
         toSend: w.invoices.filter((i) => i.status === 'to_send' && (!i.sendOn || i.sendOn <= date)).sort(byDue),
         toChase: w.invoices.filter((i) => i.status === 'sent' && !!i.dueDate && i.dueDate < date).sort(byDue),
+        quotesToChange: (w.quotes ?? []).filter((q) => q.status === 'changes'), quotesToChase: quotesToChase(w.quotes ?? [], date),
     };
 }
 
@@ -257,7 +263,8 @@ export function renderClientWorkForMentor(w: ClientWork | null | undefined, date
     const head = 'CLIENTS AND PROJECTS (from the user\'s Clients page; fees and hours are the figures they typed in):';
     if (w === null) return ['', head, '- Can\'t be read just now. Say so if asked; never assume there are none.'];
     const active = w.clients.filter((c) => c.status === 'active');
-    if (!active.length) return ['', head, '- No active clients added yet. They add them on the Clients page in the side menu.'];
+    const quotes = w.quotes?.length ? [`- Quotes, to clients and to people who aren't clients yet: ${quoteFigures(w.quotes, date)}. An unanswered quote isn't income.`] : [];
+    if (!active.length) return ['', head, '- No active clients added yet. They add them on the Clients page in the side menu.', ...quotes];
     const line = (s: string) => s.replace(/[\r\n<>]+/g, ' ').trim();
     const out = ['', head];
     for (const c of active.slice(0, MENTOR_MAX_CLIENTS)) {
@@ -279,6 +286,7 @@ export function renderClientWorkForMentor(w: ClientWork | null | undefined, date
     }
     if (active.length > MENTOR_MAX_CLIENTS) out.push(`- …and ${active.length - MENTOR_MAX_CLIENTS} more active clients not listed here.`);
     out.push(
+        ...quotes,
         'Look across the clients as one business: which work pays best for its hours, where money is waiting, what is stuck, and what depends too much on one client.',
         'Compare hourly figures only between projects with both a fee and hours, and call an unfinished project\'s figure "so far": it falls as more hours are added. "Not recorded" is unknown, never zero. Unless a card for the Clients page is described below, you can\'t change anything on it; say what to change there. Its Advice tab writes suggestions for each project and the whole business.',
     );

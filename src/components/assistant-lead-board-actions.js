@@ -586,6 +586,8 @@
     }
     if ((stage === 'new' || stage === 'to_approve') && !outcome) extras.push(btn('archive', 'Turn down'));
     if (stage === 'emailed' && row?.group === 'outside_app' && record?.approvalStatus === 'scheduled') extras.push(btn('clearchase', 'Clear chase reminder'));
+    // They are interested: a quote on the Clients page (clients.js), where this workspace sends them.
+    if (window._quotesOn && (stage === 'replied' || stage === 'won')) extras.push(btn('quote', 'Send a quote'));
     // Approved and waiting under the 50-a-day limit: it can still be held back before it goes.
     if (stage === 'emailed' && row?.group === 'queued') extras.push(btn('unqueue', 'Don’t send it: back to To approve'));
 
@@ -825,6 +827,11 @@
       panel.draftEdit = { subject: dr.subject || '', body: dr.body || '' };
       panel.editing = true; renderPanel(id, ctx); setTimeout(() => document.getElementById('lbp-body')?.focus(), 0); return; }
     if (key === 'canceledit') { panel.editing = false; panel.draftEdit = null; renderPanel(id, ctx); return; }
+    if (key === 'quote') {
+      const d = rec?.data || {};
+      window._clientsInitial = { place: 'new_quote', person: { company: row.title, name: d.contactName || '', email: panel.thread?.thread?.contactEmail || (window.LeadRecipient?.resolve ? window.LeadRecipient.resolve(d) : row.contactEmail) || '' } };
+      closePanel(ctx); window.loadView?.('clients'); return;
+    }
     if (key === 'copyemail') {
       const dr = rec?.data?.outreachDraft || {};
       const text = `${dr.subject ? `Subject: ${dr.subject}\n\n` : ''}${dr.body || ''}`;
