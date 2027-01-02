@@ -1,7 +1,7 @@
 // src/utils/mail-writer/gmail.ts — Gmail writes for approved Email Assistant actions (see index.ts).
 // Scope: gmail.modify covers send, drafts, labels and trash. Permanent delete is never called.
 
-import type { ReplyTarget } from './index';
+import type { NewEmail, ReplyTarget } from './index';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
@@ -59,6 +59,17 @@ export async function gmailSendReply(token: string, target: ReplyTarget, body: s
 export async function gmailSaveReplyDraft(token: string, target: ReplyTarget, body: string): Promise<{ draftId: string | null }> {
     const out = await gmailPost('/drafts', token, { message: { raw: buildRawReply(target, body), ...(target.threadId ? { threadId: target.threadId } : {}) } });
     return { draftId: typeof out.id === 'string' ? out.id : null };
+}
+
+/** A new email, in no conversation: the same plain-text message, without a thread. */
+const asTarget = (e: NewEmail): ReplyTarget => ({ providerMessageId: '', threadId: null, from: e.from, to: e.to.join(', '), subject: e.subject, inReplyTo: null, references: null });
+
+export const gmailSendNew = (token: string, email: NewEmail, body: string) => gmailSendReply(token, asTarget(email), body);
+export const gmailSaveNewDraft = (token: string, email: NewEmail, body: string) => gmailSaveReplyDraft(token, asTarget(email), body);
+
+/** Read or unread = the UNREAD label off or on. */
+export async function gmailSetRead(token: string, id: string, isRead: boolean): Promise<void> {
+    await gmailPost(`/messages/${encodeURIComponent(id)}/modify`, token, isRead ? { removeLabelIds: ['UNREAD'] } : { addLabelIds: ['UNREAD'] });
 }
 
 /** Archive = take the INBOX label off. The message stays in All Mail; its id doesn't change. */

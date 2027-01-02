@@ -802,3 +802,20 @@ The owner chose the name, then said "go with your recommendations on D2–D12".
       disconnected on staging, with the database checked empty afterwards.
 - [ ] System Map: Google Mail project, Pub/Sub and CASA (fixed yearly cost) added to the registry.
 - [ ] Public pages, `/connections`, pricing and help updated **only once live on prod**.
+
+---
+
+## The side-menu Inbox (2027-01-02, owner's ask from the Clients page)
+
+- **Inbox** in the side menu (`inbox.html`, `inbox.js`), shown where the `email_assistant` flag is on. It doesn't need
+  the Email Assistant hired. It draws the SAME component as the Emails tab (`assistant-mailbox.js`): one mailbox
+  connection, one list, one set of drafts, rules and Undo.
+- New in both places: write a reply by hand (no AI, so private senders too), **New email** to addresses the owner types
+  (up to 10; never from chat, never written by AI), archive or delete one email with Undo, read and unread kept in step
+  with the mailbox both ways, "Dealt with", search, names of attached files.
+- Replying takes an email off "Needs you", here and on the Clients page.
+- With the Clients page on (`client_work`): each email shows its client (matched by address, `clientsByEmail`), a
+  Clients filter, "Add a task" and "Make a client". The Clients page opens an email, or one client's email, in the Inbox.
+- Notifications about email open the Inbox. They are still sent only where an Email Assistant is hired.
+- **Not built:** attaching or opening files, Cc and reply-all, showing formatting and pictures, Sent and older mail
+  (only what has been in the inbox since 14 days before connecting), noticing a reply sent from Gmail or Outlook itself.

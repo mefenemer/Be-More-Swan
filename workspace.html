@@ -3178,6 +3178,8 @@ function formatCurrency(amount, currency) {
       'orders': { file: 'orders.html', title: '| Orders' },
       // Behind the client_work feature flag; the page says so when it is off.
       'clients': { file: 'clients.html', title: '| Clients' },
+      // The person's own email, behind the email_assistant feature flag; the page says so when it is off.
+      'inbox': { file: 'inbox.html', title: '| Inbox' },
       // Email Studio. No sidebar link yet — it gets its entry point from the Newsletter
       // Assistant's detail page when that role goes live (Phase 5). Reachable at ?view=newsletter.
       'newsletter': { file: 'newsletter.html', title: '| Email Studio' },
@@ -3202,6 +3204,7 @@ function formatCurrency(amount, currency) {
       'audience': document.getElementById('nav-audience'),
       'orders': document.getElementById('nav-orders'),
       'clients': document.getElementById('nav-clients'),
+      'inbox': document.getElementById('nav-mail'),
       'calendar': document.getElementById('nav-calendar'),
       'referral': document.getElementById('nav-referral'),
       'partner': document.getElementById('nav-partner'),
@@ -3269,6 +3272,8 @@ function formatCurrency(amount, currency) {
 
     // Clients appears only where the client_work feature flag is on (clients.js asks the server).
     window.bmsClientsNav?.();
+    // Inbox likewise, where the email_assistant flag is on (inbox.js).
+    window.bmsInboxNav?.();
 
     Object.entries(navLinks).forEach(([key, el]) => {
       if (!el) return;
@@ -3501,6 +3506,10 @@ function formatCurrency(amount, currency) {
 
         if (routeKey === 'clients' && typeof window.initClients === 'function') {
           await window.initClients();
+        }
+
+        if (routeKey === 'inbox' && typeof window.initInbox === 'function') {
+          await window.initInbox();
         }
 
         if (routeKey === 'newsletter' && typeof window.initNewsletter === 'function') {
@@ -4313,6 +4322,10 @@ function formatCurrency(amount, currency) {
       // billing view reads this to open Change Plan on the tier they actually asked for.
       // ?view=clients&payments=return — back from Stripe's own set-up: the Invoices tab checks how it went (clients.js).
       if (viewParam === 'clients' && qs.get('payments') === 'return') window._clientsPaymentsReturn = true;
+      // ?view=inbox&mailbox=connected / &mailbox_error=…: back from connecting a mailbox (mailbox-oauth.ts).
+      if (viewParam === 'inbox' && (qs.get('mailbox') || qs.get('mailbox_error'))) {
+        window._mailboxConnectOutcome = { connected: qs.get('mailbox') === 'connected', error: qs.get('mailbox_error') };
+      }
       const changePlanParam = qs.get('changePlan');
       if (viewParam === 'billing' && changePlanParam) window._billingInitialChangePlan = changePlanParam;
       // ?view=assets&tab=bookings — Business Information on a given tab (e.g. back from connecting the
@@ -6437,6 +6450,7 @@ function formatCurrency(amount, currency) {
 <script src="/src/components/assistant-data-hub.js"></script>
 <!-- The Email Assistant's Emails tab (hubTab kind 'mailbox') — the signed-in person's own mailboxes. -->
 <script src="/src/components/assistant-mailbox.js"></script>
+<script src="/inbox.js"></script>
 <!-- The Shopkeeper's Shop tab (hubTab kind 'shop') — Stripe, Delivery & returns, the workspace's orders. -->
 <script src="/src/components/assistant-shop.js"></script>
 <!-- Connections › "Synced actions" — this assistant's Integration Scenario Library recipes,

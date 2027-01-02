@@ -117,6 +117,11 @@ export async function runMailboxSync(db: Db, mailboxId: number): Promise<SyncOut
                     .where(and(eq(mailboxMessages.mailboxId, box.id), eq(mailboxMessages.providerMessageId, m.id)));
                 continue;
             }
+            if (m.readFlagOnly) {
+                await db.update(mailboxMessages).set({ isRead: m.isRead, updatedAt: new Date() })
+                    .where(and(eq(mailboxMessages.mailboxId, box.id), eq(mailboxMessages.providerMessageId, m.id)));
+                continue;
+            }
             await db.insert(mailboxMessages).values({
                 mailboxId: box.id, organisationId: box.organisationId, providerMessageId: m.id, threadId: m.threadId,
                 fromName: m.fromName, fromAddress: m.fromAddress, subject: m.subject, receivedAt: m.receivedAt,

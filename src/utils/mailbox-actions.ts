@@ -17,7 +17,7 @@ import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { mailboxActions, mailboxMessages, organisations } from '../../db/schema';
 import { gatewayGenerate } from '../lib/ai-gateway';
-import { getMailboxAccessToken, type MailboxRow } from './mailboxes';
+import { MailboxError, getMailboxAccessToken, type MailboxRow } from './mailboxes';
 import { readerFor } from './mail-reader';
 import { parseFromHeader } from './mail-reader/gmail';
 import { replySubject, writerFor, type MovedItem, type ReplyTarget } from './mail-writer';
@@ -66,7 +66,22 @@ export function sendableReason(body: string): string | null {
  */
 export function replyRecipient(headers: Readonly<Record<string, string>>, fromAddress: string | null): string | null {
     const replyTo = parseFromHeader(headers['reply-to']).address;
-    return replyTo ?? fromAddress ?? null;
+    return [replyTo, fromAddress].find((a) => a && ADDRESS_RE.test(a)) ?? null;
+}
+
+/** One plain address. Nothing that could start a second recipient, a header or a tag: a Reply-To is a stranger's text. */
+const ADDRESS_RE = /^[^\s@<>"(),;:\\]+@[^\s@<>"(),;:\\]+\.[^\s@<>"(),;:\\]+$/;
+/** Recipients of one new email. This is a person writing to people, not a mailing (that is Email Marketing's job). */
+export const MAX_RECIPIENTS = 10;
+
+/** The addresses typed into To, split on commas, semicolons or spaces. Throws on one that isn't an address. Pure. */
+export function parseRecipients(raw: unknown): string[] {
+    const list = [...new Set(String(raw ?? '').split(/[\s,;]+/).filter(Boolean).map((a) => a.toLowerCase()))];
+    if (!list.length) throw new ActionError(400, 'Add an email address to send to.', 'no_recipient');
+    const bad = list.find((a) => a.length > 254 || !ADDRESS_RE.test(a));
+    if (bad) throw new ActionError(400, `“${bad.slice(0, 80)}” isn’t an email address.`, 'bad_recipient');
+    if (list.length > MAX_RECIPIENTS) throw new ActionError(400, `At most ${MAX_RECIPIENTS} people per email. To write to more, use your Email Marketing Assistant.`, 'too_many');
+    return list;
 }
 
 /** The system prompt for writing a reply. Pure. */
@@ -153,8 +168,7 @@ export async function draftReply(db: Db, box: MailboxRow, messageId: number, mod
     const to = replyRecipient(headers, msg.fromAddress);
     if (!to) throw new ActionError(400, 'This email has no address to reply to.', 'no_recipient');
 
-    const [existing] = await db.select().from(mailboxActions)
-        .where(and(eq(mailboxActions.messageId, msg.id), eq(mailboxActions.kind, 'reply'), eq(mailboxActions.status, 'waiting'))).limit(1);
+    const existing = await openReply(db, msg.id);
     const previous = mode === 'new' ? null : ((existing?.payload as ReplyPayload | undefined)?.body ?? null);
 
     const [org] = await db.select({ name: organisations.name, description: organisations.businessDescription })
@@ -171,15 +185,7 @@ export async function draftReply(db: Db, box: MailboxRow, messageId: number, mod
     const draft = parseReplyDraft(res.text);
     if (!draft) throw new ActionError(502, 'The draft didn\'t come out right. Please try again.', 'bad_draft');
 
-    const payload: ReplyPayload = {
-        to,
-        subject: replySubject(msg.subject),
-        body: draft,
-        threadId: msg.threadId,
-        inReplyTo: headers['message-id'] ?? null,
-        references: headers['references'] ?? null,
-        note: note ?? (existing?.payload as ReplyPayload | undefined)?.note ?? null,
-    };
+    const payload = replyPayload(msg, to, headers, draft, note ?? (existing?.payload as ReplyPayload | undefined)?.note ?? null);
     if (existing) {
         const [row] = await db.update(mailboxActions).set({ payload, updatedAt: new Date() }).where(eq(mailboxActions.id, existing.id)).returning();
         return row;
@@ -188,6 +194,89 @@ export async function draftReply(db: Db, box: MailboxRow, messageId: number, mod
         mailboxId: box.id, organisationId: box.organisationId, userId: box.userId, kind: 'reply', messageId: msg.id, payload,
     }).returning();
     return row;
+}
+
+/** The reply being worked on for an email, if there is one. */
+async function openReply(db: Db, messageId: number): Promise<ActionRow | undefined> {
+    const [a] = await db.select().from(mailboxActions)
+        .where(and(eq(mailboxActions.messageId, messageId), eq(mailboxActions.kind, 'reply'), eq(mailboxActions.status, 'waiting'))).limit(1);
+    return a;
+}
+
+function replyPayload(msg: MessageRow, to: string, headers: Readonly<Record<string, string>>, body: string, note: string | null): ReplyPayload {
+    return {
+        to, subject: replySubject(msg.subject), body, threadId: msg.threadId,
+        inReplyTo: headers['message-id'] ?? null, references: headers['references'] ?? null, note,
+    };
+}
+
+/**
+ * Open an empty reply for the owner to write themselves. No AI sees the email, so a private sender can be
+ * answered this way too. Reopens the one already being worked on.
+ */
+export async function startReply(db: Db, box: MailboxRow, messageId: number): Promise<ActionRow> {
+    const msg = await ownMessage(db, box, messageId);
+    const existing = await openReply(db, msg.id);
+    if (existing) return existing;
+    const reader = readerFor(box.provider);
+    if (!reader) throw new ActionError(400, 'This kind of mailbox can\'t be read.');
+    const headers = await reader.getHeaders(await getMailboxAccessToken(db, box), msg.providerMessageId);
+    const to = replyRecipient(headers, msg.fromAddress);
+    if (!to) throw new ActionError(400, 'This email has no address to reply to.', 'no_recipient');
+    const [row] = await db.insert(mailboxActions).values({
+        mailboxId: box.id, organisationId: box.organisationId, userId: box.userId, kind: 'reply', messageId: msg.id, payload: replyPayload(msg, to, headers, '', null),
+    }).onConflictDoNothing().returning();
+    const open = row ?? await openReply(db, msg.id); // two presses at once: the other one made it
+    if (!open) throw new ActionError(409, 'That reply was just closed. Please try again.', 'race');
+    return open;
+}
+
+/**
+ * Send a new email the owner wrote, to the addresses they typed, or leave it in their mailbox's Drafts.
+ * The Done list keeps who it went to and its subject; the text stays only in their own mailbox.
+ */
+export async function sendNewEmail(db: Db, box: MailboxRow, input: { to: unknown; subject: unknown; body: unknown }, how: 'send' | 'drafts'): Promise<{ to: string[] }> {
+    const to = parseRecipients(input.to);
+    const subject = String(input.subject ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 250);
+    const body = String(input.body ?? '').replace(/\r\n/g, '\n');
+    if (how === 'send' && !subject) throw new ActionError(400, 'Add a subject.', 'not_sendable');
+    const why = how === 'send' ? sendableReason(body) : null;
+    if (why) throw new ActionError(400, why, 'not_sendable');
+    const writer = writerFor(box.provider);
+    if (!writer) throw new ActionError(400, 'This kind of mailbox can\'t send.');
+    const token = await getMailboxAccessToken(db, box);
+    const email = { from: box.address, to, subject };
+    let result;
+    try {
+        result = how === 'send' ? await writer.sendNew(token, email, body) : await writer.saveNewDraft(token, email, body);
+    } catch {
+        throw new ActionError(502, how === 'send' ? 'Your email provider didn\'t confirm it was sent. Check your Sent folder before trying again.' : 'Your email provider didn\'t save the draft. Try again in a moment.', 'provider');
+    }
+    // It has gone: a failed note here must not read as "not sent", or they would send it twice.
+    await db.insert(mailboxActions).values({
+        mailboxId: box.id, organisationId: box.organisationId, userId: box.userId, kind: 'reply', messageId: null,
+        status: how === 'send' ? 'sent' : 'drafted', payload: { to: to.join(', '), subject, isNew: true }, result, actedAt: new Date(),
+    }).catch((err) => console.error('[mailbox-actions] sent, but not listed in Done', { mailboxId: box.id, err: err instanceof Error ? err.message : err }));
+    return { to };
+}
+
+/** Read or unread, in the mailbox first and then in our list. */
+export async function setMessageRead(db: Db, box: MailboxRow, messageId: number, isRead: boolean): Promise<void> {
+    const msg = await ownMessage(db, box, messageId);
+    const writer = writerFor(box.provider);
+    if (!writer) throw new ActionError(400, 'This kind of mailbox can\'t be changed.');
+    try { await writer.setRead(await getMailboxAccessToken(db, box), msg.providerMessageId, isRead); }
+    catch (err) {
+        if (err instanceof MailboxError) throw err;
+        throw new ActionError(502, 'Your email provider didn\'t change it. Try again in a moment.', 'provider');
+    }
+    await db.update(mailboxMessages).set({ isRead, updatedAt: new Date() }).where(eq(mailboxMessages.id, msg.id));
+}
+
+/** The owner has dealt with it: off "Needs you" here, on the Clients page and in the chat. Nothing changes in the mailbox. */
+export async function markDealtWith(db: Db, box: MailboxRow, messageId: number, reason = 'You marked this as dealt with.'): Promise<void> {
+    await db.update(mailboxMessages).set({ priority: 'whenever', reason, updatedAt: new Date() })
+        .where(and(eq(mailboxMessages.id, messageId), eq(mailboxMessages.mailboxId, box.id), inArray(mailboxMessages.priority, ['now', 'today', 'week'])));
 }
 
 async function ownWaitingReply(db: Db, box: MailboxRow, actionId: number): Promise<ActionRow> {
@@ -234,6 +323,7 @@ export async function sendReply(db: Db, box: MailboxRow, actionId: number, body:
             payload, status: how === 'send' ? 'sent' : 'drafted', result, actedAt: new Date(), updatedAt: new Date(),
         }).where(and(eq(mailboxActions.id, a.id), eq(mailboxActions.status, 'waiting'))).returning();
         if (!row) throw new ActionError(409, 'This draft changed while sending. Check your Sent folder before trying again.', 'race');
+        if (how === 'send') await markDealtWith(db, box, msg.id, 'You replied.').catch(() => undefined);
         return row;
     } catch (err) {
         if (err instanceof ActionError) throw err;

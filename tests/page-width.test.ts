@@ -26,7 +26,7 @@ const WIDE = [
     'assistants-directory.html', 'orchestrations-content.html', 'assistant-detail.html',
     'assistant-catalogue.html', 'assets.html', 'notifications.html', 'user-settings.html', 'billing.html',
     'help-content.html', 'my-content.html', 'audience.html', 'orders.html', 'newsletter.html',
-    'referral-content.html', 'partner-content.html',
+    'referral-content.html', 'partner-content.html', 'inbox.html',
 ];
 
 /** The first element in the file (comments and <style> blocks skipped) — the page's outer wrapper. */

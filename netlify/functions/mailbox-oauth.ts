@@ -1,6 +1,7 @@
 // netlify/functions/mailbox-oauth.ts — connect a mailbox to the Email Assistant (docs/email-assistant-plan.md §3).
 //
 //   GET /api/mailbox-oauth/{outlook|gmail}/connect?assistantId=N   → Microsoft / Google consent screen
+//       or ?from=inbox, from the side-menu Inbox
 //   GET /api/mailbox-oauth/{outlook|gmail}/callback                → code → token, mailbox row, first sync
 //
 // Separate from oauth-integrations.ts on purpose: that writes workspace_integrations (one row per
@@ -50,9 +51,11 @@ function decodeState(raw: string): Record<string, string> | null {
 }
 
 /** Where to land afterwards. assistantId is re-validated as a positive integer; nothing else from state is echoed. */
-export function mailboxReturnUrl(assistantId: string | null | undefined, outcome: { ok: true } | { error: string }): string {
+export function mailboxReturnUrl(assistantId: string | null | undefined, outcome: { ok: true } | { error: string }, from?: string | null): string {
     const id = assistantId && /^\d+$/.test(assistantId) && Number(assistantId) > 0 ? assistantId : null;
     const q = 'ok' in outcome ? 'mailbox=connected' : `mailbox_error=${encodeURIComponent(outcome.error)}`;
+    // Started on the side-menu Inbox (?from=inbox): back there.
+    if (from === 'inbox') return `/workspace.html?view=inbox&${q}`;
     // view=assistant-detail is what makes workspace.html open the assistant (and its Emails tab); without
     // it the page showed the Dashboard and the outcome was lost.
     return id ? `/workspace.html?view=assistant-detail&assistantId=${id}&tab=datahub&${q}` : `/integrations.html?${q}`;
@@ -165,18 +168,20 @@ export default withLambda(async (event) => {
         // mutates: a connect start is refused under impersonation, like a POST.
         const ctx = await requireTenant(event, db, { mutates: true });
         const assistantId = event.queryStringParameters?.assistantId ?? null;
-        if ('error' in ctx) return redirect(mailboxReturnUrl(assistantId, { error: 'invalid_session' }));
+        const from = event.queryStringParameters?.from === 'inbox' ? 'inbox' : null;
+        const back = (outcome: { ok: true } | { error: string }) => mailboxReturnUrl(assistantId, outcome, from);
+        if ('error' in ctx) return redirect(back({ error: 'invalid_session' }));
         if (!(await isFeatureEnabled(ctx.organisationId, EMAIL_ASSISTANT_FLAG))) {
-            return redirect(mailboxReturnUrl(assistantId, { error: 'not_available' }));
+            return redirect(back({ error: 'not_available' }));
         }
         const clientId = clientIdFor(provider);
-        if (!clientId) return redirect(mailboxReturnUrl(assistantId, { error: 'not_configured' }));
+        if (!clientId) return redirect(back({ error: 'not_configured' }));
 
         const csrf = randomBytes(32).toString('hex');
         await storeSecret(db as never, `mailbox_csrf:${ctx.userId}:${provider}`, {
             csrf, expiresAt: Date.now() + CSRF_TTL_MS, organisationId: String(ctx.organisationId),
         });
-        const state = encodeState({ userId: String(ctx.userId), provider, csrf, ...(assistantId && /^\d+$/.test(assistantId) ? { assistantId } : {}) });
+        const state = encodeState({ userId: String(ctx.userId), provider, csrf, ...(assistantId && /^\d+$/.test(assistantId) ? { assistantId } : {}), ...(from ? { from } : {}) });
         return redirect(mailboxAuthUrl(provider, clientId, redirectUri, state));
     }
 
@@ -184,27 +189,28 @@ export default withLambda(async (event) => {
         const qp = event.queryStringParameters ?? {};
         const st = qp.state ? decodeState(qp.state) : null;
         const assistantId = st?.assistantId ?? null;
+        const back = (outcome: { ok: true } | { error: string }) => mailboxReturnUrl(assistantId, outcome, st?.from);
         if (qp.error) {
             console.error(`[mailbox-oauth ${provider}] consent returned error=${qp.error}${qp.error_description ? ` (${qp.error_description.slice(0, 200)})` : ''}`);
-            return redirect(mailboxReturnUrl(assistantId, { error: mailboxConsentError(qp.error, qp.error_description) }));
+            return redirect(back({ error: mailboxConsentError(qp.error, qp.error_description) }));
         }
-        if (!qp.code || !st?.userId || !st?.csrf || st.provider !== provider) return redirect(mailboxReturnUrl(assistantId, { error: 'missing_params' }));
+        if (!qp.code || !st?.userId || !st?.csrf || st.provider !== provider) return redirect(back({ error: 'missing_params' }));
 
         // The person finishing must be the person who started: a consent link forwarded to someone
         // else must not attach THEIR mailbox to the starter's account, or the reverse.
         const ctx = await requireTenant(event, db, { mutates: true });
-        if ('error' in ctx || String(ctx.userId) !== st.userId) return redirect(mailboxReturnUrl(assistantId, { error: 'csrf_fail' }));
+        if ('error' in ctx || String(ctx.userId) !== st.userId) return redirect(back({ error: 'csrf_fail' }));
 
         const csrfKey = `mailbox_csrf:${ctx.userId}:${provider}`;
         const stored = await getSecret(db as never, csrfKey).catch(() => null) as { csrf?: string; expiresAt?: number; organisationId?: string } | null;
         await deleteSecret(db as never, csrfKey).catch(() => undefined);
         if (!stored || stored.csrf !== st.csrf || !stored.expiresAt || Date.now() > stored.expiresAt
             || Number(stored.organisationId) !== ctx.organisationId) {
-            return redirect(mailboxReturnUrl(assistantId, { error: 'csrf_fail' }));
+            return redirect(back({ error: 'csrf_fail' }));
         }
 
         const got = await exchangeCode(provider, qp.code, redirectUri);
-        if (typeof got === 'string') return redirect(mailboxReturnUrl(assistantId, { error: got }));
+        if (typeof got === 'string') return redirect(back({ error: got }));
 
         // Reconnecting the same mailbox reuses its row (and its sorted email); a new one gets its own vault key.
         const [existing] = await db.select({ id: mailboxes.id, vaultRefKey: mailboxes.vaultRefKey }).from(mailboxes)
@@ -238,7 +244,7 @@ export default withLambda(async (event) => {
 
         // First sort starts now in the background; the Emails tab shows it filling in.
         await triggerMailboxSync(mailboxId).catch((err) => console.error('[mailbox-oauth] first sync trigger failed', err));
-        return redirect(mailboxReturnUrl(assistantId, { ok: true }));
+        return redirect(back({ ok: true }));
     }
 
     return { statusCode: 404, body: JSON.stringify({ error: 'Unknown action.' }) };

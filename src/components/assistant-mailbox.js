@@ -1,6 +1,9 @@
 /**
- * src/components/assistant-mailbox.js — the Email Assistant's "Emails" tab (docs/email-assistant-plan.md §5.1).
+ * src/components/assistant-mailbox.js — the Email Assistant's "Emails" tab (docs/email-assistant-plan.md §5.1)
+ * and the side-menu Inbox (inbox.html, inbox.js). ONE component on purpose: the same mailbox, drafts, rules and
+ * Done list, so what is done in one place shows in the other.
  *
+ *   window.AssistantMailbox.init({ page: 'inbox', open })                 (inbox.js; open = { mailboxId, messageId, clientId })
  *   window.AssistantMailbox.init({ hub, assistantId, assistantName })   (assistants.js, hubTab kind 'mailbox')
  *   window.AssistantMailbox.refresh()                                     (each time the tab opens)
  *   window.AssistantMailbox.renderReview(container)                       (the Review tab, reviewQueue source 'mailbox')
@@ -13,6 +16,7 @@
  * Phase 2a: draft a reply (edit it; Shorter / Longer / Redraft; Send in the thread or Save to drafts —
  * each after a confirm), clean-up batches (untick any; Archive or Move to trash after a confirm), and a
  * Done list with Undo. Nothing is sent or moved without the owner pressing the button for it.
+ * Where the Clients page is on, each email shows the client it is from, and can become a task or a client.
  * Renders into the Data Hub's own hosts (#datahub-toolbar, #datahub-table-host), which this tab owns.
  */
 (function () {
@@ -26,6 +30,12 @@
     draftText: new Map(),     // action id → the text in the editor (saved on blur, sent as shown)
     cleanupSel: new Map(),    // batch key → Set of message ids still ticked
     cleanupOpen: new Set(),   // batch keys showing their emails
+    inbox: false,             // true on the side-menu Inbox, false on the assistant's Emails tab
+    openAfterLoad: null,      // { mailboxId, messageId, clientId } to show once loaded (from the Clients page or a notification)
+    clientId: null,           // showing one client's email only
+    search: '',
+    compose: null,            // a new email being written: { to, subject, body }
+    files: new Map(),         // message id → { attachments, hasAttachments }
     openDraftsAfterLoad: false, // the Review tab sent the user here to finish a draft
   };
   const GAP_RE = /\[check:[^\]]*\]/gi;
@@ -35,8 +45,13 @@
   const toast = (msg, kind) => (window.showToast
     ? window.showToast(msg, kind === 'error' ? { tone: 'error', icon: '⚠️' } : { icon: '✅' })
     : console.log(msg));
-  const host = () => document.getElementById('datahub-table-host');
-  const bar = () => document.getElementById('datahub-toolbar');
+  const host = () => document.getElementById(state.inbox ? 'inbox-list' : 'datahub-table-host');
+  const bar = () => document.getElementById(state.inbox ? 'inbox-toolbar' : 'datahub-toolbar');
+  /** The Inbox page has its own heading, so its bar holds only the mailbox and the buttons. */
+  const head = ({ chip = '', right = '' } = {}) => (state.inbox
+    ? `<div class="tab-head"><div class="tab-head-left">${chip}</div><div class="tab-head-right">${right}</div></div>`
+    : window._tabHead ? window._tabHead({ title: 'Emails', chip, right }) : '<h2 class="text-lg font-extrabold">Emails</h2>');
+  const clientOf = (m) => (m && m.clientId ? (state.data.clients || []).find((c) => c.id === m.clientId) : null);
 
   const PRIORITY_CHIP = {
     now: 'bg-red-100 text-red-800', today: 'bg-amber-100 text-amber-800', week: 'bg-blue-50 text-blue-800', whenever: 'bg-gray-100 text-gray-600',
@@ -64,7 +79,7 @@
 
   function connectUrl(provider) {
     const p = provider === 'gmail' ? 'gmail' : 'outlook';
-    return `/api/mailbox-oauth/${p}/connect?assistantId=${encodeURIComponent(state.assistantId)}`;
+    return `/api/mailbox-oauth/${p}/connect?${state.inbox ? 'from=inbox' : `assistantId=${encodeURIComponent(state.assistantId)}`}`;
   }
 
   function showConnectOutcome() {
@@ -76,7 +91,7 @@
     const ok = (lifted && lifted.connected) || qp.get('mailbox') === 'connected';
     const err = (lifted && lifted.error) || qp.get('mailbox_error');
     if (!ok && !err) return;
-    if (ok) toast('Mailbox connected. Your Email Assistant is sorting the last 14 days now — it takes a minute or two.');
+    if (ok) toast('Mailbox connected. The last 14 days are being sorted now. It takes a minute or two.');
     else if (window.alertModal) window.alertModal(CONNECT_ERRORS[err] || 'Connecting the mailbox did not work. Please try again.', { title: 'Mailbox not connected' });
     qp.delete('mailbox'); qp.delete('mailbox_error');
     history.replaceState(null, '', `${location.pathname}${qp.toString() ? `?${qp}` : ''}${location.hash}`);
@@ -91,6 +106,18 @@
     if (seq !== state.loadSeq) return false;
     if (!res.ok) throw new Error(data.error || 'Could not load your email.');
     state.data = data;
+    // Asked to show one email or one client's: open the mailbox it is in.
+    const ask = state.openAfterLoad; state.openAfterLoad = null;
+    if (ask) {
+      const found = (data.messages || []).find((m) => (ask.messageId ? m.id === ask.messageId : ask.clientId && m.clientId === ask.clientId));
+      state.mailboxId = found ? found.mailboxId : ask.mailboxId || state.mailboxId;
+      if (ask.clientId) { state.clientId = ask.clientId; state.pill = 'all'; }
+      if (ask.messageId) {
+        if (found) { state.open.add(found.id); state.pill = found.priority === 'now' || found.priority === 'today' ? 'needs' : 'all'; state.showId = found.id; loadBody(found.id).then(() => markRead(found.id, true)); }
+        else toast('That email is no longer in your inbox.');
+      }
+    }
+    window.bmsInboxBadge?.((data.stats || {}).needsYou);
     if (!state.mailboxId && data.mailboxes && data.mailboxes[0]) state.mailboxId = data.mailboxes[0].id;
     if (state.mailboxId && !(data.mailboxes || []).some((m) => m.id === state.mailboxId)) state.mailboxId = data.mailboxes[0]?.id ?? null;
     // Everything below is per mailbox: start from nothing, so a failed read never shows another mailbox's
@@ -124,7 +151,7 @@
   function privacyNote() {
     return `<p class="text-xs text-gray-600 leading-relaxed">Only you can see this mailbox in Be More Swan — not your workspace's owner or admins.
       We keep each email's sender, subject, date and our one-line summary. We don't keep the text of your emails or any attachments:
-      we fetch an email's text from your mailbox when you open it or when it's being sorted. Nothing is sent, moved or deleted unless you press the button for it; we add a "Swan" label showing each email's category, which you can turn off.</p>`;
+      we fetch an email's text from your mailbox when you open it or when it's being sorted. Opening one marks it as read in your mailbox too. Nothing is sent, moved or deleted unless you press the button for it; we add a "Swan" label showing each email's category, which you can turn off.</p>`;
   }
 
   // Connect buttons for each provider this site can connect (mailboxes.ts `providers`). Used by the first
@@ -137,11 +164,11 @@
   }
 
   function renderConnect() {
-    bar().innerHTML = window._tabHead ? window._tabHead({ title: 'Emails' }) : '<h2 class="text-lg font-extrabold">Emails</h2>';
+    bar().innerHTML = head();
     host().innerHTML = `
       <div class="tab-card p-6 max-w-2xl space-y-4">
         <h3 class="text-base font-bold text-gray-900">Connect your business mailbox</h3>
-        <p class="text-sm text-gray-700">Your Email Assistant reads your inbox, puts each email in a category, says what needs you today, and sums each one up in a line.</p>
+        <p class="text-sm text-gray-700">${state.inbox ? 'Read, answer and tidy your email here instead of going to your own inbox. Each email is put in a category and summed up in a line, and what needs you today comes first.' : 'Your Email Assistant reads your inbox, puts each email in a category, says what needs you today, and sums each one up in a line.'}</p>
         ${privacyNote()}
         <div class="flex flex-wrap items-center gap-3">
           ${connectButtons()}
@@ -150,12 +177,12 @@
   }
 
   function renderUnavailable() {
-    bar().innerHTML = window._tabHead ? window._tabHead({ title: 'Emails' }) : '';
-    host().innerHTML = '<div class="tab-card p-6 text-sm text-gray-700">The Email Assistant is not switched on for this workspace yet.</div>';
+    bar().innerHTML = head();
+    host().innerHTML = `<div class="tab-card p-6 text-sm text-gray-700">${state.inbox ? 'Email isn’t switched on for this workspace yet.' : 'The Email Assistant is not switched on for this workspace yet.'}</div>`;
   }
 
   function messagesFor(mailboxId) {
-    return (state.data.messages || []).filter((m) => m.mailboxId === mailboxId);
+    return (state.data.messages || []).filter((m) => m.mailboxId === mailboxId && (!state.clientId || m.clientId === state.clientId));
   }
 
   function pillDefs(msgs) {
@@ -169,6 +196,7 @@
       { key: 'drafts', label: 'Drafts', n: drafts, waiting: true },
       ...(toClear ? [{ key: 'cleanup', label: 'Clean-up', n: toClear }] : []),
       { key: 'all', label: 'All', n: msgs.length },
+      ...(state.data.clients && !state.clientId ? [{ key: 'clients', label: 'Clients', n: count((m) => m.clientId) }] : []),
       // Only categories that hold email: ten empty pills would bury the list, worst of all on a phone.
       ...cats.map((c) => ({ key: `cat:${c.key}`, label: c.label, n: count((m) => m.category === c.key) })).filter((p) => p.n > 0),
       ...(count((m) => m.sortedBy === 'pending') ? [{ key: 'pending', label: 'Being sorted', n: count((m) => m.sortedBy === 'pending') }] : []),
@@ -179,6 +207,7 @@
   function filtered(msgs) {
     if (state.pill === 'needs') return msgs.filter((m) => m.priority === 'now' || m.priority === 'today')
       .sort((a, b) => (a.priority === b.priority ? 0 : a.priority === 'now' ? -1 : 1));
+    if (state.pill === 'clients') return msgs.filter((m) => m.clientId);
     if (state.pill === 'pending') return msgs.filter((m) => m.sortedBy === 'pending');
     if (state.pill === 'drafts') return msgs.filter((m) => waitingReplyFor(m.id));
     if (state.pill.startsWith('cat:')) return msgs.filter((m) => m.category === state.pill.slice(4));
@@ -206,6 +235,7 @@
             <span class="ml-auto shrink-0 text-xs text-gray-500">${esc(when(m.receivedAt))}</span>
           </span>
           <span class="block truncate text-sm text-gray-800">${esc(m.subject || '(no subject)')}</span>
+          ${clientOf(m) ? `<span class="inline-flex px-2 py-0.5 mt-0.5 text-[11px] font-semibold rounded-full bg-gray-100 text-gray-700">Client: ${esc(clientOf(m).name)}</span>` : ''}
           ${m.summary ? `<span class="block text-xs text-gray-600 mt-0.5">${esc(m.summary)}</span>` : ''}
           ${m.reason && (m.priority === 'now' || m.priority === 'today') ? `<span class="block text-[11px] text-amber-700 mt-0.5">${esc(m.reason)}</span>` : ''}
         </button>
@@ -214,6 +244,15 @@
       ${open ? `<div class="px-4 pb-4 space-y-2">
         <div class="sm:hidden">${select}</div>
         <div class="text-sm text-gray-800 whitespace-pre-wrap break-words bg-gray-50 border border-gray-100 rounded-lg p-3 max-h-64 overflow-y-auto">${body == null ? `Fetching this email from ${esc(prov)}…` : esc(body)}</div>
+        ${filesHtml(m, prov)}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="archive" data-mbx-msg="${m.id}">Archive</button>
+          <button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-move="trash" data-mbx-msg="${m.id}">Delete</button>
+          ${m.priority === 'now' || m.priority === 'today' ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-dealt="${m.id}">Dealt with</button>` : ''}
+          ${m.isRead ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-unread="${m.id}">Mark as unread</button>` : ''}
+          ${state.data.clients ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-task="${m.id}">Add a task</button>
+          ${clientOf(m) ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-client="${m.clientId}">Open client</button>` : m.fromAddress && window.ClientLink ? `<button type="button" class="btn-secondary border px-3 py-1.5 text-xs font-bold rounded-lg" data-mbx-makeclient="${m.id}">Make a client</button>` : ''}` : ''}
+        </div>
         <div class="flex flex-wrap gap-3 text-xs">
           ${m.webLink ? `<a class="tab-link" href="${esc(m.webLink)}" target="_blank" rel="noopener noreferrer">Open in ${esc(prov)}</a>` : ''}
           ${m.fromAddress && m.category !== 'private' ? `<button type="button" class="tab-link" data-mbx-private="${esc(m.fromAddress)}">Keep this sender private</button>` : ''}
@@ -225,16 +264,26 @@
     </li>`;
   }
 
+  function filesHtml(m, prov) {
+    const f = state.files.get(m.id);
+    if (!f || !f.hasAttachments) return '';
+    const names = (f.attachments || []).map(esc).join(', ');
+    return `<p class="text-xs text-gray-600">${names ? `Attached: ${names}.` : 'This email has something attached.'} ${m.webLink ? `Open the email in ${esc(prov)} to see ${(f.attachments || []).length > 1 ? 'them' : 'it'}.` : ''}</p>`;
+  }
+
   /** The reply area under an opened email: a draft to edit, or the button that writes one. */
   function replyHtml(m, prov) {
-    if (m.category === 'private') return '<p class="text-xs text-gray-500">This sender is private, so their email is never sent to AI — reply in your mail app.</p>';
     const a = waitingReplyFor(m.id);
+    const noAi = m.category === 'private';
+    const write = `<button type="button" class="btn-secondary border px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-write="${m.id}">Write a reply</button>`;
+    if (!a && noAi) return `<div class="flex flex-wrap items-center gap-2 pt-1">${write}<p class="text-xs text-gray-500">This sender is private, so their email is never sent to AI and no draft can be written for you.</p></div>`;
     if (state.drafting.has(m.id)) return '<p class="text-sm text-gray-600">Writing a draft…</p>';
     if (!a) {
       return `<div class="flex flex-wrap items-center gap-2 pt-1">
         <label class="sr-only" for="mbx-note-${m.id}">What should the reply say?</label>
         <input id="mbx-note-${m.id}" data-mbx-note="${m.id}" type="text" placeholder="What should it say? (optional)" class="flex-1 min-w-0 text-sm border border-gray-200 rounded-lg px-3 py-1.5" style="min-width:12rem">
         <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-draftnew="${m.id}">Draft a reply</button>
+        ${write}
       </div>`;
     }
     const text = draftTextOf(a);
@@ -247,12 +296,31 @@
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg disabled:opacity-40" data-mbx-send="${a.id}" data-mbx-msg="${m.id}" ${gaps.length ? 'disabled' : ''}>Send</button>
         <button type="button" class="btn-secondary border px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-savedraft="${a.id}" data-mbx-msg="${m.id}">Save to ${esc(prov)} drafts</button>
-        <button type="button" class="tab-link" data-mbx-redraft="shorter" data-mbx-msg="${m.id}">Shorter</button>
-        <button type="button" class="tab-link" data-mbx-redraft="longer" data-mbx-msg="${m.id}">Longer</button>
-        <button type="button" class="tab-link" data-mbx-redraft="redraft" data-mbx-msg="${m.id}">Redraft</button>
+        ${noAi ? '' : ['shorter', 'longer', 'redraft'].map((k) => `<button type="button" class="tab-link" data-mbx-redraft="${k}" data-mbx-msg="${m.id}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}
         <button type="button" class="tab-link" style="color:#6b7280" data-mbx-dismiss="${a.id}">Throw away</button>
       </div>
     </div>`;
+  }
+
+  /** A new email: written here, sent from their own mailbox. Kept in this page's memory until then. */
+  function composeHtml(prov) {
+    const c = state.compose;
+    if (!c) return '';
+    const known = (state.data.clients || []).filter((x) => x.email);
+    const field = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mt-1 font-normal bg-white';
+    return `<form class="tab-card p-5 mb-3 space-y-3" data-mbx-compose>
+      <h3 class="text-base font-bold text-gray-900">New email</h3>
+      <label class="block text-xs font-bold text-gray-700">To<input name="to" type="text" inputmode="email" autocomplete="off" ${known.length ? 'list="mbx-people"' : ''} value="${esc(c.to)}" class="${field}"></label>
+      ${known.length ? `<datalist id="mbx-people">${known.map((x) => `<option value="${esc(x.email)}">${esc(x.name)}</option>`).join('')}</datalist>` : ''}
+      <label class="block text-xs font-bold text-gray-700">Subject<input name="subject" type="text" maxlength="250" value="${esc(c.subject)}" class="${field}"></label>
+      <label class="block text-xs font-bold text-gray-700">Message<textarea name="body" rows="8" class="${field}">${esc(c.body)}</textarea></label>
+      <p class="text-xs text-gray-500">Goes from your own ${esc(prov)} mailbox when you press Send. Files can't be attached here yet: save it to your drafts and add them in ${esc(prov)}.</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-sendnew="send">Send</button>
+        <button type="button" class="btn-secondary border px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-sendnew="drafts">Save to ${esc(prov)} drafts</button>
+        <button type="button" class="tab-link" style="color:#6b7280" data-mbx-composeclose>Cancel</button>
+      </div>
+    </form>`;
   }
 
   function cleanupHtml() {
@@ -290,12 +358,13 @@
     return `<ul class="mt-2">${done.map((a) => {
       let text = '';
       if (a.kind === 'reply') {
-        text = a.status === 'sent' ? `Replied to ${esc(a.to)} — ${esc(a.subject)}`
-          : a.status === 'drafted' ? `Saved a reply to ${esc(a.to)} in your drafts — ${esc(a.subject)}`
+        text = a.status === 'sent' ? `${a.isNew ? 'Emailed' : 'Replied to'} ${esc(a.to)} — ${esc(a.subject)}`
+          : a.status === 'drafted' ? `Saved ${a.isNew ? 'an email' : 'a reply'} to ${esc(a.to)} in your drafts — ${esc(a.subject)}`
           : a.status === 'dismissed' ? `Threw away a draft to ${esc(a.to)}` : `Reply to ${esc(a.to)}: ${esc((a.result && a.result.error) || a.status)}`;
       } else {
         const verb = a.op === 'trash' ? 'moved to trash' : 'archived';
-        text = a.status === 'undone' ? `${esc(a.label)}: put back in your inbox`
+        text = a.email && a.status !== 'failed' ? `${esc(a.email)} (${a.status === 'undone' ? 'put back in your inbox' : verb})`
+          : a.status === 'undone' ? `${esc(a.label)}: put back in your inbox`
           : a.status === 'failed' ? `${esc(a.label)}: nothing could be ${verb}`
           : `${esc(a.label)}: ${a.count} ${verb}${a.failed ? ` (${a.failed} could not be)` : ''}`;
       }
@@ -308,7 +377,24 @@
     }).join('')}</ul>`;
   }
 
+  /** The emails on show, or what the chosen pill shows instead. Apart from render(), so typing a search keeps its box. */
+  function contentHtml(msgs) {
+    if (state.pill === 'cleanup') return cleanupHtml();
+    if (state.pill === 'done') return doneHtml();
+    const q = state.search.trim().toLowerCase();
+    const list = filtered(msgs).filter((m) => !q || [m.fromName, m.fromAddress, m.subject, m.summary, (clientOf(m) || {}).name].some((x) => String(x || '').toLowerCase().includes(q)));
+    if (list.length) return `<ul class="mt-2">${list.map(rowHtml).join('')}</ul>`;
+    const only = state.clientId && (state.data.clients || []).find((c) => c.id === state.clientId);
+    const empty = q ? 'No emails match that here. Older email is in your own mailbox.'
+      : only && !msgs.length ? `No emails from ${esc(only.name)} in this inbox. They are matched by the email address saved for the client.`
+      : state.pill === 'needs' ? 'Nothing needs you right now. 🎉'
+      : state.pill === 'drafts' ? 'No drafts. Open an email and press "Draft a reply".'
+      : msgs.length ? 'No emails here.' : 'No emails yet — your first sort is on its way.';
+    return `<p class="px-4 py-8 text-sm text-gray-600 text-center">${empty}</p>`;
+  }
+
   function render() {
+    if (!host() || !bar()) return; // they have gone to another page
     const d = state.data;
     if (!d || !d.available) return renderUnavailable();
     if (!(d.mailboxes || []).length) return renderConnect();
@@ -319,11 +405,12 @@
       : `<span class="tab-head-chip" style="background:#fee2e2;color:#991b1b">${esc(box.address)} — needs reconnecting</span>`;
     const isOwner = !d.access || d.access === 'owner';
     const right = isOwner ? [
+      '<button type="button" data-mbx-new class="tab-head-new btn-primary px-4 py-2 text-sm font-bold rounded-lg">New email</button>',
       window._tabSecBtn ? window._tabSecBtn('Refresh', 'data-mbx-refresh') : '',
       window._tabSecBtn ? window._tabSecBtn('Private senders', 'data-mbx-privlist') : '',
       window._tabSecBtn ? window._tabSecBtn('Add another mailbox', `data-mbx-add aria-expanded="${state.addOpen}"`) : '',
     ].join('') : '';
-    bar().innerHTML = window._tabHead ? window._tabHead({ title: 'Emails', chip: statusChip, right }) : '';
+    bar().innerHTML = head({ chip: statusChip, right });
     if (!isOwner) {
       host().innerHTML = `<div class="tab-card p-6 text-sm text-gray-700">Support view: email is only shown to the mailbox's owner, never here.
         ${Number(box.total) || 0} emails sorted, ${Number(box.needsYou) || 0} waiting for them.</div>`;
@@ -331,18 +418,12 @@
     }
     const pills = pillDefs(msgs);
     if (!pills.some((p) => p.key === state.pill)) state.pill = 'needs';
-    const list = filtered(msgs);
     const lastRead = box.lastSyncAt ? `Last read ${when(box.lastSyncAt)}.` : 'Reading your inbox for the first time…';
     const problem = box.status !== 'active'
       ? `<div class="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">${esc(providerName(box.provider))} asked for this mailbox to be connected again. <a class="font-bold underline" href="${esc(connectUrl(box.provider))}">Reconnect</a></div>`
       : box.lastError ? `<p class="tab-help text-amber-700">${esc(box.lastError)}</p>` : '';
-    const empty = state.pill === 'needs'
-      ? 'Nothing needs you right now. 🎉'
-      : state.pill === 'drafts' ? 'No drafts. Open an email and press "Draft a reply".'
-      : msgs.length ? 'No emails here.' : 'No emails yet — your first sort is on its way.';
-    const content = state.pill === 'cleanup' ? cleanupHtml()
-      : state.pill === 'done' ? doneHtml()
-      : list.length ? `<ul class="mt-2">${list.map(rowHtml).join('')}</ul>` : `<p class="px-4 py-8 text-sm text-gray-600 text-center">${empty}</p>`;
+    const only = state.clientId && (d.clients || []).find((c) => c.id === state.clientId);
+    const onlyBar = only ? `<div class="flex flex-wrap items-center gap-3 mb-3 text-sm text-gray-800"><span class="font-bold">Emails from ${esc(only.name)}</span><button type="button" class="tab-link" data-mbx-everyone>Show all email</button></div>` : '';
     // Several mailboxes: pick which one this tab shows. One mailbox: no picker.
     const many = d.mailboxes.length > 1;
     const switcher = many ? `
@@ -358,7 +439,7 @@
         <p class="text-sm text-gray-700">Connect another inbox you work from. Each mailbox is sorted on its own, and you switch between them here.</p>
         <div class="flex flex-wrap items-center gap-3">${connectButtons()}</div>
       </div>` : '';
-    host().innerHTML = `${switcher}${addPanel}
+    host().innerHTML = `${switcher}${addPanel}${composeHtml(providerName(box.provider))}${onlyBar}
       <div class="tab-card">
         <div class="tab-pillbar">
           <div class="stage-pills" role="tablist" aria-label="Email categories">
@@ -372,7 +453,8 @@
         </div>
         <p class="tab-help">${esc(lastRead)} Nothing in your ${esc(providerName(box.provider))} mailbox is sent, moved or deleted unless you press the button for it (or set a rule)${state.labelsOn ? `; each email gets a "Swan" ${box.provider === 'gmail' ? 'label' : 'category'} showing where it was sorted` : ''}.</p>
         ${problem}
-        ${content}
+        ${['cleanup', 'done'].includes(state.pill) ? '' : `<div class="px-4 pt-3"><label class="sr-only" for="mbx-search">Search these emails</label><input id="mbx-search" data-mbx-search type="search" value="${esc(state.search)}" placeholder="Search by name, address or subject" class="w-full sm:w-80 text-sm border border-gray-200 rounded-lg px-3 py-1.5"></div>`}
+        <div data-mbx-content>${contentHtml(msgs)}</div>
       </div>`;
   }
 
@@ -388,6 +470,77 @@
     state.open.add(id); render();
     // Kept in this page's memory only, for this visit.
     await loadBody(id);
+    await markRead(id, true);
+  }
+
+  /** Read here is read in their mailbox too. Quiet when opening: the email is on screen either way. */
+  async function markRead(id, isRead) {
+    const m = (state.data.messages || []).find((x) => x.id === id);
+    if (!m || m.isRead === isRead) return;
+    try { await post({ action: 'mark_read', mailboxId: m.mailboxId, messageId: id, isRead }); m.isRead = isRead; render(); }
+    catch (err) { if (!isRead) toast(err.message, 'error'); }
+  }
+
+  /** Archive or delete one email. No question first: it is one email, and Undo is on the message and in Done. */
+  async function moveOne(id, op) {
+    const mailboxId = state.mailboxId;
+    state.busy = true;
+    try {
+      const out = await post({ action: 'cleanup', mailboxId, op, label: 'One email', messageIds: [id] });
+      if (!out.moved) throw new Error('Your email provider didn’t move it. Try again in a moment.');
+      state.open.delete(id);
+      const done = op === 'trash' ? 'Moved to trash.' : 'Archived.';
+      const undo = async () => { try { toast(await undoAll(out.actionId, mailboxId)); await refresh(); } catch (err) { toast(err.message, 'error'); } };
+      if (window.showToast) window.showToast(done, { icon: '✅', action: { label: 'Undo', onClick: undo } });
+      await refresh();
+    } catch (err) { toast(err.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  async function startReply(id) {
+    state.busy = true;
+    try {
+      const out = await post({ action: 'start_reply', mailboxId: state.mailboxId, messageId: id });
+      await refresh();
+      host()?.querySelector?.(`[data-mbx-draft="${out.actionId}"]`)?.focus();
+    } catch (err) { toast(err.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  async function sendNew(how) {
+    const c = state.compose;
+    const box = (state.data.mailboxes || []).find((m) => m.id === state.mailboxId);
+    if (!c || !box) return;
+    if (how === 'send') {
+      if (!c.to.trim() || !c.subject.trim() || !c.body.trim()) { toast('Fill in who it’s to, the subject and the message first.', 'error'); return; }
+      const ok = await window.confirmModal(`Send this email to ${esc(c.to.trim())}? It goes from ${esc(box.address)}.`, { title: 'Send email', confirmLabel: 'Send', tone: 'primary' });
+      if (!ok) return;
+    }
+    state.busy = true;
+    try {
+      const out = await post({ action: 'send_new', mailboxId: box.id, to: c.to, subject: c.subject, body: c.body, how });
+      state.compose = null; toast(out.message); await refresh();
+    } catch (err) { toast(err.message, 'error'); }
+    finally { state.busy = false; }
+  }
+
+  /** A task on the Clients page, from this email. They see and edit the words first, because a team can see tasks. */
+  async function addTask(id) {
+    const m = (state.data.messages || []).find((x) => x.id === id);
+    if (!m) return;
+    const c = clientOf(m);
+    const title = await window.promptModal(`It goes on your Clients page${c ? `, under ${esc(c.name)}` : ''}. Anyone in your workspace can see it there.`,
+      { title: 'Add a task', inputLabel: 'What needs doing?', value: `${/^re:/i.test(m.subject || '') ? '' : 'Reply: '}${m.subject || ''}`.trim(), confirmLabel: 'Add task', required: true });
+    if (!title || !title.trim()) return;
+    try {
+      const r = await fetch('/.netlify/functions/client-work', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save_task', title: title.trim().slice(0, 500), owedBy: 'me', priority: 'normal', ...(c ? { clientId: c.id } : {}) }) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error || 'The task wasn’t added. Please try again.');
+      window._calForget?.();
+      const open = () => { window._clientsInitial = { kind: 'task', id: out.id }; window.loadView?.('clients'); };
+      window.showToast?.('Task added.', { icon: '✅', ...(out.id ? { action: { label: 'Open task', onClick: open } } : {}) });
+    } catch (err) { toast(err.message, 'error'); }
   }
 
   async function loadBody(id) {
@@ -395,6 +548,7 @@
     try {
       const res = await fetch(`${API}?mailboxId=${encodeURIComponent(state.mailboxId)}&messageId=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
       const data = await res.json().catch(() => ({}));
+      if (res.ok) state.files.set(id, { attachments: data.attachments || [], hasAttachments: !!data.hasAttachments });
       state.bodies.set(id, res.ok ? (data.text || '(This email has no text.)') : (data.error || 'Could not fetch this email.'));
     } catch { state.bodies.set(id, 'Could not fetch this email.'); }
     render();
@@ -428,7 +582,7 @@
     if (how === 'send') {
       if (gapsIn(text).length) { toast('Fill in the parts marked [check: …] first.', 'error'); return; }
       const ok = window.confirmModal
-        ? await window.confirmModal(`Send this reply to ${a.to}? It goes from your ${prov} mailbox, in the same conversation.`, { title: 'Send reply', confirmLabel: 'Send', tone: 'primary' })
+        ? await window.confirmModal(`Send this reply to ${esc(a.to)}? It goes from your ${prov} mailbox, in the same conversation.`, { title: 'Send reply', confirmLabel: 'Send', tone: 'primary' })
         : window.confirm(`Send this reply to ${a.to}?`);
       if (!ok) return;
     }
@@ -443,10 +597,10 @@
   }
 
   /** Undo a whole clean-up: the server puts back a chunk per call, so call until none remain (or one call puts none back). */
-  async function undoAll(actionId) {
+  async function undoAll(actionId, mailboxId = state.mailboxId) {
     let restored = 0; let failed = 0;
     for (let guard = 0; guard < 50; guard++) {
-      const out = await post({ action: 'undo_cleanup', mailboxId: state.mailboxId, actionId });
+      const out = await post({ action: 'undo_cleanup', mailboxId, actionId });
       restored += out.restored || 0; failed = out.failed || 0;
       if (!out.remaining || !out.restored) break;
     }
@@ -486,7 +640,7 @@
   /** Save an archive rule for a sender, after the owner chooses the days (rules archive, never delete). */
   async function addRule(address) {
     const domain = address.includes('@') ? `@${address.split('@').pop()}` : address;
-    const msg = `Archive email from ${address} (or type ${domain} for everyone at that domain) once it's this many days old. It's moved out of your inbox, never deleted, and anything that needs you stays. Each run can be undone from Done.`;
+    const msg = `Archive email from ${esc(address)} (or type ${esc(domain)} for everyone at that domain) once it's this many days old. It's moved out of your inbox, never deleted, and anything that needs you stays. Each run can be undone from Done.`;
     const answer = window.promptModal ? await window.promptModal(msg, { title: 'Archive rule', placeholder: '7', inputLabel: 'Days (0 = as it arrives)', confirmLabel: 'Save rule' }) : window.prompt(msg, '7');
     if (answer == null || String(answer).trim() === '') return;
     let match = address; let days = String(answer).trim();
@@ -544,8 +698,31 @@
     if (!root || root.dataset.mbxBound) return;
     root.dataset.mbxBound = '1';
     const onClick = async (e) => {
-      const t = e.target.closest('[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add]');
+      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add]');
       if (!t || state.busy) return;
+      if (t.hasAttribute('data-mbx-new')) { state.compose = state.compose || { to: '', subject: '', body: '' }; render(); host().querySelector?.('[data-mbx-compose] [name=to]')?.focus(); return; }
+      if (t.hasAttribute('data-mbx-composeclose')) {
+        const c = state.compose;
+        if (c && c.body.trim() && !(await window.confirmModal('What you have written will be lost.', { title: 'Throw this email away?', confirmLabel: 'Throw away', tone: 'destructive' }))) return;
+        state.compose = null; render(); return;
+      }
+      if (t.dataset.mbxSendnew) { await sendNew(t.dataset.mbxSendnew); return; }
+      if (t.dataset.mbxWrite) { await startReply(Number(t.dataset.mbxWrite)); return; }
+      if (t.dataset.mbxMove) { await moveOne(Number(t.dataset.mbxMsg), t.dataset.mbxMove); return; }
+      if (t.dataset.mbxUnread) { await markRead(Number(t.dataset.mbxUnread), false); return; }
+      if (t.dataset.mbxDealt) {
+        try { const out = await post({ action: 'dealt_with', mailboxId: state.mailboxId, messageId: Number(t.dataset.mbxDealt) }); state.open.delete(Number(t.dataset.mbxDealt)); toast(out.message); await refresh(); }
+        catch (err) { toast(err.message, 'error'); }
+        return;
+      }
+      if (t.dataset.mbxTask) { await addTask(Number(t.dataset.mbxTask)); return; }
+      if (t.dataset.mbxClient) { window._clientsInitial = { kind: 'client', id: Number(t.dataset.mbxClient) }; window.loadView?.('clients'); return; }
+      if (t.dataset.mbxMakeclient) {
+        const m = (state.data.messages || []).find((x) => x.id === Number(t.dataset.mbxMakeclient));
+        if (m) window.ClientLink.fromPerson({ name: m.fromName || '', email: m.fromAddress }, () => refresh());
+        return;
+      }
+      if (t.hasAttribute('data-mbx-everyone')) { state.clientId = null; state.pill = 'needs'; render(); return; }
       if (t.dataset.mbxPill) {
         state.pill = t.dataset.mbxPill;
         // In Drafts, every draft is open and editable straight away.
@@ -611,7 +788,15 @@
     root.addEventListener('click', onClick);
     top?.addEventListener('click', onClick);
     // The draft editor: keep the text as typed; save it when the box loses focus.
+    root.addEventListener('submit', (e) => { e.preventDefault(); }); // Enter in To or Subject never sends
     root.addEventListener('input', (e) => {
+      const box = e.target.closest('[data-mbx-compose]');
+      if (box && state.compose) { state.compose[e.target.name] = e.target.value; return; }
+      if (e.target.closest('[data-mbx-search]')) {
+        state.search = e.target.value;
+        root.querySelector('[data-mbx-content]').innerHTML = contentHtml(messagesFor(state.mailboxId));
+        return;
+      }
       const ta = e.target.closest('[data-mbx-draft]');
       if (!ta) return;
       const id = Number(ta.dataset.mbxDraft);
@@ -636,7 +821,7 @@
         // A clean-up or undo is running chunk by chunk against state.mailboxId: finish it on this mailbox first.
         if (state.busy) { sw.value = String(state.mailboxId); toast('Please wait until the current action finishes.'); return; }
         // Drafts, clean-up and rules are per mailbox (actions=1 is fetched for the selected one), so reload.
-        state.mailboxId = Number(sw.value); state.pill = 'needs'; state.addOpen = false;
+        state.mailboxId = Number(sw.value); state.pill = state.clientId ? 'all' : 'needs'; state.addOpen = false;
         state.open.clear(); state.bodies.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear();
         await refresh(); return;
       }
@@ -782,23 +967,26 @@
   }
 
   async function refresh() {
-    if (!state.assistantId || !host()) return;
+    if (!host() || (!state.inbox && !state.assistantId)) return;
     // The page is a single-page app: after leaving the Email Assistant for another assistant, this
     // module must not paint over that assistant's Data Hub.
     const current = window._detailCurrentData;
-    if (current && Number(current.id) !== Number(state.assistantId)) { state.assistantId = null; return; }
+    if (!state.inbox && current && Number(current.id) !== Number(state.assistantId)) { state.assistantId = null; return; }
     try {
       // false: a newer load owns the screen, so this one draws nothing (review of #922).
       if (await load() === false) return;
       if (state.openDraftsAfterLoad) { state.openDraftsAfterLoad = false; openWaitingDrafts(); }
       render();
+      if (state.showId) { host()?.querySelector?.(`[data-mbx-row="${state.showId}"]`)?.scrollIntoView({ block: 'center' }); state.showId = null; }
     }
-    catch (err) { host().innerHTML = `<div class="bg-red-50 border border-red-200 rounded-2xl p-6 text-sm font-semibold text-red-700">${esc(err.message)}</div>`; }
+    catch (err) { if (host()) host().innerHTML = `<div class="bg-red-50 border border-red-200 rounded-2xl p-6 text-sm font-semibold text-red-700">${esc(err.message)}</div>`; }
   }
 
-  async function init({ assistantId }) {
-    if (!assistantId) return;
-    state.assistantId = assistantId;
+  async function init({ assistantId, page, open }) {
+    if (!assistantId && page !== 'inbox') return;
+    state.inbox = page === 'inbox';
+    state.assistantId = assistantId || null;
+    state.openAfterLoad = open || null; state.clientId = null; state.search = ''; state.files.clear();
     state.pill = 'needs'; state.open.clear(); state.bodies.clear(); state.mailboxId = null; state.addOpen = false;
     state.draftText.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear(); state.drafting.clear();
     if (host()) host().innerHTML = '<p class="text-sm text-gray-500">Loading…</p>';
@@ -807,5 +995,14 @@
     await refresh();
   }
 
-  window.AssistantMailbox = { init, refresh, renderReview, reviewSummary, _test: { pillDefs, filtered, esc, gapsIn, reviewHtml } };
+  /** For inbox.js: is anything open or half-written that redrawing the list would disturb? */
+  const idle = () => !state.busy && !state.compose && !state.open.size && !state.drafting.size && !state.search && !state.addOpen;
+  /** Ask for new mail in any mailbox not read in the last two minutes. True if any was asked. */
+  async function readNow() {
+    const stale = ((state.data || {}).mailboxes || []).filter((m) => m.status === 'active' && (!m.lastSyncAt || Date.now() - new Date(m.lastSyncAt) > 120000));
+    await Promise.all(stale.map((m) => post({ action: 'refresh', mailboxId: m.id }).catch(() => undefined)));
+    return stale.length > 0;
+  }
+
+  window.AssistantMailbox = { init, refresh, idle, readNow, renderReview, reviewSummary, _test: { pillDefs, filtered, esc, gapsIn, reviewHtml } };
 })();

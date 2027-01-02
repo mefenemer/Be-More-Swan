@@ -99,13 +99,13 @@
   function emailBody() {
     const e = data.email || {};
     if (e.state === 'off') return empty('Email isn’t switched on for this workspace yet. When it is, emails that need you will appear here.');
-    if (e.state === 'none') return empty('No mailbox connected yet. Connect yours on the Email Assistant’s Emails tab, and emails that need you will appear here.');
+    if (e.state === 'none') return empty('No mailbox connected yet. Connect yours in your Inbox, and emails that need you will appear here.');
     if (e.state === 'private') return empty('Only the mailbox’s owner can see their email.');
     if (e.state !== 'ok') return empty('Your email couldn’t be read just now. Try again in a few minutes.');
     const rows = (e.items || []).map((m) => `<div class="cw-row"><div class="cw-main">
-      ${m.webLink ? `<a class="cw-title cw-link" href="${esc(m.webLink)}" target="_blank" rel="noopener noreferrer">${esc(m.subject)}</a>` : `<span class="cw-title">${esc(m.subject)}</span>`}
-      <p class="cw-meta">${esc(m.from)} · ${m.priority === 'now' ? 'Needs you now' : 'Needs you today'}</p></div></div>`).join('');
-    return `${e.needsReconnect ? empty('A mailbox needs reconnecting, so this may be out of date. Reconnect it on the Email Assistant’s Emails tab.') : ''}${rows || empty('No emails need you right now.')}${e.total > (e.items || []).length ? `<p class="cw-meta">${e.total - e.items.length} more in your Email Assistant.</p>` : ''}`;
+      <button type="button" class="cw-title cw-link" data-cw-mail="${Number(m.id)}" data-box="${Number(m.mailboxId)}">${esc(m.subject)}</button>
+      <p class="cw-meta">${esc([m.from, (client(m.clientId) || {}).name, m.priority === 'now' ? 'Needs you now' : 'Needs you today'].filter((x, i, all) => x && all.indexOf(x) === i).join(' · '))}</p></div></div>`).join('');
+    return `${e.needsReconnect ? empty('A mailbox needs reconnecting, so this may be out of date. Reconnect it in your Inbox.') : ''}${rows || empty('No emails need you right now.')}${e.total > (e.items || []).length ? `<p class="cw-meta">${e.total - e.items.length} more in your Inbox.</p>` : ''}`;
   }
 
   const clock = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
@@ -184,7 +184,7 @@
         card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`, toCalendar),
         card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : ''), toCalendar),
         card('Invoices', inv || empty('Nothing to send or chase.')),
-        card('Emails', emailBody()),
+        card('Emails', emailBody(), ['ok', 'none'].includes((data.email || {}).state) ? '<button type="button" class="btn-secondary cw-btn" data-cw-mail>Open Inbox</button>' : ''),
         card('Waiting on others', t.waiting.length ? t.waiting.map(taskRow).join('') : empty('You’re not waiting on anyone.')),
       ].join('')}</div><div style="margin-top:1rem">${feedbackCard()}</div>`;
     },
@@ -212,7 +212,7 @@
           return `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc([PROJECT[p.status], p.dueDate ? `Due ${day(p.dueDate)}` : '', p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hours` : '', rate].filter(Boolean).join(' · '))}</p></div></div>`;
         }).join('');
         return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${meetings(c)}${linkedWork(c)}`,
-          `<div class="flex gap-2">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
+          `<div class="cw-btns">${(data.email || {}).state === 'ok' ? `<button type="button" class="btn-secondary cw-btn" data-cw-mail data-client="${c.id}" aria-label="${esc(`Emails from ${c.name}`)}">Emails</button>` : ''}${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
       }).join('');
     },
     projects() {
@@ -791,7 +791,7 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
+    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
@@ -802,6 +802,7 @@
     else if ('cwReview' in d) window.loadView?.('review-queue');
     else if (d.cwAssistant) window.routeToAssistantDetail?.(d.cwAssistant);
     else if ('cwCalendar' in d) window.loadView?.('calendar');
+    else if ('cwMail' in d) { window._inboxInitial = { messageId: Number(d.cwMail) || null, mailboxId: Number(d.box) || null, clientId: Number(d.client) || null }; window.loadView?.('inbox'); }
     else if ('cwAdviceGet' in d) askAdvice(el);
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
