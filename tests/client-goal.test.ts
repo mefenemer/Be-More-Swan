@@ -29,6 +29,11 @@ test('paid, due this month, overdue, due later, and what is left to find', () =>
     assert.strictEqual(buildIncome(rows, 200_000, '2027-07', TODAY).toFindPence, 0);
     assert.strictEqual(buildIncome(rows, null, '2027-07', TODAY).toFindPence, 0);
 });
+test('a card payment for less than the invoice is paid, and only the rest is due', () => {
+    const part = inv(50_000, { dueDate: '2027-07-20', cardPayments: [{ id: 'pi', pence: 20_000, at: '2027-07-02T10:00:00Z', refundedPence: 0, extra: true }] });
+    const r = buildIncome([part], 60_000, '2027-07', TODAY);
+    assert.deepStrictEqual([r.paidPence, r.duePence, r.toFindPence], [20_000, 30_000, 10_000]);
+});
 test('a past month counts only what was paid in it', () => {
     const r = buildIncome([paid(5_000, '2027-06-15T10:00:00Z'), inv(40_000, { dueDate: '2027-06-20' })], 20_000, '2027-06', TODAY);
     assert.deepStrictEqual([r.paidPence, r.duePence, r.laterPence, r.toFindPence], [5_000, 0, 0, 15_000]);

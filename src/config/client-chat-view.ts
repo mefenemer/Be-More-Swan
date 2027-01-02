@@ -71,7 +71,7 @@ export function renderClientWorkForChat(v: ClientPageView, today: string): strin
     const now = v.reports?.[0]?.income;
     const goal = !v.goalPence ? 'none set' : join([`${pounds(v.goalPence)} a month`, ...(now ? [
         `${pounds(now.paidPence)} paid so far this month`, `${pounds(now.duePence)} invoiced and due by the end of it${now.overduePence ? ` (${pounds(now.overduePence)} of that overdue)` : ''}`,
-        `${pounds(now.toFindPence)} still to find`, now.laterPence > 0 && `${pounds(now.laterPence)} more is invoiced but due in a later month, so it isn't counted`] : ['this month\'s figures can\'t be read just now'])], '; ');
+        `${pounds(now.toFindPence)} still to find`, now.laterPence > 0 && `${pounds(now.laterPence)} more is invoiced but due in a later month, so it isn't counted`] : [v.reports?.length === 0 ? 'nothing paid or due yet, as there are no clients' : 'this month\'s figures can\'t be read just now'])], '; ');
     const report = (r: MonthReport) => `- ${r.month}: ${r.total.tasks} tasks done, ${r.total.received} things received, ${r.total.hours} hours${r.total.hoursLogged ? '' : ' (none recorded)'}, ${pounds(r.total.inPence)} in. ${
         join(r.clients.filter((c) => c.tasks || c.received || c.hours || c.inPence).slice(0, MAX.reported).map((c) => `${line(c.name)}: ${c.tasks} done, ${c.hours} hours, ${pounds(c.inPence)} in`), '; ')}`;
 

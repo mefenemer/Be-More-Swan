@@ -3,7 +3,7 @@
 // src/utils/client-goal.ts saves the goal; src/utils/client-report.ts reads the invoices.
 // "Paid" is the Reports tab's "Money in", so the two always agree.
 
-import { ClientWorkError, poundsToPence } from './client-work';
+import { cardHeld, ClientWorkError, poundsToPence } from './client-work';
 import { paymentsOf, type ReportRows } from './client-report';
 
 /** The goal from this month on, until a later row. 0 = removed. */
@@ -35,7 +35,8 @@ export interface Income {
 }
 
 export function buildIncome(invoices: ReportRows['invoices'], goalPence: number | null, month: string, today: string): Income {
-    const add = (rows: ReportRows['invoices']) => rows.reduce((n, i) => n + i.amountPence, 0);
+    // Card money already in for an unpaid invoice is in paidPence, so it isn't due as well.
+    const add = (rows: ReportRows['invoices']) => rows.reduce((n, i) => n + Math.max(0, i.amountPence - cardHeld(i.cardPayments)), 0);
     const paidPence = invoices.flatMap(paymentsOf).filter((p) => p.on.startsWith(month)).reduce((n, p) => n + p.pence, 0);
     const sent = month === today.slice(0, 7) ? invoices.filter((i) => i.status === 'sent') : [];
     const later = sent.filter((i) => i.dueDate && i.dueDate.slice(0, 7) > month);

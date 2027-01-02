@@ -58,6 +58,7 @@ test('the income goal: shown to the Mentor, and set, changed or removed by a car
     const income = { month: '2027-01', goalPence: 300_000, paidPence: 120_000, duePence: 90_000, overduePence: 90_000, laterPence: 0, toFindPence: 90_000 };
     const report = { month: '2027-01', clients: [], total: { tasks: 0, received: 0, hours: 0, hoursLogged: false, inPence: 120_000, owedPence: 0, overduePence: 0 }, before: {} as any, income };
     assert.match(renderClientWorkForChat({ ...VIEW, goalPence: 300_000, reports: [report] }, '2027-01-01'), /£3,000 a month; £1,200 paid so far this month; £900 invoiced and due by the end of it \(£900 of that overdue\); £900 still to find/);
+    assert.match(renderClientWorkForChat({ ...VIEW, goalPence: 300_000 }, '2027-01-01'), /£3,000 a month; nothing paid or due yet/);
     assert.match(renderClientWorkForChat(VIEW, '2027-01-01'), /Monthly income goal[^\n]*none set/);
     const goal = (amount: unknown, goalPence: number | null) => card([{ op: 'change', kind: 'goal', fields: { amount } }], W, { ...CTX, goalPence }) as any;
     assert.deepStrictEqual(goal('3,000', null).items[0].fields, { amount: '3000' });
