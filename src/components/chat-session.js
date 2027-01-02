@@ -1379,11 +1379,13 @@
           respond({ ok: true, message: `Saved — “${d.name}” is in Segments on the Audience page, ready to pick when you send.` });
         } else if (d.kind === 'contact') {
           if (d.consented !== true) throw new Error('Confirm they agreed to hear from you first.');
-          await call('audience-contacts', {
+          const { contact } = await call('audience-contacts', {
             action: 'create', via: 'chat', email: d.email, firstName: d.firstName, lastName: d.lastName,
             company: d.company, segmentId: d.segmentId || undefined,
           });
-          respond({ ok: true, message: `Added — ${d.email} is subscribed${d.segmentName ? ` and in “${d.segmentName}”` : ''}.` });
+          respond({ ok: true, message: contact?.status && contact.status !== 'subscribed'
+            ? `Added, but ${d.email} won’t be emailed. They unsubscribed or were blocked before, and that still stands.`
+            : `Added — ${d.email} is subscribed${d.segmentName ? ` and in “${d.segmentName}”` : ''}.` });
         } else {
           throw new Error('Unknown action.');
         }
