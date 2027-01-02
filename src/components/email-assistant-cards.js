@@ -88,6 +88,8 @@
       const box = f.el.querySelector('[data-ea-gaps]');
       const typed = new Map([...box.querySelectorAll('[data-ea-answer]')].map((i) => [i.dataset.eaAnswer, i.value]));
       box.innerHTML = gapsHtml();
+      const ready = !gapList().length;
+      for (const [c, on] of [['btn-primary', ready], ['btn-secondary', !ready], ['border', !ready]]) f.el.querySelector('[data-ea-send]').classList.toggle(c, on);
       box.querySelectorAll('[data-ea-answer]').forEach((i) => { i.value = typed.get(i.dataset.eaAnswer) || ''; });
     });
     f.el.addEventListener('click', async (e) => {

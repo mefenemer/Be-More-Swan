@@ -189,7 +189,7 @@
           <p class="text-sm text-gray-700">${state.inbox ? 'Read, answer and tidy your email here instead of going to your own inbox. Each email is put in a category and summed up in a line, and what needs you today comes first.' : 'Your Email Assistant reads your inbox, puts each email in a category, says what needs you today, and sums each one up in a line.'}</p>
           ${canConnect
     ? `<div class="flex flex-wrap items-center justify-center gap-3">${connectButtons()}</div>
-          <p class="text-sm text-gray-700">You sign in with Microsoft${prov.gmail ? ' or Google' : ''}, then come straight back here. We never see your password.</p>
+          <p class="text-sm text-gray-700">You sign in with ${[prov.outlook !== false && 'Microsoft', prov.gmail && 'Google'].filter(Boolean).join(' or ')}, then come straight back here. We never see your password.</p>
           <div class="text-left border-t border-gray-200 pt-4">${privacyNote()}</div>`
     : '<p class="text-sm font-semibold text-gray-700">Connecting email is not set up on this site yet.</p>'}
         </div>
@@ -817,7 +817,7 @@
     state.drafting.add(messageId); render();
     try {
       const out = await post({ action: 'draft_reply', mailboxId: state.mailboxId, messageId, mode, ...(note ? { note } : {}), ...(answers ? { answers } : {}) });
-      state.draftText.delete(out.actionId); state.gapAnswers.delete(out.actionId);
+      state.draftText.delete(out.actionId); // typed answers are kept, in case the new text still asks
       await refresh();
     } catch (err) { toast(err.message, 'error'); }
     finally { state.drafting.delete(messageId); render(); }
