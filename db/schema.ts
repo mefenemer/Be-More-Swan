@@ -8014,6 +8014,14 @@ export const workBoards = pgTable("work_boards", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// db/z-client-goal.sql. The monthly income goal, from this month until a later row; 0 = removed (src/config/client-goal.ts).
+export const workIncomeGoals = pgTable("work_income_goals", {
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  fromMonth: text("from_month").notNull(),                   // 'YYYY-MM', a UK month
+  pence: integer("pence").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.organisationId, t.fromMonth] })]);
+
 export const workInvoices = pgTable("work_invoices", {
   id: serial().primaryKey(),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),

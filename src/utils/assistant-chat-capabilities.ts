@@ -222,7 +222,7 @@ export const CARD_LABELS: Record<string, string> = {
     lead_scoring_card: 'Score a lead against the ideal customer profile',
     listing_decisions: 'Approve or remove listings',
     listings_add: 'Add listings (events, directory entries)',
-    client_work_proposal: 'Add, change or delete clients, projects, tasks and invoices, the task board, links to assistants’ work and a client’s private page (Clients page)',
+    client_work_proposal: 'Add, change or delete clients, projects, tasks and invoices, the task board, the monthly income goal, links to assistants’ work and a client’s private page (Clients page)',
     client_work_open: 'Open the Clients page on a tab, an item, or the box for sending an invoice',
     mentor_break_even: 'Work out a break-even point',
     mentor_business_profile: 'Update Business Information',

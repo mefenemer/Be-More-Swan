@@ -40,8 +40,8 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('always', 'The Social Media assistant\'s Engage section (Join conversations on its Engagement tab), while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
         'engage_watches', 'engage_suggestions',
     ], 'What your Social Media assistant looks for under Join conversations, and how many posts are waiting'),
-    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts. In its chat, for someone who can change the page, everything on it that they can open (client-chat-view.ts): contacts, email addresses, notes, task words, invoice lines, the board, assistants\' work, reports, advice, and what a client answered on their project page. Never bank details (only whether the invoice details are filled in), calendar events or what an email says', [
-        'work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'work_boards', 'work_client_items', 'work_invoice_settings',
+    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts. In its chat, for someone who can change the page, everything on it that they can open (client-chat-view.ts): contacts, email addresses, notes, task words, invoice lines, the board, the monthly income goal, assistants\' work, reports, advice, and what a client answered on their project page. Never bank details (only whether the invoice details are filled in), calendar events or what an email says', [
+        'work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'work_boards', 'work_income_goals', 'work_client_items', 'work_invoice_settings',
     ], 'Your Clients page, if you have it: clients and their details, projects, tasks, invoices and reports, but never your bank details'),
     ...group('always', 'Plan and task balance, as every chat reads it (chat-plan-snapshot.ts)', [
         'plans', 'usage_counters',

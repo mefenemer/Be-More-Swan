@@ -10,6 +10,7 @@
 // (an invoice, a reminder) or holds bank details is done in that box, never by a card.
 
 import { columnOf, DEFAULT_COLUMNS, DONE, readColumns, type BoardColumn } from './client-board';
+import { readGoal } from './client-goal';
 import { money2, readLines, totalsOf, type InvoiceLine } from './client-invoice';
 import { CLIENT_VIEWS } from './client-share';
 import { REPEAT_WORDS, type Repeat } from './client-repeat';
@@ -26,8 +27,8 @@ export const notesShown = (w: Pick<ClientWork, 'clients' | 'projects' | 'tasks'>
 
 /** A row of its own, with an id. */
 export type WorkKind = 'client' | 'project' | 'task' | 'invoice';
-/** board = the task board's columns. work = one thing an assistant did, and its client. page = a project's private page for its client. */
-export type ItemKind = WorkKind | 'board' | 'work' | 'page';
+/** board = the task board's columns. work = one thing an assistant did, and its client. page = a project's private page for its client. goal = the monthly income goal. */
+export type ItemKind = WorkKind | 'board' | 'goal' | 'work' | 'page';
 type Body = Record<string, unknown>;
 
 /** What a card needs besides the rows. */
@@ -35,6 +36,8 @@ export interface ChatContext {
     columns: readonly BoardColumn[];
     /** VAT registered, so an invoice line needs a rate. */
     vat: boolean;
+    /** This month's income goal. */
+    goalPence?: number | null;
     work: ReadonlyArray<{ key: string; assistantId: number; description: string; clientId: number | null }>;
 }
 const PLAIN: ChatContext = { columns: DEFAULT_COLUMNS, vat: false, work: [] };
@@ -139,6 +142,18 @@ function boardItem(fields: Body, ctx: ChatContext): ClientItem {
     };
 }
 
+/** The monthly income goal, from this month on. */
+function goalItem(fields: Body, now: number | null): ClientItem {
+    if (fields.amount === undefined) throw new ClientWorkError('It didn’t say what the goal should be.');
+    const pence = readGoal(fields.amount);
+    if (pence === now) throw new ClientWorkError(now ? 'That’s already the goal.' : 'There’s no income goal to remove.');
+    const body = { amount: fromPence(pence) };
+    return {
+        op: 'change', kind: 'goal', id: null, fields: body, body, title: 'Monthly income goal', head: `${pence === null ? 'Remove' : now ? 'Change' : 'Set'} the monthly income goal`,
+        lines: [line('Goal', pence === null ? 'None' : `${pounds(pence)} a month`, now ? pounds(now) : null), line('From', 'this month. Earlier months keep the goal they had')],
+    };
+}
+
 const VIEW_WORDS: Record<string, string> = { see: 'Client can see', approve: 'Client can approve', hide: 'Taken off the page' };
 
 /** A project's private page for its client: on or off, and only the tasks named here change. */
@@ -188,6 +203,7 @@ export function buildClientItems(raw: unknown, work: ClientWork, ctx: ChatContex
         const e = (entry && typeof entry === 'object' ? entry : {}) as Body;
         const asked = (e.fields && typeof e.fields === 'object' ? e.fields : {}) as Body;
         if (e.kind === 'board' && e.op === 'change') { once('board', 'board'); return boardItem(asked, ctx); }
+        if (e.kind === 'goal' && e.op === 'change') { once('goal', 'goal'); return goalItem(asked, ctx.goalPence ?? null); }
         if (e.kind === 'page' && e.op === 'change') {
             const p = work.projects.find((x) => x.id === Number(e.id));
             if (!p) throw new ClientWorkError('That project could not be found. It may have been deleted.', 404);

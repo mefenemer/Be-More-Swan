@@ -10,6 +10,7 @@ import { columnOf } from './client-board';
 import { money2, type InvoiceLine } from './client-invoice';
 import { CLIENT_CARD_TYPE, CLIENT_OPEN_TYPE, MAX_CARD_ITEMS, notesShown, type ChatContext } from './client-chat';
 import { REPEAT_WORDS, REPEATS, type Repeat } from './client-repeat';
+import type { Income } from './client-goal';
 import type { AdviceResult } from './client-advice';
 import type { MonthReport } from './client-report';
 import type { ClientAnswer } from './client-share';
@@ -20,7 +21,7 @@ export interface ClientPageView extends ChatContext {
     work: Array<{ key: string; assistantId: number; assistantName: string; description: string; createdAt: string; clientId: number | null }>;
     invoicing: { ready: boolean; card: boolean };
     /** This month, then last month. Null = couldn't be read. */
-    reports: MonthReport[] | null;
+    reports: Array<MonthReport & { income?: Income }> | null;
     advice: (AdviceResult & { date: string | null }) | null;
     /** The person's own emails that need them. Null = no mailbox here, or it couldn't be read. */
     emails: number | null;
@@ -67,6 +68,10 @@ export function renderClientWorkForChat(v: ClientPageView, today: string): strin
         !!i.cardPayments?.length && 'paid by card', i.note && `note ${quote(i.note, 200)}`,
     ])})`;
     const open = w.tasks.filter((x) => x.status === 'open').sort(byPriority);
+    const now = v.reports?.[0]?.income;
+    const goal = !v.goalPence ? 'none set' : join([`${pounds(v.goalPence)} a month`, ...(now ? [
+        `${pounds(now.paidPence)} paid so far this month`, `${pounds(now.duePence)} invoiced and due by the end of it${now.overduePence ? ` (${pounds(now.overduePence)} of that overdue)` : ''}`,
+        `${pounds(now.toFindPence)} still to find`, now.laterPence > 0 && `${pounds(now.laterPence)} more is invoiced but due in a later month, so it isn't counted`] : ['this month\'s figures can\'t be read just now'])], '; ');
     const report = (r: MonthReport) => `- ${r.month}: ${r.total.tasks} tasks done, ${r.total.received} things received, ${r.total.hours} hours${r.total.hoursLogged ? '' : ' (none recorded)'}, ${pounds(r.total.inPence)} in. ${
         join(r.clients.filter((c) => c.tasks || c.received || c.hours || c.inPence).slice(0, MAX.reported).map((c) => `${line(c.name)}: ${c.tasks} done, ${c.hours} hours, ${pounds(c.inPence)} in`), '; ')}`;
 
@@ -75,6 +80,7 @@ export function renderClientWorkForChat(v: ClientPageView, today: string): strin
         'These lists were read from the page just now, for this message, and they win over anything earlier in this chat. An item the chat mentioned, or a card added, that is not listed here is gone from the page (or past a cut-short list): never count or describe it as there.',
         `Today is ${day(today)}. The next two weeks: ${Array.from({ length: 14 }, (_, i) => addDays(today, i + 1)).map((d) => `${day(d).slice(0, 3)} ${d}`).join(', ')}.`,
         `Today tab: ${join([`${t.overdue.length} overdue`, `${t.today.length} due today`, `${t.week.length} due in the next week`, `waiting on ${t.waiting.length}`, `${t.toSend.length} invoices to send`, `${t.toChase.length} to chase`, v.emails !== null && `${v.emails} of their emails need them`])}. It also shows their connected calendar and your latest weekly review. You can't see calendar events or what the emails say: point them to the tab for those.`,
+        `Monthly income goal (Today and Reports tabs): ${goal}.`,
         ...block('Clients tab', w.clients.map((c) => `- #${c.id} ${line(c.name)} (${join([c.status === 'past' ? 'past client' : 'active', c.contactName && `contact ${line(c.contactName)}`, c.email ? line(c.email) : 'no email', c.billingAddress ? `address ${quote(c.billingAddress, 200)}` : 'no address, which an invoice needs', notes(c.notes, shown)])})`), MAX.clients, 'none yet'),
         ...block('Projects tab', [...w.projects].sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done')).map((p) => `- #${p.id} ${line(p.name)} (${join([name.get(p.clientId) ?? 'unknown client', p.status.replace('_', ' '), p.dueDate && `due ${p.dueDate}`, `fee ${p.feePence === null ? 'not recorded' : pounds(p.feePence)}`, `hours ${p.hoursSpent ?? 'not recorded'}`, p.shared && 'its client has a private page for it', notes(p.notes, shown)])})`), MAX.projects, 'none yet'),
         `Task board columns, in order: ${v.columns.map((c) => `${line(c.name)} [${c.id}]`).join(', ')}.`,
@@ -92,13 +98,14 @@ ADVISING ON IT: you know every tab, so answer from the lists and say which tab a
 TWO MORE CARDS besides those under CARDS. Everything on the page can be done with them, so never send the user off to do by hand what a card does. Draw one whenever their latest message asks for a change there, including "remind me to…". Never volunteer one: suggest in words first. Nothing happens until they click, so say what the card will do, never that it is done. One card in a reply.
 
 1. Add, change or delete, up to ${MAX_CARD_ITEMS} items:
-{"type":"${CLIENT_CARD_TYPE}","summary":"<one short sentence>","items":[{"op":"add"|"change"|"delete","kind":"client"|"project"|"task"|"invoice"|"board"|"work"|"page","id":<#number, not when adding>,"fields":{...}}]}
+{"type":"${CLIENT_CARD_TYPE}","summary":"<one short sentence>","items":[{"op":"add"|"change"|"delete","kind":"client"|"project"|"task"|"invoice"|"board"|"goal"|"work"|"page","id":<#number, not when adding>,"fields":{...}}]}
 To change something send only the fields that change; null clears one. Dates are YYYY-MM-DD. Delete takes only the id. Fields:
 - task: title, owedBy ("me" = the user does it, "them" = they are waiting on someone), waitingOn, clientId, projectId, dueDate, repeat (${REPEATS.map((r) => `"${r}"`).join('|')}; needs a dueDate; ticking one off makes the next), priority ("high"|"normal"|"low"), column (a board column's [id]), status ("open"|"done"), notes, addNote
 - client: name, contactName, email, billingAddress, status ("active"|"past"), notes (replaces them all), addNote (adds to them)
 - project: clientId, name, fee (pounds, such as "1250"), hoursSpent (the new total, so add to the hours shown), dueDate, status ("active"|"on_hold"|"done"), notes, addNote
 - invoice: clientId, projectId, lines ([{"description","quantity","price" in pounds${v.vat ? ' before VAT,"vat":20|5|0|"exempt"' : ''}}], the whole list; they set the amount), amount (only for one kept track of without lines), reference (leave out for the next number), status ("to_send"|"sent"|"paid", or "cancelled" for one sent from here, on a card of its own), sendOn, dueDate, suppliedOn, note (printed on it)
 - board (op "change", no id): columns, the whole list in order: [{"id":"<id>","name":"…"}], with no id for a new one. The one for finished tasks stays last.
+- goal (op "change", no id): amount, the monthly income goal in pounds, from this month on (null removes it)
 - work (op "change", no id): key (from the Assistants tab list), clientId (null unlinks it)
 - page (op "change", id = the project): the private page its client opens without signing in. on (true|false), tasks ([{"id":<task>,"view":"see"|"approve"|"hide"}], only those that change). The client reads each task's title, never its notes, so point out any title that looks private. Turning it off ends the link for good.
 A number comes from the lists above, never guessed. For a client not listed, add the client first on the same card and use "clientId":"new" for its project, tasks and invoice. For a project added on the same card, put it before its tasks and invoice and use "projectId":"new" for them. If a name could mean two items, ask which. Never make up a fee, amount, date or email: leave it out, or ask when it is needed (an invoice needs a client and lines or an amount). Before a delete, be sure which item they mean; deleting can't be undone.

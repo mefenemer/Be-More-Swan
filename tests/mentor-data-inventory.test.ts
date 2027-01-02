@@ -38,7 +38,7 @@ const ALWAYS_READERS = [
     // The Clients page's rows, which the snapshot loads through loadClientWorkForMentor.
     'src/utils/client-work.ts',
     // The rest of the page, which only its chat reads (src/utils/client-chat.ts loadClientPageForChat).
-    'src/utils/client-board.ts', 'src/utils/client-items.ts', 'src/utils/client-invoice.ts',
+    'src/utils/client-board.ts', 'src/utils/client-goal.ts', 'src/utils/client-items.ts', 'src/utils/client-invoice.ts',
     'src/utils/business-knowledge.ts',
     'src/utils/team-activity.ts',
     'src/utils/chat-plan-snapshot.ts',

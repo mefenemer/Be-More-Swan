@@ -50,6 +50,12 @@
   .cw-stats { display:grid; gap:1rem; grid-template-columns:repeat(2,minmax(0,1fr)); margin:1rem 0; }
   @container (min-width:720px) { .cw-stats { grid-template-columns:repeat(4,minmax(0,1fr)); } }
   .cw-stat { font-size:1.5rem; font-weight:800; color:#111827; overflow-wrap:anywhere; }
+  .cw-goal { margin-bottom:1rem; }
+  .cw-bar { display:flex; height:.875rem; margin:.75rem 0; background:#f3f4f6; border:1px solid #d1d5db; border-radius:999px; overflow:hidden; }
+  .cw-paid { background:#d6006b; }
+  .cw-due { background:repeating-linear-gradient(135deg,#d6006b 0 3px,#fff 3px 8px); }
+  .cw-key { display:flex; flex-wrap:wrap; gap:.25rem 1.25rem; font-size:.875rem; color:#374151; }
+  .cw-key i { display:inline-block; width:.875rem; height:.875rem; margin-right:.375rem; border:1px solid #6b7280; border-radius:.25rem; vertical-align:-.125rem; }
   .cw-month { margin-top:0; }
   .cw-report > summary { cursor:pointer; min-height:44px; display:flex; align-items:center; gap:.5rem; }
   .cw-report > summary::before { content:'▸'; color:#5c564b; }
