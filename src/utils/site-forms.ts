@@ -75,7 +75,7 @@ export async function loadSiteForms(db: Db, orgId: number, def: SiteDefinition):
     for (const r of rows) {
         const fd = resolveFormDefinition(r as Parameters<typeof legacyToDefinition>[0] & { definition?: unknown });
         const pub = publicDefinition(fd, { logoUrl: null, senderName: '' });
-        out[r.id] = { content: pub.content, fields: pub.fields, consent: pub.consent, ...(pub.secondStep ? { secondStep: pub.secondStep, confirmByEmail: fd.audience.doubleOptIn } : {}), publicKey: r.publicKey, def: fd };
+        out[r.id] = { content: pub.content, fields: pub.fields, consent: pub.consent, ...(pub.secondStep ? { secondStep: pub.secondStep, confirmByEmail: fd.audience.doubleOptIn } : {}), ...(pub.foldLabel ? { foldLabel: pub.foldLabel } : {}), publicKey: r.publicKey, def: fd };
     }
     return out;
 }
@@ -306,7 +306,7 @@ ${joined ? '<p>They asked to receive your news and offers, so they are now in yo
 }
 
 /** What /_sent says, read from the published site (never from the query string). */
-export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q: URLSearchParams): Promise<{ title: string; message: string; back: string; link?: { label: string; url: string } | null }> {
+export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q: URLSearchParams): Promise<{ title: string; message: string; back: string; link?: { label: string; url: string } | null; share?: { question: string; text: string } | null }> {
     const back = backAt(def, safeBackPath(def, q.get('b')), String(q.get('s') || ''));
     if (q.get('k') === 'booking') {
         if (q.get('st') === 'cancelled') return { title: 'Your booking is cancelled', message: 'We\'ve emailed you to confirm. Thanks for letting us know.', back };
@@ -326,6 +326,7 @@ export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q:
         const s = findSection(def, String(q.get('s') || ''));
         const formId = s?.type === 'signup' ? s.props.formId : null;
         const form = formId ? (await loadSiteForms(db, site.organisationId, def))[formId] : undefined;
+        const share = s?.type === 'signup' && s.props.share ? { question: s.props.share, text: def.pages.find((p) => p.slug === '')?.seo.title || def.settings.siteName } : null;
         const message = form?.def.content.successMessage || (form?.def.audience.doubleOptIn === false ? SINGLE_OPT_IN_SUCCESS_MESSAGE : DEFAULT_SUCCESS_MESSAGE);
         // A quiz result (FR#43): the id from the address picks one of THIS form's stored results; an
         // id that isn't one of them is ignored. Anyone can type ?r= — all it can show is a result the
@@ -341,6 +342,7 @@ export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q:
                 message: [calc.body, message].filter(Boolean).join('\n\n'),
                 back,
                 link: calc.ctaUrl ? { label: calc.ctaLabel || 'Find out more', url: calc.ctaUrl } : null,
+                share,
             };
         }
         const res = rid ? form?.def.quiz?.results.find((x) => x.id === rid) : undefined;
@@ -350,9 +352,10 @@ export async function sentMessage(db: Db, site: SiteRow, def: SiteDefinition, q:
                 message: [res.body, message].filter(Boolean).join('\n\n'),
                 back,
                 link: res.ctaUrl ? { label: res.ctaLabel || 'Find out more', url: res.ctaUrl } : null,
+                share,
             };
         }
-        return { title: 'Thank you for signing up', message, back };
+        return { title: 'Thank you for signing up', message, back, share };
     }
     return { title: 'Thank you — your message has been sent', message: 'We\'ll get back to you as soon as we can.', back };
 }
