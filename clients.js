@@ -207,8 +207,8 @@
   function fileRow(f, withProject) {
     const at = f.url || `${API}?file=${Number(f.id)}`;
     const site = f.url ? new URL(f.url).hostname.replace(/^www\./, '') : '';
-    return `<div class="cw-row"><div class="cw-main"><a class="cw-title cw-link" href="${esc(at)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>
-      <p class="cw-meta">${esc([f.url ? (site === f.name ? 'Link' : `Link to ${site}`) : size(f.sizeBytes), `Added ${stamp(f.createdAt)}`, withProject && (project(f.projectId) || {}).name, f.clientSees && (project(f.projectId) || {}).shared && 'On the client’s page'].filter(Boolean).join(' · '))}</p></div>${btn('Edit', `data-cw-edit="file" data-id="${f.id}" aria-label="${esc(`Edit ${f.name}`)}"`)}</div>`;
+    return `<div class="cw-row cw-inv"><div class="cw-main"><a class="cw-title cw-link" href="${esc(at)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>
+      <p class="cw-meta">${esc([f.url ? (site === f.name ? 'Link' : `Link to ${site}`) : size(f.sizeBytes), `Added ${stamp(f.createdAt)}`, withProject && (project(f.projectId) || {}).name, f.clientSees && (project(f.projectId) || {}).shared && 'On the client’s page'].filter(Boolean).join(' · '))}</p></div><div class="cw-btns">${/^(image\/(jpeg|png|gif|webp)|video\/)/.test(f.mimeType || '') ? btn('Copy to My Content', `data-cw-copy="${f.id}" aria-label="${esc(`Copy ${f.name} to My Content`)}"`) : ''}${btn('Edit', `data-cw-edit="file" data-id="${f.id}" aria-label="${esc(`Edit ${f.name}`)}"`)}</div></div>`;
   }
   /** Newest first, with a long list folded after five. */
   function fileList(rows, withProject) {
@@ -615,6 +615,7 @@
     const sent = new Set(); // after a failure, the ones already added aren't sent again
     const d = openDialog('Add files', `<p class="cw-text">For ${esc([(client(clientId) || {}).name, (project(projectId) || {}).name].filter(Boolean).join(', '))}. Only you and your team can see them${projectId ? ', unless you choose to show one on the client’s page' : ''}. Your assistants never read them.</p>
       <label class="cw-field">Files from this device<input type="file" name="files" multiple accept="${FILE_ENDINGS}"></label><p class="cw-meta" style="margin-top:.25rem">PDF, Word, Excel, PowerPoint, text or pictures, up to 25 MB each.</p>
+      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem"><button type="button" class="btn-secondary cw-btn" data-cw-mine>Choose from My Content</button></div>
       ${input('Or a link, such as Google Drive or Dropbox', 'url', '', 'maxlength="2000" inputmode="url" placeholder="https://"')}${input('Name for the link (optional)', 'name', '', 'maxlength="200"')}<p class="cw-text" role="status" data-cw-progress></p>`,
     `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Add</button>`, async (form) => {
       const files = [...form.files.files]; const url = form.url.value.trim(); const said = form.querySelector('[data-cw-progress]');
@@ -636,6 +637,51 @@
       if (projectId) openProjects.add(projectId);
       d.close(); window.showToast?.(files.length + (url ? 1 : 0) > 1 ? 'Files added' : 'Added', { icon: '✓' }); await refresh();
     });
+    d.form.querySelector('[data-cw-mine]').addEventListener('click', () => d.run(async () => { const items = await loadMine(); d.close(); openMine({ clientId, projectId }, items); }));
+  }
+
+  // ── Copies to and from My Content. Its rules are in src/utils/client-content.ts ────────────────
+  const KINDS = { image: 'Picture', video: 'Video', audio: 'Audio', document: 'PDF', link: 'Link' };
+  async function loadMine() {
+    const r = await fetch('/.netlify/functions/content-assets', { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('My Content couldn’t be opened. Please try again.');
+    const { pending = [], scheduled = [], posted = [] } = (await r.json()).assets || {};
+    const items = [...pending, ...scheduled, ...posted].sort((a, b) => b.id - a.id);
+    if (!items.length) throw new Error('There’s nothing in My Content yet.');
+    return items;
+  }
+  function openMine({ clientId, projectId }, items) {
+    const sent = new Set();
+    const row = (a) => {
+      const src = a.assetType === 'image' ? a.storageUrl : a.previewUrl;
+      return `<label class="cw-row" data-cw-name="${esc(String(a.name).toLowerCase())}" style="cursor:pointer"><input type="checkbox" value="${Number(a.id)}" style="width:1.25rem;height:1.25rem;flex:none">
+        ${/^https:/.test(src || '') ? `<img src="${esc(src)}" alt="" loading="lazy" style="width:3rem;height:3rem;object-fit:cover;border-radius:.4rem;flex:none">` : ''}<span class="cw-main"><span class="cw-title">${esc(a.name)}</span><span class="cw-meta" style="display:block">${esc([KINDS[a.assetType] || 'File', a.fileSize ? size(a.fileSize) : ''].filter(Boolean).join(' · '))}</span></span></label>`;
+    };
+    const d = openDialog('Choose from My Content', `<p class="cw-text">For ${esc([(client(clientId) || {}).name, (project(projectId) || {}).name].filter(Boolean).join(', '))}. This adds a copy, so deleting one later doesn’t affect the other.</p>
+      ${items.length > 8 ? input('Find by name', 'find', '', 'type="search"') : ''}<div data-cw-items style="max-height:22rem;overflow:auto;margin-top:.75rem">${items.map(row).join('')}</div><p class="cw-text" role="status" data-cw-progress></p>`,
+    `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Add</button>`, async (form) => {
+      const ids = [...form.querySelectorAll('[data-cw-items] input:checked')].map((i) => Number(i.value)); const said = form.querySelector('[data-cw-progress]');
+      if (!ids.length) throw new Error('Choose at least one.');
+      try {
+        for (const [i, id] of ids.entries()) {
+          if (sent.has(id)) continue;
+          said.textContent = ids.length > 1 ? `Copying ${i + 1} of ${ids.length}…` : 'Copying…';
+          try { await call({ action: 'add_from_content', assetId: id, clientId, projectId }); } catch (err) { throw new Error(`${items.find((a) => a.id === id).name}: ${err.message}`); }
+          sent.add(id);
+        }
+      } catch (err) { said.textContent = ''; if (sent.size) await refresh(); throw err; }
+      if (projectId) openProjects.add(projectId);
+      d.close(); window.showToast?.(ids.length > 1 ? 'Files added' : 'Added', { icon: '✓' }); await refresh();
+    }, true);
+    d.form.find?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); // searching isn't adding
+    d.form.find?.addEventListener('input', () => { const q = d.form.find.value.trim().toLowerCase(); d.form.querySelectorAll('[data-cw-name]').forEach((r) => { r.style.display = r.dataset.cwName.includes(q) ? '' : 'none'; }); });
+  }
+  async function copyToMine(el, id) {
+    const f = (data.files || []).find((x) => x.id === id);
+    if (!f || !await window.confirmModal(`Put a copy of “${f.name}” in My Content? Your assistants can then use it in your own posts, so check that ${(client(f.clientId) || {}).name || 'your client'} is happy with that first.`, { title: 'Copy to My Content', confirmLabel: 'Copy', cancelLabel: 'Cancel', tone: 'primary' })) return;
+    el.disabled = true;
+    try { await call({ action: 'copy_to_content', id }); window.showToast?.('Copied to My Content', { icon: '✓' }); } catch (err) { window.alertModal?.(err.message); }
+    el.disabled = false;
   }
 
   // ── An invoice's lines ──────────────────────────────────────────────────────────
@@ -873,12 +919,13 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-goal],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail]');
+    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-goal],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail],[data-cw-copy]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
     else if ('cwBoard' in d) { asBoard = !!d.cwBoard; try { localStorage.setItem('bms-clients-board', d.cwBoard); } catch { /* not remembered */ } render(); document.querySelector(`[data-cw-board="${d.cwBoard}"]`)?.focus(); }
     else if (d.cwShare) openShare(Number(d.cwShare));
+    else if (d.cwCopy) copyToMine(el, Number(d.cwCopy));
     else if ('cwColumns' in d) editColumns();
     else if ('cwGoal' in d) openGoal();
     else if ('cwChat' in d) { dockChat(); dock?.setOn(true, true); }

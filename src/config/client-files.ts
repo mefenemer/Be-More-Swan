@@ -15,9 +15,18 @@ export const FILE_TYPES: Record<string, string> = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
 };
 /** Opened in the browser; anything else is downloaded. */
-const SHOWN = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const SHOWN = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4', 'video/webm', 'audio/mpeg'];
 
-export interface FileRow { id: number; clientId: number; projectId: number | null; name: string; url: string | null; sizeBytes: number | null; createdAt: Date;
+/** What a copy from My Content may be, and its ending: everything My Content takes (content-upload-url.ts). */
+export const COPY_TYPES: Record<string, string> = {
+    'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'application/pdf': 'pdf',
+    'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/mpeg': 'mpg',
+    'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'audio/webm': 'weba', 'audio/ogg': 'ogg',
+};
+/** What may go the other way: pictures and videos our own posts can use. */
+export const toMyContent = (mimeType: string | null): boolean => !!mimeType && (/^image\/(jpeg|png|gif|webp)$/.test(mimeType) || (mimeType.startsWith('video/') && Object.hasOwn(COPY_TYPES, mimeType)));
+
+export interface FileRow { id: number; clientId: number; projectId: number | null; name: string; url: string | null; mimeType: string | null; sizeBytes: number | null; createdAt: Date;
     /** On its project's page for the client (client-share.ts). */
     clientSees: boolean }
 
@@ -54,6 +63,13 @@ export function readUrl(v: unknown): string {
 
 /** A link's name: what they typed, or the site it goes to. */
 export const linkName = (v: unknown, url: string): string => cleanName(v) ?? new URL(url).hostname.replace(/^www\./, '');
+
+/** A copy's name: its own, with the ending its type has. */
+export function copiedName(v: unknown, ext: string): string {
+    const name = cleanName(v) ?? 'File';
+    const has = ending(name);
+    return has === ext || (ext === 'jpg' && has === 'jpeg') ? name : `${[...name].slice(0, MAX_FILE_NAME - ext.length - 1).join('')}.${ext}`;
+}
 
 /** An upload renamed: it keeps its ending, so it still opens in the right app. */
 export function renamed(v: unknown, old: string): string {
