@@ -24,7 +24,16 @@ our token URL, the minutes were written (record 931) and Recall's media was dele
 - **A clear reason when it fails:** the strip says "The person who connected Zoom wasn't in the call" when Zoom
   refuses the bot for that reason.
 
-Nothing is submitted yet.
+**Submitted 29 Nov 2026; sent back 30 Nov with three notes** (app page → speech-bubble icon):
+1. **Free account:** add a card to the Zoom account, or fill in Zoom's compliance form (linked in the note). The owner does this.
+2. **Landing page:** "From your site" needs a page where signed-in people connect Zoom and signed-out people log in first.
+   The help article doesn't count. Use `https://bemoreswan.com/connect-zoom.html` (live before resubmitting).
+3. **Test credentials:** the reviewer login for workspace 46 (§7). Send the reviewer to
+   `https://bemoreswan.com/review-login.html?next=connect-zoom`. The owner types the password.
+
+**Before resubmitting:** the Development and Production tabs share scopes, so `meeting:write:meeting` shows on the
+version under review. Take it off unless the menu Calendar's meeting form is live: a reviewer can't test it otherwise, and
+the release notes and demo video don't cover it.
 
 ## 1. App set-up (the owner, in marketplace.zoom.us, signed in to Be More Swan's Zoom account)
 
@@ -210,7 +219,7 @@ in `docs/zoom-marketplace-assets/` (the gallery is the five review shots padded 
 Technical Design diagram).
 
 **Filled in by Claude:** company name, short and long description (§3), icon (light and dark), cover, the 5 gallery
-images, "From your site" with the help article as the direct landing URL, not listed elsewhere, categories (Note Taking,
+images, "From your site" with the help article as the direct landing URL (refused; now `connect-zoom.html`), not listed elsewhere, categories (Note Taking,
 Productivity, Transcription & Translation), industry Other; all four links (§3) with the data-subject-rights box ticked;
 technology stack and architecture diagram; the 3 Security answers (TLS 1.2+ yes, x-zm-signature yes, stores tokens yes,
 with how they are protected at rest).

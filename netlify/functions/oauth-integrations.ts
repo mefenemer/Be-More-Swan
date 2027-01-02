@@ -203,6 +203,8 @@ const STANDALONE_RETURNS: Record<string, string> = {
     bookings: '/workspace.html?view=assets&tab=bookings',
     // Connect Zoom from a meeting on the menu Calendar (opened in its own browser tab).
     calendar: '/workspace.html?view=calendar',
+    // The page Zoom's Marketplace sends people to (connect-zoom.html).
+    connect_zoom: '/connect-zoom.html',
 };
 
 function buildState(payload: object): string {
@@ -267,6 +269,8 @@ export default withLambda(async (event) => {
                 accountName: row?.externalAccountName ?? null,
                 expiresAt: row?.expiresAt ?? null,
                 connectedAt: row?.createdAt ?? null,
+                // Zoom waits for its Marketplace review, so connect-zoom.html says so instead of offering a dead button.
+                ...(provider === 'zoom' ? { available: await isFeatureEnabled(ctx.organisationId, MEETING_BOT_ZOOM_FLAG) } : {}),
             };
         }
         return json(200, { providers });
@@ -505,6 +509,7 @@ export default withLambda(async (event) => {
                     : '';
                 return redirect(`/workspace.html?oauth_error=${oauthError}&platform=${provider}&assistantId=${failAssistantId}${where}`);
             }
+            if (failState?.returnTo === 'connect_zoom') return redirect(`${STANDALONE_RETURNS.connect_zoom}?oauth_error=${oauthError}`);
             return redirect(`/integrations.html?oauth_error=${oauthError}&provider=${provider}&reason=${encodeURIComponent(error_description || error)}`);
         }
         if (!code || !rawState) return redirect(`/integrations.html?oauth_error=missing_params&provider=${provider}`);

@@ -118,7 +118,8 @@
       if (response.ok && data.redirect) {
         // The session cookie arrived on this response; a full navigation is what makes the
         // workspace read it.
-        window.location.href = data.redirect;
+        // Zoom's reviewer starts from the Connect Zoom page. One fixed page, never an address taken from the link.
+        window.location.href = new URLSearchParams(window.location.search).get('next') === 'connect-zoom' ? '/connect-zoom.html' : data.redirect;
         return;
       }
 
