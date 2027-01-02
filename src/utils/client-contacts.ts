@@ -224,7 +224,7 @@ export async function unlinkContact(db: Db, orgId: number, b: Body): Promise<voi
 }
 
 /** An accepted quote: the client this person already is, by email, or a new one. Nobody is added to the Audience. */
-export async function clientForQuote(tx: Db, orgId: number, who: { name: string; contactName: string | null; address: string | null }, rawEmail: string | null): Promise<number> {
+export async function clientForQuote(tx: Db, orgId: number, who: { name: string; contactName: string | null; address: string | null }, rawEmail: string | null): Promise<{ id: number; made: boolean }> {
     const email = normaliseEmail(rawEmail ?? '');
     if (email) {
         // One at a time, so two quotes accepted together don't make two clients.
@@ -235,10 +235,10 @@ export async function clientForQuote(tx: Db, orgId: number, who: { name: string;
             if (contactId) await link(tx, orgId, contactId, already.id);
             // An invoice needs an address: theirs is kept when the client has none.
             if (who.address) await tx.update(workClients).set({ billingAddress: who.address }).where(and(eq(workClients.id, already.id), sql`${workClients.billingAddress} IS NULL`));
-            return already.id;
+            return { id: already.id, made: false };
         }
     }
-    return saveClient(tx, orgId, { name: who.name, contactName: who.contactName, email, billingAddress: who.address });
+    return { id: await saveClient(tx, orgId, { name: who.name, contactName: who.contactName, email, billingAddress: who.address }), made: true };
 }
 
 export interface WonClientResult { result: 'created' | 'existing'; name: string; project: boolean }

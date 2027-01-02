@@ -508,7 +508,12 @@ async function main() {
             await assert.rejects(withdrawQuote(db, Q, { id }), /just been accepted/);
             await assert.rejects(reviseQuote(db, Q, { id }), /accepted/);
             await assert.rejects(deleteItem(db, Q, { kind: 'quote', id }), /records/);
+            await assert.rejects(deleteItem(db, Q, { kind: 'client', id: c.id }), /accepted a quote/);
+            // Registered for VAT since the quote: the agreed price stands, and no rate is made up.
+            await sql`UPDATE work_invoice_settings SET vat_number = 'GB123456789' WHERE organisation_id = ${Q}`;
             const inv = await invoiceFromQuote(db, Q, { id });
+            assert.ok((await sql`SELECT lines FROM work_invoices WHERE id = ${inv}`)[0].lines.every((l: any) => !('vat' in l)));
+            await sql`UPDATE work_invoice_settings SET vat_number = NULL WHERE organisation_id = ${Q}`;
             assert.strictEqual(await invoiceFromQuote(db, Q, { id }), inv, 'once');
             w = await loadClientWork(db, Q);
             assert.deepStrictEqual(w.invoices.map((i) => [i.id, i.status, i.amountPence, i.clientId, i.projectId]), [[inv, 'to_send', 80_000, c.id, p.id]]);
@@ -522,7 +527,9 @@ async function main() {
             assert.deepStrictEqual([w.clients.length, w.projects.map((x) => x.feePence).sort()], [1, [100_000, 100_000]]);
 
             const no = await saveQuote(db, Q, { ...ana, title: 'Flyers' });
-            await send(no, ok, { by: 'hand' }); await answer(no, 'declined');
+            await send(no, ok, { by: 'hand' });
+            await assert.rejects(deleteItem(db, Q, { kind: 'quote', id: no }), /Withdraw it first/);
+            await answer(no, 'declined');
             await assert.rejects(answer(no, 'accepted').catch((e) => { throw e; }), /closed|Invalid URL|null/);
             await deleteItem(db, Q, { kind: 'quote', id: no });
             assert.strictEqual(await one(no), undefined);

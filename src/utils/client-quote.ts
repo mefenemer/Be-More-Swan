@@ -8,7 +8,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
-import { notifications, userOrganisations, workClients, workProjects, workQuotes, workQuoteSettings } from '../../db/schema';
+import { notifications, userOrganisations, workClients, workInvoices, workProjects, workQuotes, workQuoteSettings } from '../../db/schema';
 import { emailHtml, nextReference, type EmailWords, type InvoiceLine } from '../config/client-invoice';
 import {
     buildIssuedQuote, isExpired, QUOTE_DEFAULTS, quoteReminderWords, quoteWords, readQuote, readQuoteAnswer, readQuoteSettings,
@@ -71,14 +71,14 @@ export async function loadQuotes(db: Db, orgId: number): Promise<QuoteRow[]> {
 
 interface Full {
     id: number; orgId: number; clientId: number | null; projectId: number | null; title: string; reference: string | null; lines: InvoiceLine[]; note: string | null; validUntil: string | null;
-    status: string; issued: IssuedQuote | null; issuedAt: Date | null; key: string | null; emailedAt: Date | null; remindedAt: Date | null; answer: QuoteAnswer | null; invoiceId: number | null;
+    status: string; issued: IssuedQuote | null; issuedAt: Date | null; key: string | null; emailedAt: Date | null; remindedAt: Date | null; emailedTo: string | null; reminders: number; answer: QuoteAnswer | null; invoiceId: number | null;
     to: { name: string; contactName: string | null; address: string | null; email: string | null };
 }
 
 async function loadOne(db: Db, where: unknown, lock = false): Promise<Full | null> {
     const q = db.select({
         id: workQuotes.id, orgId: workQuotes.organisationId, clientId: workQuotes.clientId, projectId: workQuotes.projectId, title: workQuotes.title, reference: workQuotes.reference, lines: workQuotes.lines, note: workQuotes.note,
-        validUntil: workQuotes.validUntil, status: workQuotes.status, issued: workQuotes.issued, issuedAt: workQuotes.issuedAt, key: workQuotes.shareKey, emailedAt: workQuotes.emailedAt, remindedAt: workQuotes.remindedAt,
+        validUntil: workQuotes.validUntil, status: workQuotes.status, issued: workQuotes.issued, issuedAt: workQuotes.issuedAt, key: workQuotes.shareKey, emailedAt: workQuotes.emailedAt, remindedAt: workQuotes.remindedAt, emailedTo: workQuotes.emailedTo, reminders: workQuotes.reminders,
         answer: workQuotes.answer, invoiceId: workQuotes.invoiceId,
         own: { name: workQuotes.toName, contactName: workQuotes.toContact, address: workQuotes.toAddress, email: workQuotes.toEmail },
         client: { name: workClients.name, contactName: workClients.contactName, address: workClients.billingAddress, email: workClients.email },
@@ -148,11 +148,12 @@ export async function withdrawQuote(db: Db, orgId: number, b: Body): Promise<voi
     });
 }
 
-/** An accepted quote is what was agreed, so it is kept. */
+/** An accepted quote is what was agreed, so it is kept. One still out is withdrawn first, so its page says so. */
 export async function deleteQuote(db: Db, orgId: number, id: number): Promise<void> {
     await db.transaction(async (tx: Db) => {
         const q = await mine(tx, orgId, id, true);
         if (q.status === 'accepted') throw new ClientWorkError('This quote was accepted, so it needs keeping for your records.', 409);
+        if (open(q)) throw new ClientWorkError('This quote is waiting for an answer. Withdraw it first, then you can delete it.', 409);
         await tx.delete(workQuotes).where(eq(workQuotes.id, q.id));
         await closeQuoteRequests(tx, orgId, [q.id]);
     });
@@ -269,9 +270,9 @@ export async function sendQuote(db: Db, orgId: number, b: Body, base: string, de
     const here = and(eq(workQuotes.id, before.id), eq(workQuotes.issuedAt, at));
     try { r = await deliver(db, orgId, issued, url, { ...mail, message }, deps); }
     finally {
-        // It never went, so it is a draft again. The number stays with it.
+        // It never went, so it is a draft again, with its number and what was emailed before.
         if (r === 'failed' || r === 'no_route') {
-            await db.update(workQuotes).set({ issued: null, issuedAt: null, status: 'draft', validUntil: before.validUntil, answer: before.answer, updatedAt: new Date() }).where(and(here, eq(workQuotes.status, 'sent')));
+            await db.update(workQuotes).set({ issued: null, issuedAt: null, status: 'draft', validUntil: before.validUntil, answer: before.answer, emailedAt: before.emailedAt, emailedTo: before.emailedTo, remindedAt: before.remindedAt, reminders: before.reminders, updatedAt: new Date() }).where(and(here, eq(workQuotes.status, 'sent')));
         }
     }
     if (r === 'failed' || r === 'no_route') throw new ClientWorkError(notSent(r, 'quote'));
@@ -317,17 +318,17 @@ export async function answerQuote(db: Db, shown: Full & { key: string }, b: Body
         if (b.version !== versionOf(q)) throw new ClientWorkError('This quote has changed since you opened the page. Please read it again before you answer.', 409);
         if (v.answer === 'accepted' && isExpired(q, today)) throw new ClientWorkError('This quote has run out. Ask for a change below to get an up-to-date one.', 409);
         const now = new Date();
-        const made = v.answer === 'accepted' ? await accept(tx, q) : {};
+        const { newClient = false, ...made } = v.answer === 'accepted' ? await accept(tx, q) : {};
         await tx.update(workQuotes).set({ status: v.answer, answer: { ...v, at: now.toISOString() }, answeredAt: now, updatedAt: now, ...made }).where(eq(workQuotes.id, q.id));
         await closeQuoteRequests(tx, q.orgId, [q.id]);
-        return { q, newClient: !q.clientId };
+        return { q, newClient };
     });
     if (told) await tellOwners(db, told.q, v, told.newClient).catch((err) => console.error('[client-quote] owners not told', err));
 }
 
 /** The client (new, or the one they already are) and the work: a project with this fee, or this fee added to the one it was for. */
-async function accept(tx: Db, q: Full): Promise<{ clientId: number; projectId: number }> {
-    const clientId = q.clientId ?? await clientForQuote(tx, q.orgId, q.issued!.to, q.to.email);
+async function accept(tx: Db, q: Full): Promise<{ clientId: number; projectId: number; newClient?: boolean }> {
+    const { id: clientId, made: newClient } = q.clientId ? { id: q.clientId, made: false } : await clientForQuote(tx, q.orgId, q.issued!.to, q.to.email);
     await tx.update(workClients).set({ status: 'active' }).where(and(eq(workClients.id, clientId), eq(workClients.organisationId, q.orgId), eq(workClients.status, 'past')));
     // A project's fee is before VAT, like the hourly figure worked out from it.
     const fee = q.issued!.totals.netPence;
@@ -335,10 +336,10 @@ async function accept(tx: Db, q: Full): Promise<{ clientId: number; projectId: n
         .where(and(eq(workProjects.id, q.projectId), eq(workProjects.organisationId, q.orgId), eq(workProjects.clientId, clientId))).for('update') : [];
     if (p) {
         await tx.update(workProjects).set({ feePence: Math.min((p.fee ?? 0) + fee, MAX_PENCE), status: 'active', updatedAt: new Date() }).where(eq(workProjects.id, p.id));
-        return { clientId, projectId: p.id };
+        return { clientId, projectId: p.id, newClient };
     }
     const [made] = await tx.insert(workProjects).values({ organisationId: q.orgId, clientId, name: q.issued!.title, feePence: fee }).returning({ id: workProjects.id });
-    return { clientId, projectId: made.id };
+    return { clientId, projectId: made.id, newClient };
 }
 
 async function tellOwners(db: Db, q: Full, v: Omit<QuoteAnswer, 'at'>, newClient: boolean): Promise<void> {
@@ -366,6 +367,8 @@ export async function invoiceFromQuote(db: Db, orgId: number, b: Body): Promise<
         if (q.status !== 'accepted' || !q.issued || !q.clientId) throw new ClientWorkError('Only an accepted quote can be made into an invoice.');
         const lines = q.issued.lines.map((l) => ({ description: l.description, quantity: l.quantity, price: l.unitPence / 100, ...(l.vat === undefined ? {} : { vat: l.vat ?? 'exempt' }) }));
         const invoiceId = await saveInvoice(tx, orgId, { clientId: q.clientId, projectId: q.projectId, lines, note: `Quote ${q.issued.number}` });
+        // Quoted without VAT and registered since: no rate is guessed on top of the agreed price. Sending asks for it.
+        if (q.issued.lines.some((l) => l.vat === undefined)) await tx.update(workInvoices).set({ lines: q.issued.lines, amountPence: q.issued.totals.totalPence }).where(eq(workInvoices.id, invoiceId));
         await tx.update(workQuotes).set({ invoiceId, updatedAt: new Date() }).where(eq(workQuotes.id, q.id));
         return invoiceId;
     });

@@ -301,6 +301,7 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
 const TABLES: Record<string, any> = { client: workClients, project: workProjects, task: workTasks, invoice: workInvoices };
 
 /** Delete one item. Deleting a client deletes its projects, tasks, files and invoices; a project's tasks, files and invoices stay with the client. A client's quotes go with it; a project's stay. */
+const KEEP_QUOTED = 'This client accepted a quote, and it needs keeping for your records. Change their status to Past client instead.';
 export async function deleteItem(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const table = Object.hasOwn(TABLES, String(b.kind)) ? TABLES[String(b.kind)] : null;
     const id = cleanId(b.id);
@@ -323,6 +324,8 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
                 .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
             if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
         }
+        if (b.kind === 'client' && (await tx.select({ status: workQuotes.status }).from(workQuotes)
+            .where(and(eq(workQuotes.clientId, id), eq(workQuotes.organisationId, orgId))).for('update')).some((q: any) => q.status === 'accepted')) throw new ClientWorkError(KEEP_QUOTED, 409);
         if (b.kind === 'client') await dropClientFiles(tx, orgId, id);
         // Its tasks go with it, so nothing they asked for is left to open.
         if (b.kind === 'client') await closeChangeRequests(tx, orgId, (await tx.select({ id: workTasks.id }).from(workTasks)

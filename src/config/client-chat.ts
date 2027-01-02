@@ -122,6 +122,7 @@ function deletion(kind: ItemKind, row: ClientRow & ProjectRow & TaskRow & Invoic
     const lines: Line[] = [];
     if (kind === 'client') {
         if (work.invoices.some((i) => i.clientId === row.id && i.issued)) throw new ClientWorkError('You have sent this client an invoice from here, and it needs keeping for your records. I can change their status to Past client instead.');
+        if (work.quotes?.some((q) => q.clientId === row.id && q.status === 'accepted')) throw new ClientWorkError('This client accepted a quote, and it needs keeping for your records. I can change their status to Past client instead.');
         const has = [[work.projects, 'project'], [work.tasks, 'task'], [work.quotes ?? [], 'quote'], [work.invoices, 'invoice']] as const;
         const now = has.map(([rows, what]) => [(rows as ReadonlyArray<{ clientId: number | null }>).filter((r) => r.clientId === row.id).length, what] as const).filter(([n]) => n).map(([n, what]) => some(n, what));
         lines.push(line('Also deleted', `all their projects, tasks, quotes and invoices${now.length ? ` (${now.join(', ')} that you can see)` : ''}`));
@@ -132,6 +133,7 @@ function deletion(kind: ItemKind, row: ClientRow & ProjectRow & TaskRow & Invoic
     else if (kind === 'invoice' && row.issued) throw new ClientWorkError('This invoice has been sent, so it needs keeping for your records. I can cancel it instead.');
     else if (kind === 'quote') {
         if ((row.status as string) === 'accepted') throw new ClientWorkError('That quote was accepted, so it needs keeping for your records.');
+        if (['sent', 'changes'].includes(row.status as string)) throw new ClientWorkError('That quote is waiting for an answer. Withdraw it on the Quotes & invoices tab first, then it can be deleted.');
         if (row.reference) lines.push(line('Its link', 'stops working'));
     }
     const title = kind === 'invoice' ? invoiceTitle(row) : kind === 'task' || kind === 'quote' ? row.title : row.name;
