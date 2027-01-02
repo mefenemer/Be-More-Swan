@@ -8,7 +8,7 @@
 //   POST { action: 'refresh', mailboxId }                             → read new mail now
 //   POST { action: 'disconnect', mailboxId }                          → forget the token, DELETE everything stored
 //   GET  ?mailboxId=&actions=1                                       → open drafts, recent actions, clean-up suggestions
-//   POST { action: 'draft_reply', mailboxId, messageId, mode?, note? } → AI drafts a reply (changes nothing in the mailbox)
+//   POST { action: 'draft_reply', mailboxId, messageId, mode?, note?, answers? } → AI drafts a reply (changes nothing in the mailbox)
 //   POST { action: 'start_reply', mailboxId, messageId }             → an empty reply the owner writes themselves (no AI)
 //   POST { action: 'edit_reply', mailboxId, actionId, body }          → the owner's own edit
 //   POST { action: 'send_reply', mailboxId, actionId, body, how }     → how 'send' (in the thread) | 'drafts' (to the mailbox's Drafts)
@@ -51,7 +51,7 @@ import { providerName, triggerMailboxSync } from '../../src/utils/mailbox-sync';
 import { resolveNowNotification } from '../../src/utils/mailbox-notify';
 import { stopWatch } from '../../src/utils/mailbox-push';
 import {
-    ActionError, applyCleanup, cleanupSuggestions, dismissReply, draftGaps, draftReply, editReply, listActions, markDealtWith, sendNewEmail, sendReply, setMessageRead, startReply, undoCleanup,
+    ActionError, applyCleanup, cleanupSuggestions, dismissReply, draftGaps, draftReply, editReply, listActions, markDealtWith, parseGapAnswers, sendNewEmail, sendReply, setMessageRead, startReply, undoCleanup,
     CLEANUP_CHUNK, UNDO_DAYS, type DraftMode,
 } from '../../src/utils/mailbox-actions';
 
@@ -328,9 +328,9 @@ export default withLambda(async (event) => {
     // ── Phase 2a: replies and clean-up — each one pressed (and confirmed) by the owner ──
     try {
         if (body.action === 'draft_reply') {
-            const mode = (['new', 'shorter', 'longer', 'redraft'] as const).includes(body.mode as DraftMode) ? body.mode as DraftMode : 'new';
+            const mode = (['new', 'shorter', 'longer', 'redraft', 'finish'] as const).includes(body.mode as DraftMode) ? body.mode as DraftMode : 'new';
             const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 600) : null;
-            const a = await draftReply(db, box, Number(body.messageId), mode, note);
+            const a = await draftReply(db, box, Number(body.messageId), mode, note, { answers: parseGapAnswers(body.answers) });
             const p = a.payload as { to: string; subject: string; body: string };
             return json(200, { ok: true, actionId: a.id, to: p.to, subject: p.subject, body: p.body, gaps: draftGaps(p.body) });
         }

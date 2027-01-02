@@ -37,6 +37,7 @@
     actions: [], cleanup: [], undoDays: 30, cleanupChunk: 25, archiveRules: [], labelsOn: false,
     drafting: new Set(),      // message ids with a draft being written
     draftText: new Map(),     // action id → the text in the editor (saved on blur, sent as shown)
+    gapAnswers: new Map(),    // action id → Map of gap → what the owner typed for it
     cleanupSel: new Map(),    // batch key → Set of message ids still ticked
     cleanupOpen: new Set(),   // batch keys showing their emails
     inbox: false,             // true on the side-menu Inbox, false on the assistant's Emails tab
@@ -175,15 +176,22 @@
           <span class="text-xs text-gray-500">${prov.gmail ? 'Outlook: Microsoft 365 and Outlook.com. Gmail: Gmail and Google Workspace.' : 'Microsoft 365 and Outlook.com. Gmail is coming soon.'}</span>`;
   }
 
+  // Nothing connected yet: the page is one clear prompt, buttons first and the small print under them.
   function renderConnect() {
-    bar().innerHTML = head();
+    const prov = state.data.providers || {};
+    const canConnect = prov.outlook !== false || prov.gmail;
+    bar().innerHTML = state.inbox ? '' : head();
     host().innerHTML = `
-      <div class="tab-card p-6 max-w-2xl space-y-4">
-        <h3 class="text-base font-bold text-gray-900">Connect your business mailbox</h3>
-        <p class="text-sm text-gray-700">${state.inbox ? 'Read, answer and tidy your email here instead of going to your own inbox. Each email is put in a category and summed up in a line, and what needs you today comes first.' : 'Your Email Assistant reads your inbox, puts each email in a category, says what needs you today, and sums each one up in a line.'}</p>
-        ${privacyNote()}
-        <div class="flex flex-wrap items-center gap-3">
-          ${connectButtons()}
+      <div class="tab-card p-6">
+        <div class="max-w-xl mx-auto text-center space-y-4 py-6">
+          <svg class="mx-auto text-emerald-600" width="48" height="48" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 8l9 6 9-6M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+          <h2 class="text-2xl font-extrabold text-gray-900">Connect your email to get started</h2>
+          <p class="text-sm text-gray-700">${state.inbox ? 'Read, answer and tidy your email here instead of going to your own inbox. Each email is put in a category and summed up in a line, and what needs you today comes first.' : 'Your Email Assistant reads your inbox, puts each email in a category, says what needs you today, and sums each one up in a line.'}</p>
+          ${canConnect
+    ? `<div class="flex flex-wrap items-center justify-center gap-3">${connectButtons()}</div>
+          <p class="text-sm text-gray-700">You sign in with ${[prov.outlook !== false && 'Microsoft', prov.gmail && 'Google'].filter(Boolean).join(' or ')}, then come straight back here. We never see your password.</p>
+          <div class="text-left border-t border-gray-200 pt-4">${privacyNote()}</div>`
+    : '<p class="text-sm font-semibold text-gray-700">Connecting email is not set up on this site yet.</p>'}
         </div>
       </div>`;
   }
@@ -396,6 +404,20 @@
     return `<p class="text-xs text-gray-600">${names ? `Attached: ${names}.` : 'This email has something attached.'} ${m.webLink ? `Open the email in ${esc(prov)} to see ${(f.attachments || []).length > 1 ? 'them' : 'it'}.` : ''}</p>`;
   }
 
+  /** What the draft still needs from its owner: a box per question, then one button that writes the answers in. */
+  function gapsHtml(a, text, messageId, noAi) {
+    const gaps = [...new Set(gapsIn(text))];
+    if (!gaps.length) return '<p class="text-xs text-gray-500">Nothing is sent until you press Send.</p>';
+    if (noAi) return '<p class="text-xs text-amber-700">Replace or delete the parts in square brackets, then press Send.</p>';
+    const typed = state.gapAnswers.get(a.id) || new Map();
+    return `<div class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
+      <p class="text-sm font-bold text-gray-900">${gaps.length === 1 ? 'One thing' : `${gaps.length} things`} only you know</p>
+      <p class="text-xs text-gray-700">Answer here and your reply is finished for you. Leave a box empty to leave that part out.</p>
+      ${gaps.map((g, i) => `<label class="block text-xs font-semibold text-gray-700">${esc(g.charAt(0).toUpperCase() + g.slice(1))}<input id="mbx-gap-${a.id}-${i}" data-mbx-answer="${a.id}" data-gap="${esc(g)}" type="text" maxlength="600" autocomplete="off" value="${esc(typed.get(g) || '')}" class="w-full text-sm font-normal border border-gray-200 rounded-lg px-3 py-1.5 mt-1 bg-white"></label>`).join('')}
+      <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-finish="${messageId}">Finish my reply</button>
+    </div>`;
+  }
+
   /** The reply area under an opened email: a draft to edit, or the button that writes one. */
   function replyHtml(m, prov) {
     const a = waitingReplyFor(m.id);
@@ -412,14 +434,14 @@
       </div>`;
     }
     const text = draftTextOf(a);
-    const gaps = gapsIn(text);
+    const gaps = gapsIn(text).length > 0;
     return `<div class="border border-gray-200 rounded-lg p-3 space-y-2 bg-white" data-mbx-editor="${a.id}">
       <p class="text-xs text-gray-600"><span class="font-semibold">To:</span> ${esc(a.to)} · <span class="font-semibold">Subject:</span> ${esc(a.subject)}</p>
+      <div data-mbx-gaps="${a.id}">${gapsHtml(a, text, m.id, noAi)}</div>
       <label class="sr-only" for="mbx-draft-${a.id}">Your reply</label>
       <textarea id="mbx-draft-${a.id}" data-mbx-draft="${a.id}" rows="8" class="w-full text-sm border border-gray-200 rounded-lg p-2">${esc(text)}</textarea>
-      ${gaps.length ? `<p class="text-xs text-amber-700" data-mbx-gaps="${a.id}">Fill in before sending: ${gaps.map(esc).join(' · ')}</p>` : `<p class="text-xs text-gray-500" data-mbx-gaps="${a.id}">Nothing is sent until you press Send.</p>`}
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="btn-primary px-3 py-1.5 text-sm font-bold rounded-lg disabled:opacity-40" data-mbx-send="${a.id}" data-mbx-msg="${m.id}" ${gaps.length ? 'disabled' : ''}>Send</button>
+        <button type="button" class="${gaps ? 'btn-secondary border' : 'btn-primary'} px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-send="${a.id}" data-mbx-msg="${m.id}">Send</button>
         <button type="button" class="btn-secondary border px-3 py-1.5 text-sm font-bold rounded-lg" data-mbx-savedraft="${a.id}" data-mbx-msg="${m.id}">Save to ${esc(prov)} drafts</button>
         ${noAi ? '' : ['shorter', 'longer', 'redraft'].map((k) => `<button type="button" class="tab-link" data-mbx-redraft="${k}" data-mbx-msg="${m.id}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}
         <button type="button" class="tab-link" style="color:#6b7280" data-mbx-dismiss="${a.id}">Throw away</button>
@@ -784,7 +806,7 @@
   }
 
   /** Ask the assistant for a draft (new, or Shorter / Longer / Redraft of the current one). Changes nothing in the mailbox. */
-  async function draft(messageId, mode) {
+  async function draft(messageId, mode, answers) {
     const noteEl = host().querySelector(`[data-mbx-note="${messageId}"]`);
     const note = noteEl ? noteEl.value.trim() : '';
     const current = waitingReplyFor(messageId);
@@ -794,8 +816,8 @@
     }
     state.drafting.add(messageId); render();
     try {
-      const out = await post({ action: 'draft_reply', mailboxId: state.mailboxId, messageId, mode, ...(note ? { note } : {}) });
-      state.draftText.delete(out.actionId);
+      const out = await post({ action: 'draft_reply', mailboxId: state.mailboxId, messageId, mode, ...(note ? { note } : {}), ...(answers ? { answers } : {}) });
+      state.draftText.delete(out.actionId); // typed answers are kept, in case the new text still asks
       await refresh();
     } catch (err) { toast(err.message, 'error'); }
     finally { state.drafting.delete(messageId); render(); }
@@ -809,7 +831,12 @@
     const box = (state.data.mailboxes || []).find((m) => m.id === state.mailboxId);
     const prov = providerName(box && box.provider);
     if (how === 'send') {
-      if (gapsIn(text).length) { toast('Fill in the parts marked [check: …] first.', 'error'); return; }
+      if (gapsIn(text).length) { // never sent with a gap in it: take them to the first question
+        const first = host().querySelector(`[data-mbx-answer="${actionId}"]`);
+        (first || host().querySelector(`[data-mbx-draft="${actionId}"]`))?.focus();
+        toast(first ? 'Press “Finish my reply” first. Empty boxes are left out.' : 'Replace or delete the parts in square brackets first.', 'error');
+        return;
+      }
       const ok = window.confirmModal
         ? await window.confirmModal(`Send this reply to ${esc(a.to)}? It goes from your ${prov} mailbox, in the same conversation.`, { title: 'Send reply', confirmLabel: 'Send', tone: 'primary' })
         : window.confirm(`Send this reply to ${a.to}?`);
@@ -939,7 +966,7 @@
       });
     }
     const onClick = async (e) => {
-      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add],[data-mbx-close],[data-mbx-step],[data-mbx-fold],[data-mbx-settings]');
+      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-finish],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add],[data-mbx-close],[data-mbx-step],[data-mbx-fold],[data-mbx-settings]');
       if (!t || state.busy) return;
       if (t.hasAttribute('data-mbx-new')) { state.compose = state.compose || { to: '', subject: '', body: '' }; state.composing = true; render(); host().querySelector?.('[data-mbx-compose] [name=to]')?.focus(); return; }
       if (t.hasAttribute('data-mbx-composeclose')) { await closeCompose(); return; }
@@ -968,6 +995,10 @@
         // Pressing the filter that is on takes it off.
         state.pill = state.pill === t.dataset.mbxPill ? 'all' : t.dataset.mbxPill;
         render(); return;
+      }
+      if (t.dataset.mbxFinish) {
+        const answers = [...t.closest('[data-mbx-gaps]').querySelectorAll('[data-mbx-answer]')].map((i) => ({ gap: i.dataset.gap, answer: i.value.trim() }));
+        await draft(Number(t.dataset.mbxFinish), 'finish', answers); return;
       }
       if (t.dataset.mbxDraftnew || t.dataset.mbxRedraft) { await draft(Number(t.dataset.mbxDraftnew || t.dataset.mbxMsg), t.dataset.mbxRedraft || 'new'); return; }
       if (t.dataset.mbxSend || t.dataset.mbxSavedraft) { await sendDraft(Number(t.dataset.mbxSend || t.dataset.mbxSavedraft), t.dataset.mbxSend ? 'send' : 'drafts'); return; }
@@ -1037,18 +1068,25 @@
         root.querySelector('[data-mbx-content]').innerHTML = contentHtml(messagesFor(state.mailboxId));
         return;
       }
+      const answer = e.target.closest('[data-mbx-answer]');
+      if (answer) {
+        const key = Number(answer.dataset.mbxAnswer);
+        if (!state.gapAnswers.has(key)) state.gapAnswers.set(key, new Map());
+        state.gapAnswers.get(key).set(answer.dataset.gap, answer.value);
+        return;
+      }
       const ta = e.target.closest('[data-mbx-draft]');
       if (!ta) return;
       const id = Number(ta.dataset.mbxDraft);
       state.draftText.set(id, ta.value);
-      const gaps = gapsIn(ta.value);
-      const send = root.querySelector(`[data-mbx-send="${id}"]`);
-      if (send) send.disabled = gaps.length > 0;
       const note = root.querySelector(`[data-mbx-gaps="${id}"]`);
-      if (note) {
-        note.className = gaps.length ? 'text-xs text-amber-700' : 'text-xs text-gray-500';
-        note.textContent = gaps.length ? `Fill in before sending: ${gaps.join(' · ')}` : 'Nothing is sent until you press Send.';
-      }
+      const act = state.actions.find((x) => x.id === id);
+      if (!note || !act) return;
+      const mail = (state.data.messages || []).find((m) => m.id === act.messageId);
+      note.innerHTML = gapsHtml(act, ta.value, act.messageId, mail?.category === 'private');
+      const send = root.querySelector(`[data-mbx-send="${id}"]`);
+      const ready = !gapsIn(ta.value).length;
+      for (const [c, on] of [['btn-primary', ready], ['btn-secondary', !ready], ['border', !ready]]) send?.classList.toggle(c, on);
     });
     root.addEventListener('focusout', (e) => {
       const ta = e.target.closest('[data-mbx-draft]');
@@ -1237,7 +1275,7 @@
     state.assistantId = assistantId || null;
     state.openAfterLoad = open || null; state.clientId = null; state.search = ''; state.files.clear();
     state.pill = 'all'; state.openId = null; state.composing = false; state.settingsOpen = false; state.folded.clear(); state.bodies.clear(); state.mailboxId = null; state.addOpen = false;
-    state.draftText.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear(); state.drafting.clear();
+    state.draftText.clear(); state.gapAnswers.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear(); state.drafting.clear();
     if (host()) host().innerHTML = '<p class="text-sm text-gray-500">Loading…</p>';
     bind();
     showConnectOutcome();
