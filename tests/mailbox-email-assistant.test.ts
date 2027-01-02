@@ -21,10 +21,10 @@ import {
 } from '../src/utils/email-sort';
 import { mailboxAccess, parseMailboxSettings, OUTLOOK_MAILBOX_SCOPE, GMAIL_MAILBOX_SCOPE } from '../src/utils/mailboxes';
 import { formatMailboxSnapshot, type SnapshotMessage } from '../src/utils/mailbox-snapshot';
-import { initialDeltaUrl, normaliseGraphMessage, FIRST_SORT_DAYS } from '../src/utils/mail-reader/graph';
+import { listGraphSent, normaliseGraphSent, initialDeltaUrl, normaliseGraphMessage, FIRST_SORT_DAYS } from '../src/utils/mail-reader/graph';
 import { withSpecialCategoryClause, specialCategoryClauseFor, SPECIAL_CATEGORY_MARKER } from '../src/utils/special-category-clause';
 import { grantCoversReading, mailboxAuthUrl, mailboxConsentError, mailboxReturnUrl } from '../netlify/functions/mailbox-oauth';
-import { applyGmailHistory, decodeGmailCursor, encodeGmailCursor, firstSortQuery, gmailBodyText, normaliseGmailMessage, parseFromHeader } from '../src/utils/mail-reader/gmail';
+import { applyGmailHistory, decodeGmailCursor, encodeGmailCursor, firstSortQuery, gmailBodyText, normaliseGmailMessage, normaliseGmailSent, listGmailSent, parseFromHeader, parseRecipientHeader } from '../src/utils/mail-reader/gmail';
 import { cursorExpired, readerFor } from '../src/utils/mail-reader';
 import { mayPoll } from '../netlify/functions/poll-mailboxes';
 import { normaliseSenderEntry } from '../netlify/functions/mailboxes';
@@ -393,6 +393,35 @@ check('the sync and the open-email path go through the provider\'s reader, never
     }
 });
 
+
+check('Sent: recipients, both providers as one shape, and a page at a time', async () => {
+    assert.deepStrictEqual(parseRecipientHeader('"Bell, Jo" <Jo@x.com>, al@y.com, Sam <sam@z.com>'), [
+        { name: 'Bell, Jo', address: 'jo@x.com' }, { name: null, address: 'al@y.com' }, { name: 'Sam', address: 'sam@z.com' }]);
+    assert.deepStrictEqual(parseRecipientHeader(undefined), []);
+    const g = normaliseGmailSent({ id: 'a1', internalDate: '1762934400000', labelIds: ['SENT'], payload: { headers: [{ name: 'To', value: 'Jo <jo@x.com>' }, { name: 'Subject', value: 'Hi' }] } }, 'me@x.com');
+    const o = normaliseGraphSent({ id: 'a1', subject: 'Hi', sentDateTime: '2025-11-12T08:00:00Z', webLink: null, toRecipients: [{ emailAddress: { name: 'Jo', address: 'Jo@x.com' } }] });
+    assert.deepStrictEqual({ ...g, webLink: null }, o);
+    const many = Array.from({ length: 40 }, (_, i) => `Person Number ${i} <p${i}@x.com>`).join(', ');
+    assert.strictEqual(normaliseGmailSent({ id: 'a', payload: { headers: [{ name: 'To', value: many }] } }, 'me@x.com').to[39].address, 'p39@x.com');
+    const real = globalThis.fetch; const urls: string[] = [];
+    try {
+        globalThis.fetch = (async (u: string) => {
+            urls.push(String(u));
+            if (/\/messages\?/.test(u)) return Response.json({ messages: [{ id: 'a' }, { id: 'gone' }], nextPageToken: 'p2' });
+            return /gone/.test(u) ? new Response('', { status: 404 }) : Response.json({ id: 'a', internalDate: '1762934400000', payload: { headers: [] } });
+        }) as never;
+        const page = await listGmailSent('t', 'me@x.com', 'p 1');
+        assert.deepStrictEqual([page.messages.map((m) => m.id), page.next], [['a'], 'p2']);
+        assert.ok(/labelIds=SENT&pageToken=p%201$/.test(urls[0]));
+    } finally { globalThis.fetch = real; }
+    const urls2: string[] = [];
+    try {
+        globalThis.fetch = (async (u: string) => { urls2.push(String(u)); return Response.json({ value: [{ id: 'o1' }], '@odata.nextLink': 'https://graph.microsoft.com/x' }); }) as never;
+        assert.strictEqual((await listGraphSent('t', '25')).next, '50');
+        await listGraphSent('t', 'https://evil.test/');
+        assert.ok(/mailFolders\('sentitems'\).*skip=25$/.test(urls2[0]) && /skip=0$/.test(urls2[1]), 'a page from the browser is only ever a number');
+    } finally { globalThis.fetch = real; }
+});
 
 console.log('\nPhase 2a: replies and clean-up');
 
