@@ -112,7 +112,9 @@
     if (cal.state !== 'ok') { needCalendar(cal.state); return; }
     const clients = active(work.clients);
     const [firstDate, firstTime] = firstSlot(o.date);
-    const where = [...(cal.video ? [['video', `${cal.video}: the link is made for you`]] : []), ...(['off', 'private'].includes(cal.zoom) ? [] : [['zoom', 'Zoom: the link is made for you']]), ['link', 'Another video link of your own'], ['place', cal.video ? 'In person, or by phone' : 'In person, or by phone, or decide later']];
+    // First in the list is what's chosen to begin with, so never a Zoom that still has to be connected.
+    const zoom = ['off', 'private'].includes(cal.zoom) ? [] : [['zoom', 'Zoom: the link is made for you']];
+    const where = [...(cal.video ? [['video', `${cal.video}: the link is made for you`]] : []), ...(cal.zoom === 'ok' ? zoom : []), ['link', 'Another video link of your own'], ['place', cal.video ? 'In person, or by phone' : 'In person, or by phone, or decide later'], ...(cal.zoom === 'ok' ? [] : zoom)];
     const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const ui = dialog('Add a meeting', `${clients.length ? select('Client', 'clientId', [['', 'Not about a client'], ...clients.map((c) => [c.id, c.name])], '') : ''}
       ${field('Name of the meeting', 'title', '', 'maxlength="200"')}

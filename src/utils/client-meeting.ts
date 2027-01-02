@@ -106,7 +106,8 @@ export async function createZoomLink(db: Db, orgId: number, who: MeetingWho, bod
 }
 
 /** starts = the dates the Note Taker can be booked for; only the first, unless it repeats. */
-export interface MadeMeeting { starts: string[]; joinUrl: string | null; guests: number; warning?: string }
+// `start` is for a page opened before `starts` existed: without it that page would send the Note Taker in at once.
+export interface MadeMeeting { start: string; starts: string[]; joinUrl: string | null; guests: number; warning?: string }
 
 export async function createMeeting(db: Db, orgId: number, who: MeetingWho, body: Record<string, unknown>, now = new Date(), d: MeetingDeps = REAL): Promise<MadeMeeting> {
     const m = readMeeting(body, now);
@@ -162,7 +163,7 @@ export async function createMeeting(db: Db, orgId: number, who: MeetingWho, body
     await db.insert(calendarBusy).values(starts.map((at) => ({ organisationId: orgId, resourceId: null, startsAt: at, endsAt: new Date(at.getTime() + lasts) })))
         .catch(() => console.error('[client-meeting] busy time not noted (the next sync will)', { orgId }));
     return {
-        starts: starts.map((at) => at.toISOString()), joinUrl, guests: m.guests.length,
+        start: m.start.toISOString(), starts: starts.map((at) => at.toISOString()), joinUrl, guests: m.guests.length,
         ...(m.where === 'video' && !joinUrl ? { warning: 'The video link isn’t ready yet. Open the meeting in your calendar in a minute to see it.' } : {}),
     };
 }

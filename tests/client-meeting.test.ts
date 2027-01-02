@@ -58,7 +58,7 @@ const OUTLOOK = { provider: 'outlook_calendar', status: 'active', by: 7 };
     await test('Google: one event in their calendar, invitations sent, with a Meet link the Note Taker can join', async () => {
         const w = world(GOOGLE, [answer(200, { id: 'x' }), answer(200, { hangoutLink: 'https://meet.google.com/abc-defg-hij' })]);
         const made = await createMeeting(w.db, 58, WHO, BODY, NOW, w.deps);
-        assert.deepStrictEqual(made, { starts: ['2027-01-08T14:00:00.000Z'], joinUrl: 'https://meet.google.com/abc-defg-hij', guests: 1 });
+        assert.deepStrictEqual(made, { start: '2027-01-08T14:00:00.000Z', starts: ['2027-01-08T14:00:00.000Z'], joinUrl: 'https://meet.google.com/abc-defg-hij', guests: 1 });
         assert.strictEqual(botPlatformOf(made.joinUrl), 'google_meet');
         assert.match(w.calls[0].path, /sendUpdates=all/);
         assert.match(w.calls[0].body.id, /^[a-v0-9]{5,1024}$/, 'an id Google accepts');
