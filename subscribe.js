@@ -68,6 +68,7 @@
       '.bms-f{display:block}.bms-f.bms-inline{display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap}' +
       '.bms-f.bms-inline .bms-q{flex:1;min-width:14rem;margin-bottom:0}' +
       '.bms-q{margin:0 0 .85rem;border:0;padding:0;min-width:0}' +
+      '.bms-fold{border:1px solid #d1d5db;border-radius:' + radius + ';padding:.7rem;margin:0 0 .85rem}.bms-fold summary{display:list-item;cursor:pointer;margin:0}.bms-fold[open] summary{margin:0 0 .7rem}' +
       '.bms-l{display:block;font-size:.8125rem;font-weight:600;margin:0 0 .3rem}' +
       '.bms-req{color:#b91c1c}' +
       '.bms-help{display:block;font-size:.75rem;opacity:.7;margin:.25rem 0 0}' +
@@ -91,6 +92,17 @@
       /* The honeypot. Off-screen rather than display:none — some bots skip hidden fields but fill
          everything else, and a field that is not rendered at all catches nobody. */
       '.bms-hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}';
+  }
+
+  /** The questions; optional ones marked `fold` sit together, folded away, where the first of them is. */
+  function fieldsHtml(list, foldLabel) {
+    var html = '', folded = '', at = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i].fold) { html += fieldHtml(list[i]); continue; }
+      if (at < 0) at = html.length;
+      folded += fieldHtml(list[i]);
+    }
+    return at < 0 ? html : html.slice(0, at) + '<details class="bms-fold"><summary class="bms-l">' + esc(foldLabel || 'Tell us more (optional)') + '</summary>' + folded + '</details>' + html.slice(at);
   }
 
   function fieldHtml(f) {
@@ -195,6 +207,9 @@
         for (var k = 0; k < els.length; k++) {
           if (els[k].tagName === 'SELECT') { els[k].value = opts[j].value; }
           else if (els[k].value === opts[j].value) { els[k].checked = true; }
+          else continue;
+          var fold = els[k].closest && els[k].closest('details');
+          if (fold) fold.open = true;   // never fill in an answer they can't see
         }
         if (f.type !== 'checkbox') break;   // one answer for a select / radio — first match wins
       }
@@ -234,8 +249,7 @@
     var logo = opts.preview && opts.previewLogoUrl ? String(opts.previewLogoUrl) : safeLogo(st.logoUrl, opts.apiBase);
 
     var shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
-    var qs = '';
-    for (var i = 0; i < fields.length; i++) qs += fieldHtml(fields[i]);
+    var qs = fieldsHtml(fields, def.foldLabel);
 
     shadow.innerHTML =
       '<style>' + styleSheet(st, face) + '</style>' +
@@ -265,7 +279,8 @@
     /** Step one is saved: put the other questions in its place. */
     function goToStepTwo() {
       var rest = [], html = '', n;
-      for (n = 0; n < allFields.length; n++) if (allFields[n].type !== 'email') { rest.push(allFields[n]); html += fieldHtml(allFields[n]); }
+      for (n = 0; n < allFields.length; n++) if (allFields[n].type !== 'email') rest.push(allFields[n]);
+      html = fieldsHtml(rest, def.foldLabel);
       fields = rest;
       form.className = 'bms-f';
       var old = form.querySelectorAll('.bms-q');
@@ -306,6 +321,12 @@
         (link ? '<a class="bms-rc" href="' + esc(link) + '" target="_top" rel="noopener">' + esc(r.ctaLabel || 'Find out more') + '</a>' : '');
       return true;
     }
+
+    // The browser can't point at a wrong answer inside folded questions, so open them first.
+    form.addEventListener('invalid', function (e) {
+      var fold = e.target.closest && e.target.closest('details');
+      if (fold) fold.open = true;
+    }, true);
 
     form.addEventListener('submit', function (e) {
       e.preventDefault();

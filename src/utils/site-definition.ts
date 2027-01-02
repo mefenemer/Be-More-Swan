@@ -84,6 +84,8 @@ export interface SiteSettings {
      * linked in the footer and given to search engines (schema.org sameAs). An import brings them.
      */
     socialLinks?: string[];
+    /** The picture shown when someone shares a link to the site (og:image), on every page without its own. Only when set. */
+    shareImage?: Image;
     /** The search description of the home page when it has none of its own. */
     description: string | null;
     businessType: BusinessType;
@@ -197,7 +199,13 @@ export interface ContactProps { heading: string | null; intro: string | null; as
  * drawn and again when someone signs up — a form that is not usable draws nothing on the live site.
  */
 /** `image`: optional — a cover beside the form, e.g. the free guide's front page (a lead magnet). */
-export interface SignupProps { heading: string | null; intro: string | null; formId: number | null; image: Image | null; }
+export interface SignupProps {
+    heading: string | null; intro: string | null; formId: number | null; image: Image | null;
+    /** On a phone, a button to this form stays at the bottom of the screen once they have scrolled past it. */
+    stickyButton?: true;
+    /** Asked after they sign up ("Know someone who'd want this?"), above ways to share the page. */
+    share?: string;
+}
 /**
  * Things the business sells. `productIds` are Business Information ▸ Products & Services rows
  * (org_products) — the ONE place names, prices and pictures live: the page and checkout read them
@@ -767,6 +775,8 @@ export function cleanSection(type: unknown, rawProps: unknown, warn: (m: string)
                 intro: textOrNull(p.intro, LIMITS.intro, true),
                 formId: Number.isInteger(id) && id > 0 ? id : null,
                 image: cleanImage(p.image, warn),
+                ...(p.stickyButton === true ? { stickyButton: true as const } : {}),
+                ...(cleanText(p.share, LIMITS.headline) ? { share: cleanText(p.share, LIMITS.headline) } : {}),
             } };
         }
         case 'switch': {
@@ -950,6 +960,7 @@ const MIN_HEADING_CONTRAST = 3;
 export function assetIdsIn(def: SiteDefinition): number[] {
     const ids = new Set<number>();
     if (def.theme.logoAssetId) ids.add(def.theme.logoAssetId);
+    if (def.settings.shareImage?.assetId) ids.add(def.settings.shareImage.assetId);
     for (const p of def.pages) {
         for (const s of p.sections) {
             if ((s.type === 'hero' || s.type === 'text' || s.type === 'signup') && s.props.image?.assetId) ids.add(s.props.image.assetId);
@@ -965,8 +976,10 @@ export function assetIdsIn(def: SiteDefinition): number[] {
 export function withoutAssets(def: SiteDefinition, drop: Set<number>): SiteDefinition {
     if (!drop.size) return def;
     const keep = <T extends { assetId?: number | null } | null>(img: T): T | null => (img && img.assetId && drop.has(img.assetId) ? null : img);
+    const { shareImage, ...settings } = def.settings;
     return {
         ...def,
+        settings: { ...settings, ...shareSetting(keep(shareImage ?? null)) },
         theme: { ...def.theme, logoAssetId: def.theme.logoAssetId && drop.has(def.theme.logoAssetId) ? null : def.theme.logoAssetId ?? null },
         pages: def.pages.map((p) => ({ ...p, sections: p.sections.map((s) => {
             if (s.type === 'hero') return { ...s, props: { ...s.props, image: keep(s.props.image) } };
@@ -1001,8 +1014,10 @@ export function markVideos(def: SiteDefinition, videos: Set<number>): { definiti
     };
     const logoIsVideo = !!def.theme.logoAssetId && videos.has(def.theme.logoAssetId);
     if (logoIsVideo) removed++;
+    const { shareImage, ...settings } = def.settings;
     const definition: SiteDefinition = {
         ...def,
+        settings: { ...settings, ...shareSetting(pictureOnly(shareImage ?? null)) },
         theme: logoIsVideo ? { ...def.theme, logoAssetId: null } : def.theme,
         pages: def.pages.map((p) => ({ ...p, sections: p.sections.map((sec) => {
             if (sec.type === 'hero' || sec.type === 'text') return { ...sec, props: { ...sec.props, image: flag(sec.props.image) } };
@@ -1087,7 +1102,9 @@ function cleanSocialLinks(v: unknown): string[] {
     return out;
 }
 
-function cleanSettings(raw: unknown, base?: SiteSettings): SiteSettings {
+const shareSetting = (img: Image | null | undefined): { shareImage?: Image } => (img ? { shareImage: img } : {});
+
+function cleanSettings(raw: unknown, base?: SiteSettings, warn: (m: string) => void = () => {}): SiteSettings {
     const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const has = (k: string) => Object.prototype.hasOwnProperty.call(s, k);
     const email = cleanText(s.email, LIMITS.email);
@@ -1103,6 +1120,7 @@ function cleanSettings(raw: unknown, base?: SiteSettings): SiteSettings {
         template: has('template') ? (templateById(s.template) ? String(s.template) : null) : base?.template ?? null,
         socialLinks: has('socialLinks') ? cleanSocialLinks(s.socialLinks) : base?.socialLinks ?? [],
         ...blogSetting(has('blog') ? s.blog : undefined, base?.blog),
+        ...shareSetting(has('shareImage') ? cleanImage(s.shareImage, warn) : base?.shareImage),
     };
 }
 
@@ -1138,7 +1156,7 @@ function normalise(raw: unknown, opts: NormaliseOptions, warn: (m: string) => vo
     const maxPages = Math.max(1, opts.maxPages ?? DEFAULT_MAX_PAGES);
     const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 
-    const settings = cleanSettings(r.settings);
+    const settings = cleanSettings(r.settings, undefined, warn);
     const theme = cleanTheme(r.theme, warn);
 
     // Pages: ids unique and well-formed, slugs unique and not reserved, exactly one home.
@@ -1544,7 +1562,9 @@ function applyOperation(def: SiteDefinition, op: SiteOperation, opts: NormaliseO
             break;
         }
         case 'set_settings': {
-            next.settings = cleanSettings({ ...next.settings, ...op.settings }, next.settings);
+            const why: string[] = [];
+            next.settings = cleanSettings({ ...next.settings, ...op.settings }, next.settings, (m) => why.push(m));
+            if (op.settings?.shareImage && why.length) return { ok: false, error: why[0] };
             break;
         }
         case 'set_footer': {

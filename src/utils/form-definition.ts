@@ -75,6 +75,8 @@ export interface FormField {
      * becomes the symbol of the country picked there (form-currency.ts). Only when set.
      */
     currencyFrom?: string;
+    /** An optional question kept folded away with the others like it, under `foldLabel`. Only when set; never on a required one. */
+    fold?: true;
 }
 
 /**
@@ -155,7 +157,10 @@ export interface FormDefinition {
      * Absent/null = one step. Use hasSecondStep(): with no other questions there is nothing to split.
      */
     secondStep?: SecondStep | null;
+    /** What the folded optional questions sit under (FormField.fold). Only when a question is folded. */
+    foldLabel?: string;
 }
+export const DEFAULT_FOLD_LABEL = 'Tell us more (optional)';
 export interface SecondStep { heading: string; intro: string; buttonLabel: string; }
 /** Whether this form really asks its questions in two steps. */
 export function hasSecondStep(def: Pick<FormDefinition, 'secondStep' | 'fields'>): boolean {
@@ -428,6 +433,7 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
             field.range = { min, max };
         }
         if (type !== 'email' && typeof f.currencyFrom === 'string' && f.currencyFrom) field.currencyFrom = f.currencyFrom;
+        if (f.fold === true && !field.required) field.fold = true;
         fields.push(field);
         if (fields.length >= MAX_FIELDS) break;
     }
@@ -535,6 +541,7 @@ export function normaliseFormDefinition(raw: unknown, ctx: NormaliseContext = {}
         calculator: calcOn ? normaliseCalculator(r.calculator, fields, warnings) : null,
         // Only when set, so a one-step form keeps the shape (and the definitionHash) it had.
         ...(secondStep ? { secondStep } : {}),
+        ...(fields.some((f) => f.fold) ? { foldLabel: str(r.foldLabel, 80) || DEFAULT_FOLD_LABEL } : {}),
     };
     if (quiz && !fields.some((f) => f.options.some((o) => o.scores && Object.keys(o.scores).length))) {
         warnings.push('No answer adds points to a result yet, so everyone will see the first result. Choose which result each answer points to.');
@@ -596,10 +603,11 @@ export function publicDefinition(def: FormDefinition, extra: { logoUrl: string |
         content: def.content,
         // A quiz's points stay on the server: the visitor gets the choices, never what each one scores.
         // So do a calculator's formula and amounts; a number question's limits are shown.
-        fields: def.fields.map(({ id, type, label, placeholder, help, required, options, range, currencyFrom }) => ({ id, type, label, placeholder, help, required, options: options.map(({ value, label: l }) => ({ value, label: l })), ...(range ? { range } : {}), ...(currencyFrom ? { money: moneyOf(def.fields.find((x) => x.id === currencyFrom)!) } : {}) })),
+        fields: def.fields.map(({ id, type, label, placeholder, help, required, options, range, currencyFrom, fold }) => ({ id, type, label, placeholder, help, required, options: options.map(({ value, label: l }) => ({ value, label: l })), ...(range ? { range } : {}), ...(currencyFrom ? { money: moneyOf(def.fields.find((x) => x.id === currencyFrom)!) } : {}), ...(fold ? { fold } : {}) })),
         quiz: !!def.quiz,
         calculator: !!def.calculator,
         ...(hasSecondStep(def) ? { secondStep: def.secondStep! } : {}),
+        ...(def.foldLabel ? { foldLabel: def.foldLabel } : {}),
         consent: def.consent,
         style: { ...def.style, logo: undefined, logoUrl: extra.logoUrl },
         senderName: extra.senderName,
@@ -607,7 +615,7 @@ export function publicDefinition(def: FormDefinition, extra: { logoUrl: string |
 }
 
 export function definitionHash(def: FormDefinition): string {
-    return createHash('sha256').update(JSON.stringify({ c: def.content, f: def.fields, k: def.consent, ...(def.quiz ? { q: def.quiz } : {}), ...(def.calculator ? { x: def.calculator } : {}), ...(def.secondStep ? { s: def.secondStep } : {}) })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ c: def.content, f: def.fields, k: def.consent, ...(def.quiz ? { q: def.quiz } : {}), ...(def.calculator ? { x: def.calculator } : {}), ...(def.secondStep ? { s: def.secondStep } : {}), ...(def.foldLabel ? { o: def.foldLabel } : {}) })).digest('hex');
 }
 
 export interface ValidatedAnswers {

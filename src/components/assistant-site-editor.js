@@ -67,7 +67,9 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
     // One of the workspace's Form Builder forms; its questions, consent and double opt-in come from it.
     signup: [{ k: 'formId', kind: 'formpick', label: 'Sign-up form', required: true }, { k: 'heading', kind: 'text', label: 'Heading (leave empty to use the form\'s own)' },
       { k: 'intro', kind: 'textarea', label: 'Introduction (leave empty to use the form\'s own)' },
-      { k: 'image', kind: 'image', label: 'Cover picture beside the form (optional — e.g. your free guide\'s front page)' }],
+      { k: 'image', kind: 'image', label: 'Cover picture beside the form (optional — e.g. your free guide\'s front page)' },
+      { k: 'stickyButton', kind: 'checkbox', label: 'On phones, keep a button to this form on screen after they scroll past it' },
+      { k: 'share', kind: 'text', label: 'After they sign up, ask them to share your site (optional — e.g. "Know someone who\'d want this?")' }],
     // Things for sale: chosen from Business Information ▸ Products & Services — the ONE place names,
     // prices and pictures live (the page and checkout read them from there). Buy buttons appear on
     // fixed-price products once Stripe is connected on the Orders tab.
@@ -1349,6 +1351,8 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       </div>
       <label class="block text-xs font-bold text-gray-700 mt-3">Site description (search results)</label><textarea data-setting="description" rows="2" class="${inputCls}">${esc(s.description || '')}</textarea>
       <label class="block text-xs font-bold text-gray-700 mt-3">Your social profiles (one address per line — Instagram, Facebook, LinkedIn, X, TikTok, YouTube…)</label><textarea data-site-social rows="2" class="${inputCls}" placeholder="https://www.instagram.com/yourname">${esc((s.socialLinks || []).join('\n'))}</textarea>
+      <label class="block text-xs font-bold text-gray-700 mt-3">Picture shown when someone shares your link (best at 1200 × 630)</label>
+      ${pictureHtml(s.shareImage, { pick: 'data-site-share-pick', clear: 'data-site-share-clear' })}
       ${(def().redirects || []).length ? `<p class="block text-xs font-bold text-gray-700 mt-3">Old addresses that forward here</p><p class="text-xs text-gray-500">From your old site, so links and search results that point at them still arrive.</p><ul class="mt-1 space-y-1">${def().redirects.map((r, i) => `<li class="text-xs text-gray-700 flex items-center gap-2"><span>${esc(r.from)} → ${esc(r.to)}</span>${btn(`data-site-redirect-remove="${i}"`, 'Remove')}</li>`).join('')}</ul>` : ''}
       <label class="block text-xs font-bold text-gray-700 mt-3">Footer text</label>${fmtBar()}<textarea data-site-footer rows="2" class="${inputCls}">${esc(def().footer.text || '')}</textarea>
       <div class="mt-4">${btn('data-site-details-save', 'Save details', true)}</div>`);
@@ -3144,6 +3148,11 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
       window.MediaPicker.open({ title: 'Choose your logo', assistantName: state.assistantName, topic: `${def().settings.siteName} logo`, onPick: (asset) => { state.thumbs[asset.id] = asset.url; apply([{ op: 'set_theme', theme: { logoAssetId: asset.id } }]); } });
       return;
     }
+    if (t('[data-site-share-pick]') && window.MediaPicker) {
+      window.MediaPicker.open({ title: 'Choose a picture for shared links', assistantName: state.assistantName, topic: def().settings.siteName, onPick: (asset) => { state.thumbs[asset.id] = asset.url; apply([{ op: 'set_settings', settings: { shareImage: { assetId: asset.id, alt: def().settings.siteName } } }]); } });
+      return;
+    }
+    if (t('[data-site-share-clear]')) { await apply([{ op: 'set_settings', settings: { shareImage: null } }]); return; }
     if (t('[data-site-logo-clear]')) { await apply([{ op: 'set_theme', theme: { logoAssetId: null, logoUrl: null } }]); return; }
 
     const gAdd = t('[data-gallery-add]');
