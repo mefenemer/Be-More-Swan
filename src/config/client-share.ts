@@ -1,5 +1,5 @@
 // src/config/client-share.ts
-// The client's private page for one project: which tasks are on it, under which heading, and what an answer may hold.
+// The client's private page for one project: which tasks and files are on it, under which heading, and what an answer may hold.
 // Pure. src/utils/client-share.ts reads and saves; netlify/functions/client-project.ts draws the page.
 //
 // ⚠️ ClientPage is everything the client can learn. Never add a fee, hours, notes, a priority, an invoice, or who a
@@ -15,9 +15,11 @@ export interface ClientAnswer { answer: 'approved' | 'changes'; by: string; note
 
 export interface SharedTask { id: number; title: string; status: string; owedBy: string; waitingOn: string | null; dueDate: string | null; clientView: string | null; clientAnswer: ClientAnswer | null }
 export interface PageTask { id: number; title: string; dueDate: string | null; answer: ClientAnswer | null }
+export interface PageFile { id: number; name: string; url: string | null; sizeBytes: number | null }
 export interface ClientPage {
     business: string; project: string; client: string; status: string; dueDate: string | null;
     approve: PageTask[]; needed: PageTask[]; doing: PageTask[]; done: PageTask[];
+    files: PageFile[];
 }
 
 const norm = (s: string | null) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -29,8 +31,8 @@ export function waitsOnClient(waitingOn: string | null, client: { name: string; 
     return !who || who === norm(client.name) || (!!contact && (who === contact || who === contact.split(' ')[0]));
 }
 
-export function buildClientPage(p: { business: string; name: string; status: string; dueDate: string | null; client: { name: string; contactName: string | null } }, tasks: readonly SharedTask[]): ClientPage {
-    const page: ClientPage = { business: p.business, project: p.name, client: p.client.name, status: p.status, dueDate: p.dueDate, approve: [], needed: [], doing: [], done: [] };
+export function buildClientPage(p: { business: string; name: string; status: string; dueDate: string | null; client: { name: string; contactName: string | null } }, tasks: readonly SharedTask[], files: readonly PageFile[] = []): ClientPage {
+    const page: ClientPage = { business: p.business, project: p.name, client: p.client.name, status: p.status, dueDate: p.dueDate, approve: [], needed: [], doing: [], done: [], files: files.map(({ id, name, url, sizeBytes }) => ({ id, name, url, sizeBytes })) };
     for (const t of tasks) {
         if (!CLIENT_VIEWS.includes(t.clientView as ClientView)) continue;
         const row = { id: t.id, title: t.title, dueDate: t.dueDate, answer: t.clientAnswer };
@@ -62,5 +64,16 @@ export function readViews(v: unknown): Array<{ id: number; view: ClientView | nu
         const id = Number(t?.id);
         if (!Number.isInteger(id) || id <= 0 || !(t.view === '' || t.view === null || CLIENT_VIEWS.includes(t.view))) throw new ClientWorkError('The tasks could not be read.');
         return { id, view: t.view || null };
+    });
+}
+
+/** And for each file: [{ id, show }]. */
+export function readShown(v: unknown): Array<{ id: number; show: boolean }> {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 5000) throw new ClientWorkError('The files could not be read.');
+    return v.map((f) => {
+        const id = Number(f?.id);
+        if (!Number.isInteger(id) || id <= 0 || typeof f.show !== 'boolean') throw new ClientWorkError('The files could not be read.');
+        return { id, show: f.show };
     });
 }

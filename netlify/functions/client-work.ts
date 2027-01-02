@@ -30,7 +30,7 @@
 //   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //   POST { action: 'share_link', id }                      → { url | null, done }   (a project's private link for its client; src/utils/client-share.ts)
-//   POST { action: 'save_share', id, on, tasks: [{ id, view }] } → { url | null }   (on or off, and which tasks it shows)
+//   POST { action: 'save_share', id, on, tasks: [{ id, view }], files: [{ id, show }] } → { url | null }   (on or off, and which tasks and files it shows)
 //   POST { action: 'start_upload', name, size, clientId, projectId } → { id, uploadUrl, mimeType }   (the browser sends the file there; src/utils/client-files.ts)
 //   POST { action: 'file_uploaded', id }                   → { id }   (then it is listed)
 //   POST { action: 'save_file', id?, name, url?, clientId, projectId } → { id }   (add a link, or change a file or link)
@@ -256,7 +256,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql, db/z-client-items.sql, db/z-client-files.sql, db/z-client-goal.sql or db/z-client-share.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql, db/z-client-items.sql, db/z-client-files.sql, db/z-client-share-files.sql, db/z-client-goal.sql or db/z-client-share.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });

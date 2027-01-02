@@ -1,19 +1,21 @@
 // src/utils/client-share.ts
-// A client's private page for one project (db/z-client-share.sql). The owner makes the link and picks each task that
-// is on it; the client opens it without signing in, and can approve a task or ask for a change. What the page may
+// A client's private page for one project (db/z-client-share.sql). The owner makes the link and picks each task and
+// file that is on it; the client opens it without signing in, and can open a file, approve a task or ask for a change. What the page may
 // show is decided in src/config/client-share.ts. Nothing here emails the client: the owner passes the link on.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
-import { assistantRecords, organisations, userOrganisations, workClients, workInvoiceSettings, workProjects, workTasks } from '../../db/schema';
-import { buildClientPage, readAnswer, readViews, type ClientAnswer, type ClientPage, type SharedTask } from '../config/client-share';
+import { assistantRecords, organisations, userOrganisations, workClients, workFiles, workInvoiceSettings, workProjects, workTasks } from '../../db/schema';
+import { buildClientPage, readAnswer, readShown, readViews, type ClientAnswer, type ClientPage, type SharedTask } from '../config/client-share';
 import { cleanId, ClientWorkError } from '../config/client-work';
 import type { AssistantAccess } from './assistant-access';
+import { openFile, r2Store, type Store } from './client-files';
 import { closeChangeRequests, finishTask, GONE, isClientWorkEnabled, reachableTask } from './client-work';
 import { createNotifications } from './notify';
 
 type Db = any;
 const MAX_TASKS = 300;
+const MAX_FILES = 300;
 
 // ── The link ──────────────────────────────────────────────────────────────────────
 
@@ -41,11 +43,12 @@ export async function readSharePath(db: Db, path: string, enabled: (orgId: numbe
 
 // ── The owner's side ──────────────────────────────────────────────────────────────
 
-/** Turn the link on with these tasks, change which are shown, or turn it off. Gives the link while it is on. */
+/** Turn the link on with these tasks and files, change which are shown, or turn it off. Gives the link while it is on. */
 export async function saveShare(db: Db, orgId: number, b: Record<string, unknown>, access: AssistantAccess, base: string): Promise<{ url: string | null }> {
     const id = cleanId(b.id);
     if (!id) throw new ClientWorkError(GONE, 404);
     const views = b.on === true ? readViews(b.tasks) : [];
+    const shown = b.on === true ? readShown(b.files) : [];
     for (const v of views) await reachableTask(db, orgId, v.id, access);
     return db.transaction(async (tx: Db) => {
         const [p] = await tx.select({ key: workProjects.shareKey }).from(workProjects).where(and(eq(workProjects.id, id), eq(workProjects.organisationId, orgId))).for('update');
@@ -54,6 +57,12 @@ export async function saveShare(db: Db, orgId: number, b: Record<string, unknown
         if (key !== p.key) await tx.update(workProjects).set({ shareKey: key, updatedAt: new Date() }).where(eq(workProjects.id, id));
         // A new link starts with nothing on it. What the client answered stays on the tasks.
         if (!key) await tx.update(workTasks).set({ clientView: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
+        if (!key) await tx.update(workFiles).set({ clientSees: false }).where(and(eq(workFiles.projectId, id), eq(workFiles.organisationId, orgId)));
+        for (const show of [true, false]) {
+            const ids = shown.filter((f) => f.show === show).map((f) => f.id);
+            if (ids.length) await tx.update(workFiles).set({ clientSees: show })
+                .where(and(inArray(workFiles.id, ids), eq(workFiles.organisationId, orgId), eq(workFiles.projectId, id), eq(workFiles.status, 'ready')));
+        }
         for (const view of ['see', 'approve', null] as const) {
             const ids = views.filter((v) => v.view === view).map((v) => v.id);
             // Only what changed, and only this project's: one moved elsewhere since the dialog opened is left alone.
@@ -83,8 +92,10 @@ const words = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim(
 
 // ── The client's side ─────────────────────────────────────────────────────────────
 
+const onPage = (p: Shared) => and(eq(workFiles.projectId, p.id), eq(workFiles.organisationId, p.orgId), eq(workFiles.status, 'ready'), eq(workFiles.clientSees, true));
+
 export async function loadClientPage(db: Db, p: Shared): Promise<ClientPage> {
-    const [[org], tasks] = await Promise.all([
+    const [[org], tasks, files] = await Promise.all([
         db.select({ name: organisations.name, trading: workInvoiceSettings.businessName }).from(organisations)
             .leftJoin(workInvoiceSettings, eq(workInvoiceSettings.organisationId, organisations.id)).where(eq(organisations.id, p.orgId)).limit(1),
         db.select({
@@ -93,8 +104,17 @@ export async function loadClientPage(db: Db, p: Shared): Promise<ClientPage> {
         }).from(workTasks).where(and(eq(workTasks.projectId, p.id), eq(workTasks.organisationId, p.orgId), isNotNull(workTasks.clientView), inArray(workTasks.status, ['open', 'done'])))
             // Open first ('open' > 'done'), by date; then what was finished last.
             .orderBy(desc(workTasks.status), sql`${workTasks.completedAt} DESC NULLS FIRST`, sql`${workTasks.dueDate} ASC NULLS LAST`, workTasks.id).limit(MAX_TASKS),
+        db.select({ id: workFiles.id, name: workFiles.name, url: workFiles.url, sizeBytes: workFiles.sizeBytes }).from(workFiles).where(onPage(p)).orderBy(desc(workFiles.id)).limit(MAX_FILES),
     ]);
-    return buildClientPage({ business: org?.trading || org?.name || 'the business', name: p.name, status: p.status, dueDate: p.dueDate, client: p.client }, tasks as SharedTask[]);
+    return buildClientPage({ business: org?.trading || org?.name || 'the business', name: p.name, status: p.status, dueDate: p.dueDate, client: p.client }, tasks as SharedTask[], files);
+}
+
+/** A five-minute address for an uploaded file on this page. */
+export async function openSharedFile(db: Db, p: Shared, fileId: unknown, store: Store = r2Store()): Promise<string> {
+    const id = cleanId(fileId);
+    const [f] = id ? await db.select({ id: workFiles.id }).from(workFiles).where(and(onPage(p), eq(workFiles.id, id), isNotNull(workFiles.r2Key))).limit(1) : [];
+    if (!f) throw new ClientWorkError('That file is no longer on this page.', 404);
+    return openFile(db, p.orgId, f.id, store);
 }
 
 /** Keep a client's answer and tell the owners. Approving finishes the task. A second press of the button changes nothing. */

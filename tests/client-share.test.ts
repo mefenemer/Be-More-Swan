@@ -5,7 +5,7 @@
 
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { buildClientPage, readAnswer, readViews, waitsOnClient, type SharedTask } from '../src/config/client-share';
+import { buildClientPage, readAnswer, readShown, readViews, waitsOnClient, type SharedTask } from '../src/config/client-share';
 
 let failed = 0;
 const check = (name: string, fn: () => void) => { try { fn(); console.log(`  ✓ ${name}`); } catch (err) { failed++; console.error(`  ✗ ${name}\n    ${(err as Error).message}`); } };
@@ -35,9 +35,15 @@ check('only the three choices are accepted for a task', () => {
     assert.deepStrictEqual(readViews([{ id: 1, view: '' }, { id: 2, view: 'approve' }]), [{ id: 1, view: null }, { id: 2, view: 'approve' }]);
     for (const bad of [null, [{ id: 1, view: 'all' }], [{ id: 0, view: 'see' }], [null]]) assert.throws(() => readViews(bad), /could not be read/);
 });
+check('files: a tick or not for each, and the page is given only what it shows', () => {
+    assert.deepStrictEqual([readShown(undefined), readShown([{ id: 2, show: true }])], [[], [{ id: 2, show: true }]]);
+    for (const bad of [null, [{ id: 1 }], [{ id: 0, show: true }], [{ id: 1, show: 'yes' }]]) assert.throws(() => readShown(bad), /could not be read/);
+    const row = { id: 1, name: 'Proof.pdf', url: null, sizeBytes: 9, r2Key: 'secret' };
+    assert.deepStrictEqual(buildClientPage({ business: 'Us', name: 'M', status: 'active', dueDate: null, client }, [], [row]).files, [{ id: 1, name: 'Proof.pdf', url: null, sizeBytes: 9 }]);
+});
 check('opening the page never changes anything, and it is never indexed or framed', () => {
     const fn = readFileSync('netlify/functions/client-project.ts', 'utf8');
-    assert.ok(fn.indexOf("if (event.httpMethod === 'GET') return show(") < fn.indexOf('await answerTask('));
+    assert.ok(fn.indexOf("if (event.httpMethod === 'GET') {") < fn.indexOf('await answerTask('));
     for (const h of ['noindex', "frame-ancestors 'none'", "'Referrer-Policy': 'no-referrer'"]) assert.ok(fn.includes(h), h);
 });
 if (failed) { console.error(`${failed} failed`); process.exitCode = 1; }

@@ -17,7 +17,9 @@ export const FILE_TYPES: Record<string, string> = {
 /** Opened in the browser; anything else is downloaded. */
 const SHOWN = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
-export interface FileRow { id: number; clientId: number; projectId: number | null; name: string; url: string | null; sizeBytes: number | null; createdAt: Date }
+export interface FileRow { id: number; clientId: number; projectId: number | null; name: string; url: string | null; sizeBytes: number | null; createdAt: Date;
+    /** On its project's page for the client (client-share.ts). */
+    clientSees: boolean }
 
 const ending = (name: string): string => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? '').toLowerCase();
 

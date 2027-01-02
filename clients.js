@@ -208,7 +208,7 @@
     const at = f.url || `${API}?file=${Number(f.id)}`;
     const site = f.url ? new URL(f.url).hostname.replace(/^www\./, '') : '';
     return `<div class="cw-row"><div class="cw-main"><a class="cw-title cw-link" href="${esc(at)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>
-      <p class="cw-meta">${esc([f.url ? (site === f.name ? 'Link' : `Link to ${site}`) : size(f.sizeBytes), `Added ${stamp(f.createdAt)}`, withProject && (project(f.projectId) || {}).name].filter(Boolean).join(' · '))}</p></div>${btn('Edit', `data-cw-edit="file" data-id="${f.id}" aria-label="${esc(`Edit ${f.name}`)}"`)}</div>`;
+      <p class="cw-meta">${esc([f.url ? (site === f.name ? 'Link' : `Link to ${site}`) : size(f.sizeBytes), `Added ${stamp(f.createdAt)}`, withProject && (project(f.projectId) || {}).name, f.clientSees && (project(f.projectId) || {}).shared && 'On the client’s page'].filter(Boolean).join(' · '))}</p></div>${btn('Edit', `data-cw-edit="file" data-id="${f.id}" aria-label="${esc(`Edit ${f.name}`)}"`)}</div>`;
   }
   /** Newest first, with a long list folded after five. */
   function fileList(rows, withProject) {
@@ -316,12 +316,16 @@
     const who = (client(p.clientId) || {}).name || 'your client';
     const pick = (t) => `<div class="cw-row cw-inv"><div class="cw-main"><p class="cw-title">${esc(t.title)}</p>${t.status === 'done' ? '<p class="cw-meta">Done</p>' : ''}</div><select class="cw-pick" data-cw-view="${t.id}" aria-label="${esc(`On the client’s page: ${t.title}`)}">${
       VIEWS.filter(([v]) => v !== 'approve' || t.status === 'open' || t.clientView === 'approve').map(([v, l]) => `<option value="${v}" ${v === (t.clientView || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
-    const d = openDialog(`${who}’s page for ${p.name}`, `<p class="cw-text">A private page your client opens without signing in. It shows the project’s name, status and due date, and the tasks you choose, in the words you gave them. Fees, hours, notes and invoices are never on it.</p>
+    const files = (data.files || []).filter((f) => f.projectId === id);
+    const pickFile = (f) => `<label class="cw-row cw-inv" style="cursor:pointer"><span class="cw-main cw-title">${esc(f.name)}</span><input type="checkbox" data-cw-file="${f.id}" style="width:1.25rem;height:1.25rem" ${f.clientSees ? 'checked' : ''}></label>`;
+    const d = openDialog(`${who}’s page for ${p.name}`, `<p class="cw-text">A private page your client opens without signing in. It shows the project’s name, status and due date, and the tasks and files you choose, in the words you gave them. Fees, hours, notes and invoices are never on it.</p>
       <p class="cw-text">Anyone with the link can see it and approve, so send it only to people who should. We don’t send it for you.</p>
       ${url ? `<label class="cw-field">The link<input readonly value="${esc(url)}" data-cw-url></label><div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem"><button type="button" class="btn-secondary cw-btn" data-do="copy">Copy link</button><a class="btn-secondary cw-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">See what they see</a></div>` : ''}
-      <h3 class="cw-sub">Tasks on the page</h3>${tasks.length ? tasks.map(pick).join('') : empty('This project has no tasks yet. You can make the link now and add them later.')}<p class="cw-meta" style="margin-top:.5rem">New tasks aren’t shown until you choose them here.</p>`,
+      <h3 class="cw-sub">Tasks on the page</h3>${tasks.length ? tasks.map(pick).join('') : empty('This project has no tasks yet. You can make the link now and add them later.')}<p class="cw-meta" style="margin-top:.5rem">New tasks aren’t shown until you choose them here.</p>
+      ${files.length ? `<h3 class="cw-sub">Files on the page</h3>${files.map(pickFile).join('')}<p class="cw-meta" style="margin-top:.5rem">Your client can open and download the ones you tick. A link opens only if its own site lets them in.</p>` : ''}`,
     `${url ? '<button type="button" class="btn-destructive cw-btn" data-do="off">Turn off link</button>' : ''}${spring}${cancelBtn(url ? 'Close' : 'Cancel')}<button type="submit" class="btn-primary cw-btn">${url ? 'Save' : 'Make the link'}</button>`, async (form) => {
-      await call({ action: 'save_share', id, on: true, tasks: [...form.querySelectorAll('[data-cw-view]')].map((s) => ({ id: Number(s.dataset.cwView), view: s.value })) });
+      await call({ action: 'save_share', id, on: true, tasks: [...form.querySelectorAll('[data-cw-view]')].map((s) => ({ id: Number(s.dataset.cwView), view: s.value })),
+        files: [...form.querySelectorAll('[data-cw-file]')].map((c) => ({ id: Number(c.dataset.cwFile), show: c.checked })) });
       d.close(); window.showToast?.(url ? 'Saved' : 'The link is ready', { icon: '✓' }); await refresh();
       if (!url) openShare(id);
     }, true);
@@ -609,7 +613,7 @@
   const FILE_ENDINGS = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.heic';
   function openFiles({ clientId, projectId }) {
     const sent = new Set(); // after a failure, the ones already added aren't sent again
-    const d = openDialog('Add files', `<p class="cw-text">For ${esc([(client(clientId) || {}).name, (project(projectId) || {}).name].filter(Boolean).join(', '))}. Only you and your team can see them, and your assistants never read them.</p>
+    const d = openDialog('Add files', `<p class="cw-text">For ${esc([(client(clientId) || {}).name, (project(projectId) || {}).name].filter(Boolean).join(', '))}. Only you and your team can see them${projectId ? ', unless you choose to show one on the client’s page' : ''}. Your assistants never read them.</p>
       <label class="cw-field">Files from this device<input type="file" name="files" multiple accept="${FILE_ENDINGS}"></label><p class="cw-meta" style="margin-top:.25rem">PDF, Word, Excel, PowerPoint, text or pictures, up to 25 MB each.</p>
       ${input('Or a link, such as Google Drive or Dropbox', 'url', '', 'maxlength="2000" inputmode="url" placeholder="https://"')}${input('Name for the link (optional)', 'name', '', 'maxlength="200"')}<p class="cw-text" role="status" data-cw-progress></p>`,
     `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Add</button>`, async (form) => {
