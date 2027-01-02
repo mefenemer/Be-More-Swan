@@ -3711,15 +3711,36 @@ window.taskCost = window.taskCost || ((kind, fallback) => fallback || '1 task');
   register('client_work_proposal', (ui, esc) => {
     const items = Array.isArray(ui.items) ? ui.items : [];
     if (!items.length) return null;
-    const rows = items.map((i) => `<li class="break-words"><p class="text-xs font-bold text-gray-900">${i.op === 'change' ? 'Change' : 'Add'} ${esc(String(i.kind))}: ${esc(String(i.title || ''))}</p>${
+    const rows = items.map((i) => `<li class="break-words"><p class="text-xs font-bold text-gray-900">${esc(String(i.head || `${i.op === 'change' ? 'Change' : 'Add'} ${i.kind}: ${i.title || ''}`))}</p>${
       (Array.isArray(i.lines) ? i.lines : []).map((l) => `<p class="text-xs text-gray-700 mt-0.5"><span class="font-semibold">${esc(String(l.label))}:</span> ${esc(String(l.to))}${l.from ? ` <span class="text-gray-500">(was ${esc(String(l.from))})</span>` : ''}</p>`).join('')}</li>`).join('');
+    const gone = items.filter((i) => i.op === 'delete').length;
+    const cancel = items.some((i) => i.fields?.status === 'cancelled');
     return mentorCard(esc, {
       eyebrow: 'Clients', summary: ui.summary, why: null, bodyHtml: `<ul class="mt-2 space-y-2">${rows}</ul>`,
-      goLabel: items.length > 1 ? `Save these ${items.length}` : 'Save this', eventName: 'mentor:clientWork',
+      goLabel: cancel ? 'Cancel the invoice' : gone === items.length ? (gone > 1 ? `Delete these ${gone}` : 'Delete this') : items.length > 1 ? `Save these ${items.length}` : 'Save this', eventName: 'mentor:clientWork',
       detail: { items: items.map(({ op, kind, id, fields }) => ({ op, kind, id, fields })) },
       doneText: 'Saved to your Clients page.',
-      note: items.some((i) => i.kind === 'invoice') ? 'This only keeps a record. No invoice or email is sent to your client.' : '',
+      note: [gone ? 'Deleting can’t be undone.' : '', !cancel && items.some((i) => i.kind === 'invoice' && i.op !== 'delete') ? 'No invoice or email is sent to your client by this.' : ''].filter(Boolean).join(' '),
+      ...(cancel ? { cancelLabel: 'Keep it' } : {}),
     });
+  });
+
+  // The Clients page, opened on a tab or in one of its own boxes (client-chat.ts clientOpenFrom). Changes nothing.
+  register('client_work_open', (ui, esc) => {
+    const el = document.createElement('div');
+    el.className = 'bg-white border-2 border-emerald-200 rounded-xl shadow-sm p-4 max-w-md';
+    el.innerHTML = `<p class="text-xs font-bold text-emerald-800 tracking-wider uppercase">Clients</p>
+      ${ui.summary ? `<p class="text-sm text-gray-800 mt-1">${esc(String(ui.summary))}</p>` : ''}
+      ${ui.title ? `<p class="text-xs font-bold text-gray-900 mt-1 break-words">${esc(String(ui.title))}</p>` : ''}
+      <button type="button" data-clients-open class="btn-primary mt-3 px-4 py-2 text-sm font-bold rounded-lg transition">${esc(String(ui.label || 'Open Clients'))}</button>`;
+    el.querySelector('[data-clients-open]').addEventListener('click', () => {
+      closeChatWindows();
+      const to = { place: ui.place, id: ui.id };
+      // Already on the page: open it there, so the chat beside it stays.
+      if (document.getElementById('cw-root') && window.openClientsAt) window.openClientsAt(to);
+      else { window._clientsInitial = to; window.loadView?.('clients'); }
+    });
+    return el;
   });
 
   // Both chat windows a card can sit in: workspace.html's #chat-modal and assistant-chat-modal.js.

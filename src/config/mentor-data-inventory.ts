@@ -40,9 +40,9 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('always', 'The Social Media assistant\'s Engage section (Join conversations on its Engagement tab), while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
         'engage_watches', 'engage_suggestions',
     ], 'What your Social Media assistant looks for under Join conversations, and how many posts are waiting'),
-    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts — in chat also the open tasks\' words, for tasks the person chatting can open (client-chat.ts) — never a contact, an email address, the notes or what a client answered on their project page', [
-        'work_clients', 'work_projects', 'work_tasks', 'work_invoices',
-    ], 'Your Clients page, if you have it: client and project names, fees, hours, open tasks, and what is overdue or unpaid'),
+    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts. In its chat, for someone who can change the page, everything on it that they can open (client-chat-view.ts): contacts, email addresses, notes, task words, invoice lines, the board, assistants\' work, reports, advice, and what a client answered on their project page. Never bank details (only whether the invoice details are filled in), calendar events or what an email says', [
+        'work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'work_boards', 'work_client_items', 'work_invoice_settings',
+    ], 'Your Clients page, if you have it: clients and their details, projects, tasks, invoices and reports, but never your bank details'),
     ...group('always', 'Plan and task balance, as every chat reads it (chat-plan-snapshot.ts)', [
         'plans', 'usage_counters',
     ], 'Your plan and the tasks used this month'),
@@ -117,9 +117,6 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('never', 'Meeting pick-up bookkeeping (meeting-pickup.ts): which Google Meet, Teams and Zoom meetings were seen and written up. The minutes themselves are meeting records the Note Taker owns', ['meeting_imports', 'meeting_pickup_state']),
     ...group('never', 'Note Taker bot bookkeeping (meeting-bot-db.ts): which calls a bot was sent to, its state and charge. The minutes themselves are meeting records the Note Taker owns', ['meeting_bots']),
     ...group('never', 'Which Audience contacts belong to which client (client-contacts.ts): people\'s details, shown only on the Audience and Clients pages', ['work_client_contacts']),
-    ...group('never', 'What the business prints on its own invoices: its address, VAT number and how to pay, with the bank details (client-invoice.ts)', ['work_invoice_settings']),
-    ...group('never', 'The names of the task board\'s columns (client-board.ts): a layout choice; the tasks themselves are counted from work_tasks', ['work_boards']),
-    ...group('never', 'Which client a piece of assistants\' work is for (client-items.ts): the Mentor reads the work itself from the activity feed', ['work_client_items']),
     ...group('never', 'LinkedIn Company Page comments: words typed by people outside the workspace (no names are kept). Read only by the Social Media assistant\'s own chat and Engagement tab (Replies) (page-comments.ts)', ['page_comments']),
     ...group('never', 'Secrets and connection credentials', [
         'vault_secrets', 'api_keys', 'system_connections', 'workspace_integrations', 'stripe_connect_accounts',
