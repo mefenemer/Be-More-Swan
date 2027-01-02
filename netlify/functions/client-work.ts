@@ -17,6 +17,8 @@
 //   GET  ?calendar=1                    → { state, today, week }   (the Calendar card; read live, so on its own)
 //   GET  ?dates=1&from=&to=             → { items }          (the menu Calendar: tasks, projects and invoices by date)
 //   GET  ?calendar=1&from=&to=          → { state, items }   (the menu Calendar: events by date, read live)
+//   GET  ?meeting=1                     → { state, provider, video }   (whose calendar a meeting would go in; src/utils/client-meeting.ts)
+//   POST { action: 'create_meeting', … }                   → { start, joinUrl, guests, warning? }   (their own calendar sends the invitations)
 //   POST { action: 'apply_chat', items }                   → { ok }   (the Business Mentor's card; src/utils/client-chat.ts)
 //   GET  ?contact=id                    → { contact, client, clients, likelyId, canEdit }   (an Audience contact; src/utils/client-contacts.ts)
 //   POST { action: 'make_client', contactId, clientId? | name, contactName, email } → { id }
@@ -38,7 +40,7 @@
 //   POST { action: 'invoice_card_connect' }                → { url }  (owner or admin: Stripe's own set-up)
 //   POST { action: 'invoice_card_check' }                  → { ready }  (back from Stripe: turned on if it can take payments)
 //
-// A client is emailed only by invoice_send and invoice_remind (src/utils/client-invoice.ts), from the business's
+// create_meeting has Google or Outlook invite the guests the user typed. Otherwise a client is emailed only by invoice_send and invoice_remind (src/utils/client-invoice.ts), from the business's
 // own address, when the user presses Send. A card payment is taken by netlify/functions/invoice-pay.ts.
 
 import { withLambda } from '@netlify/aws-lambda-compat';
@@ -55,6 +57,7 @@ import { adviceFigures } from '../../src/config/client-advice';
 import { buildToday, ClientWorkError, datedWork, hasClientWork, ukToday } from '../../src/config/client-work';
 import { readRange } from '../../src/config/client-calendar';
 import { loadCalendarRange, loadClientCalendar } from '../../src/utils/client-calendar';
+import { createMeeting, meetingOptions } from '../../src/utils/client-meeting';
 import { loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../../src/utils/client-contacts';
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../../src/utils/client-invoice';
 import { payLinks, setCardPayments } from '../../src/utils/client-invoice-pay';
@@ -130,6 +133,7 @@ export default withLambda(async (event) => {
             }
             const q = event.queryStringParameters ?? {};
             if (q.contact) return json(200, { ...await loadContactClient(db, orgId, q.contact), canEdit: WRITE_ROLES.includes(ctx.role) && !ctx.impersonation });
+            if (q.meeting) return json(200, await meetingOptions(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation }));
             if (q.work) return json(200, await loadWork(db, orgId, ctx.assistantAccess));
             if (q.report) {
                 const report = await loadReport(db, orgId, ctx.assistantAccess, q.month);
@@ -207,6 +211,7 @@ export default withLambda(async (event) => {
         }
         // A card can turn a client's private page on or off, so it is the business's to press too.
         if (body.action === 'apply_chat' && ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+        if (body.action === 'create_meeting') return json(200, await createMeeting(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation }, body));
         if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
         if (body.action === 'share_link' || body.action === 'save_share') {
             // A public link to a client's project: the business's to make, not support's.

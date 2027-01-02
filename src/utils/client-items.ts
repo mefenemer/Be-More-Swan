@@ -4,7 +4,7 @@
 // The words kept with a link come from the activity feed, read here, never from the page.
 
 import { and, desc, eq, gte, isNull, lt, or } from 'drizzle-orm';
-import { assistantRecords, workClientItems, workClients, workTasks } from '../../db/schema';
+import { assistantRecords, meetingBots, meetingImports, workClientItems, workClients, workTasks } from '../../db/schema';
 import { ClientWorkError, cleanId } from '../config/client-work';
 import { clientNamed, itemKey, recordOf } from '../config/client-items';
 import type { AssistantAccess } from './assistant-access';
@@ -110,7 +110,13 @@ export async function clientOfMeeting(db: Db, orgId: number, recordId: number): 
             .where(and(eq(assistantRecords.id, recordId), eq(assistantRecords.organisationId, orgId))).limit(1),
         db.select({ id: workClients.id, name: workClients.name }).from(workClients).where(and(eq(workClients.organisationId, orgId), eq(workClients.status, 'active'))),
     ]);
-    const clientId = rec ? clientNamed(rec.title, clients) : null;
+    let clientId = rec ? clientNamed(rec.title, clients) : null;
+    if (rec && !clientId) {
+        // The minutes may be titled by what was said. The name the call was booked under counts too.
+        const [call] = await db.select({ title: meetingBots.title }).from(meetingImports).innerJoin(meetingBots, eq(meetingBots.importId, meetingImports.id))
+            .where(and(eq(meetingImports.recordId, recordId), eq(meetingImports.organisationId, orgId))).limit(1);
+        clientId = call?.title ? clientNamed(call.title, clients) : null;
+    }
     if (!clientId) return null;
     await db.insert(workClientItems).values({ organisationId: orgId, clientId, aiAssistantId: rec.assistantId, itemKey: key, title: `Wrote up a meeting: ${rec.title}.`, happenedAt: rec.at }).onConflictDoNothing();
     return clientId;
