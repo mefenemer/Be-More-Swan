@@ -11,6 +11,8 @@
   /** The pink Add button is the one that belongs to the open tab. */
   const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', projects: 'project', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
+  /** The words of src/config/client-repeat.ts. */
+  const REPEAT = { weekday: 'Every weekday', week: 'Every week', fortnight: 'Every 2 weeks', month: 'Every month', quarter: 'Every 3 months', year: 'Every year' };
   const PROJECT = { active: 'Active', on_hold: 'On hold', done: 'Done' };
   const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid', cancelled: 'Cancelled' };
   const VAT = [['20', '20%'], ['5', '5%'], ['0', '0%'], ['exempt', 'Exempt']];
@@ -59,6 +61,7 @@
       esc(where(t)),
       t.owedBy === 'them' ? esc(`Waiting on ${t.waitingOn || (client(t.clientId) || {}).name || 'someone else'}`) : '',
       t.dueDate ? `<span class="${late ? 'cw-late' : ''}">${esc(late ? `Was due ${day(t.dueDate)}` : `Due ${day(t.dueDate)}`)}</span>` : (t.dueNote ? esc(`Due: ${t.dueNote}`) : ''),
+      t.repeat ? esc(`Repeats ${REPEAT[t.repeat].toLowerCase()}`) : '',
       t.priority !== 'normal' ? esc(`${PRIORITY[t.priority]} priority`) : '',
       t.source === 'meeting' ? 'From a meeting' : '',
     ].filter(Boolean).join(' · ');
@@ -495,7 +498,7 @@
       + input('Hours spent so far', 'hoursSpent', x.hoursSpent, 'type="number" min="0" step="0.25"') + input('Due date', 'dueDate', x.dueDate, 'type="date"') + area('Notes', 'notes', x.notes, 4000) + select('Status', 'status', x.status || 'active', entries(PROJECT)) },
     task: { noun: 'task', action: 'save_task', list: () => data.tasks, body: (x) => input('What needs doing?', 'title', x.title, 'required maxlength="500"') + select('Whose is it?', 'owedBy', x.owedBy || 'me', [['me', 'Mine to do'], ['them', 'I’m waiting on someone else']])
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
-      + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
+      + input('Due date', 'dueDate', x.dueDate, 'type="date"') + (x.status === 'done' ? '' : select('Repeats', 'repeat', x.repeat, [['', 'Doesn’t repeat'], ...entries(REPEAT)]) + '<p class="cw-meta" style="margin-top:.25rem">When you tick it off, the next one is added to your list.</p>') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
     invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
       + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }]).map(lineRow).join('')}</div>
         <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
@@ -705,7 +708,7 @@
     back.querySelector('[data-cw-cancel]').addEventListener('click', close);
     form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form, x, !!then) || {}) }, 'Saved'); });
     back.querySelector('[data-cw-delete]')?.addEventListener('click', async () => {
-      const also = kind === 'client' ? ' Their projects, tasks and invoices will be deleted too.' : kind === 'project' ? ' Its tasks and invoices stay with the client.' : '';
+      const also = kind === 'client' ? ' Their projects, tasks and invoices will be deleted too.' : kind === 'project' ? ' Its tasks and invoices stay with the client.' : x.repeat ? ' It will stop repeating.' : '';
       if (await window.confirmModal(`Delete this ${f.noun}?${also} This can’t be undone.`, { title: `Delete ${f.noun}`, confirmLabel: 'Delete' })) send({ action: 'delete', kind, id: x.id }, 'Deleted');
     });
   }

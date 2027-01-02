@@ -82,6 +82,31 @@ async function main() {
             assert.strictEqual((await loadClientWork(db, A)).projects.find((x) => x.id === p)!.notes, 'Use the blue logo');
             await deleteItem(db, A, { kind: 'project', id: p });
         });
+        await check('a repeating task: finishing makes the next one once, and un-ticking takes it back', async () => {
+            const open = async () => (await loadClientWork(db, A)).tasks.filter((t) => t.title === 'Send report' && t.status === 'open');
+            await assert.rejects(saveTask(db, A, { title: 'Send report', repeat: 'month' }), /needs a due date/);
+            const id = await saveTask(db, A, { title: 'Send report', projectId: project, priority: 'high', dueDate: '2098-01-31', repeat: 'month' });
+            await Promise.all([setTaskDone(db, A, { id, done: true }), setTaskDone(db, A, { id, done: true })]);
+            const [next, ...more] = await open();
+            assert.deepStrictEqual([more.length, next.dueDate, next.repeat, next.priority, next.projectId], [0, '2098-02-28', 'month', 'high', project]);
+            assert.strictEqual((await loadClientWork(db, A)).tasks.find((t) => t.id === id)!.repeat, null);
+            await setTaskDone(db, A, { id, done: false });
+            assert.deepStrictEqual((await open()).map((t) => [t.id, t.repeat]), [[id, 'month']], 'undone');
+            await moveTask(db, A, { id, column: 'done' });
+            const [feb] = await open();
+            await saveTask(db, A, { id: feb.id, title: 'Send report', projectId: project, dueDate: '2098-02-28', repeat: 'month' });
+            // Changed since, so un-ticking the first leaves it, and the first no longer repeats.
+            await setTaskDone(db, A, { id, done: false });
+            assert.deepStrictEqual((await open()).map((t) => t.repeat).sort(), ['month', null].sort());
+            await deleteItem(db, A, { kind: 'task', id });
+            await setTaskDone(db, A, { id: feb.id, done: true });
+            const [mar] = await open();
+            assert.strictEqual(mar.dueDate, '2098-03-31', 'the day first chosen');
+            await saveTask(db, A, { id: mar.id, title: 'Send report', dueDate: '2098-03-31', repeat: '' });
+            await setTaskDone(db, A, { id: mar.id, done: true });
+            assert.strictEqual((await open()).length, 0, 'stopped');
+            for (const t of (await loadClientWork(db, A)).tasks.filter((x) => x.title === 'Send report')) await deleteItem(db, A, { kind: 'task', id: t.id });
+        });
         await check('an invoice is numbered once, frozen when sent, and a draft again if the email fails', async () => {
             const C = 990_003;
             const route = async () => ({ route: { provider: 'gmail', replyTo: null } }) as any;

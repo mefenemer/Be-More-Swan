@@ -2,12 +2,12 @@
 // The task board on the Clients page: its columns, and moving a task between them. Rules: src/config/client-board.ts.
 
 import { randomUUID } from 'node:crypto';
-import { and, eq, ne, notInArray } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import { workBoards, workTasks } from '../../db/schema';
 import { DEFAULT_COLUMNS, DONE, readColumns, type BoardColumn } from '../config/client-board';
 import { cleanId, ClientWorkError } from '../config/client-work';
 import type { AssistantAccess } from './assistant-access';
-import { GONE, reachableTask } from './client-work';
+import { finishTask, GONE, reachableTask, reopenTask } from './client-work';
 
 type Db = any;
 
@@ -32,9 +32,6 @@ export async function moveTask(db: Db, orgId: number, b: Record<string, unknown>
     await reachableTask(db, orgId, id, access);
     const to = (await loadBoard(db, orgId)).find((c) => c.id === b.column)?.id;
     if (!to) throw new ClientWorkError('That column is no longer on the board.', 409);
-    const mine = and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId));
-    const now = new Date();
-    // Already finished: its date stays as it was.
-    if (to === DONE) await db.update(workTasks).set({ status: 'done', completedAt: now, updatedAt: now }).where(and(mine, eq(workTasks.status, 'open')));
-    else await db.update(workTasks).set({ status: 'open', completedAt: null, boardColumn: to, updatedAt: now }).where(and(mine, ne(workTasks.status, 'dropped')));
+    if (to === DONE) await finishTask(db, orgId, id);
+    else await reopenTask(db, orgId, id, { boardColumn: to });
 }
