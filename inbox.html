@@ -1,0 +1,12 @@
+<!-- inbox.html — the side-menu Inbox: the signed-in person's own email (view fragment, loaded by workspace.html's
+     router). Controller: inbox.js. The list, replies and clean-up are src/components/assistant-mailbox.js, the same
+     component as the Email Assistant's Emails tab, so the two always agree. In the menu only where the
+     email_assistant feature flag is on. Nothing is sent, archived or deleted unless its owner presses the button. -->
+<div class="page-wide py-10 pb-20">
+  <div class="mb-6">
+    <h1 class="text-3xl font-extrabold text-gray-900">Inbox</h1>
+    <p class="text-gray-500 mt-1">Your own email, sorted, with what needs you first.</p>
+  </div>
+  <div id="inbox-toolbar"></div>
+  <div id="inbox-list" aria-live="off"><p class="text-sm text-gray-500">Loading…</p></div>
+</div>

@@ -29,7 +29,7 @@ import { cursorExpired, readerFor } from '../src/utils/mail-reader';
 import { mayPoll } from '../netlify/functions/poll-mailboxes';
 import { normaliseSenderEntry } from '../netlify/functions/mailboxes';
 import { ASSISTANT_BUILD } from '../src/config/assistant-build-manifest';
-import { buildReplySystem, buildReplyUser, draftGaps, itemsToRestore, joinCleanupPayload, parseReplyDraft, replyRecipient, sendableReason, suggestCleanup, CLEANUP_CHUNK, UNDO_CHUNK, UNDO_DAYS } from '../src/utils/mailbox-actions';
+import { ActionError, parseRecipients, buildReplySystem, buildReplyUser, draftGaps, itemsToRestore, joinCleanupPayload, parseReplyDraft, replyRecipient, sendableReason, suggestCleanup, CLEANUP_CHUNK, UNDO_CHUNK, UNDO_DAYS } from '../src/utils/mailbox-actions';
 import { replySubject } from '../src/utils/mail-writer';
 import { buildRawReply } from '../src/utils/mail-writer/gmail';
 import { mergeOutlookCategories } from '../src/utils/mail-writer/graph';
@@ -239,6 +239,8 @@ check('the return URL never echoes state: only a positive integer assistant id s
     assert.strictEqual(mailboxReturnUrl('12', { ok: true }), '/workspace.html?view=assistant-detail&assistantId=12&tab=datahub&mailbox=connected');
     assert.strictEqual(mailboxReturnUrl('12"><script>', { ok: true }), '/integrations.html?mailbox=connected');
     assert.strictEqual(mailboxReturnUrl(null, { error: 'a b' }), '/integrations.html?mailbox_error=a%20b');
+    assert.strictEqual(mailboxReturnUrl(null, { ok: true }, 'inbox'), '/workspace.html?view=inbox&mailbox=connected', 'started on the side-menu Inbox: back there');
+    assert.strictEqual(mailboxReturnUrl('12', { ok: true }, 'https://evil.example'), '/workspace.html?view=assistant-detail&assistantId=12&tab=datahub&mailbox=connected');
 });
 
 check('the connect outcome survives workspace.html clearing the query string', () => {
@@ -517,7 +519,7 @@ check('every action is owner-only and refused under impersonation; drafts aren\'
 check('a send needs a confirm on the page, and sends exactly the text on screen', () => {
     const js = read('src/components/assistant-mailbox.js');
     const send = js.slice(js.indexOf('async function sendDraft'), js.indexOf('async function runCleanup'));
-    assert.ok(/confirmModal\(`Send this reply to \$\{a\.to\}\?/.test(send));
+    assert.ok(/confirmModal\(`Send this reply to \$\{esc\(a\.to\)\}\?/.test(send));
     assert.ok(/body: text, how/.test(send));
     const clean = js.slice(js.indexOf('async function runCleanup'), js.indexOf('async function managePrivate'));
     assert.ok(/confirmModal\(/.test(clean) && /state\.cleanupChunk/.test(clean));
@@ -689,12 +691,12 @@ check('the morning note: 07:00–11:59 in the workspace\'s time zone, latched on
     assert.ok(/sendMorningDigest\(getDb\(\), box\)/.test(code('netlify/functions/poll-mailboxes.ts')));
 });
 
-check('both types are mapped everywhere a type must be (category, SQL, preferences, click → Emails tab)', () => {
+check('both types are mapped everywhere a type must be (category, SQL, preferences, click → Inbox)', () => {
     for (const t of ['email_needs_you', 'email_morning_digest']) {
         assert.ok(read('src/utils/notification-actions.ts').includes(`${t}: '`), `${t} category`);
         assert.ok(read('db/notifications-categorization.sql').includes(`WHEN '${t}'`), `${t} SQL`);
         assert.ok(read('src/utils/notification-prefs.ts').includes(`'${t}'`), `${t} prefs`);
-        assert.ok(read('notifications.js').includes(`${t}: ['Open emails', 'datahub']`), `${t} click`);
+        assert.ok(read('notifications.js').includes(`notif.type === '${t}'`), `${t} click`);
     }
 });
 
@@ -751,7 +753,7 @@ check('no email notification for a workspace that can\'t open the assistant (fla
 check('"needs you now" counts only mail that arrived recently — a first 14-day read or a late AI sort is not news', () => {
     const src = code('src/utils/mailbox-sync.ts');
     assert.ok(/export const NOW_NOTIFY_MAX_AGE_MS = 6 \* 60 \* 60 \* 1000;/.test(src));
-    assert.ok(/if \(r\.priority === 'now' && at && Date\.now\(\) - at\.getTime\(\) <= NOW_NOTIFY_MAX_AGE_MS\) newNow\+\+;/.test(src));
+    assert.ok(/if \(saved\?\.priority === 'now' && at && Date\.now\(\) - at\.getTime\(\) <= NOW_NOTIFY_MAX_AGE_MS\) newNow\+\+;/.test(src));
 });
 
 // ── Review tab: the owner's drafted replies + clean-ups, run for real in a sandbox ──────────────────
@@ -859,11 +861,11 @@ check('Review tab wiring: registry kind/source mailbox, rendered by the componen
 });
 
 // ── Emails tab: several mailboxes (owner, 2026-11-27: no way to add Outlook once Gmail was connected) ──
-function loadEmailsTab(responses: Record<string, { status?: number; body: unknown }>) {
+function loadEmailsTab(responses: Record<string, { status?: number; body: unknown }>, page?: 'inbox') {
     const calls: string[] = [];
     const el = () => ({ innerHTML: '', dataset: {} as Record<string, string>, listeners: {} as Record<string, any[]>,
         addEventListener(type: string, fn: any) { (this.listeners[type] ||= []).push(fn); } });
-    const els: Record<string, ReturnType<typeof el>> = { 'datahub-table-host': el(), 'datahub-toolbar': el() };
+    const els: Record<string, ReturnType<typeof el>> = page === 'inbox' ? { 'inbox-list': el(), 'inbox-toolbar': el() } : { 'datahub-table-host': el(), 'datahub-toolbar': el() };
     const win: Record<string, any> = {};
     const fetch = async (url: string) => {
         calls.push(url);
@@ -874,7 +876,7 @@ function loadEmailsTab(responses: Record<string, { status?: number; body: unknow
         window: win, document: { getElementById: (id: string) => els[id] ?? null }, fetch, console, URLSearchParams, setTimeout,
         location: { search: '', pathname: '/workspace.html', hash: '' }, history: { replaceState() {} },
     });
-    return { api: win.AssistantMailbox, host: els['datahub-table-host'], bar: els['datahub-toolbar'], calls,
+    return { api: win.AssistantMailbox, host: els[page === 'inbox' ? 'inbox-list' : 'datahub-table-host'], bar: els[page === 'inbox' ? 'inbox-toolbar' : 'datahub-toolbar'], calls,
         setOutcome: (o: unknown) => { win._mailboxConnectOutcome = o; } };
 }
 const OWNER_BASE = { available: true, access: 'owner', providers: { outlook: true, gmail: true }, messages: [] };
@@ -892,6 +894,45 @@ check('Emails tab: one mailbox has no picker; "Add another mailbox" opens Connec
     assert.ok(t.host.innerHTML.includes('Add another mailbox'));
     assert.ok(t.host.innerHTML.includes('href="/api/mailbox-oauth/outlook/connect?assistantId=64"'), 'Outlook connect for this assistant');
     assert.ok(t.host.innerHTML.includes('href="/api/mailbox-oauth/gmail/connect?assistantId=64"'), 'Gmail connect for this assistant');
+});
+
+check('side-menu Inbox: its own hosts, connect returns to it, and one client\'s email opens in the mailbox that holds it', async () => {
+    const msg = (id: number, mailboxId: number, clientId: number | null, subject: string) => ({ id, mailboxId, clientId, subject, fromName: 'Jo', fromAddress: 'jo@acme.test', priority: 'week', category: 'customers', isRead: true });
+    const t = loadEmailsTab({
+        [`${API_URL}?seen=1`]: { body: { ...OWNER_BASE, clients: [{ id: 5, name: 'Acme', email: 'jo@acme.test' }], messages: [msg(1, 1, null, 'Not a client'), msg(2, 2, 5, 'About the logo')],
+            mailboxes: [{ id: 1, address: 'a@x.test', provider: 'gmail', status: 'active' }, { id: 2, address: 'b@x.test', provider: 'outlook', status: 'active' }] } },
+        [`${API_URL}?mailboxId=2&actions=1`]: { body: { actions: [], cleanup: [], archiveRules: [] } },
+    }, 'inbox');
+    await t.api.init({ page: 'inbox', open: { clientId: 5 } });
+    assert.ok(t.host.innerHTML.includes('Emails from Acme') && t.host.innerHTML.includes('About the logo') && !t.host.innerHTML.includes('Not a client'));
+    assert.ok(t.calls.includes(`${API_URL}?mailboxId=2&actions=1`), 'opened the mailbox with the client\'s email');
+    const addBtn = { hasAttribute: (a: string) => a === 'data-mbx-add', dataset: {} };
+    for (const fn of t.host.listeners.click) await fn({ target: { closest: () => addBtn } });
+    assert.ok(t.host.innerHTML.includes('/api/mailbox-oauth/gmail/connect?from=inbox"'));
+});
+
+check('a new email goes only to plain addresses the owner typed; a Reply-To can\'t carry a second one or a tag', () => {
+    assert.deepStrictEqual(parseRecipients('Jo@Acme.test, sam@x.co; jo@acme.test'), ['jo@acme.test', 'sam@x.co']);
+    for (const bad of ['', 'jo', 'Jo <jo@acme.test>', 'jo@acme.test\r\nBcc:', '<img/src=x>@x.co']) assert.throws(() => parseRecipients(bad), ActionError, bad);
+    assert.throws(() => parseRecipients(Array.from({ length: 11 }, (_, i) => `a${i}@x.co`).join(',')), /At most 10/);
+    assert.strictEqual(replyRecipient({ 'reply-to': 'x <<img src=x onerror=alert(1)//@x.co>' }, 'jo@acme.test'), 'jo@acme.test');
+    assert.strictEqual(replyRecipient({ 'reply-to': 'Help <help@acme.test>' }, 'jo@acme.test'), 'help@acme.test');
+});
+
+check('read in Gmail shows as read here: the flag is reported apart and never adds an email to the list', () => {
+    const r = applyGmailHistory([
+        { labelsRemoved: [{ message: { id: 'a' }, labelIds: ['UNREAD'] }] },
+        { labelsAdded: [{ message: { id: 'b' }, labelIds: ['UNREAD'] }] },
+    ]);
+    assert.deepStrictEqual(r.read, [{ id: 'a', isRead: true }, { id: 'b', isRead: false }]);
+    assert.deepStrictEqual([r.added, r.removed], [[], []]);
+    assert.ok(/if \(m\.readFlagOnly\) \{\s*await db\.update\(mailboxMessages\)/.test(code('src/utils/mailbox-sync.ts')));
+});
+
+check('the Inbox is hidden until the server says email is on, and chat can\'t send a new email', () => {
+    assert.match(read('components/sidebar.html'), /id="nav-mail" style="display:none"/);
+    assert.ok(read('workspace.html').includes("'inbox': { file: 'inbox.html'"));
+    assert.ok(!/send_new/.test(read('netlify/functions/chat-orchestrator.ts') + read('src/components/email-assistant-cards.js')));
 });
 
 check('Emails tab: two mailboxes get a picker; switching loads the other mailbox\'s drafts and clean-up', async () => {

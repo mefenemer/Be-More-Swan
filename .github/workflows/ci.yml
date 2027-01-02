@@ -290,6 +290,9 @@ jobs:
       # The Clients page's saves: workspaces kept apart, a meeting's tasks added once. Same schema.
       - name: Clients page saves
         run: npx tsx tests/client-work-db.test.ts
+      # The Inbox's replies and new emails (src/utils/mailbox-actions.ts), with Gmail faked. Same schema.
+      - name: Inbox replies and new emails
+        run: npx tsx tests/mailbox-inbox-db.test.ts
       # Facebook/Instagram messages (src/utils/meta-messaging.ts storeMessagingEvent): Meta retries and
       # reorders deliveries; a retry must change nothing and the 24h reply window must only move forward.
       - name: Meta messages filing

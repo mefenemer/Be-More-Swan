@@ -3,7 +3,7 @@
 //
 // ⚠️ Graph gives a MOVED message a new id. archive/trash return it, and Undo moves that id back.
 
-import type { ReplyTarget } from './index';
+import type { NewEmail, ReplyTarget } from './index';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
 
@@ -35,6 +35,33 @@ export async function graphSendReply(token: string, target: ReplyTarget, body: s
 export async function graphSaveReplyDraft(token: string, target: ReplyTarget, body: string): Promise<{ draftId: string | null }> {
     const out = await graphPost(`/messages/${encodeURIComponent(target.providerMessageId)}/createReply`, token, { comment: body });
     return { draftId: typeof out.id === 'string' ? out.id : null };
+}
+
+const newMessage = (email: NewEmail, body: string) => ({
+    subject: email.subject,
+    body: { contentType: 'Text', content: body },
+    toRecipients: email.to.map((address) => ({ emailAddress: { address } })),
+});
+
+/** A new email from the mailbox, kept in Sent Items like any other. */
+export async function graphSendNew(token: string, email: NewEmail, body: string): Promise<{ providerMessageId: string | null }> {
+    await graphPost('/sendMail', token, { message: newMessage(email, body), saveToSentItems: true });
+    return { providerMessageId: null }; // 202, no id
+}
+
+/** The same email, left in Drafts (a message made this way is a draft until it is sent). */
+export async function graphSaveNewDraft(token: string, email: NewEmail, body: string): Promise<{ draftId: string | null }> {
+    const out = await graphPost('/messages', token, newMessage(email, body));
+    return { draftId: typeof out.id === 'string' ? out.id : null };
+}
+
+export async function graphSetRead(token: string, id: string, isRead: boolean): Promise<void> {
+    const res = await fetch(`${GRAPH}/messages/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isRead }),
+    });
+    if (!res.ok) throw new GraphWriteError(res.status, `Graph ${res.status}`);
 }
 
 async function move(token: string, id: string, destinationId: string): Promise<{ movedProviderId: string }> {

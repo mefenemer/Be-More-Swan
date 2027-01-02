@@ -1,0 +1,131 @@
+// The side-menu Inbox: the person's own email, and its links with the Clients page.
+import { test, expect, openWorkspace } from './fixtures';
+
+const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+const MESSAGES = () => [
+    { id: 11, mailboxId: 1, clientId: 5, fromName: 'Jo Bell', fromAddress: 'jo@acme.test', subject: 'Can we change the logo?', receivedAt: at(1), isRead: false, webLink: 'https://mail.google.com/x', category: 'customers', priority: 'now', summary: 'Jo wants a different logo before Friday.', reason: 'A client is waiting', sortedBy: 'ai' },
+    { id: 12, mailboxId: 1, clientId: null, fromName: 'Sam New', fromAddress: 'sam@new.test', subject: 'Do you build websites?', receivedAt: at(5), isRead: false, webLink: null, category: 'enquiries', priority: 'today', summary: 'Sam asks for a price.', reason: null, sortedBy: 'ai' },
+    { id: 13, mailboxId: 1, clientId: null, fromName: 'Shop News', fromAddress: 'news@shop.test', subject: '20% off paper', receivedAt: at(30), isRead: true, webLink: null, category: 'newsletters', priority: 'whenever', summary: null, reason: null, sortedBy: 'headers' },
+];
+
+function stubMail(api: any, state: { messages: any[]; actions: any[] }) {
+    api.set('mailboxes', (route: any) => {
+        const req = route.request(); const q = new URL(req.url()).searchParams;
+        if (req.method() === 'GET') {
+            if (q.get('nav')) return { available: true, needsYou: 2 };
+            if (q.get('actions')) return { actions: state.actions, cleanup: [], undoDays: 30, cleanupChunk: 25, archiveRules: [], labelsOn: true };
+            if (q.get('messageId')) return { text: 'Hi,\n\nCould we try the blue version?\n\nJo', to: ['me@biz.test'], attachments: ['brief.pdf'], hasAttachments: true };
+            const open = state.messages;
+            return {
+                available: true, access: 'owner', providers: { outlook: true, gmail: true }, messages: open, privateSenders: { 1: [] },
+                mailboxes: [{ id: 1, provider: 'gmail', address: 'me@biz.test', kind: 'business', status: 'active', lastSyncAt: new Date().toISOString(), lastError: null, total: open.length, pending: 0, needsYou: 2 }],
+                stats: { needsYou: open.filter((m) => m.priority === 'now' || m.priority === 'today').length },
+                categories: [{ key: 'customers', label: 'Customers' }, { key: 'enquiries', label: 'New enquiries' }, { key: 'newsletters', label: 'Newsletters & offers' }, { key: 'private', label: 'Private' }],
+                priorities: { now: 'Now', today: 'Today', week: 'This week', whenever: 'Whenever' },
+                clients: [{ id: 5, name: 'Acme', email: 'jo@acme.test' }],
+            };
+        }
+        const b = req.postDataJSON();
+        if (b.action === 'start_reply') { state.actions = [{ id: 90, kind: 'reply', status: 'waiting', messageId: b.messageId, to: 'jo@acme.test', subject: 'Re: Can we change the logo?', body: '' }]; return { ok: true, actionId: 90 }; }
+        if (b.action === 'cleanup') { state.messages = state.messages.filter((m) => !b.messageIds.includes(m.id)); return { ok: true, actionId: 91, moved: 1, failed: 0 }; }
+        if (b.action === 'send_reply') { state.messages.find((m) => m.id === 11).priority = 'whenever'; state.actions = []; return { ok: true, message: 'Sent to jo@acme.test, in the same conversation.' }; }
+        return { ok: true, message: 'Done.' };
+    });
+}
+const posts = (api: any, action: string) => api.called('mailboxes').filter((c: any) => c.method === 'POST' && c.body?.action === action).map((c: any) => c.body);
+
+test('read, answer by hand, archive, add a task and write a new email', async ({ page, api, signedIn, pageErrors }) => {
+    const state = { messages: MESSAGES(), actions: [] as any[] };
+    stubMail(api, state);
+    api.set('client-work', (route: any) => (route.request().method() === 'POST' ? { id: 77 } : { ok: true }));
+    await openWorkspace(page);
+    const nav = page.locator('#nav-mail');
+    await expect(nav).toBeVisible();
+    await expect(nav.locator('#nav-mail-badge')).toHaveText('2');
+    await nav.click();
+    const list = page.locator('#inbox-list');
+    await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(2);
+    await expect(list.locator('[data-mbx-row="11"]')).toContainText('Client: Acme');
+
+    // Opening reads it in the mailbox too.
+    await list.locator('[data-mbx-open="11"]').click();
+    await expect(list).toContainText('Could we try the blue version?');
+    await expect(list).toContainText('Attached: brief.pdf');
+    await expect.poll(() => posts(api, 'mark_read').length).toBe(1);
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-open.png`, fullPage: true });
+
+    // A reply in their own words: no AI draft is asked for.
+    await list.getByRole('button', { name: 'Write a reply' }).click();
+    await list.locator('[data-mbx-draft="90"]').fill('Yes, blue it is.');
+    await list.locator('[data-mbx-send="90"]').click();
+    await page.locator('#aura-confirm-modal').getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => posts(api, 'send_reply')[0]?.body).toBe('Yes, blue it is.');
+    expect(posts(api, 'draft_reply')).toHaveLength(0);
+    await expect(nav.locator('#nav-mail-badge')).toHaveText('1');
+    await expect(list.locator('[data-mbx-row="11"]')).toHaveCount(0);
+
+    // A task from an email that is from no client.
+    await list.locator('[data-mbx-open="12"]').click();
+    await list.getByRole('button', { name: 'Add a task' }).click();
+    await expect(page.locator('#apm-input')).toHaveValue('Reply: Do you build websites?');
+    await page.locator('#apm-confirm').click();
+    await expect.poll(() => api.called('client-work').find((c: any) => c.method === 'POST')?.body).toMatchObject({ action: 'save_task', title: 'Reply: Do you build websites?' });
+
+    await list.locator('[data-mbx-move="archive"]').click();
+    await expect(page.locator('#aura-toast-container')).toContainText('Archived.');
+    await expect(list).toContainText('Nothing needs you right now');
+    expect(posts(api, 'cleanup')[0]).toMatchObject({ op: 'archive', messageIds: [12] });
+
+    // Search keeps its box while typing.
+    await list.getByRole('tab', { name: /^All/ }).click();
+    await list.getByLabel('Search these emails').pressSequentially('acme');
+    await expect(list.getByLabel('Search these emails')).toHaveValue('acme');
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(1);
+
+    await page.locator('#inbox-toolbar').getByRole('button', { name: 'New email' }).click();
+    const form = list.locator('[data-mbx-compose]');
+    await form.getByLabel('To').fill('jo@acme.test');
+    await form.getByLabel('Subject').fill('Your new logo');
+    await form.getByLabel('Message').fill('Here it is.');
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-new.png`, fullPage: true });
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
+    expect(posts(api, 'send_new')).toHaveLength(0); // not before they confirm
+    await page.locator('#aura-confirm-modal').getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => posts(api, 'send_new')[0]).toMatchObject({ to: 'jo@acme.test', subject: 'Your new logo', body: 'Here it is.', how: 'send' });
+    await expect(form).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+});
+
+test('the Clients page opens one email, or one client\'s email, in the Inbox', async ({ page, api, signedIn, pageErrors }) => {
+    stubMail(api, { messages: MESSAGES(), actions: [] });
+    api.set('client-work', (route: any) => (new URL(route.request().url()).searchParams.get('calendar') ? { state: 'ok', today: [], week: [] } : {
+        clients: [{ id: 5, name: 'Acme', contactName: 'Jo Bell', email: 'jo@acme.test', notes: null, status: 'active' }], projects: [], tasks: [], invoices: [], contacts: [], linked: [], board: [],
+        today: { date: '2027-01-02', overdue: [], today: [], week: [], waiting: [], toSend: [], toChase: [] },
+        email: { state: 'ok', total: 1, items: [{ id: 11, mailboxId: 1, clientId: 5, from: 'Jo Bell', subject: 'Can we change the logo?', priority: 'now', receivedAt: null }] },
+        invoicing: { ready: false, card: {} }, feedback: null, mentor: null, canEdit: true,
+    }));
+    await openWorkspace(page, 'clients');
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/clients-today.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Can we change the logo?' }).click();
+    await expect(page.locator('#inbox-list')).toContainText('Could we try the blue version?');
+
+    await page.evaluate(() => (window as any).loadView('clients'));
+    await page.locator('#cw-tab-clients, [data-cw-tab="clients"]').first().click();
+    await page.getByRole('button', { name: 'Emails from Acme' }).click();
+    await expect(page.locator('#inbox-list')).toContainText('Emails from Acme');
+    await expect(page.locator('#inbox-list [data-mbx-row]')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Show all email' }).click();
+    await expect(page.locator('#inbox-list [data-mbx-row]')).toHaveCount(2);
+    await page.locator('#inbox-list [data-mbx-open="11"]').click();
+    await page.getByRole('button', { name: 'Open client' }).click();
+    await expect(page.locator('#cw-client-5')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+});
+
+test('no menu item where email is off', async ({ page, api, signedIn }) => {
+    api.set('mailboxes', { available: false, needsYou: 0 });
+    await openWorkspace(page);
+    await expect.poll(() => api.called('mailboxes').length).toBeGreaterThan(0);
+    await expect(page.locator('#nav-mail')).toBeHidden();
+});

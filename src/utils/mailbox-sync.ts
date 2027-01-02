@@ -117,6 +117,11 @@ export async function runMailboxSync(db: Db, mailboxId: number): Promise<SyncOut
                     .where(and(eq(mailboxMessages.mailboxId, box.id), eq(mailboxMessages.providerMessageId, m.id)));
                 continue;
             }
+            if (m.readFlagOnly) {
+                await db.update(mailboxMessages).set({ isRead: m.isRead, updatedAt: new Date() })
+                    .where(and(eq(mailboxMessages.mailboxId, box.id), eq(mailboxMessages.providerMessageId, m.id)));
+                continue;
+            }
             await db.insert(mailboxMessages).values({
                 mailboxId: box.id, organisationId: box.organisationId, providerMessageId: m.id, threadId: m.threadId,
                 fromName: m.fromName, fromAddress: m.fromAddress, subject: m.subject, receivedAt: m.receivedAt,
@@ -142,14 +147,17 @@ export async function runMailboxSync(db: Db, mailboxId: number): Promise<SyncOut
         const providerIdOf = new Map(pending.map((m) => [m.id, m.providerMessageId]));
         const receivedAtOf = new Map(pending.map((m) => [m.id, m.receivedAt]));
         const save = async (id: number, r: SortResult) => {
-            await db.update(mailboxMessages).set({
-                category: r.category, priority: r.priority, summary: r.summary, reason: r.reason, sortedBy: r.sortedBy, updatedAt: new Date(),
-            }).where(eq(mailboxMessages.id, id));
+            // A priority already there is the owner's: they answered it, or pressed Dealt with, before it was sorted.
+            const [saved] = await db.update(mailboxMessages).set({
+                category: r.category, summary: r.summary, sortedBy: r.sortedBy, updatedAt: new Date(),
+                priority: sql`coalesce(${mailboxMessages.priority}, ${r.priority})`,
+                reason: sql`CASE WHEN ${mailboxMessages.priority} IS NULL THEN ${r.reason}::text ELSE ${mailboxMessages.reason} END`,
+            }).where(eq(mailboxMessages.id, id)).returning({ priority: mailboxMessages.priority });
             out.sorted++;
             // Only mail that ARRIVED recently counts as "needs you now": a first read (14 days), a re-read after
             // the cursor expired, or mail held back by the daily AI limit is sorted late and is not news.
             const at = receivedAtOf.get(id);
-            if (r.priority === 'now' && at && Date.now() - at.getTime() <= NOW_NOTIFY_MAX_AGE_MS) newNow++;
+            if (saved?.priority === 'now' && at && Date.now() - at.getTime() <= NOW_NOTIFY_MAX_AGE_MS) newNow++;
             const pid = providerIdOf.get(id);
             // Private stays unlabelled: a "Private" label would point at exactly what the owner wants left alone.
             if (pid && r.category !== 'private') toLabel.push({ providerMessageId: pid, category: categoryLabel(r.category) });
