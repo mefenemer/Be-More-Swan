@@ -24,6 +24,10 @@ export function zoomScopesGranted(scope: unknown): boolean {
     return ZOOM_REQUIRED_SCOPES.every((s) => got.has(s));
 }
 
+/** Lets us make a meeting on their Zoom (client-meeting.ts). Optional: a connection without it still lets the bot in. */
+export const ZOOM_MEETING_SCOPE = 'meeting:write:meeting';
+export const zoomCanMakeMeetings = (scopes: unknown): boolean => String(scopes ?? '').split(/[\s,]+/).includes(ZOOM_MEETING_SCOPE);
+
 /**
  * The numeric meeting number in a Zoom join link (/j/123…, /w/123…, /wc/join/123… — the forms cleanMeetingLink accepts), or null — a personal
  * link (/my/name) has no number, and an OBF token is minted for one meeting number. Pure.
