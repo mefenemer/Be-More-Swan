@@ -15,7 +15,7 @@
 // needs only what gmail.readonly gives; modify is asked for now so Phase 2 (labels, trash, drafts, send)
 // needs no second consent.
 
-import type { MailBody, MailChanges, MailMessageMeta } from './types';
+import { SENT_PAGE, type MailBody, type MailChanges, type MailMessageMeta, type MailPerson, type SentMail, type SentPage } from './types';
 import { FIRST_SORT_DAYS } from './graph';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -49,10 +49,10 @@ export function parseFromHeader(raw: string | undefined): { name: string | null;
 }
 
 /** Headers of a metadata message, lower-cased names. Pure. */
-export function gmailHeaders(m: Record<string, unknown>): Record<string, string> {
+export function gmailHeaders(m: Record<string, unknown>, max = 500): Record<string, string> {
     const out: Record<string, string> = {};
     const hs = ((m.payload as { headers?: { name?: string; value?: string }[] } | undefined)?.headers) ?? [];
-    for (const h of hs) if (h.name && typeof h.value === 'string') out[h.name.toLowerCase()] = h.value.slice(0, 500);
+    for (const h of hs) if (h.name && typeof h.value === 'string') out[h.name.toLowerCase()] = h.value.slice(0, max);
     return out;
 }
 
@@ -78,8 +78,8 @@ export function normaliseGmailMessage(m: Record<string, unknown>, address: strin
     };
 }
 
-async function getMeta(accessToken: string, id: string): Promise<Record<string, unknown>> {
-    const q = META_HEADERS.map((h) => `metadataHeaders=${encodeURIComponent(h)}`).join('&');
+async function getMeta(accessToken: string, id: string, headers: readonly string[] = META_HEADERS): Promise<Record<string, unknown>> {
+    const q = headers.map((h) => `metadataHeaders=${encodeURIComponent(h)}`).join('&');
     return gmailGet(`${GMAIL}/messages/${encodeURIComponent(id)}?format=metadata&${q}`, accessToken);
 }
 
@@ -246,4 +246,33 @@ export async function getGmailBodyText(accessToken: string, messageId: string): 
     const to = (gmailHeaders(m)['to'] ?? '').split(',').map((s) => parseFromHeader(s).address ?? '').filter(Boolean);
     const attachments = gmailAttachmentNames(payload);
     return { text: gmailBodyText(payload), to, attachments, hasAttachments: attachments.length > 0 };
+}
+
+/** `"Bell, Jo" <jo@x.com>, al@y.com` → people. A comma inside quotes or brackets doesn't split. Pure. */
+export function parseRecipientHeader(raw: string | undefined): MailPerson[] {
+    return (raw?.match(/(?:"(?:\\.|[^"\\])*"|<[^>]*>|[^,"<])+/g) ?? [])
+        .map((s) => parseFromHeader(s)).flatMap((p) => (p.address ? [{ name: p.name ? p.name.slice(0, 200) : null, address: p.address.slice(0, 320) }] : []));
+}
+
+/** A sent Gmail message (format=metadata) for the Sent view. Pure. */
+export function normaliseGmailSent(m: Record<string, unknown>, address: string): SentMail {
+    const h = gmailHeaders(m, 50_000); // a long To line must not be cut mid-address
+    const base = normaliseGmailMessage(m, address);
+    return { id: base.id, to: parseRecipientHeader(h['to']), cc: parseRecipientHeader(h['cc']), subject: base.subject, sentAt: base.receivedAt, webLink: base.webLink };
+}
+
+/** One page of what the owner sent, newest first. Read-only; returned, never stored. */
+export async function listGmailSent(accessToken: string, address: string, pageToken: string | null): Promise<SentPage> {
+    const page = await gmailGet(`${GMAIL}/messages?maxResults=${SENT_PAGE}&labelIds=SENT${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, accessToken);
+    const ids = ((page.messages as { id: string }[] | undefined) ?? []).map((r) => r.id);
+    const messages: SentMail[] = [];
+    // A few at a time: Gmail refuses too many at once for one person.
+    for (let i = 0; i < ids.length; i += 9) {
+        const got = await Promise.all(ids.slice(i, i + 9).map((id) => getMeta(accessToken, id, ['To', 'Cc', 'Subject', 'Date']).catch((err) => {
+            if (err instanceof GmailError && err.status === 404) return null; // deleted just now
+            throw err;
+        })));
+        for (const m of got) if (m) messages.push(normaliseGmailSent(m, address));
+    }
+    return { messages, next: typeof page.nextPageToken === 'string' ? page.nextPageToken : null };
 }

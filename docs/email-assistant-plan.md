@@ -822,5 +822,7 @@ The owner chose the name, then said "go with your recommendations on D2–D12".
 - With the Clients page on (`client_work`): each email shows its client (matched by address, `clientsByEmail`), a
   Clients filter, "Add a task" and "Make a client". The Clients page opens an email, or one client's email, in the Inbox.
 - Notifications about email open the Inbox. They are still sent only where an Email Assistant is hired.
-- **Not built:** attaching or opening files, Cc and reply-all, showing formatting and pictures, Sent and older mail
+- **Sent** (button above the list): the mailbox's own Sent folder, read live 25 at a time (`listSent` in mail-reader), so email
+  sent from Gmail or Outlook itself is there too. Nothing about sent email is stored or sent to AI.
+- **Not built:** attaching or opening files, Cc and reply-all, showing formatting and pictures, older inbox mail
   (only what has been in the inbox since 14 days before connecting), noticing a reply sent from Gmail or Outlook itself.

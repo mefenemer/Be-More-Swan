@@ -33,9 +33,17 @@ export interface TriggerSubject {
     // Run only these action types (a retry of one hand-off, e.g. "Send the follow-up now" on a meeting
     // whose follow-up was not sent). Absent = every matching recipe.
     onlyActions?: string[];
+    // Run everything but these (the follow-up email, when it was left unticked on the meeting).
+    exceptActions?: string[];
     // Server-owned: webhook recipes THIS job has already POSTed (webhook-handoff-once.ts), so a retry of
     // the job skips them. Never set when queueing.
     webhooksSent?: string[];
+}
+
+/** The recipes to run, without the ones this job was told to leave out. Pure. */
+export function withoutExcepted<T extends { scenario: { actionType: string | null } }>(matches: T[], subject: Pick<TriggerSubject, 'exceptActions'>): T[] {
+    const out = subject.exceptActions;
+    return Array.isArray(out) ? matches.filter((m) => !out.includes(m.scenario.actionType ?? '')) : matches;
 }
 
 /** Normalise a domain the SAME way discovered_leads does: lowercase, strip protocol,

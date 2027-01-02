@@ -201,6 +201,7 @@ async function enqueueHandoffOnApproval(
     orgId: number,
     record: { id: number; recordType: string; aiAssistantId: number; title: string | null; status: string | null; data: unknown },
     onlyActions?: string[],
+    exceptActions?: string[],
 ): Promise<void> {
     const triggerStatus = record.recordType === 'lead' ? 'QUALIFIED'
         : record.recordType === 'meeting' ? 'MEETING_BOOKED'
@@ -250,6 +251,7 @@ async function enqueueHandoffOnApproval(
     const subject: TriggerSubject = {
         recordType: record.recordType, recordId: record.id, newStatus: triggerStatus, fields,
         ...(onlyActions?.length ? { onlyActions } : {}),
+        ...(exceptActions?.length ? { exceptActions } : {}),
     };
     await enqueueScenarioTrigger(db, {
         organisationId: orgId,
@@ -773,7 +775,7 @@ export default withLambda(async (event) => {
         }
 
         if (event.httpMethod === 'PATCH') {
-            let body: { id?: number; ids?: unknown; title?: unknown; status?: unknown; data?: unknown; approvalStatus?: unknown; scheduledFor?: unknown; reason?: unknown; feedback?: unknown; dataMerge?: unknown; sendFollowup?: unknown; sendTo?: unknown };
+            let body: { id?: number; ids?: unknown; title?: unknown; status?: unknown; data?: unknown; approvalStatus?: unknown; scheduledFor?: unknown; reason?: unknown; feedback?: unknown; dataMerge?: unknown; sendFollowup?: unknown; holdFollowup?: unknown; sendTo?: unknown };
             try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Invalid JSON' }); }
 
             // ── Bulk REJECT ─────────────────────────────────────────────────────────────
@@ -1018,6 +1020,7 @@ export default withLambda(async (event) => {
             // Guarded to records that are ALREADY scheduled: a due date on a pending or rejected
             // record is a date nothing reads, and the calendar can only ever drag a chip it drew
             // from the scheduled feed. `null` clears it.
+            if (body.holdFollowup === true && patch.data) patch.data = { ...(patch.data as Record<string, unknown>), followupHeld: true };
             let dueDateOnly = false;
             if (body.scheduledFor !== undefined && body.approvalStatus === undefined) {
                 if (body.scheduledFor === null) {
@@ -1152,7 +1155,8 @@ export default withLambda(async (event) => {
                 // Phase 3: normalise the meeting's action items BEFORE the handoff enqueues, so the
                 // create_tasks recipes have the per-task ledger rows to sync.
                 await materialiseActionItems(db, orgId, liveRecord);
-                await enqueueHandoffOnApproval(db, orgId, liveRecord);
+                // The meeting panel emails the attendees only when its box is ticked; it can still be sent later.
+                await enqueueHandoffOnApproval(db, orgId, liveRecord, undefined, body.holdFollowup === true ? ['email_meeting_followup'] : undefined);
             }
 
             // After the reject has committed: a rule for a rejection that did not happen would teach

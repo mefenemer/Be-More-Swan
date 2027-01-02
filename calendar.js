@@ -1800,7 +1800,7 @@ function _ownOnDate(date) {
 // Read-only here: a calendar event is changed in Google or Outlook, client work on the Clients page.
 function _ownChip(it) {
     const isEvent = it.ref.startsWith('event:');
-    const time = isEvent ? (it.start ? _ownTime(it.start) : 'All day') : it.late ? `${it.label}, late` : it.label;
+    const time = isEvent ? `${it.start ? _ownTime(it.start) : 'All day'}${it.visit?.waiting ? ' · Minutes to approve' : ''}` : it.late ? `${it.label}, late` : it.label;
     const title = isEvent ? it.title : [it.title, it.client].filter(Boolean).join(' · ');
     return `<div role="button" tabindex="0" data-cal-activate data-cal-own="${_escHtml(it.ref)}"
         class="focus-ring flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-50 cursor-pointer text-left w-full"
@@ -1820,7 +1820,7 @@ function _ownNotice() {
         : _own.state === 'error' ? 'Your own calendar couldn’t be read just now, so its events are missing. Try again in a few minutes.' : '';
     return text ? `<p role="status" class="mx-4 mt-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-gray-700">${text}</p>` : '';
 }
-async function _openOwn(ref) {
+function _openOwn(ref) {
     const [kind, id] = ref.split(':');
     if (kind !== 'event') {
         window._clientsInitial = { kind, id: Number(id) };
@@ -1829,15 +1829,22 @@ async function _openOwn(ref) {
     }
     const e = _own.events[Number(id)];
     if (!e) return;
-    const day = new Date(`${e.date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-    const lines = [e.start ? `${day}, ${_ownTime(e.start)}${e.end && e.source !== 'notes' ? ` to ${_ownTime(e.end)}` : ''}` : `${day}, all day`, e.place, e.noteTaker ? 'Your Note Taker is joining.' : ''].filter(Boolean);
-    const message = lines.map(_escHtml).join('<br>');
-    if (!/^https:\/\//i.test(e.joinUrl || '')) { window.alertModal?.(message, { title: _escHtml(e.title) }); return; }
-    if (await window.confirmModal?.(message, { title: _escHtml(e.title), confirmLabel: 'Join call', cancelLabel: 'Close', tone: 'primary' })) window.open(e.joinUrl, '_blank', 'noopener,noreferrer');
+    window.MeetingPanel?.open({ event: e, onChange: _meetingChanged });
+}
+/** The panel saved something: the chips may say something new. The menu's own counts too. */
+function _meetingChanged() {
+    window._calForget();
+    if (document.getElementById('cal-main')) _loadAndRender();
 }
 
+/** Minutes whose call is already on the Calendar: one thing, not two. */
+function _shownByCall() {
+    if (_lockedAssistant || _platformFilter !== 'all' || _assistantFilter !== 'all') return new Set();
+    return new Set(_own.events.flatMap((e) => (e.visit?.recordId ? [`r${e.visit.recordId}`] : [])));
+}
 function _datedItemsOnDate(date) {
-    return _onDay('dated', _datedItems, i => i.at, i => _matchesAssistantFilter(i._assistantId), date);
+    const shown = _shownByCall();
+    return _onDay('dated', _datedItems, i => i.at, i => _matchesAssistantFilter(i._assistantId) && !shown.has(String(i.key)), date);
 }
 // Read-only: the date is a fact about the record (an invoice's due date, a meeting's time), so it is
 // not draggable. Clicking opens the tab where the item lives.
@@ -1861,6 +1868,7 @@ function _datedChip(it) {
 window._calOpenDated = function (key, assistantId) {
     const it = _datedItems.find((x) => String(x.key) === String(key) && (assistantId == null || x._assistantId === assistantId));
     if (!it) return;
+    if (['meeting', 'notes_taken'].includes(it.kind) && /^r\d+$/.test(String(it.key)) && window.MeetingPanel) { window.MeetingPanel.open({ recordId: Number(String(it.key).slice(1)), onChange: _meetingChanged }); return; }
     if (_lockedAssistant) { window._activateMainTab && window._activateMainTab(it.tab); return; }
     window._assistantDetailInitialTab = it.tab;
     window.routeToAssistantDetail && window.routeToAssistantDetail(it._assistantId);

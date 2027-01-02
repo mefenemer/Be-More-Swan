@@ -6,12 +6,13 @@
 // ⚠️ Event names are read live, for the person who connected the calendar and nobody else, and are never
 // stored, logged or given to a model (privacy.html, Google Calendar). Everyone else gets busy times only.
 
-import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { bookingSettings, bookings, calendarBusy, classSessions, meetingBots, workspaceIntegrations } from '../../db/schema';
+import { and, asc, eq, gte, inArray, isNull, lte, ne } from 'drizzle-orm';
+import { assistantRecords, bookingSettings, bookings, calendarBusy, classSessions, meetingBots, meetingImports, workspaceIntegrations } from '../../db/schema';
 import { calendarWindow, fromGoogle, fromGraph, placeInRange, placeOnDays, timed, type CalendarEntry, type CalendarItem, type GoogleItem, type GraphItem } from '../config/client-calendar';
 import type { AssistantAccess } from './assistant-access';
 import { normaliseEmail } from './audience-contacts';
 import { clientsByEmail } from './client-contacts';
+import { clientsOfBots } from './client-items';
 import { gapi } from './calendar-google';
 import { graph, graphTime } from './calendar-microsoft';
 import { getFreshAccessToken, IntegrationError } from './workspace-integrations';
@@ -99,10 +100,12 @@ async function loadEntries(db: Db, orgId: number, who: Who, from: Date, to: Date
             .from(bookings).where(and(eq(bookings.organisationId, orgId), inArray(bookings.status, ['pending', 'confirmed']), gte(bookings.endsAt, from), lte(bookings.startsAt, to))).orderBy(asc(bookings.startsAt)).limit(500),
         db.select({ title: classSessions.title, start: classSessions.startsAt, end: classSessions.endsAt, url: classSessions.meetingUrl })
             .from(classSessions).where(and(eq(classSessions.organisationId, orgId), eq(classSessions.status, 'scheduled'), gte(classSessions.endsAt, from), lte(classSessions.startsAt, to))).orderBy(asc(classSessions.startsAt)).limit(500),
-        db.select({ title: meetingBots.title, at: meetingBots.joinAt, url: meetingBots.meetingUrl, assistantId: meetingBots.aiAssistantId })
-            .from(meetingBots).where(and(eq(meetingBots.organisationId, orgId), inArray(meetingBots.status, ['scheduled', 'joining', 'waiting_room', 'in_call']), gte(meetingBots.joinAt, from), lte(meetingBots.joinAt, to))).orderBy(asc(meetingBots.joinAt)).limit(100),
+        db.select({ id: meetingBots.id, status: meetingBots.status, recordId: assistantRecords.id, approval: assistantRecords.approvalStatus, title: meetingBots.title, at: meetingBots.joinAt, url: meetingBots.meetingUrl, assistantId: meetingBots.aiAssistantId })
+            .from(meetingBots).leftJoin(meetingImports, eq(meetingImports.id, meetingBots.importId)).leftJoin(assistantRecords, eq(assistantRecords.id, meetingImports.recordId))
+            .where(and(eq(meetingBots.organisationId, orgId), ne(meetingBots.status, 'cancelled'), gte(meetingBots.joinAt, from), lte(meetingBots.joinAt, to))).orderBy(asc(meetingBots.joinAt)).limit(300),
     ]);
     const clientBy = booked.length ? await clientsByEmail(db, orgId).catch(() => new Map<string, number>()) : new Map<string, number>();
+    const chosen = await clientsOfBots(db, orgId, bots.map((m: any) => m.id)).catch(() => new Map<number, number | null>());
     const entries: Array<CalendarEntry | null> = [
         ...own.entries,
         // A place on a class is counted by the class itself.
@@ -112,7 +115,10 @@ async function loadEntries(db: Db, orgId: number, who: Who, from: Date, to: Date
         })),
         ...classes.map((c: any) => timed({ title: c.title, start: new Date(c.start), end: new Date(c.end), joinUrl: c.url, source: 'class' })),
         ...bots.filter((m: any) => m.assistantId === null || who.access === null || who.access.includes(m.assistantId))
-            .map((m: any) => timed({ title: m.title || 'Call the Note Taker is joining', start: new Date(m.at), end: new Date(new Date(m.at).getTime() + 60_000), joinUrl: m.url, source: 'notes' })),
+            .map((m: any) => timed({ 
+                title: m.title || 'Call with the Note Taker', start: new Date(m.at), end: new Date(new Date(m.at).getTime() + 60_000), joinUrl: m.url, source: 'notes', clientId: chosen.get(m.id),
+                visit: { botId: m.id, status: m.status, recordId: m.recordId ?? null, waiting: m.approval === 'pending_approval' },
+            })),
     ];
     return { state: own.state, entries: entries.filter((e): e is CalendarEntry => !!e) };
 }

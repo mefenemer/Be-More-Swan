@@ -3294,6 +3294,7 @@ function formatCurrency(amount, currency) {
     async function _loadViewInner(routeKey, param = null) {
       const route = routes[routeKey];
       if (!route) return;
+      window.MeetingPanel?.close();
 
       // The post editor is a PAGE now (#post-review-modal.pr-page) that sits over the view it was
       // opened from. Going anywhere else from the menu leaves that view — so the editor closes too,
@@ -6447,6 +6448,7 @@ function formatCurrency(amount, currency) {
 <!-- Meeting Note Taker "New meeting" (assistants.js _openRoleForm → meeting-minutes.ts). -->
 <script src="/src/components/meeting-minutes-form.js"></script>
 <script src="/src/components/meeting-bots.js"></script>
+<script src="/src/components/meeting-panel.js"></script>
 <script src="/src/components/assistant-data-hub.js"></script>
 <!-- The Email Assistant's Emails tab (hubTab kind 'mailbox') — the signed-in person's own mailboxes. -->
 <script src="/src/components/assistant-mailbox.js"></script>
@@ -6704,12 +6706,21 @@ function _rqOpenWaiting(assistantId, tab) {
     window._assistantDetailInitialTab = tab;
     window.routeToAssistantDetail?.(assistantId);
 }
+// Minutes open in the meeting panel, right here: who it was with, the tasks, and one Approve button.
+function _rqOpenMeeting(recordId) {
+    window.MeetingPanel.open({ recordId, onChange: () => {
+        _rqWaitingReq = null;
+        rqRefreshVisibleReviewSurface({ quiet: true });
+        refreshPendingBadge();
+    } });
+}
 function rqRenderWaitingRow(g, item) {
-    return `<button type="button" onclick="_rqOpenWaiting(${Number(g.assistantId)}, '${_rqEsc(g.tab)}')" data-rq-waiting="${_rqEsc(g.key)}"
+    const meeting = String(g.key).startsWith('meeting-');
+    return `<button type="button" onclick="${meeting ? `_rqOpenMeeting(${Number(item.id)})` : `_rqOpenWaiting(${Number(g.assistantId)}, '${_rqEsc(g.tab)}')`}" data-rq-waiting="${_rqEsc(g.key)}"
         class="focus-ring w-full text-left flex items-center gap-3 py-3 cursor-pointer hover:bg-gray-50 -mx-4 px-4 transition">
         <span class="flex-1 min-w-0">
           <span class="block text-sm font-semibold text-gray-900 truncate">${_rqEsc(item.title)}</span>
-          <span class="block text-xs text-gray-600 truncate">${item.at ? `${_rqEsc(rqTimeAgo(item.at))} · ` : ''}open it on ${_rqEsc(g.assistantName)}’s page</span>
+          <span class="block text-xs text-gray-600 truncate">${item.at ? `${_rqEsc(rqTimeAgo(item.at))} · ` : ''}${meeting ? 'open to read and approve' : `open it on ${_rqEsc(g.assistantName)}’s page`}</span>
         </span>
         <svg class="w-4 h-4 text-gray-400 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
       </button>`;

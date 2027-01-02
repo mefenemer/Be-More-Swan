@@ -11,13 +11,17 @@ export interface CalendarItem {
     /** The UK date it is listed under, YYYY-MM-DD. */
     date: string;
     place: string | null; joinUrl: string | null; source: CalendarSource;
-    /** The Note Taker is booked to join this call. */
+    /** The Note Taker is booked to join this call, or is in it. */
     noteTaker: boolean;
-    /** A booking by someone who is a client. */
-    clientId?: number;
+    /** A booking by someone who is a client, or the client chosen for the meeting. null = "No client" was chosen. */
+    clientId?: number | null;
+    /** The Note Taker's visit to this call, booked, live or over, for the meeting panel. */
+    visit?: Visit;
 }
+/** `recordId` = its minutes, once written; `waiting` = they need approving. */
+export interface Visit { botId: number; status: string; recordId: number | null; waiting: boolean }
 /** One thing before it is placed on a day. Dates (all-day) are first and last day, both included. */
-export interface CalendarEntry { title: string; start: Date | null; end: Date | null; firstDay: string; lastDay: string; place: string | null; joinUrl: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number }
+export interface CalendarEntry { title: string; start: Date | null; end: Date | null; firstDay: string; lastDay: string; place: string | null; joinUrl: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number | null; visit?: Visit }
 
 export const CALENDAR_DAYS = 7;
 const DAY = 86_400_000;
@@ -61,7 +65,7 @@ const text = (v: unknown, max: number): string | null => (typeof v === 'string' 
 const placeOf = (v: unknown): string | null => { const t = text(v, 200); return t && !/^https?:\/\//i.test(t) ? t : null; };
 
 /** An entry with a start and end time. Ending at midnight doesn't count as the next day. */
-export function timed(e: { title: string; start: Date; end: Date; place?: string | null; joinUrl?: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number }): CalendarEntry | null {
+export function timed(e: { title: string; start: Date; end: Date; place?: string | null; joinUrl?: string | null; source: CalendarSource; noteTaker?: boolean; clientId?: number | null; visit?: Visit }): CalendarEntry | null {
     if (!Number.isFinite(e.start.getTime()) || !Number.isFinite(e.end.getTime())) return null;
     const last = e.end > e.start ? new Date(e.end.getTime() - 1) : e.start;
     return { place: null, joinUrl: null, ...e, firstDay: ukDate(e.start), lastDay: ukDate(last) };
@@ -116,21 +120,39 @@ export function fromGraph(items: GraphItem[], at: (s: string) => Date): Calendar
 
 const sameCall = (a: string, b: string): boolean => a.split(/[?#]/)[0].replace(/\/$/, '') === b.split(/[?#]/)[0].replace(/\/$/, '');
 
+/** Booked, or on the call now. */
+const COMING = ['scheduled', 'joining', 'waiting_room', 'in_call'];
+const HALF_HOUR = 30 * 60_000;
+/** Which of two visits to one call says most: minutes, then one still open, then one that got in. */
+const worth = (v: Visit): number => (v.recordId ? 4 : COMING.includes(v.status) ? 3 : ['ended', 'done'].includes(v.status) ? 2 : 1);
+function addVisit(e: CalendarEntry, v: CalendarEntry): void {
+    e.noteTaker = !!e.noteTaker || !v.visit || COMING.includes(v.visit.status);
+    if (v.visit && (!e.visit || worth(v.visit) >= worth(e.visit))) { e.visit = v.visit; if (v.clientId !== undefined) e.clientId = v.clientId; }
+}
+
 /** A Note Taker visit joins the event it is for, or stands alone when there is none. */
 function withVisits(entries: CalendarEntry[]): CalendarEntry[] {
-    const visits = entries.filter((e) => e.source === 'notes');
     const events = entries.filter((e) => e.source !== 'notes').map((e) => ({ ...e }));
-    const alone = visits.filter((v) => {
-        const same = events.filter((e) => e.joinUrl && v.joinUrl && e.start && v.start && sameCall(e.joinUrl, v.joinUrl) && Math.abs(e.start.getTime() - v.start.getTime()) <= 30 * 60_000);
-        same.forEach((e) => { e.noteTaker = true; });
-        return !same.length;
-    });
+    const alone: CalendarEntry[] = [];
+    for (const v of entries.filter((e) => e.source === 'notes')) {
+        const at = v.start!.getTime();
+        // Sent part-way through counts too. One link used all day: the event it started nearest to.
+        const same = (list: CalendarEntry[]) => list.filter((e) => e.joinUrl && v.joinUrl && e.start && sameCall(e.joinUrl, v.joinUrl)
+            && at >= e.start.getTime() - HALF_HOUR && at <= Math.max(e.start.getTime() + HALF_HOUR, (e.end ?? e.start).getTime() - 1));
+        const off = (e: CalendarEntry) => Math.abs(e.start!.getTime() - at);
+        const found = same(events); const nearest = Math.min(...found.map(off));
+        if (found.length) { found.filter((e) => off(e) === nearest).forEach((e) => addVisit(e, v)); continue; }
+        const [other] = same(alone);
+        if (other) addVisit(other, v);
+        else { const e = { ...v, noteTaker: false }; addVisit(e, v); alone.push(e); }
+    }
     return [...events, ...alone];
 }
 
 const itemOn = (e: CalendarEntry, date: string): CalendarItem => ({
     title: e.title, start: e.start?.toISOString() ?? null, end: e.end?.toISOString() ?? null, date,
-    place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker || e.source === 'notes', ...(e.clientId ? { clientId: e.clientId } : {}),
+    place: e.place, joinUrl: e.joinUrl, source: e.source, noteTaker: !!e.noteTaker,
+    ...(e.clientId || e.clientId === null ? { clientId: e.clientId } : {}), ...(e.visit ? { visit: e.visit } : {}),
 });
 /** By day, all-day first, then by time. */
 const inOrder = (a: CalendarItem, b: CalendarItem): number => a.date.localeCompare(b.date) || (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title);

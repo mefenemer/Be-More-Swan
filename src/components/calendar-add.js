@@ -191,7 +191,7 @@
         try {
           if (!made.joinUrl) throw new Error('there was no video link to give it yet');
           const limit = [60, 120, 180, 240].find((m) => m >= Number(v.minutes) + 15) || 240;
-          const send = (joinAt) => call(BOTS, { action: 'send', assistantId: bot.id, meetingUrl: made.joinUrl, title: v.title, joinAt, lengthLimitMinutes: limit, source: 'link' });
+          const send = (joinAt) => call(BOTS, { action: 'send', assistantId: bot.id, meetingUrl: made.joinUrl, title: v.title, joinAt, lengthLimitMinutes: limit, source: 'link', ...(clients.length ? { clientId: v.clientId || null } : {}) });
           // The first by itself: whatever stops it would stop the others too.
           await send(made.starts[0]);
           const rest = await Promise.allSettled(made.starts.slice(1).map(send));
@@ -203,7 +203,7 @@
         o.onSaved?.();
         const said = made.guests ? `Meeting added, and ${made.guests === 1 ? '1 person' : `${made.guests} people`} invited.` : 'Meeting added.';
         if (trouble) window.alertModal?.(esc(`${said} ${trouble}`), { title: 'Meeting added' });
-        else window.showToast?.(wantsBot ? `${said} ${bot.name} will join.` : said, { icon: '✓' });
+        else window.showToast?.(wantsBot ? `${said} ${bot.name} will join at ${v.time}.` : said, { icon: '✓' });
       };
     });
   }

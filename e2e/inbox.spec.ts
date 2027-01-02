@@ -230,3 +230,42 @@ test('an AI draft asks for what it does not know, and is sent once finished', as
     await pane.locator('[data-mbx-draft]').fill('Hi Sam');
     await expect(pane).toContainText('Nothing is sent until you press Send.');
 });
+
+test('Sent shows what was sent from the mailbox, a page at a time', async ({ page, api, signedIn, pageErrors }) => {
+    const state = { messages: MESSAGES(), actions: [] as any[] };
+    stubMail(api, state);
+    const sent = (id: string, h: number, name: string | null, address: string, subject: string) => ({ id, to: [{ name, address }], cc: [], subject, sentAt: at(h), webLink: 'https://mail.google.com/y' });
+    const pages: string[] = [];
+    await openWorkspace(page);
+    await page.route(/functions\/mailboxes\?.*sent/, (route) => {
+        const q = new URL(route.request().url()).searchParams;
+        if (q.get('sentId')) return route.fulfill({ json: { text: `Text of ${q.get('sentId')}`, attachments: ['quote.pdf'], hasAttachments: true } });
+        pages.push(q.get('page') || 'first');
+        return route.fulfill({ json: q.get('page') ? { messages: [sent('s2', 30, null, 'sam@new.test', 'Our prices'), sent('s3', 900, 'Pat', 'pat@old.test', 'Thanks')], next: null }
+            : { messages: [sent('s1', 0, 'Jo Bell', 'jo@acme.test', 'New logo'), sent('s2', 30, null, 'sam@new.test', 'Our prices')], next: 'p2' } });
+    });
+    await page.locator('#nav-mail').click();
+    const list = page.locator('#inbox-list');
+    await list.locator('[data-mbx-pill="sent"]').click();
+    await expect(list.locator('[data-mbx-sent]')).toHaveCount(2);
+    await expect(list.locator('[data-mbx-open]')).toHaveCount(0);
+    await expect(list.locator('[data-mbx-sent="s1"]')).toContainText('Acme'); // matched to their client
+    await list.getByRole('button', { name: 'Show older' }).click();
+    await expect(list.locator('[data-mbx-sent]')).toHaveCount(3);
+    expect(pages).toEqual(['first', 'p2']);
+    await list.locator('[data-mbx-sent="s1"]').click();
+    const pane = page.locator('[data-mbx-pane]');
+    await expect(pane).toContainText('Text of s1');
+    await expect(pane).toContainText('jo@acme.test');
+    await expect(pane).toContainText('Attached: quote.pdf');
+    await pane.getByRole('button', { name: 'Next email' }).click();
+    await expect(pane).toContainText('Text of s2');
+    await page.keyboard.press('Escape');
+    await expect(pane).toHaveCount(0);
+    await expect(list.locator('[data-mbx-sent="s2"]')).toBeFocused();
+    await list.locator('[data-mbx-search]').fill('pat');
+    await expect(list.locator('[data-mbx-sent]')).toHaveCount(1);
+    await list.locator('[data-mbx-search]').fill('');
+    await list.locator('[data-mbx-pill="all"]').click();
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(3);
+});
