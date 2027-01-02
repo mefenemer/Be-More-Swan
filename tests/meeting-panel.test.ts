@@ -7,6 +7,8 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { placeOnDays, timed, type CalendarEntry, type Visit } from '../src/config/client-calendar';
+import { withoutExcepted } from '../src/utils/scenario-engine';
+import { meetingSendState } from '../src/utils/meeting-send-to';
 import { clientNamed } from '../src/config/client-items';
 
 const read = (f: string) => readFileSync(f, 'utf8');
@@ -60,5 +62,10 @@ test('a calendar event’s name is never sent, and nobody is emailed unless the 
     assert.match(p, /email: false/);
     assert.match(p, /holdFollowup: !email/);
     assert.match(read('netlify/functions/assistant-records.ts'), /body\.holdFollowup === true \? \['email_meeting_followup'\] : undefined/);
-    assert.match(read('netlify/functions/process-scenario-jobs.ts'), /subject\.exceptActions\.includes\(matches\[i\]\.scenario\.actionType \?\? ''\)\) matches\.splice\(i, 1\)/);
+    assert.match(read('netlify/functions/process-scenario-jobs.ts'), /const matches = withoutExcepted\(await getMatchingOutboundScenarios\(/);
+    const on = ['email_meeting_followup', 'slack_post_summary', null].map((actionType) => ({ scenario: { actionType } }));
+    assert.deepStrictEqual(withoutExcepted(on, { exceptActions: ['email_meeting_followup'] }).map((m) => m.scenario.actionType), ['slack_post_summary', null]);
+    assert.strictEqual(withoutExcepted(on, {}).length, 3);
+    const sending = (d: object) => meetingSendState('email_meeting_followup', d, null, { approvedRecently: true }).sending;
+    assert.deepStrictEqual([sending({}), sending({ followupHeld: true })], [true, false], 'a held email is not shown as sending');
 });

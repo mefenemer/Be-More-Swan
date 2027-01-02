@@ -103,7 +103,8 @@ export default withLambda(async (event) => {
     });
     if (!r.ok) return json(r.status, { error: r.error, code: r.code });
     let warning: string | undefined;
-    if (body.clientId !== undefined && await isClientWorkEnabled(organisationId)) {
+    // A viewer may not change whose meeting it is (as in meeting-panel.ts).
+    if (body.clientId !== undefined && ['owner', 'admin', 'member'].includes(role) && await isClientWorkEnabled(organisationId)) {
         try { await setMeetingClient(db, organisationId, { botId: r.bot.id, clientId: body.clientId }, assistantAccess); }
         catch (err) {
             console.error('[meeting-bots] client not kept (non-fatal)', err instanceof Error ? err.message : err);

@@ -40,6 +40,12 @@ export interface TriggerSubject {
     webhooksSent?: string[];
 }
 
+/** The recipes to run, without the ones this job was told to leave out. Pure. */
+export function withoutExcepted<T extends { scenario: { actionType: string | null } }>(matches: T[], subject: Pick<TriggerSubject, 'exceptActions'>): T[] {
+    const out = subject.exceptActions;
+    return Array.isArray(out) ? matches.filter((m) => !out.includes(m.scenario.actionType ?? '')) : matches;
+}
+
 /** Normalise a domain the SAME way discovered_leads does: lowercase, strip protocol,
  *  path and a leading www. Shared by the suppression sync and the discovery guard. */
 export function normaliseDomain(input: string): string {

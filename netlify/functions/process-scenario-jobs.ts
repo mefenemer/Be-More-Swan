@@ -17,7 +17,7 @@ import { getDb } from '../../db/client';
 import { activeScenarios, scenarioJobs, users, workspaceIntegrations } from '../../db/schema';
 import { runAction } from './sync-action';
 import {
-    getMatchingOutboundScenarios,
+    getMatchingOutboundScenarios, withoutExcepted,
     buildActionPayload,
     buildWebhookPayload,
     buildMeetingWebhookPayload,
@@ -64,9 +64,9 @@ async function fail(db: Db, job: typeof scenarioJobs.$inferSelect, message: stri
 
 async function processJob(db: Db, job: typeof scenarioJobs.$inferSelect): Promise<'completed' | 'retried' | 'failed'> {
     const subject = (job.subject ?? {}) as unknown as TriggerSubject;
-    const matches = await getMatchingOutboundScenarios(
+    const matches = withoutExcepted(await getMatchingOutboundScenarios(
         db, job.organisationId, job.assistantId ?? null, job.triggerEvent, subject.newStatus,
-    );
+    ), subject);
 
     // One task tool per assistant (src/config/recipe-settings.ts). The page now switches the other off, but
     // an assistant set up before that may still have Jira AND Asana on — and both would split one meeting's
@@ -75,11 +75,6 @@ async function processJob(db: Db, job: typeof scenarioJobs.$inferSelect): Promis
     if (Array.isArray(subject.onlyActions) && subject.onlyActions.length) {
         for (let i = matches.length - 1; i >= 0; i--) {
             if (!subject.onlyActions.includes(matches[i].scenario.actionType ?? '')) matches.splice(i, 1);
-        }
-    }
-    if (Array.isArray(subject.exceptActions)) {
-        for (let i = matches.length - 1; i >= 0; i--) {
-            if (subject.exceptActions.includes(matches[i].scenario.actionType ?? '')) matches.splice(i, 1);
         }
     }
     const taskTools = matches.filter((m) => TASK_TOOL_RECIPES.includes(m.scenario.scenarioKey));

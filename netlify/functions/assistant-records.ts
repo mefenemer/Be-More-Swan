@@ -1020,6 +1020,7 @@ export default withLambda(async (event) => {
             // Guarded to records that are ALREADY scheduled: a due date on a pending or rejected
             // record is a date nothing reads, and the calendar can only ever drag a chip it drew
             // from the scheduled feed. `null` clears it.
+            if (body.holdFollowup === true && patch.data) patch.data = { ...(patch.data as Record<string, unknown>), followupHeld: true };
             let dueDateOnly = false;
             if (body.scheduledFor !== undefined && body.approvalStatus === undefined) {
                 if (body.scheduledFor === null) {
