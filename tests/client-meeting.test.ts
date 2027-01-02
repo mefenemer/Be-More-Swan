@@ -2,10 +2,10 @@
 // Run: npx tsx tests/client-meeting.test.ts
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { googleMeeting, graphMeeting, NOTE_TAKER_LINE, readGuests, readMeeting, teamsProvider } from '../src/config/client-meeting';
+import { googleMeeting, graphMeeting, NOTE_TAKER_AHEAD_MS, NOTE_TAKER_LINE, readGuests, readMeeting, teamsProvider } from '../src/config/client-meeting';
 import { createMeeting, meetingOptions, type MeetingDeps } from '../src/utils/client-meeting';
 import { fromGraph } from '../src/config/client-calendar';
-import { botPlatformOf } from '../src/utils/meeting-bot';
+import { botPlatformOf, MAX_SCHEDULE_AHEAD_MS } from '../src/utils/meeting-bot';
 import { IntegrationError } from '../src/utils/workspace-integrations';
 
 let failed = 0;
@@ -49,6 +49,11 @@ const OUTLOOK = { provider: 'outlook_calendar', status: 'active', by: 7 };
         const said = (b: object) => [googleMeeting(readMeeting({ ...BODY, ...b }, NOW)).description, graphMeeting(readMeeting({ ...BODY, ...b }, NOW), 'teamsForBusiness').body.content];
         for (const t of said({ noteTaker: true })) assert.ok(t.includes(NOTE_TAKER_LINE));
         for (const t of [...said({}), ...said({ noteTaker: true, where: 'place' })]) assert.ok(!t.includes('note taker'));
+    });
+    await test('no invitation promises a Note Taker who can’t be booked that far ahead', () => {
+        assert.strictEqual(NOTE_TAKER_AHEAD_MS, MAX_SCHEDULE_AHEAD_MS);
+        assert.throws(() => readMeeting({ ...BODY, date: '2027-04-08', noteTaker: true }, NOW), /60 days ahead/);
+        assert.ok(readMeeting({ ...BODY, date: '2027-04-08' }, NOW));
     });
     await test('Google: one event in their calendar, invitations sent, with a Meet link the Note Taker can join', async () => {
         const w = world(GOOGLE, [answer(200, { id: 'x' }), answer(200, { hangoutLink: 'https://meet.google.com/abc-defg-hij' })]);

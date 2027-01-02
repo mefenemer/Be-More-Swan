@@ -79,12 +79,14 @@
     });
   }
 
-  /** The next half hour for today, otherwise 10 in the morning. */
-  function startTime(date) {
-    if (date !== ukToday()) return '10:00';
-    const t = new Date(Math.ceil((Date.now() + 60_000) / 1_800_000) * 1_800_000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
-    return t < '00:30' ? '23:30' : t;
+  /** 10 in the morning, or for today the next half hour, which late at night is tomorrow. */
+  function firstSlot(date) {
+    if (date > ukToday()) return [date, '10:00'];
+    const t = new Date(Math.ceil((Date.now() + 60_000) / 1_800_000) * 1_800_000);
+    return [t.toLocaleDateString('en-CA', { timeZone: 'Europe/London' }), t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })];
   }
+  /** The Note Taker can be booked up to 60 days ahead (meeting-bot.ts). */
+  const tooFar = (date) => Date.parse(`${date}T12:00:00Z`) > Date.now() + 59 * 86_400_000;
 
   /** Which Note Taker could come, and why it can't if it can't. null = nothing to offer. */
   async function noteTaker(assistants) {
@@ -109,11 +111,12 @@
     const [cal, bot] = await Promise.all([call(`${API}?meeting=1`), noteTaker(o.assistants)]);
     if (cal.state !== 'ok') { needCalendar(cal.state); return; }
     const clients = active(work.clients);
+    const [firstDate, firstTime] = firstSlot(o.date);
     const where = [...(cal.video ? [['video', `Video call: make a ${cal.video} link`]] : []), ['link', 'Video call: use my own link'], ['place', cal.video ? 'In person, or by phone' : 'In person, or by phone, or decide later']];
     const key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const ui = dialog('Add a meeting', `${clients.length ? select('Client', 'clientId', [['', 'Not about a client'], ...clients.map((c) => [c.id, c.name])], '') : ''}
       ${field('Name of the meeting', 'title', '', 'maxlength="200"')}
-      <div class="grid grid-cols-2 gap-3">${field('Date', 'date', o.date < ukToday() ? ukToday() : o.date, `type="date" min="${ukToday()}"`)}${field('Starts (UK time)', 'time', startTime(o.date), 'type="time"')}</div>
+      <div class="grid grid-cols-2 gap-3">${field('Date', 'date', firstDate, `type="date" min="${ukToday()}"`)}${field('Starts (UK time)', 'time', firstTime, 'type="time"')}</div>
       ${select('How long', 'minutes', [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']], 30)}
       <label class="${LABEL}">Invite people<textarea name="guests" rows="2" class="${INPUT} mt-1 font-normal" placeholder="Their email addresses, with commas between them"></textarea></label>
       ${select('Where', 'where', where, where[0][0])}
@@ -128,13 +131,14 @@
     /** The words the page put in by itself are replaced when the client changes; words typed are kept. */
     let gaveTitle = ''; let gaveGuest = '';
     const host = () => { try { return new URL(f.link.value.trim()).hostname; } catch { return ''; } };
-    const canJoin = () => !!bot && !bot.why && (f.where.value === 'video' || (f.where.value === 'link' && BOT_HOSTS.test(host())));
+    const canJoin = () => !!bot && !bot.why && !tooFar(f.date.value) && (f.where.value === 'video' || (f.where.value === 'link' && BOT_HOSTS.test(host())));
     const sync = () => {
       ui.back.querySelectorAll('[data-ca-where]').forEach((d) => { d.style.display = d.dataset.caWhere === f.where.value ? '' : 'none'; });
       if (bot) {
         const ok = canJoin();
         f.noteTaker.disabled = !ok; if (!ok) f.noteTaker.checked = false;
         ui.back.querySelector('[data-ca-bot]').textContent = bot.why || (ok ? `It joins the call, records it and writes the minutes for you to approve. The invitation tells your guests. ${bot.cost}`
+          : tooFar(f.date.value) ? 'It can be booked up to 60 days ahead, so choose an earlier date to invite it.'
           : 'It can join a Google Meet, Teams or Zoom call, so choose a video call to invite it.');
       }
       const n = count();
@@ -194,7 +198,7 @@
       ...(o.post && !past ? [{ value: 'post', label: 'A post', description: 'Draft a post for this day' }] : []),
       ...(o.assistants.length ? [{ value: 'assistant', label: 'Something from an assistant', description: 'Choose who, and say what you need' }] : []),
     ];
-    if (!options.length) { if (failed) window.alertModal?.(failed); return; }
+    if (!options.length) { window.alertModal?.(failed || 'There’s nothing you can add here yet.'); return; }
     const pick = await window.choiceModal(failed || (past && work ? 'This day has passed, so a meeting can’t be added to it.' : ''), options, { title: `Add to ${esc(dayName(o.date))}` });
     try {
       if (pick === 'task') addTask(o, work, false);

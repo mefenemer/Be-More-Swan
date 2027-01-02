@@ -9,8 +9,9 @@ import { ClientWorkError, cleanText } from './client-work';
 export const MEETING_ZONE = 'Europe/London';
 export const MAX_GUESTS = 50;
 export const MEETING_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240] as const;
-/** As far ahead as the Note Taker can be booked is less than this (meeting-bot.ts), and says so itself. */
 const MAX_AHEAD_MS = 366 * 86_400_000;
+/** meeting-bot.ts MAX_SCHEDULE_AHEAD_MS (that file needs node, so the number is checked against it in the test). */
+export const NOTE_TAKER_AHEAD_MS = 60 * 86_400_000;
 
 /** video = the calendar makes its own Meet or Teams link; link = one they paste; place = somewhere, or nowhere said. */
 export type MeetingWhere = 'video' | 'link' | 'place';
@@ -39,6 +40,8 @@ export function readMeeting(b: Record<string, unknown>, now: Date): MeetingDraft
     if (Number.isNaN(start.getTime()) || ukDate(start) !== date) throw new ClientWorkError('That date isn’t valid.');
     if (start.getTime() < now.getTime() - 60_000) throw new ClientWorkError('That time has already passed.');
     if (start.getTime() > now.getTime() + MAX_AHEAD_MS) throw new ClientWorkError('Choose a date within the next year.');
+    // Before the invitations go: they would promise a note taker who can't be booked.
+    if (b.noteTaker === true && start.getTime() > now.getTime() + NOTE_TAKER_AHEAD_MS) throw new ClientWorkError('The Note Taker can be booked up to 60 days ahead. Untick it, or choose an earlier date.');
     const minutes = Number(b.minutes);
     if (!(MEETING_MINUTES as readonly number[]).includes(minutes)) throw new ClientWorkError('Choose how long it lasts.');
     const where = b.where === 'video' || b.where === 'link' ? b.where : 'place';
