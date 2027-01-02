@@ -1,4 +1,4 @@
-// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Invoices, Assistants, Reports and Advice.
+// clients.js — the Clients page (clients.html): Today, Tasks, Clients, Projects, Invoices, Assistants, Reports and Advice.
 // Reads and saves through netlify/functions/client-work.ts, which decides what belongs in Today
 // (src/config/client-work.ts buildToday). Behind the client_work feature flag: bmsClientsNav shows the
 // side-menu item only where the server says it is on.
@@ -7,9 +7,9 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (p) => '£' + (p / 100).toLocaleString('en-GB', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
   const day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['invoices', 'Invoices'], ['assistants', 'Assistants'], ['reports', 'Reports'], ['advice', 'Advice']];
+  const TABS = [['today', 'Today'], ['tasks', 'Tasks'], ['clients', 'Clients'], ['projects', 'Projects'], ['invoices', 'Invoices'], ['assistants', 'Assistants'], ['reports', 'Reports'], ['advice', 'Advice']];
   /** The pink Add button is the one that belongs to the open tab. */
-  const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', invoices: 'invoice' };
+  const MAIN_ADD = { today: 'task', tasks: 'task', clients: 'client', projects: 'project', invoices: 'invoice' };
   const PRIORITY = { high: 'High', normal: 'Normal', low: 'Low' };
   const PROJECT = { active: 'Active', on_hold: 'On hold', done: 'Done' };
   const INVOICE = { to_send: 'To send', sent: 'Sent', paid: 'Paid', cancelled: 'Cancelled' };
@@ -21,6 +21,11 @@
   let calendar = null;
   let team = null;
   let older = null;
+  /** Tasks as a list or a board, remembered on this device. */
+  let asBoard = false;
+  try { asBoard = localStorage.getItem('bms-clients-board') === '1'; } catch { /* the list */ }
+  let boardClient = '';
+  const openProjects = new Set();
 
   async function call(body) {
     const r = await fetch(API, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' });
@@ -173,10 +178,13 @@
     },
     tasks() {
       const rank = { high: 0, normal: 1, low: 2 };
-      const open = data.tasks.filter((t) => t.status === 'open').sort((a, b) => rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.id - b.id);
+      const order = (a, b) => rank[a.priority] - rank[b.priority] || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.id - b.id;
+      const layout = `<div class="cw-head cw-tools"><div class="cw-btns" role="group" aria-label="Show tasks as">${[['', 'List'], ['1', 'Board']].map(([v, l]) => `<button type="button" class="btn-secondary cw-btn cw-view" data-cw-board="${v}" aria-pressed="${asBoard === !!v}">${l}</button>`).join('')}</div>${asBoard ? boardTools() : ''}</div>`;
+      if (asBoard) return layout + board(order);
+      const open = data.tasks.filter((t) => t.status === 'open').sort(order);
       const mine = open.filter((t) => t.owedBy === 'me'); const theirs = open.filter((t) => t.owedBy === 'them');
       const done = data.tasks.filter((t) => t.status === 'done');
-      return `<div class="cw-grid">${card('For you to do', mine.length ? mine.map(taskRow).join('') : empty('Nothing on your list.'), toCalendar)}${card('Waiting on others', theirs.length ? theirs.map(taskRow).join('') : empty('You’re not waiting on anyone.'))}</div>
+      return `${layout}<div class="cw-grid">${card('For you to do', mine.length ? mine.map(taskRow).join('') : empty('Nothing on your list.'), toCalendar)}${card('Waiting on others', theirs.length ? theirs.map(taskRow).join('') : empty('You’re not waiting on anyone.'))}</div>
         ${done.length ? `<div style="margin-top:1rem">${card('Done in the last 14 days', done.map(taskRow).join(''))}</div>` : ''}`;
     },
     clients() {
@@ -193,6 +201,14 @@
         }).join('');
         return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${meetings(c)}${linkedWork(c)}`,
           `<div class="flex gap-2">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
+      }).join('');
+    },
+    projects() {
+      if (!data.projects.length) return card('No projects yet', empty(data.clients.length ? 'A project is one piece of work for a client, such as a new website. Add its fee, due date and hours here, and keep its tasks and invoices together.' : 'Add a client first, then their projects.'), data.clients.length ? addBtn('project', 'Add a project', '', 'btn-primary') : addBtn('client', 'Add a client', '', 'btn-primary'));
+      const byDue = (a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.id - b.id;
+      return entries(PROJECT).map(([status, label]) => {
+        const rows = data.projects.filter((p) => p.status === status).sort(byDue);
+        return rows.length ? `<h2 class="cw-h cw-state">${label} (${rows.length})</h2>${rows.map(projectCard).join('')}` : '';
       }).join('');
     },
     invoices() {
@@ -212,6 +228,87 @@
         ${by('paid').length ? `<div style="margin-top:1rem">${block('Paid in the last 90 days', by('paid'), '')}</div>` : ''}<div style="margin-top:1rem">${old}</div>`;
     },
   };
+
+  /** One project with its tasks and invoices, folded until opened. */
+  function projectCard(p) {
+    const tasks = data.tasks.filter((t) => t.projectId === p.id); const invoices = data.invoices.filter((i) => i.projectId === p.id);
+    const open = tasks.filter((t) => t.status === 'open'); const finished = tasks.filter((t) => t.status === 'done');
+    const late = p.status !== 'done' && p.dueDate && p.dueDate < data.today.date;
+    const owner = client(p.clientId) || {};
+    const figures = [p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hour${p.hoursSpent === 1 ? '' : 's'}` : '',
+      p.feePence !== null && p.hoursSpent ? `${money(Math.round(p.feePence / p.hoursSpent))} an hour${p.status === 'done' ? '' : ' so far'}` : ''].filter(Boolean).join(' · ');
+    const due = p.dueDate ? `<span class="${late ? 'cw-late' : ''}">${esc(`${late ? 'Was due' : 'Due'} ${day(p.dueDate)}`)}</span>` : '';
+    const adds = ` data-client="${p.clientId}" data-project="${p.id}"`;
+    return `<details class="cw-card cw-report cw-client" data-cw-project="${p.id}" ${openProjects.has(p.id) ? 'open' : ''}><summary><div class="cw-main"><h3 class="cw-h">${esc(p.name)}</h3>
+      <p class="cw-meta">${[esc(owner.name || ''), due, `${open.length} open task${open.length === 1 ? '' : 's'}`, esc(figures)].filter(Boolean).join(' · ')}</p></div></summary>
+      ${p.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(p.notes)}</p>` : ''}
+      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}</div>
+      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
+  }
+
+  // ── The task board. Its rules are in src/config/client-board.ts ────────────────────────────
+  /** The same rule as the server's columnOf. */
+  const columnOf = (t) => {
+    const has = (id) => data.board.some((c) => c.id === id);
+    if (t.status === 'done') return 'done';
+    return t.boardColumn && t.boardColumn !== 'done' && has(t.boardColumn) ? t.boardColumn : t.owedBy === 'them' && has('waiting') ? 'waiting' : data.board[0].id;
+  };
+  function boardTools() {
+    return `<div class="cw-btns"><select class="cw-pick" data-cw-board-client aria-label="Show tasks for">${[['', 'All clients'], ...data.clients.map((c) => [String(c.id), c.name])].map(([v, l]) => `<option value="${v}" ${v === boardClient ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${btn('Edit columns', 'data-cw-columns')}</div>`;
+  }
+  function board(order) {
+    const tasks = data.tasks.filter((t) => !boardClient || String(t.clientId) === boardClient).sort(order);
+    return `<div class="cw-board" role="group" aria-label="Task board">${data.board.map((c) => {
+      const mine = tasks.filter((t) => columnOf(t) === c.id);
+      return `<section class="cw-col" data-cw-col="${esc(c.id)}" aria-label="${esc(c.name)}"><h2 class="cw-h">${esc(c.name)} <span class="cw-meta">${mine.length}</span></h2>${c.id === 'done' ? '<p class="cw-meta">Last 14 days</p>' : ''}${mine.map((t) => boardCard(t, c.id)).join('') || empty('No tasks.')}</section>`;
+    }).join('')}</div>`;
+  }
+  function boardCard(t, at) {
+    return `<div class="cw-tile" ${data.canEdit ? `draggable="true" data-cw-task="${t.id}"` : ''}>${taskRow(t)}${data.canEdit ? `<select class="cw-pick" data-cw-move="${t.id}" aria-label="${esc(`Column for ${t.title}`)}">${data.board.map((c) => `<option value="${esc(c.id)}" ${c.id === at ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}</div>`;
+  }
+  /** Shown moved at once; if it can't be saved, the refresh puts it back. */
+  async function moveTask(id, column, held) {
+    const t = data.tasks.find((x) => x.id === id);
+    if (!t || columnOf(t) === column) return;
+    if (column === 'done') t.status = 'done'; else { t.status = 'open'; t.boardColumn = column; }
+    const left = document.querySelector('.cw-board')?.scrollLeft || 0;
+    const settle = () => { const b = document.querySelector('.cw-board'); if (b) b.scrollLeft = left; if (held) document.querySelector(`[data-cw-move="${id}"]`)?.focus(); };
+    render(); settle();
+    try { await call({ action: 'move_task', id, column }); } catch (err) { window.alertModal?.(err.message); }
+    await refresh(); settle();
+  }
+  function editColumns() {
+    const row = (c) => `<div class="cw-colrow" data-col="${esc(c.id || '')}"><input class="cw-colname" maxlength="40" value="${esc(c.name)}" aria-label="Column name">${c.id === 'done' ? '<span class="cw-meta">Finished tasks. Always last.</span>'
+      : '<button type="button" class="btn-secondary cw-btn" data-col-up aria-label="Move earlier">↑</button><button type="button" class="btn-secondary cw-btn" data-col-down aria-label="Move later">↓</button><button type="button" class="btn-secondary cw-btn" data-col-remove aria-label="Remove this column">✕</button>'}</div>`;
+    const d = openDialog('Edit columns', `<p class="cw-text">Everyone in this workspace sees the same columns. Tasks in a column you remove go back to the start of the board.</p><div data-cols>${data.board.map(row).join('')}</div>
+      <button type="button" class="btn-secondary cw-btn" data-col-add style="margin-top:.75rem">Add a column</button>`, `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Save</button>`, async (form) => {
+      await call({ action: 'save_board', columns: [...form.querySelectorAll('.cw-colrow')].map((r) => ({ id: r.dataset.col || undefined, name: r.querySelector('input').value })) });
+      d.close(); window.showToast?.('Saved', { icon: '✓' }); await refresh();
+    });
+    const box = d.form.querySelector('[data-cols]');
+    d.form.addEventListener('click', (e) => {
+      const r = e.target.closest('.cw-colrow'); const last = box.lastElementChild;
+      if (e.target.closest('[data-col-add]')) { last.insertAdjacentHTML('beforebegin', row({ name: '' })); last.previousElementSibling.querySelector('input').focus(); }
+      else if (e.target.closest('[data-col-up]')) { if (r.previousElementSibling) r.previousElementSibling.before(r); e.target.focus(); }
+      else if (e.target.closest('[data-col-down]')) { if (r.nextElementSibling !== last) r.nextElementSibling.after(r); e.target.focus(); }
+      else if (e.target.closest('[data-col-remove]')) { const next = r.nextElementSibling; r.remove(); next.querySelector('input').focus(); }
+    });
+  }
+  let dragged = null;
+  const overCol = (e) => (dragged ? e.target.closest?.('[data-cw-col]') : null);
+  const unmark = () => document.querySelectorAll('.cw-over').forEach((c) => c.classList.remove('cw-over'));
+  document.addEventListener('dragstart', (e) => {
+    const t = e.target.closest?.('[data-cw-task]');
+    if (!t) return;
+    dragged = Number(t.dataset.cwTask); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', '');
+  });
+  document.addEventListener('dragover', (e) => {
+    const c = overCol(e); if (!dragged) return;
+    if (c) e.preventDefault();
+    if (!c?.classList.contains('cw-over')) { unmark(); c?.classList.add('cw-over'); }
+  });
+  document.addEventListener('drop', (e) => { const c = overCol(e); if (!c) return; e.preventDefault(); const id = dragged; dragged = null; unmark(); moveTask(id, c.dataset.cwCol); });
+  document.addEventListener('dragend', () => { dragged = null; unmark(); });
 
   // ── Assistants: what the team is doing, from the same three feeds as the dashboard ──────────
   const TEAM_FEEDS = { stream: 'dashboard-action-stream', recent: 'client-work?work=1', booked: 'dashboard-agenda' };
@@ -378,7 +475,7 @@
     document.getElementById('cw-tabs').innerHTML = TABS.map(([k, label]) => `<button type="button" role="tab" id="cw-tab-${k}" aria-controls="cw-root" class="cw-tab" data-cw-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${label}</button>`).join('');
     root.setAttribute('aria-labelledby', `cw-tab-${tab}`);
     document.getElementById('cw-add').innerHTML = (data.mentor && window.ChatPane?.available?.() ? '<button type="button" class="btn-secondary cw-btn" data-cw-chat>Ask your Mentor</button>' : '') + (data.clients.length
-      ? [['client', 'Add client'], ['invoice', 'Add invoice'], ['task', 'Add task']].map(([k, label]) => addBtn(k, label, '', k === MAIN_ADD[tab] ? 'btn-primary' : undefined)).join('')
+      ? [['client', 'Add client'], ['invoice', 'Add invoice'], ['task', 'Add task'], ...(tab === 'projects' ? [['project', 'Add project']] : [])].map(([k, label]) => addBtn(k, label, '', k === MAIN_ADD[tab] ? 'btn-primary' : undefined)).join('')
       : '');
     root.innerHTML = views[tab]();
   }
@@ -395,7 +492,7 @@
     client: { noun: 'client', action: 'save_client', list: () => data.clients, body: (x) => input('Name', 'name', x.name, 'required maxlength="160"') + input('Contact person', 'contactName', x.contactName, 'maxlength="160"') + input('Email', 'email', x.email, 'type="email" maxlength="254"')
       + area('Address, for invoices', 'billingAddress', x.billingAddress, 500) + `<label class="cw-field">Notes<textarea name="notes" rows="3" maxlength="4000">${esc(x.notes)}</textarea></label>` + select('Status', 'status', x.status || 'active', [['active', 'Active'], ['past', 'Past client']]) },
     project: { noun: 'project', action: 'save_project', list: () => data.projects, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + input('Name', 'name', x.name, 'required maxlength="160"') + input('Fee (£)', 'fee', plain(x.feePence), 'inputmode="decimal"')
-      + input('Hours spent so far', 'hoursSpent', x.hoursSpent, 'type="number" min="0" step="0.25"') + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Status', 'status', x.status || 'active', entries(PROJECT)) },
+      + input('Hours spent so far', 'hoursSpent', x.hoursSpent, 'type="number" min="0" step="0.25"') + input('Due date', 'dueDate', x.dueDate, 'type="date"') + area('Notes', 'notes', x.notes, 4000) + select('Status', 'status', x.status || 'active', entries(PROJECT)) },
     task: { noun: 'task', action: 'save_task', list: () => data.tasks, body: (x) => input('What needs doing?', 'title', x.title, 'required maxlength="500"') + select('Whose is it?', 'owedBy', x.owedBy || 'me', [['me', 'Mine to do'], ['them', 'I’m waiting on someone else']])
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
       + input('Due date', 'dueDate', x.dueDate, 'type="date"') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
@@ -649,10 +746,12 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
+    const el = e.target.closest?.('[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
+    else if ('cwBoard' in d) { asBoard = !!d.cwBoard; try { localStorage.setItem('bms-clients-board', d.cwBoard); } catch { /* not remembered */ } render(); document.querySelector(`[data-cw-board="${d.cwBoard}"]`)?.focus(); }
+    else if ('cwColumns' in d) editColumns();
     else if ('cwChat' in d) { dockChat(); dock?.setOn(true, true); }
     else if ('cwReview' in d) window.loadView?.('review-queue');
     else if (d.cwAssistant) window.routeToAssistantDetail?.(d.cwAssistant);
@@ -661,7 +760,7 @@
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
     else if (d.cwUnlink) linkWork(d.cwUnlink, null, null, el);
-    else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client) } : null);
+    else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client), projectId: d.project ? Number(d.project) : null } : null);
     else if (d.cwEdit) { const x = d.cwEdit === 'invoice' ? findInvoice(Number(d.id)) : FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
     else if (d.cwCard) cardPayments(el, d.cwCard);
@@ -678,15 +777,23 @@
     openTab(TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0]);
   });
   document.addEventListener('change', (e) => {
+    const move = e.target.closest?.('[data-cw-move]');
+    if (move) { moveTask(Number(move.dataset.cwMove), move.value, true); return; }
+    if (e.target.matches?.('[data-cw-board-client]')) { boardClient = e.target.value; render(); document.querySelector('[data-cw-board-client]')?.focus(); return; }
     const box = e.target.closest?.('[data-cw-done]');
     if (box) act(box, { action: 'task_done', id: Number(box.dataset.cwDone), done: box.checked }, box.checked ? 'Done' : 'Back on the list');
   });
+
+  document.addEventListener('toggle', (e) => {
+    const id = Number(e.target.dataset?.cwProject);
+    if (id) openProjects[e.target.open ? 'add' : 'delete'](id);
+  }, true);
 
   /** window._clientsInitial = { kind, id }: opened from the menu Calendar or an Audience contact, on that item. */
   window.initClients = async function initClients() {
     const first = window._clientsInitial; window._clientsInitial = null;
     const back = window._clientsPaymentsReturn; window._clientsPaymentsReturn = null;
-    tab = first ? { task: 'tasks', client: 'clients', project: 'clients', invoice: 'invoices' }[first.kind] : 'today';
+    tab = first ? { task: 'tasks', client: 'clients', project: 'projects', invoice: 'invoices' }[first.kind] : 'today';
     dock?.destroy(); dock = null;
     advice = null; calendar = null; team = null; older = null; loadCalendar();
     if (back) { tab = 'invoices'; await cardReturn(); }

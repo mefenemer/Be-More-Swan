@@ -7962,6 +7962,7 @@ export const workProjects = pgTable("work_projects", {
   feePence: integer("fee_pence"),
   hoursSpent: numeric("hours_spent", { precision: 8, scale: 2 }),
   hoursLog: jsonb("hours_log").notNull().default([]),        // db/z-client-reports.sql: HoursChange[] (src/config/client-report.ts)
+  notes: text("notes"),                                      // db/z-client-board.sql
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
@@ -7985,6 +7986,7 @@ export const workTasks = pgTable("work_tasks", {
   source: text("source").notNull().default("manual"),        // 'manual' | 'meeting'
   meetingRecordId: integer("meeting_record_id").references(() => assistantRecords.id, { onDelete: "set null" }),
   meetingText: text("meeting_text"),                         // the meeting's own wording; title may be edited
+  boardColumn: text("board_column"),                         // db/z-client-board.sql: where someone moved it; null = placed by the board
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -7996,6 +7998,13 @@ export const workTasks = pgTable("work_tasks", {
   check("work_tasks_status_check", sql`${t.status} IN ('open','done','dropped')`),
   check("work_tasks_source_check", sql`${t.source} IN ('manual','meeting')`),
 ]);
+
+// db/z-client-board.sql. The task board's columns, in order: BoardColumn[] (src/config/client-board.ts).
+export const workBoards = pgTable("work_boards", {
+  organisationId: integer("organisation_id").primaryKey().references(() => organisations.id, { onDelete: "cascade" }),
+  columns: jsonb("columns").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
 
 export const workInvoices = pgTable("work_invoices", {
   id: serial().primaryKey(),

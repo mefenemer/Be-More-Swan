@@ -17,6 +17,7 @@ import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, 
 import { applyClientCard } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { ukToday } from '../src/config/client-work';
+import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
 import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
 import { loadReport } from '../src/utils/client-report';
@@ -44,7 +45,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -55,6 +56,32 @@ async function main() {
         const task = await saveTask(db, A, { title: 'Send proofs', projectId: project });
         const invoice = await saveInvoice(db, A, { clientId: client, amount: '600' });
 
+        await check('the board: own columns, moves, Done is the task\'s own status, and no other workspace\'s', async () => {
+            const at = async (id: number) => { const t = (await loadClientWork(db, A)).tasks.find((x) => x.id === id)!; return [t.status, t.boardColumn]; };
+            const id = await saveTask(db, A, { title: 'Board task' });
+            await moveTask(db, A, { id, column: 'doing' });
+            assert.deepStrictEqual(await at(id), ['open', 'doing']);
+            await moveTask(db, A, { id, column: 'done' });
+            assert.deepStrictEqual(await at(id), ['done', 'doing']);
+            await setTaskDone(db, A, { id, done: false });
+            assert.deepStrictEqual(await at(id), ['open', 'doing'], 'back where it was');
+            await saveTask(db, A, { id, title: 'Board task, renamed' });
+            assert.deepStrictEqual(await at(id), ['open', 'doing'], 'an edit leaves it there');
+            await assert.rejects(moveTask(db, A, { id, column: 'nowhere' }), /no longer on the board/);
+            await assert.rejects(moveTask(db, B, { id, column: 'done' }), /could not be found/);
+            await saveBoard(db, A, { columns: [{ id: 'todo', name: 'Ideas' }, { name: 'With client' }, { id: 'done', name: 'Done' }] });
+            const cols = await loadBoard(db, A);
+            assert.deepStrictEqual(cols.map((c) => c.name), ['Ideas', 'With client', 'Done']);
+            assert.deepStrictEqual(await at(id), ['open', null], 'its column was removed');
+            await moveTask(db, A, { id, column: cols[1].id });
+            assert.deepStrictEqual(await at(id), ['open', cols[1].id]);
+            assert.strictEqual((await loadBoard(db, B)).length, 4);
+            await deleteItem(db, A, { kind: 'task', id });
+            const p = await saveProject(db, A, { clientId: client, name: 'Noted', notes: 'Use the blue logo' });
+            await saveProject(db, A, { id: p, clientId: client, name: 'Noted again' });
+            assert.strictEqual((await loadClientWork(db, A)).projects.find((x) => x.id === p)!.notes, 'Use the blue logo');
+            await deleteItem(db, A, { kind: 'project', id: p });
+        });
         await check('an invoice is numbered once, frozen when sent, and a draft again if the email fails', async () => {
             const C = 990_003;
             const route = async () => ({ route: { provider: 'gmail', replyTo: null } }) as any;

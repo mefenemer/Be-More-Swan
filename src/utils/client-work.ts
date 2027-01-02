@@ -37,11 +37,11 @@ export async function loadClientWork(db: Db, orgId: number, access: AssistantAcc
     const [clients, projects, tasks, invoices] = await Promise.all([
         db.select({ id: workClients.id, name: workClients.name, contactName: workClients.contactName, email: workClients.email, notes: workClients.notes, status: workClients.status, billingAddress: workClients.billingAddress })
             .from(workClients).where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(MAX_ROWS),
-        db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent })
+        db.select({ id: workProjects.id, clientId: workProjects.clientId, name: workProjects.name, status: workProjects.status, dueDate: workProjects.dueDate, feePence: workProjects.feePence, hoursSpent: workProjects.hoursSpent, notes: workProjects.notes })
             .from(workProjects).where(eq(workProjects.organisationId, orgId)).orderBy(workProjects.id).limit(MAX_ROWS),
         db.select({
             id: workTasks.id, clientId: workTasks.clientId, projectId: workTasks.projectId, title: workTasks.title, owedBy: workTasks.owedBy, waitingOn: workTasks.waitingOn,
-            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, assistantId: assistantRecords.aiAssistantId,
+            priority: workTasks.priority, dueDate: workTasks.dueDate, dueNote: workTasks.dueNote, status: workTasks.status, source: workTasks.source, boardColumn: workTasks.boardColumn, assistantId: assistantRecords.aiAssistantId,
         }).from(workTasks).leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
             .where(and(eq(workTasks.organisationId, orgId), or(eq(workTasks.status, 'open'), and(eq(workTasks.status, 'done'), gte(workTasks.completedAt, new Date(now.getTime() - DONE_DAYS * DAY))))))
             // Open first, so a long finished list can never push an open task past the limit.
@@ -110,7 +110,7 @@ export async function loadFeedbackToday(db: Db, orgId: number): Promise<Feedback
 
 // ── Saving ────────────────────────────────────────────────────────────────────────
 
-const GONE = 'That item could not be found. It may have been deleted.';
+export const GONE = 'That item could not be found. It may have been deleted.';
 
 async function ownClient(db: Db, orgId: number, clientId: number): Promise<void> {
     const [c] = await db.select({ id: workClients.id }).from(workClients).where(and(eq(workClients.id, clientId), eq(workClients.organisationId, orgId))).limit(1);
@@ -141,7 +141,7 @@ async function upsert(db: Db, table: any, orgId: number, id: number | null, valu
 type Body = Record<string, unknown>;
 
 /** Refuse a task this person can't see: deleted, another workspace's, or from a meeting of an assistant they can't use. */
-async function reachableTask(db: Db, orgId: number, id: number, access: AssistantAccess): Promise<void> {
+export async function reachableTask(db: Db, orgId: number, id: number, access: AssistantAccess): Promise<void> {
     const [t] = await db.select({ assistantId: assistantRecords.aiAssistantId }).from(workTasks)
         .leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
         .where(and(eq(workTasks.id, id), eq(workTasks.organisationId, orgId), ne(workTasks.status, 'dropped'))).limit(1);
