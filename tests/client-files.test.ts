@@ -1,7 +1,8 @@
 // tests/client-files.test.ts — what may be kept under Files on the Clients page (src/config/client-files.ts).
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { disposition, FILE_TYPES, linkName, MAX_FILE_BYTES, readUpload, readUrl, renamed } from '../src/config/client-files';
+import { copiedName, COPY_TYPES, disposition, FILE_TYPES, linkName, MAX_FILE_BYTES, readUpload, readUrl, renamed, toMyContent } from '../src/config/client-files';
+import { ALLOWED_MIME_TYPES } from '../netlify/functions/content-upload-url';
 
 let failed = 0;
 function check(name: string, fn: () => void): void {
@@ -29,6 +30,11 @@ check('names keep their ending, and hold no folders or hidden characters', () =>
     assert.strictEqual(renamed('Final.PDF', 'draft.pdf'), 'Final.PDF');
     assert.strictEqual(renamed('Final.exe', 'draft.pdf'), 'Final.exe.pdf');
     assert.throws(() => renamed(' ', 'draft.pdf'), /needed/);
+});
+check('copies: My Content’s own types, a name with the right ending, and only pictures and videos go back', () => {
+    for (const t of ALLOWED_MIME_TYPES) assert.ok(Object.hasOwn(COPY_TYPES, t), t);
+    assert.deepStrictEqual([copiedName('Launch', 'mp4'), copiedName('a.jpeg', 'jpg'), copiedName('a.png', 'jpg'), copiedName('', 'png')], ['Launch.mp4', 'a.jpeg', 'a.png.jpg', 'File.png']);
+    assert.deepStrictEqual(['image/png', 'video/mp4', 'image/svg+xml', 'image/heic', 'application/pdf', null].map(toMyContent), [true, true, false, false, false, false]);
 });
 check('links are web addresses only', () => {
     assert.strictEqual(readUrl('drive.google.com/file?id=1'), 'https://drive.google.com/file?id=1');

@@ -24,6 +24,7 @@ import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
 import { saveGoal } from '../src/utils/client-goal';
 import { loadIncome, loadReport } from '../src/utils/client-report';
+import { addFromContent, copyToContent } from '../src/utils/client-content';
 import { deleteFile, fileUploaded, loadFiles, openFile, purgeFiles, saveFile, startUpload, type Store } from '../src/utils/client-files';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
@@ -62,7 +63,7 @@ async function main() {
 
         await check('files: listed once uploaded, counted by their real size, kept to the workspace, and cleaned up after', async () => {
             const held = new Map<string, number>();
-            const store: Store = { putUrl: async (k) => `put:${k}`, size: async (k) => held.get(k) ?? null, getUrl: async (k, _m, as) => `${k}|${as}`, remove: async (k) => { held.delete(k); } };
+            const store: Store = { putUrl: async (k) => `put:${k}`, size: async (k) => held.get(k) ?? null, getUrl: async (k, _m, as) => `${k}|${as}`, copy: async (a, b) => { held.set(b, held.get(a)!); }, remove: async (k) => { held.delete(k); } };
             const used = async () => Number((await sql`SELECT used_bytes FROM storage_usage WHERE organisation_id = ${A}`)[0]?.used_bytes ?? 0);
             const c = await saveClient(db, A, { name: 'Files Ltd' });
             const p = await saveProject(db, A, { clientId: c, name: 'Brochure' });
@@ -133,7 +134,7 @@ async function main() {
         });
         await check('files on the client\'s page: only the ones chosen, and off it when the link stops or they move', async () => {
             process.env.JWT_SECRET ||= 'test-secret';
-            const held: Store = { putUrl: async (k) => `put:${k}`, size: async () => 10, getUrl: async (k) => `get:${k}`, remove: async () => {} };
+            const held: Store = { putUrl: async (k) => `put:${k}`, size: async () => 10, getUrl: async (k) => `get:${k}`, copy: async () => {}, remove: async () => {} };
             const cl = await saveClient(db, A, { name: 'Files Ltd' });
             const pr = await saveProject(db, A, { clientId: cl, name: 'Brochure' });
             const pr2 = await saveProject(db, A, { clientId: cl, name: 'Website' });
@@ -164,6 +165,41 @@ async function main() {
             assert.deepStrictEqual((await loadFiles(db, A)).filter((f) => f.clientSees), [], 'another client\'s project now');
             for (const id of [pr, pr2]) await deleteItem(db, A, { kind: 'project', id });
             await deleteItem(db, A, { kind: 'client', id: cl });
+        });
+        await check('copies to and from My Content: the person\'s own, real copies, counted, and only pictures and videos go back', async () => {
+            const held = new Map<string, number>([[`content/org-${A}/user-1/v.mp4`, 30_000_000], ['library/music/x.mp3', 5], [`content/org-${B}/user-1/x.png`, 5]]);
+            const store: Store = { putUrl: async (k) => k, size: async (k) => held.get(k) ?? null, getUrl: async (k) => k, copy: async (a, b) => { held.set(b, held.get(a)!); }, remove: async (k) => { held.delete(k); } };
+            const cl = await saveClient(db, A, { name: 'Copies Ltd' });
+            const asset = async (x: Record<string, unknown>) => (await sql`INSERT INTO content_assets ${sql({ user_id: 1, organisation_id: A, name: 'Launch video', asset_type: 'video', mime_type: 'video/mp4', storage_key: `content/org-${A}/user-1/v.mp4`, status: 'pending', ...x })} RETURNING id`)[0].id as number;
+            const add = (assetId: number, userId = 1, org = A) => addFromContent(db, org, userId, { assetId, clientId: cl }, store);
+            const used = async () => Number((await sql`SELECT used_bytes AS n FROM storage_usage WHERE organisation_id = ${A}`)[0]?.n ?? 0);
+            const before = await used();
+            const video = await asset({});
+            const copy = await add(video);
+            const [f] = await loadFiles(db, A);
+            assert.deepStrictEqual([f.id, f.name, f.mimeType, f.sizeBytes, f.clientSees, await used() - before], [copy, 'Launch video.mp4', 'video/mp4', 30_000_000, false, 30_000_000]);
+            assert.strictEqual(held.size, 4, 'a file of its own');
+            await add(await asset({ name: 'Moodboard', asset_type: 'link', mime_type: null, storage_key: null, external_url: 'https://pinterest.com/x' }));
+            assert.deepStrictEqual((await loadFiles(db, A))[0].url, 'https://pinterest.com/x');
+            await assert.rejects(add(video, 2), /no longer in My Content/, 'somebody else\'s My Content');
+            await assert.rejects(add(video, 1, B), /no longer in My Content/);
+            await assert.rejects(add(await asset({ status: 'rejected' })), /no longer in My Content/);
+            for (const storage_key of ['library/music/x.mp3', `content/org-${B}/user-1/x.png`]) await assert.rejects(add(await asset({ storage_key })), /can’t be copied/);
+            await assert.rejects(add(await asset({ storage_key: `content/org-${A}/user-1/gone.mp4` })), /missing/);
+
+            // Back the other way.
+            const ok = async () => ({ safe: true });
+            const made = await copyToContent(db, A, 2, { id: copy }, store, ok);
+            const [a] = await sql`SELECT user_id, organisation_id, name, asset_type, file_size, storage_key, status FROM content_assets WHERE id = ${made}`;
+            assert.deepStrictEqual([a.user_id, a.organisation_id, a.name, a.asset_type, a.file_size, a.status, held.has(a.storage_key)], [2, A, 'Launch video.mp4', 'video', 30_000_000, 'pending', true]);
+            await assert.rejects(copyToContent(db, A, 2, { id: copy }, store, async () => ({ safe: false, reason: 'No.' })), /No\./);
+            await assert.rejects(copyToContent(db, B, 2, { id: copy }, store, ok), /could not be found/);
+            const doc = await startUpload(db, A, 1, { name: 'a.pdf', size: 5, clientId: cl }, store);
+            held.set(doc.uploadUrl, 5); await fileUploaded(db, A, { id: doc.id }, store);
+            await assert.rejects(copyToContent(db, A, 2, { id: doc.id }, store, ok), /Only pictures and videos/);
+            await sql`DELETE FROM content_assets`;
+            await deleteItem(db, A, { kind: 'client', id: cl });
+            assert.strictEqual(await used(), before);
         });
         await check('the board: own columns, moves, Done is the task\'s own status, and no other workspace\'s', async () => {
             const at = async (id: number) => { const t = (await loadClientWork(db, A)).tasks.find((x) => x.id === id)!; return [t.status, t.boardColumn]; };

@@ -4,7 +4,7 @@
 // assistant reads them. The client opens only the ones the owner chose, through client-share.ts. The browser uploads straight to storage with a short-lived address made here, then says so.
 
 import { randomUUID } from 'node:crypto';
-import { S3Client, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { workFiles } from '../../db/schema';
@@ -25,6 +25,7 @@ export interface Store {
     /** Its size, or null when nothing is there. */
     size(key: string): Promise<number | null>;
     getUrl(key: string, mimeType: string, as: string): Promise<string>;
+    copy(from: string, to: string): Promise<void>;
     remove(key: string): Promise<void>;
 }
 
@@ -41,22 +42,23 @@ export function r2Store(): Store {
             catch (err: any) { if (err?.name === 'NotFound' || err?.$metadata?.httpStatusCode === 404) return null; throw err; }
         },
         getUrl: (Key, ResponseContentType, as) => getSignedUrl(s3, new GetObjectCommand({ Bucket, Key, ResponseContentType, ResponseContentDisposition: as }), { expiresIn: 300 }),
+        copy: async (from, Key) => { await s3.send(new CopyObjectCommand({ Bucket, Key, CopySource: `${Bucket}/${from.split('/').map(encodeURIComponent).join('/')}` })); },
         remove: async (Key) => { await s3.send(new DeleteObjectCommand({ Bucket, Key })); },
     };
 }
 
 export async function loadFiles(db: Db, orgId: number): Promise<FileRow[]> {
-    return db.select({ id: workFiles.id, clientId: workFiles.clientId, projectId: workFiles.projectId, name: workFiles.name, url: workFiles.url, sizeBytes: workFiles.sizeBytes, createdAt: workFiles.createdAt, clientSees: workFiles.clientSees })
+    return db.select({ id: workFiles.id, clientId: workFiles.clientId, projectId: workFiles.projectId, name: workFiles.name, url: workFiles.url, mimeType: workFiles.mimeType, sizeBytes: workFiles.sizeBytes, createdAt: workFiles.createdAt, clientSees: workFiles.clientSees })
         .from(workFiles).where(and(eq(workFiles.organisationId, orgId), eq(workFiles.status, 'ready'))).orderBy(desc(workFiles.id)).limit(MAX_FILES);
 }
 
-async function ownerOf(db: Db, orgId: number, b: Body): Promise<{ clientId: number; projectId: number | null }> {
+export async function ownerOf(db: Db, orgId: number, b: Body): Promise<{ clientId: number; projectId: number | null }> {
     const { clientId, projectId } = await resolveOwner(db, orgId, cleanId(b.clientId), cleanId(b.projectId));
     if (!clientId) throw new ClientWorkError('Choose a client for this file.');
     return { clientId, projectId };
 }
 
-async function roomFor(db: Db, orgId: number, bytes: number): Promise<void> {
+export async function roomFor(db: Db, orgId: number, bytes: number): Promise<void> {
     const meter = await storageMeter(db, orgId);
     if (meter && meter.limitBytes !== null && meter.usedBytes + bytes > meter.limitBytes) {
         throw new ClientWorkError('Your workspace’s storage is full. Delete some files, or add a link to this one instead.', 413);
@@ -74,7 +76,7 @@ export async function startUpload(db: Db, orgId: number, userId: number, b: Body
     return { id: row.id, uploadUrl, mimeType: f.mimeType };
 }
 
-async function own(db: Db, orgId: number, id: unknown, status: string): Promise<any> {
+export async function own(db: Db, orgId: number, id: unknown, status: string): Promise<any> {
     const fileId = cleanId(id);
     const [f] = fileId ? await db.select().from(workFiles).where(and(eq(workFiles.id, fileId), eq(workFiles.organisationId, orgId), eq(workFiles.status, status))).limit(1) : [];
     if (!f) throw new ClientWorkError(GONE, 404);
@@ -97,12 +99,17 @@ export async function fileUploaded(db: Db, orgId: number, b: Body, store: Store 
         await db.update(workFiles).set({ status: 'deleted', updatedAt: new Date() }).where(eq(workFiles.id, f.id));
         throw err;
     }
+    await listFile(db, orgId, f.id, size);
+    return f.id;
+}
+
+/** Put a stored file on the page and on the storage count. */
+export async function listFile(db: Db, orgId: number, id: number, size: number): Promise<void> {
     await db.transaction(async (tx: Db) => {
         // Said twice, it is counted once.
-        const [ready] = await tx.update(workFiles).set({ status: 'ready', sizeBytes: size, updatedAt: new Date() }).where(and(eq(workFiles.id, f.id), eq(workFiles.status, 'pending'))).returning({ id: workFiles.id });
+        const [ready] = await tx.update(workFiles).set({ status: 'ready', sizeBytes: size, updatedAt: new Date() }).where(and(eq(workFiles.id, id), eq(workFiles.status, 'pending'))).returning({ id: workFiles.id });
         if (ready) await count(tx, orgId, size);
     });
-    return f.id;
 }
 
 /** Add a link, or change a link's or file's name, address, client or project. */

@@ -33,6 +33,8 @@
 //   POST { action: 'save_share', id, on, tasks: [{ id, view }], files: [{ id, show }] } → { url | null }   (on or off, and which tasks and files it shows)
 //   POST { action: 'start_upload', name, size, clientId, projectId } → { id, uploadUrl, mimeType }   (the browser sends the file there; src/utils/client-files.ts)
 //   POST { action: 'file_uploaded', id }                   → { id }   (then it is listed)
+//   POST { action: 'add_from_content', assetId, clientId, projectId } → { id }   (a copy of the person's own My Content item; src/utils/client-content.ts)
+//   POST { action: 'copy_to_content', id }                 → { id }   (a copy of a client's picture or video, in My Content)
 //   POST { action: 'save_file', id?, name, url?, clientId, projectId } → { id }   (add a link, or change a file or link)
 //   GET  ?file=id                       → a redirect to the stored file, for five minutes
 //   GET  ?older=1                       → { invoices }     (paid over 90 days ago, or cancelled)
@@ -57,6 +59,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { loadBoard, moveTask, saveBoard } from '../../src/utils/client-board';
 import { saveShare, shareLink } from '../../src/utils/client-share';
+import { addFromContent, copyToContent } from '../../src/utils/client-content';
 import { fileUploaded, loadFiles, openFile, saveFile, startUpload } from '../../src/utils/client-files';
 import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-items';
 import { saveGoal } from '../../src/utils/client-goal';
@@ -227,10 +230,12 @@ export default withLambda(async (event) => {
         }
         // A card can turn a client's private page on or off, so it is the business's to press too.
         if (body.action === 'apply_chat' && ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
-        if (['start_upload', 'file_uploaded', 'save_file'].includes(String(body.action)) || (body.action === 'delete' && body.kind === 'file')) {
+        if (['start_upload', 'file_uploaded', 'save_file', 'add_from_content', 'copy_to_content'].includes(String(body.action)) || (body.action === 'delete' && body.kind === 'file')) {
             if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
             if (body.action === 'start_upload') return json(200, await startUpload(db, orgId, ctx.userId, body));
             if (body.action === 'file_uploaded') return json(200, { id: await fileUploaded(db, orgId, body) });
+            if (body.action === 'add_from_content') return json(200, { id: await addFromContent(db, orgId, ctx.userId, body) });
+            if (body.action === 'copy_to_content') return json(200, { id: await copyToContent(db, orgId, ctx.userId, body) });
             if (body.action === 'save_file') return json(200, { id: await saveFile(db, orgId, body, ctx.userId) });
         }
         if (body.action === 'create_zoom_link') return json(200, await createZoomLink(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation }, body));
