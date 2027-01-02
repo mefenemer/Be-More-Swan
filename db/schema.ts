@@ -7991,6 +7991,7 @@ export const workTasks = pgTable("work_tasks", {
   repeatDay: integer("repeat_day"),
   repeatOf: integer("repeat_of"),                            // the finished task this one followed
   boardColumn: text("board_column"),                         // db/z-client-board.sql: where someone moved it; null = placed by the board
+  notes: text("notes"),                                      // db/z-client-task-notes.sql: the user's own, never shown to the client
   clientView: text("client_view"),                           // db/z-client-share.sql: 'see' | 'approve'; null = the client never sees it
   clientAnswer: jsonb("client_answer"),                      // ClientAnswer (src/config/client-share.ts)
   completedAt: timestamp("completed_at"),

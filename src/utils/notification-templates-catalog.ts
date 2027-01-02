@@ -451,19 +451,34 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         ],
     },
     {
-        // A client answered from their private project page (client-share.ts). `answer.by` and the note are typed by whoever has the link.
+        // A client approved a task on their private project page (client-share.ts). Who and the note are typed by whoever has the link.
         templateKey: 'client_project_answer',
-        name: 'A client approved something or asked for a change',
+        name: 'A client approved something',
         category: 'Assistants',
         type: 'client_project_answer',
-        title: '{{answer.client}} {{answer.did}} “{{answer.task}}”',
+        title: '{{answer.client}} approved “{{answer.task}}”',
         message: '{{answer.project}}: {{answer.detail}}',
         variables: [
             v('answer.client', 'The client', 'Harbour Bakery'),
-            v('answer.did', 'What they did', 'approved'),
             v('answer.task', 'The task', 'Menu design, second draft'),
             v('answer.project', 'The project', 'Spring menu'),
             v('answer.detail', 'Who answered and what they wrote', 'Ana answered from the project’s client page. The task is ticked off.'),
+        ],
+    },
+    {
+        // The client asked for a change instead. It needs the owner until the task is finished or the client answers again
+        // (client-work.ts closeChangeRequests).
+        templateKey: 'client_change_requested',
+        name: 'A client asked for a change',
+        category: 'Assistants',
+        type: 'client_change_requested',
+        title: '{{answer.client}} asked for a change to “{{answer.task}}”',
+        message: '{{answer.project}}: {{answer.detail}}',
+        variables: [
+            v('answer.client', 'The client', 'Harbour Bakery'),
+            v('answer.task', 'The task', 'Menu design, second draft'),
+            v('answer.project', 'The project', 'Spring menu'),
+            v('answer.detail', 'Who answered and what they wrote', 'Ana answered from the project’s client page. They wrote: Could the prices be bigger? The task is still open.'),
         ],
     },
     {

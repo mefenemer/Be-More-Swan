@@ -46,7 +46,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -463,7 +463,7 @@ async function main() {
             const pr = await saveProject(db, A, { clientId: cl, name: 'Spring menu', fee: '1200', hoursSpent: '16', notes: 'Slow payer' });
             const hidden = await saveTask(db, A, { title: 'Chase Ana', projectId: pr });
             const see = await saveTask(db, A, { title: 'Photos', projectId: pr, owedBy: 'them', waitingOn: 'Ana' });
-            const ok = await saveTask(db, A, { title: 'Second\ndraft', projectId: pr, dueDate: '2098-01-04', repeat: 'week' });
+            const ok = await saveTask(db, A, { title: 'Second\ndraft', notes: 'Slow payer', projectId: pr, dueDate: '2098-01-04', repeat: 'week' });
             const elsewhere = await saveTask(db, A, { title: 'Other project', projectId: project });
             const tasks = [{ id: hidden, view: '' }, { id: see, view: 'see' }, { id: ok, view: 'approve' }, { id: elsewhere, view: 'see' }];
             await assert.rejects(saveShare(db, B, { id: pr, on: true, tasks: [] }, null, 'https://x.test'), /could not be found/);
@@ -482,13 +482,33 @@ async function main() {
             await assert.rejects(say({ answer: 'changes' }), /like changed/);
             await assert.rejects(say({ answer: 'approved', title: 'First draft' }), /has been changed/);
             for (const task of [hidden, see, elsewhere, 'x']) await assert.rejects(say({ answer: 'approved', task: String(task) }), /no longer waiting|could not be found/);
+            const asked = async () => (await sql`SELECT type, resolved_at IS NOT NULL AS closed FROM notifications ORDER BY id`).map((n) => [n.type, n.closed]);
+            await say({ answer: 'changes', note: 'Bigger prices' });
+            assert.deepStrictEqual(await asked(), [['client_change_requested', false]]);
+            await say({ answer: 'changes', note: 'Much bigger' });
+            assert.deepStrictEqual(await asked(), [['client_change_requested', true], ['client_change_requested', false]], 'only the latest one needs them');
             await say({ answer: 'changes', note: 'Bigger prices' });
             assert.deepStrictEqual([(await row(ok)).status, (await row(ok)).clientAnswer.note], ['open', 'Bigger prices']);
             await say({ answer: 'approved' });
             await say({ answer: 'approved' });
+            assert.deepStrictEqual((await asked()).slice(2), [['client_change_requested', true], ['client_project_answer', false]]);
             assert.deepStrictEqual([(await row(ok)).status, (await row(ok)).clientAnswer.answer], ['done', 'approved']);
             const next = (await loadClientWork(db, A)).tasks.filter((t) => t.title === 'Second\ndraft' && t.status === 'open') as any[];
-            assert.deepStrictEqual(next.map((t) => [t.clientView, t.clientAnswer]), [['approve', null]], 'one more, unanswered');
+            assert.deepStrictEqual(next.map((t) => [t.clientView, t.clientAnswer, t.notes]), [['approve', null, 'Slow payer']], 'one more, unanswered, with its notes');
+            await saveTask(db, A, { id: next[0].id, title: 'Second\ndraft', projectId: pr, dueDate: '2098-01-11' });
+            assert.strictEqual((await row(next[0].id)).notes, 'Slow payer', 'left alone when it was not sent');
+            await saveTask(db, A, { id: next[0].id, title: 'Second\ndraft', projectId: pr, dueDate: '2098-01-11', notes: ' ' });
+            assert.strictEqual((await row(next[0].id)).notes, null);
+            // Ticking the task off, or deleting it, answers the request too.
+            for (const done of [true, false]) {
+                const id = await saveTask(db, A, { title: 'Flyer', projectId: pr });
+                await saveShare(db, A, { id: pr, on: true, tasks: [{ id, view: 'approve' }] }, null, 'https://x.test');
+                await say({ task: String(id), title: 'Flyer', answer: 'changes', note: 'Smaller' });
+                assert.deepStrictEqual((await asked()).at(-1), ['client_change_requested', false]);
+                await (done ? setTaskDone(db, A, { id, done: true }) : deleteItem(db, A, { kind: 'task', id }));
+                assert.deepStrictEqual((await asked()).at(-1), ['client_change_requested', true]);
+                if (done) await deleteItem(db, A, { kind: 'task', id });
+            }
             // Moved to another project, a task leaves the page.
             await saveTask(db, A, { id: see, title: 'Photos', projectId: project });
             assert.strictEqual((await row(see)).clientView, null);

@@ -141,7 +141,7 @@ export const PREF_CATEGORIES: PrefCategory[] = [
         scope: 'account',
         push: PUSH_OFF,  // an invoice can wait for the next time they open the app
         inApp: ON, email: ON,
-        types: ['invoice_ready', 'client_invoice_paid', 'client_project_answer'],
+        types: ['invoice_ready', 'client_invoice_paid', 'client_project_answer', 'client_change_requested'],
     },
     {
         key: 'approvals',

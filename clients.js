@@ -68,7 +68,7 @@
     ].filter(Boolean).join(' · ');
     return `<div class="cw-row ${t.status === 'done' ? 'cw-done' : ''}">
       <input type="checkbox" class="cw-check" data-cw-done="${t.id}" aria-label="${esc(`Done: ${t.title}`)}" ${t.status === 'done' ? 'checked' : ''} ${data.canEdit ? '' : 'disabled'}>
-      <div class="cw-main">${opener('task', t.id, t.title)}<p class="cw-meta">${meta}</p>${answered(t)}</div></div>`;
+      <div class="cw-main">${opener('task', t.id, t.title)}<p class="cw-meta">${meta}</p>${t.notes ? `<p class="cw-meta cw-note">${esc(t.notes)}</p>` : ''}${answered(t)}</div></div>`;
   }
 
   /** On its project's client page (client-share.ts), while that has a link. */
@@ -540,7 +540,7 @@
       + input('Hours spent so far', 'hoursSpent', x.hoursSpent, 'type="number" min="0" step="0.25"') + input('Due date', 'dueDate', x.dueDate, 'type="date"') + area('Notes', 'notes', x.notes, 4000) + select('Status', 'status', x.status || 'active', entries(PROJECT)) },
     task: { noun: 'task', action: 'save_task', list: () => data.tasks, body: (x) => input('What needs doing?', 'title', x.title, 'required maxlength="500"') + select('Whose is it?', 'owedBy', x.owedBy || 'me', [['me', 'Mine to do'], ['them', 'I’m waiting on someone else']])
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
-      + input('Due date', 'dueDate', x.dueDate, 'type="date"') + (x.status === 'done' ? '' : select('Repeats', 'repeat', x.repeat, [['', 'Doesn’t repeat'], ...entries(REPEAT)]) + '<p class="cw-meta" style="margin-top:.25rem">When you tick it off, the next one is added to your list.</p>') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
+      + area('Notes, only for you and your team', 'notes', x.notes, 4000) + input('Due date', 'dueDate', x.dueDate, 'type="date"') + (x.status === 'done' ? '' : select('Repeats', 'repeat', x.repeat, [['', 'Doesn’t repeat'], ...entries(REPEAT)]) + '<p class="cw-meta" style="margin-top:.25rem">When you tick it off, the next one is added to your list.</p>') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
     invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
       + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }]).map(lineRow).join('')}</div>
         <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
