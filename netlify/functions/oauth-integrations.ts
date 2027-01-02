@@ -201,6 +201,8 @@ const STANDALONE_RETURNS: Record<string, string> = {
     blogstudio: '/blog-studio.html',
     // Business Information ▸ Bookings ▸ Your calendar (the Outlook calendar connect).
     bookings: '/workspace.html?view=assets&tab=bookings',
+    // Connect Zoom from a meeting on the menu Calendar (opened in its own browser tab).
+    calendar: '/workspace.html?view=calendar',
 };
 
 function buildState(payload: object): string {
