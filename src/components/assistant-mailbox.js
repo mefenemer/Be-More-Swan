@@ -313,7 +313,6 @@
     .mbx-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:1.25rem}
     .mbx-pane-foot{flex:0 1 auto;max-height:60%;overflow-y:auto;border-top:1px solid #e5e7eb;padding:.75rem 1.25rem;background:#fff}
     @media (max-width:767px){.mbx-pane{top:0;width:100vw;z-index:60;border-left:0}}
-    @media (min-width:1280px){.mbx-beside{margin-right:calc(36rem - 1.5rem)}}
     @media (prefers-reduced-motion:reduce){.mbx-pane.mbx-in{animation:none}.mbx-group svg{transition:none}}`;
 
   function rowHtml(m) {
@@ -640,9 +639,7 @@
     const cats = pills.filter((p) => p.key.startsWith('cat:'));
     const views = pills.filter((p) => p.key === 'cleanup' || p.key === 'done');
     const isList = !views.some((p) => p.key === state.pill);
-    const beside = state.inbox && (open || state.composing); // the list makes room, so nothing is hidden behind the pane
-    bar().classList?.toggle('mbx-beside', Boolean(beside));
-    const main = `<div class="${beside ? 'mbx-beside' : ''}">${switcher}${settings}${onlyBar}
+    const main = `${switcher}${settings}${onlyBar}
       <div class="tab-card mbx-list">
         <div class="mbx-filters">
           <label class="sr-only" for="mbx-search">Search these emails</label>
@@ -659,8 +656,22 @@
         ${problem}
         <div data-mbx-content>${contentHtml(msgs)}</div>
         <p class="tab-help">${esc(lastRead)}</p>
-      </div></div>`;
+      </div>`;
     paint(main, state.composing ? composeHtml(prov) : open ? emailPane(open, prov, order(msgs)) : '');
+    makeRoom();
+  }
+
+  /** Move the list and the buttons aside for an open pane, where that leaves a usable list. Otherwise the pane covers them. */
+  function makeRoom() {
+    const h = host(); const pane = h?.querySelector?.('[data-mbx-pane]');
+    for (const el of [h?.querySelector?.('[data-mbx-main]'), bar()]) {
+      if (!el || !el.style) continue;
+      el.style.marginRight = '';
+      if (!pane) continue;
+      const r = el.getBoundingClientRect();
+      const under = r.right - (window.innerWidth - pane.offsetWidth) + 16;
+      if (under > 0 && r.width - under >= 360) el.style.marginRight = `${under}px`;
+    }
   }
 
   async function post(body) {
@@ -916,7 +927,10 @@
     if (document.head && !document.getElementById('mbx-style')) {
       const st = document.createElement('style'); st.id = 'mbx-style'; st.textContent = CSS; document.head.appendChild(st);
       // Esc closes the pane. A confirm or prompt on top holds the focus, so its own Esc is never ours.
+      window.addEventListener('resize', makeRoom);
       document.addEventListener('keydown', (e) => {
+        // In a box with something typed in it, Esc is the box's own.
+        if (e.target.matches?.('input,textarea') && e.target.value) return;
         if (e.key !== 'Escape' || state.busy || !host() || !(e.target === document.body || host().contains(e.target))) return;
         if (state.composing) closeCompose(); else if (state.openId) closePane();
       });

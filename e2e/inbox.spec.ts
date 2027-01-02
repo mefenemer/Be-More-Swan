@@ -63,6 +63,11 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     // Next and previous without going back to the list; Esc closes it, on the email it came from.
     await pane.getByRole('button', { name: 'Next email' }).click();
     await expect(pane.getByRole('heading', { name: 'Do you build websites?' })).toBeVisible();
+    // Esc in a box they have typed in is not "close".
+    await pane.getByPlaceholder('What should it say? (optional)').fill('Say yes');
+    await page.keyboard.press('Escape');
+    await expect(pane).toHaveCount(1);
+    await pane.getByPlaceholder('What should it say? (optional)').fill('');
     await page.keyboard.press('Escape');
     await expect(pane).toHaveCount(0);
     await expect(list.locator('[data-mbx-open="12"]')).toBeFocused();
@@ -152,4 +157,21 @@ test('no menu item where email is off', async ({ page, api, signedIn }) => {
     await openWorkspace(page);
     await expect.poll(() => api.called('mailboxes').length).toBeGreaterThan(0);
     await expect(page.locator('#nav-mail')).toBeHidden();
+});
+
+test('the Email Assistant\'s Emails tab is the same list, and makes room for the pane', async ({ page, api, signedIn, pageErrors }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    stubMail(api, { messages: MESSAGES(), actions: [] });
+    api.set('get-assistant-context', { id: 9, name: 'Ella', role: 'Email Assistant', roleKey: 'email_assistant', status: 'working', lifecycleStatus: 'working', context: {}, goals: [], configuration: {} });
+    await openWorkspace(page);
+    await page.evaluate(() => (window as any).loadView('assistant-detail', 9));
+    await page.locator('#maintab-btn-datahub').click();
+    const list = page.locator('#datahub-table-host');
+    await expect(list.locator('[data-mbx-row]')).toHaveCount(3);
+    await list.locator('[data-mbx-open="11"]').click();
+    const pane = page.locator('[data-mbx-pane]');
+    await expect(pane).toContainText('Could we try the blue version?');
+    await expect.poll(async () => { const a = (await list.locator('[data-mbx-main]').boundingBox())!; const b = (await pane.boundingBox())!; return b.x + b.width === 1440 && a.x + a.width <= b.x; }).toBe(true);
+    if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/emails-tab.png`, animations: 'disabled' });
+    expect(pageErrors).toEqual([]);
 });
