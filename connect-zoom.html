@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connect Zoom — Be More Swan</title>
+  <!-- Zoom's Marketplace sends people here ("From your site" direct landing URL, docs/zoom-marketplace-review-pack.md).
+       Zoom requires: signed in → somewhere they can connect Zoom; signed out → somewhere they log in first. -->
+  <meta name="robots" content="noindex, nofollow">
+  <script src="/dialogs.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&amp;display=swap">
+  <link href="./style.css" rel="stylesheet">
+  <script src="/site-theme.js"></script>
+  <link rel="icon" href="/favicon/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/favicon/apple-touch-icon.png">
+  <link rel="manifest" href="/public.webmanifest">
+  <meta name="theme-color" content="#ffffff">
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen">
+
+<main class="max-w-md w-full bg-white rounded-xl shadow-lg p-8">
+  <div class="text-center mb-6">
+    <h1 class="text-3xl font-bold text-gray-900">Connect Zoom</h1>
+    <p class="text-gray-500 mt-2">So your Note Taker can join your Zoom calls and write the minutes for you to approve.</p>
+  </div>
+  <div id="zoomState" class="text-center text-sm text-gray-700 space-y-4" role="status" aria-live="polite">Checking your Zoom connection…</div>
+  <p class="mt-6 text-center text-sm"><a href="/workspace.html" class="font-medium text-emerald-600 hover:text-emerald-500">Go to your workspace</a></p>
+</main>
+
+<script>
+  (function () {
+    const box = document.getElementById('zoomState');
+    const params = new URLSearchParams(window.location.search);
+    const CONNECT = '/api/oauth/zoom/connect?returnTo=connect_zoom';
+
+    // Text only: the account name comes from Zoom.
+    function say(lines, button) {
+      box.textContent = '';
+      lines.forEach((line) => {
+        const p = document.createElement('p');
+        p.textContent = line;
+        box.appendChild(p);
+      });
+      if (!button) return;
+      const a = document.createElement('a');
+      a.href = button.href;
+      a.textContent = button.label;
+      a.className = 'btn-primary w-full inline-flex justify-center items-center py-3 px-4 border rounded-lg shadow-sm text-sm font-medium';
+      a.style.minHeight = '44px';
+      box.appendChild(a);
+    }
+
+    async function load() {
+      const res = await fetch('/api/oauth/status', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        window.location.replace('/login.html?redirect=' + encodeURIComponent('/connect-zoom.html'));
+        return;
+      }
+      if (!res.ok) throw new Error('status ' + res.status);
+      const zoom = ((await res.json()).providers || {}).zoom || {};
+      if (!zoom.available) {
+        say(['Zoom isn’t switched on for your workspace yet. Your Note Taker can already join Google Meet and Microsoft Teams calls.']);
+      } else if (zoom.connected) {
+        say([
+          'Zoom is connected' + (zoom.accountName ? ' as ' + zoom.accountName : '') + '.',
+          'To use it, open My Assistants, choose your Note Taker, then Inbox, and press Send to a call. The person who connected Zoom must be in the call.',
+        ]);
+      } else {
+        const lines = ['You’ll go to Zoom to sign in and press Allow, then come back here.'];
+        if (params.get('oauth_error')) lines.unshift('Zoom wasn’t connected. You can try again.');
+        say(lines, { href: CONNECT, label: 'Connect Zoom' });
+      }
+    }
+
+    load().catch((err) => {
+      console.error('[connect-zoom]', err);
+      say(['We couldn’t check your Zoom connection just now.'], { href: '/connect-zoom.html', label: 'Try again' });
+    });
+  })();
+</script>
+</body>
+</html>
