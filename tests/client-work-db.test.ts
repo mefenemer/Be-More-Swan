@@ -24,6 +24,7 @@ import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
 import { saveGoal } from '../src/utils/client-goal';
 import { loadIncome, loadReport } from '../src/utils/client-report';
+import { deleteFile, fileUploaded, loadFiles, openFile, purgeFiles, saveFile, startUpload, type Store } from '../src/utils/client-files';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
 async function check(name: string, fn: () => Promise<void>): Promise<void> {
@@ -48,7 +49,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -59,6 +60,77 @@ async function main() {
         const task = await saveTask(db, A, { title: 'Send proofs', projectId: project });
         const invoice = await saveInvoice(db, A, { clientId: client, amount: '600' });
 
+        await check('files: listed once uploaded, counted by their real size, kept to the workspace, and cleaned up after', async () => {
+            const held = new Map<string, number>();
+            const store: Store = { putUrl: async (k) => `put:${k}`, size: async (k) => held.get(k) ?? null, getUrl: async (k, _m, as) => `${k}|${as}`, remove: async (k) => { held.delete(k); } };
+            const used = async () => Number((await sql`SELECT used_bytes FROM storage_usage WHERE organisation_id = ${A}`)[0]?.used_bytes ?? 0);
+            const c = await saveClient(db, A, { name: 'Files Ltd' });
+            const p = await saveProject(db, A, { clientId: c, name: 'Brochure' });
+            const add = async (name: string, size: number, to: Record<string, unknown> = { projectId: p }) => {
+                const up = await startUpload(db, A, 1, { name, size, ...to }, store);
+                held.set(up.uploadUrl.slice(4), size); await fileUploaded(db, A, { id: up.id }, store); return up.id;
+            };
+            const up = await startUpload(db, A, 1, { name: 'Draft 1.pdf', size: 10, projectId: p }, store);
+            const key = up.uploadUrl.slice(4);
+            assert.match(key, new RegExp(`^${A}/client_file/[0-9a-f-]+\\.pdf$`));
+            await assert.rejects(fileUploaded(db, A, { id: up.id }, store), /didn’t finish/);
+            assert.deepStrictEqual(await loadFiles(db, A), [], 'not listed until it is there');
+            held.set(key, 3_000);
+            await assert.rejects(fileUploaded(db, B, { id: up.id }, store), /could not be found/);
+            await fileUploaded(db, A, { id: up.id }, store);
+            await assert.rejects(fileUploaded(db, A, { id: up.id }, store), /could not be found/, 'once');
+            assert.strictEqual(await used(), 3_000, 'the size storage has, not the one sent');
+            assert.deepStrictEqual((await loadFiles(db, A)).map((f) => [f.name, f.clientId, f.projectId, f.sizeBytes]), [['Draft 1.pdf', c, p, 3_000]], 'a project decides the client');
+            assert.match(await openFile(db, A, up.id, store), /\|inline; filename="Draft 1\.pdf"/);
+            await assert.rejects(openFile(db, B, up.id, store), /could not be found/);
+            await assert.rejects(saveFile(db, B, { id: up.id, name: 'Mine', projectId: p }), /could not be found/);
+            await assert.rejects(startUpload(db, B, 1, { name: 'a.pdf', size: 1, projectId: p }, store), /could not be found/);
+            await assert.rejects(deleteFile(db, B, up.id), /could not be found/);
+            await assert.rejects(startUpload(db, A, 1, { name: 'a.pdf', size: 1 }, store), /Choose a client/);
+
+            // Past 2 GB, where the count used to stop.
+            await sql`UPDATE storage_usage SET used_bytes = 2147483647 WHERE organisation_id = ${A}`;
+            const big = await add('Big.docx', 5_000, { clientId: c });
+            assert.strictEqual(await used(), 2_147_488_647);
+            await deleteItem(db, A, { kind: 'file', id: big });
+            assert.strictEqual(await used(), 2_147_483_647);
+            await sql`UPDATE storage_usage SET used_bytes = 3000 WHERE organisation_id = ${A}`;
+            // Bigger than it said, or than the plan has room for: refused, and not counted.
+            const sly = await startUpload(db, A, 1, { name: 'sly.pdf', size: 1, clientId: c }, store);
+            held.set(sly.uploadUrl.slice(4), 26 * 1024 * 1024);
+            await assert.rejects(fileUploaded(db, A, { id: sly.id }, store), /up to 25 MB/);
+            const [mp] = await sql`INSERT INTO master_plans (tier_key, name, monthly_price_gbp, storage_limit_bytes) VALUES ('t', 'T', 0, 4000) RETURNING id`;
+            await sql`INSERT INTO plans (organisation_id, plan_name, master_plan_id) VALUES (${A}, 'T', ${mp.id})`;
+            await assert.rejects(startUpload(db, A, 1, { name: 'a.pdf', size: 1_001, clientId: c }, store), /storage is full/);
+            await sql`DELETE FROM plans`;
+            assert.strictEqual(await used(), 3_000);
+
+            // Links take no room, and can be moved and renamed.
+            const link = await saveFile(db, A, { url: 'drive.google.com/x', clientId: c }, 1);
+            assert.strictEqual((await loadFiles(db, A))[0].name, 'drive.google.com');
+            await saveFile(db, A, { id: link, name: 'Photos', url: 'https://dropbox.com/y', projectId: p });
+            await saveFile(db, A, { id: up.id, name: 'Final', clientId: c });
+            assert.deepStrictEqual((await loadFiles(db, A)).map((f) => [f.name, f.url, f.projectId]), [['Photos', 'https://dropbox.com/y', p], ['Final.pdf', null, null]]);
+            await assert.rejects(openFile(db, A, link, store), /could not be found/);
+            // The project moves to another client, and its files go too. Deleting that client takes them.
+            await saveProject(db, A, { id: p, clientId: other, name: 'Brochure' });
+            assert.deepStrictEqual((await loadFiles(db, A)).map((f) => f.clientId), [other, c]);
+            await saveProject(db, A, { id: p, clientId: c, name: 'Brochure' });
+            await deleteItem(db, A, { kind: 'client', id: c });
+            assert.deepStrictEqual(await loadFiles(db, A), []);
+            assert.strictEqual(await used(), 0);
+
+            // Nightly: what was deleted, and uploads a day old that never finished. A file that won't go is kept for the next night.
+            const waiting = await startUpload(db, A, 1, { name: 'new.pdf', size: 1, clientId: other }, store);
+            const stale = await startUpload(db, A, 1, { name: 'old.pdf', size: 1, clientId: other }, store);
+            await sql`UPDATE work_files SET created_at = now() - interval '2 days' WHERE id = ${stale.id}`;
+            const ids = async () => (await sql`SELECT id FROM work_files ORDER BY id`).map((r) => r.id);
+            await purgeFiles(db, async (k) => { if (k === key) return false; held.delete(k); return true; });
+            assert.deepStrictEqual(await ids(), [up.id, waiting.id]);
+            assert.deepStrictEqual([...held.keys()], [key]);
+            await purgeFiles(db, async () => true);
+            assert.deepStrictEqual(await ids(), [waiting.id]);
+        });
         await check('the board: own columns, moves, Done is the task\'s own status, and no other workspace\'s', async () => {
             const at = async (id: number) => { const t = (await loadClientWork(db, A)).tasks.find((x) => x.id === id)!; return [t.status, t.boardColumn]; };
             const id = await saveTask(db, A, { title: 'Board task' });

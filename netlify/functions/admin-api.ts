@@ -213,7 +213,7 @@ export default withLambda(async (event) => {
                 used_bytes: number; storage_limit_bytes: number | null;
             }>(sql`
                 SELECT su.organisation_id, o.name AS org_name,
-                       su.used_bytes, mp.storage_limit_bytes
+                       su.used_bytes::float8 AS used_bytes, mp.storage_limit_bytes
                 FROM storage_usage su
                 JOIN organisations o ON o.id = su.organisation_id
                 LEFT JOIN plans p ON p.organisation_id = su.organisation_id AND p.status = 'active'

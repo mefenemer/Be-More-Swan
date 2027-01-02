@@ -17,6 +17,7 @@ import { S3Client, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/clien
 import { eq, and, lt, or, isNull, isNotNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
 import { workspaceAssets, storageUsage, adminAuditLog, dataExportRequests } from '../../db/schema';
+import { purgeFiles } from '../../src/utils/client-files';
 import { withLambda } from '@netlify/aws-lambda-compat';
 
 const R2_ENDPOINT = process.env.R2_ENDPOINT;
@@ -130,6 +131,10 @@ export default withLambda(async () => {
         exportsPurged++;
     }
     if (exportsPurged) console.log(`[storage-lifecycle-cleanup] purged ${exportsPurged} expired data export(s)`);
+
+    // The Clients page's files: deleted there, or never finished uploading. They left the storage count when they were deleted.
+    const clientFiles = await purgeFiles(db, (key) => deleteFromR2(s3, key)).catch((err) => { console.error('[storage-lifecycle-cleanup] client files not purged', err); return 0; });
+    if (clientFiles) console.log(`[storage-lifecycle-cleanup] purged ${clientFiles} client file(s)`);
 
     // AC9: log summary to admin_audit_log
     if (Object.keys(summary).length > 0) {

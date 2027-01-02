@@ -5,7 +5,7 @@
 // from the page is checked against the workspace before it is saved.
 
 import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
-import { assistantRecords, mailboxMessages, mentorReviews, notifications, userOrganisations, users, workClients, workInvoices, workProjects, workTasks } from '../../db/schema';
+import { assistantRecords, mailboxMessages, mentorReviews, notifications, userOrganisations, users, workClients, workFiles, workInvoices, workProjects, workTasks } from '../../db/schema';
 import {
     CLIENT_WORK_FLAG, ClientWorkError, cardHeld, cleanId, meetingTaskDue, meetingTaskOwner, readClient, readInvoice, readProject, readTask, ukToday,
     type ClientWork, type InvoiceRow, type ProjectRow, type TaskRow,
@@ -15,6 +15,7 @@ import { nextDue, type Repeat } from '../config/client-repeat';
 import { logHours, type HoursChange } from '../config/client-report';
 import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { closePayPage } from './client-invoice-pay';
+import { deleteFile, dropClientFiles } from './client-files';
 import { clientOfMeeting } from './client-items';
 import { clientsByEmail, contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
 import { isFeatureEnabled } from './feature-flags';
@@ -120,7 +121,7 @@ async function ownClient(db: Db, orgId: number, clientId: number): Promise<void>
 }
 
 /** Check the client and project belong to this workspace. A project decides its own client. */
-async function resolveOwner(db: Db, orgId: number, clientId: number | null, projectId: number | null): Promise<{ clientId: number | null; projectId: number | null }> {
+export async function resolveOwner(db: Db, orgId: number, clientId: number | null, projectId: number | null): Promise<{ clientId: number | null; projectId: number | null }> {
     if (projectId) {
         const [p] = await db.select({ clientId: workProjects.clientId }).from(workProjects)
             .where(and(eq(workProjects.id, projectId), eq(workProjects.organisationId, orgId))).limit(1);
@@ -172,12 +173,12 @@ export async function saveProject(db: Db, orgId: number, b: Body): Promise<numbe
         const unshare = old && old.clientId !== v.clientId;
         const saved = await upsert(tx, workProjects, orgId, id, { ...v, ...hoursLog, ...(unshare ? { shareKey: null } : {}), hoursSpent: v.hoursSpent === null ? null : String(v.hoursSpent) });
         if (id) {
-            // A project moved to another client takes its tasks and invoices with it.
+            // A project moved to another client takes its tasks, files and invoices with it.
             // An invoice already sent stays with the client it went to, and leaves the project instead.
             const moved = (t: any) => and(eq(t.projectId, id), eq(t.organisationId, orgId), sql`${t.clientId} IS DISTINCT FROM ${v.clientId}`);
             await tx.update(workInvoices).set({ projectId: null }).where(and(moved(workInvoices), sql`${workInvoices.issued} IS NOT NULL`));
             if (unshare) await tx.update(workTasks).set({ clientView: null, clientAnswer: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
-            for (const t of [workTasks, workInvoices] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
+            for (const t of [workTasks, workInvoices, workFiles] as any[]) await tx.update(t).set({ clientId: v.clientId }).where(moved(t));
         }
         return saved;
     });
@@ -294,10 +295,11 @@ export async function setInvoiceStatus(db: Db, orgId: number, b: Body): Promise<
 
 const TABLES: Record<string, any> = { client: workClients, project: workProjects, task: workTasks, invoice: workInvoices };
 
-/** Delete one item. Deleting a client deletes its projects, tasks and invoices; a project's tasks and invoices stay with the client. */
+/** Delete one item. Deleting a client deletes its projects, tasks, files and invoices; a project's tasks, files and invoices stay with the client. */
 export async function deleteItem(db: Db, orgId: number, b: Body, access: AssistantAccess = null): Promise<void> {
     const table = Object.hasOwn(TABLES, String(b.kind)) ? TABLES[String(b.kind)] : null;
     const id = cleanId(b.id);
+    if (b.kind === 'file' && id) { await deleteFile(db, orgId, id); return; }
     if (!table || !id) throw new ClientWorkError(GONE, 404);
     if (b.kind === 'task') {
         await reachableTask(db, orgId, id, access);
@@ -315,6 +317,7 @@ export async function deleteItem(db: Db, orgId: number, b: Body, access: Assista
                 .where(and(eq(b.kind === 'client' ? workInvoices.clientId : workInvoices.id, id), eq(workInvoices.organisationId, orgId))).for('update')).some((i: any) => i.issued);
             if (sent) throw new ClientWorkError(b.kind === 'client' ? 'You have sent this client an invoice from here, and it needs keeping for your records. Change their status to Past client instead.' : 'This invoice has been sent, so it needs keeping for your records. Cancel it instead.', 409);
         }
+        if (b.kind === 'client') await dropClientFiles(tx, orgId, id);
         // Its tasks go with it, so nothing they asked for is left to open.
         if (b.kind === 'client') await closeChangeRequests(tx, orgId, (await tx.select({ id: workTasks.id }).from(workTasks)
             .where(and(eq(workTasks.clientId, id), eq(workTasks.organisationId, orgId)))).map((t: any) => t.id));
