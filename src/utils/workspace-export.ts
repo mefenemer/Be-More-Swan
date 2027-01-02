@@ -100,6 +100,7 @@ export const WORKSPACE_TABLES: Record<string, any> = {
     clientProjects: s.workProjects,
     clientTasks: s.workTasks,
     clientTaskBoard: s.workBoards,
+    clientFiles: s.workFiles,
     clientInvoices: s.workInvoices,
     clientInvoiceSettings: s.workInvoiceSettings,
     goals: s.goals,

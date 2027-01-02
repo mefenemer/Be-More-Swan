@@ -1550,7 +1550,7 @@ export const storageUsage = pgTable("storage_usage", {
   id: serial().primaryKey(),
   organisationId: integer("organisation_id").notNull().unique()
       .references(() => organisations.id, { onDelete: "cascade" }),
-  usedBytes: integer("used_bytes").notNull().default(0),
+  usedBytes: bigint("used_bytes", { mode: "number" }).notNull().default(0),  // db/z-client-files.sql: 32-bit stopped at 2 GB
   // AC4: tracks last time an 80% quota warning email was sent (one per 7-day window)
   quotaWarningLastSentAt: timestamp("quota_warning_last_sent_at"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -8005,6 +8005,27 @@ export const workTasks = pgTable("work_tasks", {
   check("work_tasks_status_check", sql`${t.status} IN ('open','done','dropped')`),
   check("work_tasks_source_check", sql`${t.source} IN ('manual','meeting')`),
   check("work_tasks_client_view_check", sql`${t.clientView} IN ('see','approve')`),
+]);
+
+// Files and links for a client or one of their projects (db/z-client-files.sql, src/utils/client-files.ts). No assistant reads them.
+export const workFiles = pgTable("work_files", {
+  id: serial().primaryKey(),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  clientId: integer("client_id").references(() => workClients.id, { onDelete: "set null" }),
+  projectId: integer("project_id").references(() => workProjects.id, { onDelete: "set null" }),
+  addedBy: integer("added_by").references(() => users.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  url: text("url"),                                          // a link; otherwise r2Key, never both
+  r2Key: text("r2_key"),
+  mimeType: text("mime_type"),
+  sizeBytes: integer("size_bytes"),
+  status: text("status").notNull().default("pending"),       // 'pending' | 'ready' | 'deleted' (until the nightly clean-up)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("work_files_org_idx").on(t.organisationId, t.status),
+  check("work_files_status_check", sql`${t.status} IN ('pending','ready','deleted')`),
+  check("work_files_place_check", sql`(${t.url} IS NULL) <> (${t.r2Key} IS NULL)`),
 ]);
 
 // db/z-client-board.sql. The task board's columns, in order: BoardColumn[] (src/config/client-board.ts).

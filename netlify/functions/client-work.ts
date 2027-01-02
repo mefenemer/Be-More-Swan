@@ -9,7 +9,7 @@
 //   POST { action: 'move_task', id, column }               → { ok }   (the task board; into Done finishes it)
 //   POST { action: 'save_board', columns: [{ id?, name }] } → { ok }  (its columns, in order; src/config/client-board.ts)
 //   POST { action: 'invoice_status', id, status }          → { ok }   (sent | paid)
-//   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice)
+//   POST { action: 'delete', kind, id }                    → { ok }   (client | project | task | invoice | file)
 //   GET  ?advice=1                      → { figures, latest, running, failed }   (the Advice tab)
 //   GET  ?work=1                        → { items, unread }   (what the assistants did lately, each with its client; src/utils/client-items.ts)
 //   POST { action: 'link_work', key, assistantId, clientId | null } → { ok }   (link, move or unlink one of them)
@@ -30,6 +30,10 @@
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
 //   POST { action: 'share_link', id }                      → { url | null, done }   (a project's private link for its client; src/utils/client-share.ts)
 //   POST { action: 'save_share', id, on, tasks: [{ id, view }] } → { url | null }   (on or off, and which tasks it shows)
+//   POST { action: 'start_upload', name, size, clientId, projectId } → { id, uploadUrl, mimeType }   (the browser sends the file there; src/utils/client-files.ts)
+//   POST { action: 'file_uploaded', id }                   → { id }   (then it is listed)
+//   POST { action: 'save_file', id?, name, url?, clientId, projectId } → { id }   (add a link, or change a file or link)
+//   GET  ?file=id                       → a redirect to the stored file, for five minutes
 //   GET  ?older=1                       → { invoices }     (paid over 90 days ago, or cancelled)
 //   GET  ?invoice_pdf=id                → the PDF          (a draft is marked as one)
 //   POST { action: 'invoice_settings', … }                 → { ok }   (owner or admin: what every invoice shows)
@@ -52,6 +56,7 @@ import { requireTenant } from '../../src/utils/tenant';
 import type { AssistantAccess } from '../../src/utils/assistant-access';
 import { loadBoard, moveTask, saveBoard } from '../../src/utils/client-board';
 import { saveShare, shareLink } from '../../src/utils/client-share';
+import { fileUploaded, loadFiles, openFile, saveFile, startUpload } from '../../src/utils/client-files';
 import { linkWork, loadLinkedItems, loadWork } from '../../src/utils/client-items';
 import { loadAssistantWork, loadReport } from '../../src/utils/client-report';
 import { adviceFigures } from '../../src/config/client-advice';
@@ -141,6 +146,11 @@ export default withLambda(async (event) => {
                 return json(200, { ...report, assistants: await loadAssistantWork(db, orgId, report.month, ctx.assistantAccess) });
             }
             if (q.older) return json(200, { invoices: await loadOlderInvoices(db, orgId, paidSince()) });
+            if (q.file) {
+                // The client's own documents: the business's people, never support looking in.
+                if (ctx.impersonation) return json(403, { error: 'You can view this page but not its files.' });
+                return { statusCode: 302, headers: { Location: await openFile(db, orgId, q.file), 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } as Record<string, string>, body: '' };
+            }
             if (q.invoice_pdf) {
                 // It shows the business's bank details.
                 if (!WRITE_ROLES.includes(ctx.role) || ctx.impersonation) return json(403, { error: 'You can view this page but not its invoices.' });
@@ -157,7 +167,7 @@ export default withLambda(async (event) => {
                 const who = { userId: ctx.userId, impersonating: !!ctx.impersonation, access: ctx.assistantAccess };
                 return json(200, range ? await loadCalendarRange(db, orgId, who, range.first, range.last) : await loadClientCalendar(db, orgId, who, ukToday()));
             }
-            const [work, email, feedback, mentor, contacts, linked, board, settings, stripe] = await Promise.all([
+            const [work, email, feedback, mentor, contacts, linked, board, settings, stripe, files] = await Promise.all([
                 loadClientWork(db, orgId, ctx.assistantAccess),
                 // Email is an extra on this page: a mailbox problem must not hide the tasks.
                 loadEmailToday(db, orgId, ctx.userId, !!ctx.impersonation).catch((err) => { console.error('[client-work] email unreadable (non-fatal)', err); return { state: 'error' }; }),
@@ -172,9 +182,11 @@ export default withLambda(async (event) => {
                 loadBoard(db, orgId),
                 loadInvoiceSettings(db, orgId),
                 connectAccountFor(db, orgId).catch(() => null),
+                // Not even their names for support looking in: a link can open the document itself.
+                ctx.impersonation ? [] : loadFiles(db, orgId),
             ]);
             const canSetUp = ['owner', 'admin'].includes(ctx.role) && !ctx.impersonation;
-            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board,
+            return json(200, { ...work, today: buildToday(work, ukToday()), email, feedback, contacts, linked, board, files,
                 invoicing: { ready: !!settings, vat: !!settings?.vatNumber, canSetUp, settings: canSetUp ? settings : null,
                     card: { on: !!settings?.cardPayments && !!stripe?.chargesEnabled, connected: !!stripe, canTake: !!stripe?.chargesEnabled } },
                 mentor: mentor && !ctx.impersonation && (ctx.assistantAccess === null || ctx.assistantAccess.includes(mentor.id)) ? mentor : null,
@@ -212,6 +224,12 @@ export default withLambda(async (event) => {
         }
         // A card can turn a client's private page on or off, so it is the business's to press too.
         if (body.action === 'apply_chat' && ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+        if (['start_upload', 'file_uploaded', 'save_file'].includes(String(body.action)) || (body.action === 'delete' && body.kind === 'file')) {
+            if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
+            if (body.action === 'start_upload') return json(200, await startUpload(db, orgId, ctx.userId, body));
+            if (body.action === 'file_uploaded') return json(200, { id: await fileUploaded(db, orgId, body) });
+            if (body.action === 'save_file') return json(200, { id: await saveFile(db, orgId, body, ctx.userId) });
+        }
         if (body.action === 'create_zoom_link') return json(200, await createZoomLink(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation }, body));
         if (body.action === 'create_meeting') return json(200, await createMeeting(db, orgId, { userId: ctx.userId, impersonating: !!ctx.impersonation }, body));
         if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
@@ -235,7 +253,7 @@ export default withLambda(async (event) => {
         return json(200, typeof id === 'number' ? { id } : { ok: true });
     } catch (err: any) {
         if (err instanceof ClientWorkError) return json(err.status, { error: err.message });
-        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql db/z-client-items.sql or db/z-client-share.sql hasn't been applied here yet.
+        // db/z-client-work.sql, db/z-client-invoicing.sql, db/z-client-invoice-pay.sql, db/z-client-reports.sql db/z-client-items.sql, db/z-client-files.sql or db/z-client-share.sql hasn't been applied here yet.
         if (['42P01', '42703'].includes(err?.code ?? err?.cause?.code)) return json(503, { error: 'The Clients page isn’t set up yet.', code: 'not_ready' });
         console.error('[client-work] failed', err);
         return json(500, { error: 'Something went wrong. Please try again.' });
