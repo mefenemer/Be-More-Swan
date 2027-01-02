@@ -27,6 +27,25 @@ export interface MailChanges {
     complete: boolean;
 }
 
+export interface MailPerson { name: string | null; address: string }
+
+/** One email the owner sent, for the Sent view. Read from the mailbox when they look, never stored. */
+export interface SentMail {
+    id: string;
+    to: MailPerson[];
+    cc: MailPerson[];
+    subject: string | null;
+    sentAt: Date | null;
+    webLink: string | null;
+}
+export interface SentPage {
+    messages: SentMail[];
+    /** Pass back to read the next, older page. Null at the end. */
+    next: string | null;
+}
+/** Sent emails per page. */
+export const SENT_PAGE = 25;
+
 /** An email opened by its owner. Returned to their browser, never stored. */
 export interface MailBody {
     text: string;

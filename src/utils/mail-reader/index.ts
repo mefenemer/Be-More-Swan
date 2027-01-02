@@ -2,14 +2,16 @@
 // mailbox-sync.ts and mailboxes.ts call this, never graph.ts / gmail.ts directly, so a third provider is
 // one more adapter here.
 
-import type { MailBody, MailChanges } from './types';
-import { GraphError, getGraphBodyText, getGraphHeaders, listGraphChanges } from './graph';
-import { GmailError, getGmailBodyText, getGmailHeaders, listGmailChanges } from './gmail';
+import type { MailBody, MailChanges, SentPage } from './types';
+import { GraphError, getGraphBodyText, getGraphHeaders, listGraphChanges, listGraphSent } from './graph';
+import { GmailError, getGmailBodyText, getGmailHeaders, listGmailChanges, listGmailSent } from './gmail';
 
 export interface MailReader {
     listChanges(accessToken: string, address: string, cursor: string | null, deadline: number): Promise<MailChanges>;
     getHeaders(accessToken: string, messageId: string): Promise<Record<string, string>>;
     getBody(accessToken: string, messageId: string): Promise<MailBody>;
+    /** What the owner has sent, newest first, wherever they sent it from. `page` is a previous `next`. */
+    listSent(accessToken: string, address: string, page: string | null): Promise<SentPage>;
 }
 
 const READERS: Record<string, MailReader> = {
@@ -17,11 +19,13 @@ const READERS: Record<string, MailReader> = {
         listChanges: (t, _address, cursor, deadline) => listGraphChanges(t, cursor, deadline),
         getHeaders: getGraphHeaders,
         getBody: getGraphBodyText,
+        listSent: (t, _address, page) => listGraphSent(t, page),
     },
     gmail: {
         listChanges: listGmailChanges,
         getHeaders: getGmailHeaders,
         getBody: getGmailBodyText,
+        listSent: listGmailSent,
     },
 };
 

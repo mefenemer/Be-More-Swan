@@ -37,6 +37,8 @@
     actions: [], cleanup: [], undoDays: 30, cleanupChunk: 25, archiveRules: [], labelsOn: false,
     drafting: new Set(),      // message ids with a draft being written
     draftText: new Map(),     // action id → the text in the editor (saved on blur, sent as shown)
+    sent: null,               // the Sent view: { mailboxId, items, next, loading, error }, read live and kept in this page only
+    openSent: null,           // the sent email in the side pane (the provider's id)
     gapAnswers: new Map(),    // action id → Map of gap → what the owner typed for it
     cleanupSel: new Map(),    // batch key → Set of message ids still ticked
     cleanupOpen: new Set(),   // batch keys showing their emails
@@ -219,6 +221,7 @@
       { key: 'needs', label: 'Needs you', n: count(needsYou), waiting: true },
       { key: 'unread', label: 'Unread', n: count((m) => !m.isRead) },
       { key: 'drafts', label: 'Drafts', n: drafts, waiting: true },
+      { key: 'sent', label: 'Sent', n: null },
       ...(state.data.clients && !state.clientId ? [{ key: 'clients', label: 'Clients', n: count((m) => m.clientId) }] : []),
       ...(count((m) => m.sortedBy === 'pending') ? [{ key: 'pending', label: 'Being sorted', n: count((m) => m.sortedBy === 'pending') }] : []),
       // Only categories that hold email.
@@ -472,6 +475,86 @@
     </section>`;
   }
 
+  // ── Sent: read live from the mailbox a page at a time, so email sent from Gmail or Outlook itself is there too ──
+  const person = (p) => p.name || p.address;
+  const sentTo = (m) => m.to.concat(m.cc).map(person).join(', ') || 'No one in To';
+  const sentClient = (m) => (state.data.clients || []).find((c) => c.email && m.to.concat(m.cc).some((p) => p.address === c.email.toLowerCase()));
+  const sentItems = () => (state.sent && state.sent.mailboxId === state.mailboxId ? state.sent.items : []);
+
+  function sentShown() {
+    const q = state.search.trim().toLowerCase();
+    return sentItems().filter((m) => (!state.clientId || (sentClient(m) || {}).id === state.clientId)
+      && (!q || [m.subject, ...m.to.concat(m.cc).flatMap((p) => [p.name, p.address])].some((x) => String(x || '').toLowerCase().includes(q))));
+  }
+
+  function sentHtml() {
+    const s = state.sent && state.sent.mailboxId === state.mailboxId ? state.sent : { items: [], loading: true };
+    const list = sentShown();
+    const groups = new Map();
+    for (const m of list) { const l = dayGroup(m.sentAt); groups.has(l) ? groups.get(l).push(m) : groups.set(l, [m]); }
+    const rows = [...groups].map(([label, items]) => `<p class="mbx-group" style="cursor:default">${label}</p><ul>${items.map((m) => {
+      const on = m.id === state.openSent && !state.composing; const c = sentClient(m);
+      return `<li class="mbx-row${on ? ' is-open' : ''}"><button type="button" class="mbx-line" data-mbx-sent="${esc(m.id)}" aria-expanded="${on}">
+        <span class="mbx-dot"></span><span class="mbx-from">To: ${esc(sentTo(m))}</span>
+        <span class="mbx-text"><span class="mbx-subj">${esc(m.subject || '(no subject)')}</span></span>
+        <span class="mbx-tags">${c ? `<span class="mbx-tag bg-blue-50 text-blue-800">${esc(c.name)}</span>` : ''}</span>
+        <span class="mbx-time">${esc(when(m.sentAt))}</span></button></li>`;
+    }).join('')}</ul>`).join('');
+    const note = (t) => `<p class="px-4 py-8 text-sm text-gray-600 text-center">${t}</p>`;
+    const foot = s.error ? `<div class="px-4 py-6 text-sm text-center"><p class="text-red-700">${esc(s.error)}</p><button type="button" class="tab-link mt-2" data-mbx-sentmore>Try again</button></div>`
+      : s.loading ? note('Reading your sent email…')
+      : s.next ? `<div class="px-4 py-4 text-center"><button type="button" class="btn-secondary border px-4 py-2 text-sm font-bold rounded-lg" data-mbx-sentmore>Show older</button></div>` : '';
+    const empty = list.length || s.loading || s.error ? '' : note(s.items.length ? 'None of the sent emails read so far match.' : 'You haven’t sent any email from this mailbox yet.');
+    return rows + empty + foot;
+  }
+
+  /** A sent email, in the side pane. */
+  function sentPane(m, prov) {
+    const key = `s:${m.id}`; const body = state.bodies.get(key);
+    const list = sentShown(); const at = list.findIndex((x) => x.id === m.id);
+    const step = (k, label, to) => iconBtn(k, label, to ? `data-mbx-sent="${esc(to.id)}"` : 'disabled');
+    const people = (label, ps) => (ps.length ? `<div><span class="font-semibold">${label}:</span> ${ps.map((p) => `${p.name ? `<span class="font-bold text-gray-900">${esc(p.name)}</span> ` : ''}<span class="text-gray-500">${esc(p.address)}</span>`).join(', ')}</div>` : '');
+    return `<section class="mbx-pane" role="dialog" aria-labelledby="mbx-pane-title" tabindex="-1" data-mbx-pane="${esc(key)}">
+      <div class="mbx-pane-bar">${iconBtn('close', 'Close', 'data-mbx-close')}${step('prev', 'Previous email', list[at - 1])}${step('next', 'Next email', at >= 0 && list[at + 1])}
+        <span class="ml-auto text-xs font-semibold text-gray-600">Sent by you</span></div>
+      <div class="mbx-pane-body space-y-3" data-mbx-scroll>
+        <h2 id="mbx-pane-title" class="text-lg font-extrabold text-gray-900 break-words">${esc(m.subject || '(no subject)')}</h2>
+        <div class="text-sm text-gray-700 break-words">${people('To', m.to)}${people('Cc', m.cc)}
+          <div class="text-xs text-gray-500 mt-0.5">${m.sentAt ? esc(new Date(m.sentAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : ''}</div></div>
+        <div class="text-sm text-gray-800 whitespace-pre-wrap break-words">${body == null ? `Fetching this email from ${esc(prov)}…` : esc(body)}</div>
+        ${filesHtml({ id: key, webLink: m.webLink }, prov)}
+        ${m.webLink ? `<p class="text-xs pt-3 border-t border-gray-100"><a class="tab-link" href="${esc(m.webLink)}" target="_blank" rel="noopener noreferrer">Open in ${esc(prov)}</a></p>` : ''}
+      </div>
+    </section>`;
+  }
+
+  /** Read the newest sent emails, or (more) the next page, or try a failed page again. */
+  async function loadSent(more) {
+    const mailboxId = state.mailboxId;
+    if (state.sent?.mailboxId === mailboxId && (state.sent.loading || !more)) return; // here already, or on its way
+    const s = state.sent?.mailboxId === mailboxId ? state.sent : { mailboxId, items: [], next: null };
+    state.sent = s; s.loading = true; s.error = null; render();
+    try {
+      const res = await fetch(`${API}?mailboxId=${encodeURIComponent(mailboxId)}&sent=1${s.next ? `&page=${encodeURIComponent(s.next)}` : ''}`, { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not read your sent email.');
+      // One sent while paging moves the pages along by one: never list the same email twice.
+      const have = new Set(s.items.map((m) => m.id));
+      s.items.push(...(data.messages || []).filter((m) => !have.has(m.id))); s.next = data.next || null;
+    } catch (err) { s.error = err.message; }
+    s.loading = false;
+    if (state.sent === s) render();
+  }
+
+  /** Something was just sent, or they pressed Refresh: read the list again the next time it is on screen. */
+  function forgetSent() { state.sent = null; if (state.pill === 'sent') loadSent(); }
+
+  async function openSentEmail(id) {
+    if (state.openSent === id && !state.composing) { closePane(); return; }
+    state.openSent = id; state.openId = null; state.composing = false; render();
+    await loadBody(`s:${id}`);
+  }
+
   function cleanupHtml() {
     if (!state.cleanup.length) return '<p class="px-4 py-8 text-sm text-gray-600 text-center">Nothing to clear right now. 🎉</p>';
     const byId = new Map((state.data.messages || []).map((m) => [m.id, m]));
@@ -528,6 +611,7 @@
 
   /** The emails on show, or the Clean-up or Done view. Apart from render(), so typing a search keeps its box. */
   function contentHtml(msgs) {
+    if (state.pill === 'sent') return sentHtml();
     if (state.pill === 'cleanup') return cleanupHtml();
     if (state.pill === 'done') return doneHtml();
     const q = state.search.trim();
@@ -556,7 +640,7 @@
 
   /** The ids on screen, top to bottom, for the pane's previous and next. */
   function order(msgs) {
-    if (['cleanup', 'done'].includes(state.pill)) return [];
+    if (['sent', 'cleanup', 'done'].includes(state.pill)) return [];
     return grouped(shown(msgs)).filter((g) => !state.folded.has(g.key)).flatMap((g) => g.items.map((m) => m.id));
   }
 
@@ -571,7 +655,7 @@
       return;
     }
     const active = document.activeElement;
-    const inMain = h.querySelector('[data-mbx-main]').contains(active) && ['data-mbx-pill', 'data-mbx-open', 'data-mbx-fold'].find((a) => active.hasAttribute(a));
+    const inMain = h.querySelector('[data-mbx-main]').contains(active) && ['data-mbx-pill', 'data-mbx-open', 'data-mbx-sent', 'data-mbx-fold'].find((a) => active.hasAttribute(a));
     const again = inMain ? `[${inMain}="${CSS_ESC(active.getAttribute(inMain))}"]` : null;
     h.querySelector('[data-mbx-main]').innerHTML = main;
     if (again) h.querySelector(again)?.focus({ preventScroll: true });
@@ -589,7 +673,7 @@
     slot.innerHTML = html;
     const now = slot.querySelector('[data-mbx-pane]');
     if (!now) { // closed: back to the email it was opened from
-      if (was && active) host().querySelector(`[data-mbx-open="${was}"]`)?.focus({ preventScroll: true });
+      if (was && active) host().querySelector(was.startsWith('s:') ? `[data-mbx-sent="${CSS_ESC(was.slice(2))}"]` : `[data-mbx-open="${was}"]`)?.focus({ preventScroll: true });
       return;
     }
     if (!old) now.classList.add('mbx-in');
@@ -631,6 +715,8 @@
     if (!pills.some((p) => p.key === state.pill)) state.pill = 'all';
     const open = msgs.find((m) => m.id === state.openId);
     if (!open) state.openId = null;
+    if (state.pill !== 'sent') state.openSent = null;
+    const openSent = state.openSent && sentItems().find((m) => m.id === state.openSent);
     const lastRead = box.lastSyncAt ? `Last read ${when(box.lastSyncAt)}.` : 'Reading your inbox for the first time…';
     const problem = box.status !== 'active'
       ? `<div class="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">${esc(prov)} asked for this mailbox to be connected again. <a class="font-bold underline" href="${esc(connectUrl(box.provider))}">Reconnect</a></div>`
@@ -660,15 +746,16 @@
           <p class="text-sm text-gray-700">Connect another inbox you work from. Each mailbox is sorted on its own, and you switch between them here.</p>
           <div class="flex flex-wrap items-center gap-3">${connectButtons()}</div></div>` : ''}
       </div>`;
-    const chip = (p) => `<button type="button" class="mbx-chip" aria-pressed="${p.key === state.pill}" data-mbx-pill="${esc(p.key)}">${esc(p.label)}${window._tabPillCount ? window._tabPillCount(p.n, !!p.waiting) : ` (${p.n})`}</button>`;
+    const chip = (p) => `<button type="button" class="mbx-chip" aria-pressed="${p.key === state.pill}" data-mbx-pill="${esc(p.key)}">${esc(p.label)}${p.n == null ? '' : window._tabPillCount ? window._tabPillCount(p.n, !!p.waiting) : ` (${p.n})`}</button>`;
     const cats = pills.filter((p) => p.key.startsWith('cat:'));
     const views = pills.filter((p) => p.key === 'cleanup' || p.key === 'done');
-    const isList = !views.some((p) => p.key === state.pill);
+    const isList = state.pill !== 'sent' && !views.some((p) => p.key === state.pill);
+    const canSearch = isList || state.pill === 'sent';
     const main = `${switcher}${settings}${onlyBar}
       <div class="tab-card mbx-list">
         <div class="mbx-filters">
           <label class="sr-only" for="mbx-search">Search these emails</label>
-          <input id="mbx-search" data-mbx-search type="search" value="${esc(state.search)}" placeholder="Search by name, address or subject" class="flex-1 text-sm border border-gray-200 rounded-lg px-3 py-1.5" style="min-width:12rem"${isList ? '' : ' disabled'}>
+          <input id="mbx-search" data-mbx-search type="search" value="${esc(state.search)}" placeholder="Search by name, address or subject" class="flex-1 text-sm border border-gray-200 rounded-lg px-3 py-1.5" style="min-width:12rem"${canSearch ? '' : ' disabled'}>
           <span class="inline-flex items-center gap-2 whitespace-nowrap"><label class="text-xs font-semibold text-gray-600" for="mbx-group">Group by</label>
           <select id="mbx-group" data-mbx-group class="mbx-pick"${isList ? '' : ' disabled'}>${groupDefs().map(([k, l]) => `<option value="${k}"${k === state.group ? ' selected' : ''}>${l}</option>`).join('')}</select></span>
         </div>
@@ -680,9 +767,9 @@
         </div>
         ${problem}
         <div data-mbx-content>${contentHtml(msgs)}</div>
-        <p class="tab-help">${esc(lastRead)}</p>
+        <p class="tab-help">${state.pill === 'sent' ? `Everything sent from ${esc(box.address)}, here or in ${esc(prov)}. Read from your mailbox when you look, and not kept by us.` : esc(lastRead)}</p>
       </div>`;
-    paint(main, state.composing ? composeHtml(prov) : open ? emailPane(open, prov, order(msgs)) : '');
+    paint(main, state.composing ? composeHtml(prov) : openSent ? sentPane(openSent, prov) : open ? emailPane(open, prov, order(msgs)) : '');
     makeRoom();
   }
 
@@ -715,7 +802,7 @@
     await markRead(id, true);
   }
 
-  function closePane() { state.openId = null; render(); }
+  function closePane() { state.openId = null; state.openSent = null; render(); }
 
   /** Close the new email. Anything written is only thrown away when they say so. */
   async function closeCompose() {
@@ -770,7 +857,7 @@
     state.busy = true;
     try {
       const out = await post({ action: 'send_new', mailboxId: box.id, to: c.to, subject: c.subject, body: c.body, how });
-      state.compose = null; state.composing = false; toast(out.message); await refresh();
+      state.compose = null; state.composing = false; toast(out.message); forgetSent(); await refresh();
     } catch (err) { toast(err.message, 'error'); }
     finally { state.busy = false; }
   }
@@ -797,7 +884,7 @@
   async function loadBody(id) {
     if (state.bodies.has(id)) return;
     try {
-      const res = await fetch(`${API}?mailboxId=${encodeURIComponent(state.mailboxId)}&messageId=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+      const res = await fetch(`${API}?mailboxId=${encodeURIComponent(state.mailboxId)}&${String(id).startsWith('s:') ? `sentId=${encodeURIComponent(id.slice(2))}` : `messageId=${encodeURIComponent(id)}`}`, { credentials: 'same-origin' });
       const data = await res.json().catch(() => ({}));
       if (res.ok) state.files.set(id, { attachments: data.attachments || [], hasAttachments: !!data.hasAttachments });
       state.bodies.set(id, res.ok ? (data.text || '(This email has no text.)') : (data.error || 'Could not fetch this email.'));
@@ -847,7 +934,7 @@
       const out = await post({ action: 'send_reply', mailboxId: state.mailboxId, actionId, body: text, how });
       state.draftText.delete(actionId);
       if (state.openId === a.messageId) state.openId = null; // answered: back to the list
-      toast(out.message);
+      toast(out.message); forgetSent();
       await refresh();
     } catch (err) { toast(err.message, 'error'); }
     finally { state.busy = false; }
@@ -962,11 +1049,11 @@
         // In a box with something typed in it, Esc is the box's own.
         if (e.target.matches?.('input,textarea') && e.target.value) return;
         if (e.key !== 'Escape' || state.busy || !host() || !(e.target === document.body || host().contains(e.target))) return;
-        if (state.composing) closeCompose(); else if (state.openId) closePane();
+        if (state.composing) closeCompose(); else if (state.openId || state.openSent) closePane();
       });
     }
     const onClick = async (e) => {
-      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-finish],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add],[data-mbx-close],[data-mbx-step],[data-mbx-fold],[data-mbx-settings]');
+      const t = e.target.closest('[data-mbx-new],[data-mbx-composeclose],[data-mbx-sendnew],[data-mbx-write],[data-mbx-move],[data-mbx-dealt],[data-mbx-unread],[data-mbx-task],[data-mbx-client],[data-mbx-makeclient],[data-mbx-everyone],[data-mbx-pill],[data-mbx-sent],[data-mbx-sentmore],[data-mbx-open],[data-mbx-private],[data-mbx-disconnect],[data-mbx-refresh],[data-mbx-privlist],[data-mbx-draftnew],[data-mbx-finish],[data-mbx-redraft],[data-mbx-send],[data-mbx-savedraft],[data-mbx-dismiss],[data-mbx-cleanup],[data-mbx-cleanupopen],[data-mbx-undo],[data-mbx-rule],[data-mbx-rules],[data-mbx-labels],[data-mbx-unsub],[data-mbx-add],[data-mbx-close],[data-mbx-step],[data-mbx-fold],[data-mbx-settings]');
       if (!t || state.busy) return;
       if (t.hasAttribute('data-mbx-new')) { state.compose = state.compose || { to: '', subject: '', body: '' }; state.composing = true; render(); host().querySelector?.('[data-mbx-compose] [name=to]')?.focus(); return; }
       if (t.hasAttribute('data-mbx-composeclose')) { await closeCompose(); return; }
@@ -994,8 +1081,11 @@
       if (t.dataset.mbxPill) {
         // Pressing the filter that is on takes it off.
         state.pill = state.pill === t.dataset.mbxPill ? 'all' : t.dataset.mbxPill;
+        if (state.pill === 'sent') { state.openId = null; loadSent(); }
         render(); return;
       }
+      if (t.dataset.mbxSent) { await openSentEmail(t.dataset.mbxSent); return; }
+      if (t.hasAttribute('data-mbx-sentmore')) { await loadSent(true); return; }
       if (t.dataset.mbxFinish) {
         const answers = [...t.closest('[data-mbx-gaps]').querySelectorAll('[data-mbx-answer]')].map((i) => ({ gap: i.dataset.gap, answer: i.value.trim() }));
         await draft(Number(t.dataset.mbxFinish), 'finish', answers); return;
@@ -1042,6 +1132,7 @@
         return;
       }
       if (t.hasAttribute('data-mbx-refresh')) {
+        forgetSent();
         try { const out = await post({ action: 'refresh', mailboxId: state.mailboxId }); toast(out.message); }
         catch (err) { toast(err.message, 'error'); }
         return;
@@ -1275,6 +1366,7 @@
     state.assistantId = assistantId || null;
     state.openAfterLoad = open || null; state.clientId = null; state.search = ''; state.files.clear();
     state.pill = 'all'; state.openId = null; state.composing = false; state.settingsOpen = false; state.folded.clear(); state.bodies.clear(); state.mailboxId = null; state.addOpen = false;
+    state.sent = null; state.openSent = null;
     state.draftText.clear(); state.gapAnswers.clear(); state.cleanupSel.clear(); state.cleanupOpen.clear(); state.drafting.clear();
     if (host()) host().innerHTML = '<p class="text-sm text-gray-500">Loading…</p>';
     bind();
@@ -1283,7 +1375,7 @@
   }
 
   /** For inbox.js: is anything open or half-written that redrawing the list would disturb? */
-  const idle = () => !state.busy && !state.compose && !state.openId && !state.settingsOpen && !state.drafting.size && !state.search && !state.addOpen;
+  const idle = () => !state.busy && !state.compose && !state.openId && !state.openSent && !state.settingsOpen && !state.drafting.size && !state.search && !state.addOpen;
   /** Ask for new mail in any mailbox not read in the last two minutes. True if any was asked. */
   async function readNow() {
     const stale = ((state.data || {}).mailboxes || []).filter((m) => m.status === 'active' && (!m.lastSyncAt || Date.now() - new Date(m.lastSyncAt) > 120000));

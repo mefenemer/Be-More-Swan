@@ -9,7 +9,7 @@
 // and the body ONLY of an email being sorted by AI or opened by its owner — returned to the caller,
 // never stored (mailbox_messages has no body column).
 
-import type { MailBody, MailMessageMeta, MailChanges } from './types';
+import { SENT_PAGE, type MailBody, type MailChanges, type MailMessageMeta, type MailPerson, type SentMail, type SentPage } from './types';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 /** Plan D6: the first sort covers the last 14 days, no older. */
@@ -97,4 +97,28 @@ export async function getGraphBodyText(accessToken: string, messageId: string): 
     const to = ((data.toRecipients as { emailAddress?: { address?: string } }[] | undefined) ?? [])
         .map((r) => r.emailAddress?.address ?? '').filter(Boolean);
     return { text: body, to, attachments: [], hasAttachments: data.hasAttachments === true };
+}
+
+/** A sent Graph message for the Sent view. Pure. */
+export function normaliseGraphSent(m: Record<string, unknown>): SentMail {
+    const people = (v: unknown): MailPerson[] => ((v as { emailAddress?: { name?: string; address?: string } }[] | undefined) ?? []).flatMap((r) => {
+        const a = r.emailAddress;
+        if (!a?.address) return [];
+        // Outlook gives the address again as the name when it knows no name.
+        return [{ name: a.name && a.name.toLowerCase() !== a.address.toLowerCase() ? a.name.slice(0, 200) : null, address: a.address.toLowerCase().slice(0, 320) }];
+    });
+    return {
+        id: String(m.id ?? ''), to: people(m.toRecipients), cc: people(m.ccRecipients),
+        subject: typeof m.subject === 'string' ? m.subject.slice(0, 500) : null,
+        sentAt: typeof m.sentDateTime === 'string' ? new Date(m.sentDateTime) : null,
+        webLink: typeof m.webLink === 'string' ? m.webLink : null,
+    };
+}
+
+/** One page of Sent Items, newest first. `page` is how many to skip (never a link from the browser). Read-only. */
+export async function listGraphSent(accessToken: string, page: string | null): Promise<SentPage> {
+    const skip = /^\d{1,5}$/.test(page ?? '') ? Number(page) : 0;
+    const data = await graphGet(`${GRAPH}/me/mailFolders('sentitems')/messages?$select=subject,toRecipients,ccRecipients,sentDateTime,webLink&$orderby=${encodeURIComponent('sentDateTime desc')}&$top=${SENT_PAGE}&$skip=${skip}`, accessToken);
+    const messages = ((data.value as Record<string, unknown>[] | undefined) ?? []).map(normaliseGraphSent).filter((m) => m.id);
+    return { messages, next: typeof data['@odata.nextLink'] === 'string' ? String(skip + SENT_PAGE) : null };
 }

@@ -3,6 +3,8 @@
 //   GET  /.netlify/functions/mailboxes                         → your mailboxes + sorted email (newest first)
 //   GET  /.netlify/functions/mailboxes?mailboxId=&messageId=   → one email's text, fetched from the mailbox now, NOT stored
 //        (Outlook or Gmail — src/utils/mail-reader/index.ts readerFor)
+//   GET  /.netlify/functions/mailboxes?mailboxId=&sent=1&page=   → one page of what they sent, read from the mailbox now, NOT stored
+//   GET  /.netlify/functions/mailboxes?mailboxId=&sentId=        → one sent email's text, the same way
 //   POST { action: 'recategorise', mailboxId, messageId, category }   → move it in OUR list (+ remember the sender)
 //   POST { action: 'private_senders', mailboxId, add?, remove? }      → senders never sent to AI
 //   POST { action: 'refresh', mailboxId }                             → read new mail now
@@ -143,6 +145,27 @@ export default withLambda(async (event) => {
                         : (() => { const p = a.payload as { op?: string; label?: string; items?: unknown[]; failed?: number }; return { op: p.op, label: p.label, count: (p.items ?? []).length, failed: p.failed ?? 0, email: nameOf(a.id) }; })()),
                 })),
             });
+        }
+
+        // ── What they sent: read live from the mailbox, so it includes email sent from Gmail or Outlook itself ──
+        if (qp.mailboxId && (qp.sent === '1' || qp.sentId)) {
+            if (access !== 'owner') return json(403, { error: 'Email content is only shown to the mailbox owner.' });
+            const box = own.find((b) => b.id === Number(qp.mailboxId));
+            if (!box) return json(404, { error: 'Mailbox not found.' });
+            const reader = readerFor(box.provider);
+            if (!reader) return json(400, { error: 'This kind of mailbox can\'t be read.' });
+            try {
+                const token = await getMailboxAccessToken(db, box);
+                // Returned to the owner's browser only. Not written anywhere; not logged.
+                if (qp.sentId) {
+                    const body = await reader.getBody(token, qp.sentId.slice(0, 1000));
+                    return json(200, { text: body.text.slice(0, 50_000), attachments: body.attachments, hasAttachments: body.hasAttachments });
+                }
+                return json(200, await reader.listSent(token, box.address, qp.page ? qp.page.slice(0, 500) : null));
+            } catch (err) {
+                if (err instanceof MailboxError) return json(err.status, { error: err.message, code: err.code });
+                return json(502, { error: `${providerName(box.provider)} did not return your sent email. Please try again in a moment.` });
+            }
         }
 
         // ── One email's text ──
