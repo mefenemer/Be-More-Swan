@@ -468,9 +468,9 @@ async function main() {
             const tasks = [{ id: hidden, view: '' }, { id: see, view: 'see' }, { id: ok, view: 'approve' }, { id: elsewhere, view: 'see' }];
             await assert.rejects(saveShare(db, B, { id: pr, on: true, tasks: [] }, null, 'https://x.test'), /could not be found/);
             await assert.rejects(saveShare(db, B, { id: pr, on: true, tasks }, null, 'https://x.test'), /could not be found/);
-            assert.strictEqual((await shareLink(db, A, { id: pr }, 'https://x.test')).url, null);
+            assert.strictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).url, null);
             const url = (await saveShare(db, A, { id: pr, on: true, tasks }, null, 'https://x.test/')).url!;
-            assert.strictEqual((await shareLink(db, A, { id: pr }, 'https://x.test')).url, url);
+            assert.strictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).url, url);
             const p = (await open(url))!;
             assert.strictEqual(await readSharePath(db, new URL(url).pathname, async () => false), null, 'the Clients page is off');
             assert.strictEqual(await open(url.slice(0, -1) + (url.endsWith('0') ? '1' : '0')), null);
@@ -492,10 +492,17 @@ async function main() {
             // Moved to another project, a task leaves the page.
             await saveTask(db, A, { id: see, title: 'Photos', projectId: project });
             assert.strictEqual((await row(see)).clientView, null);
+            // Finished long ago: off the Clients page, still on the client's, and still the owner's to take off.
+            await sql`UPDATE work_tasks SET completed_at = now() - interval '30 days' WHERE id = ${ok}`;
+            assert.strictEqual(await row(ok), undefined);
+            assert.deepStrictEqual((await shareLink(db, A, { id: pr }, null, 'https://x.test')).done.map((t) => t.id), [ok]);
+            await saveShare(db, A, { id: pr, on: true, tasks: [{ id: ok, view: '' }] }, null, 'https://x.test');
+            assert.strictEqual((await loadClientPage(db, p)).done.length, 0);
             await saveShare(db, A, { id: pr, on: false }, null, 'https://x.test');
             assert.strictEqual(await open(url), null);
             await assert.rejects(answerTask(db, p, { task: String(next[0].id), title: 'Second draft', by: 'Ana', answer: 'approved' }), /no longer waiting/, 'the page was still open');
             const again = (await saveShare(db, A, { id: pr, on: true, tasks: [] }, null, 'https://x.test')).url!;
+            assert.strictEqual((await loadClientPage(db, (await open(again))!)).approve.length, 0, 'a new link starts empty');
             assert.ok(again !== url && !(await open(url)) && await open(again));
             // Another client's project: the first client's link stops and nothing is shown.
             await saveProject(db, A, { id: pr, clientId: other, name: 'Spring menu' });

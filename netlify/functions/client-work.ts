@@ -25,7 +25,7 @@
 //   POST { action: 'unlink_contact', contactId }           → { ok }
 //   POST { action: 'resubscribe_link', contactId }         → { url, name, days }   (shown to the owner, never emailed)
 //   POST { action: 'get_advice' }       → { ok }   (1 task when it is delivered; src/utils/client-advice.ts)
-//   POST { action: 'share_link', id }                      → { url | null }   (a project's private link for its client; src/utils/client-share.ts)
+//   POST { action: 'share_link', id }                      → { url | null, done }   (a project's private link for its client; src/utils/client-share.ts)
 //   POST { action: 'save_share', id, on, tasks: [{ id, view }] } → { url | null }   (on or off, and which tasks it shows)
 //   GET  ?older=1                       → { invoices }     (paid over 90 days ago, or cancelled)
 //   GET  ?invoice_pdf=id                → the PDF          (a draft is marked as one)
@@ -211,7 +211,7 @@ export default withLambda(async (event) => {
             if (ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
             const home = base();
             if (!home) return json(500, { error: 'The link couldn’t be made. Please try again.' });
-            return json(200, body.action === 'share_link' ? await shareLink(db, orgId, body, home) : await saveShare(db, orgId, body, ctx.assistantAccess, home));
+            return json(200, body.action === 'share_link' ? await shareLink(db, orgId, body, ctx.assistantAccess, home) : await saveShare(db, orgId, body, ctx.assistantAccess, home));
         }
         if (body.action === 'resubscribe_link') {
             // Made for the business itself, not for support looking in.

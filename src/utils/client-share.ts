@@ -5,7 +5,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
-import { organisations, userOrganisations, workClients, workInvoiceSettings, workProjects, workTasks } from '../../db/schema';
+import { assistantRecords, organisations, userOrganisations, workClients, workInvoiceSettings, workProjects, workTasks } from '../../db/schema';
 import { buildClientPage, readAnswer, readViews, type ClientAnswer, type ClientPage, type SharedTask } from '../config/client-share';
 import { cleanId, ClientWorkError } from '../config/client-work';
 import type { AssistantAccess } from './assistant-access';
@@ -52,6 +52,8 @@ export async function saveShare(db: Db, orgId: number, b: Record<string, unknown
         if (!p) throw new ClientWorkError(GONE, 404);
         const key = b.on === true ? p.key ?? randomBytes(16).toString('hex') : null;
         if (key !== p.key) await tx.update(workProjects).set({ shareKey: key, updatedAt: new Date() }).where(eq(workProjects.id, id));
+        // A new link starts with nothing on it. What the client answered stays on the tasks.
+        if (!key) await tx.update(workTasks).set({ clientView: null }).where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId)));
         for (const view of ['see', 'approve', null] as const) {
             const ids = views.filter((v) => v.view === view).map((v) => v.id);
             // Only what changed, and only this project's: one moved elsewhere since the dialog opened is left alone.
@@ -62,12 +64,18 @@ export async function saveShare(db: Db, orgId: number, b: Record<string, unknown
     });
 }
 
-/** The link of a project that has one. */
-export async function shareLink(db: Db, orgId: number, b: Record<string, unknown>, base: string): Promise<{ url: string | null }> {
+/** The link of a project that has one, and the finished tasks on its page: the Clients page itself only lists recent ones. */
+export async function shareLink(db: Db, orgId: number, b: Record<string, unknown>, access: AssistantAccess, base: string): Promise<{ url: string | null; done: Array<{ id: number; title: string; status: string; clientView: string }> }> {
     const id = cleanId(b.id);
     const [p] = id ? await db.select({ key: workProjects.shareKey }).from(workProjects).where(and(eq(workProjects.id, id), eq(workProjects.organisationId, orgId))).limit(1) : [];
     if (!id || !p) throw new ClientWorkError(GONE, 404);
-    return { url: p.key ? `${base.replace(/\/+$/, '')}${sharePath(id, p.key)}` : null };
+    const done = await db.select({ id: workTasks.id, title: workTasks.title, status: workTasks.status, clientView: workTasks.clientView, assistantId: assistantRecords.aiAssistantId })
+        .from(workTasks).leftJoin(assistantRecords, eq(assistantRecords.id, workTasks.meetingRecordId))
+        .where(and(eq(workTasks.projectId, id), eq(workTasks.organisationId, orgId), eq(workTasks.status, 'done'), isNotNull(workTasks.clientView))).orderBy(desc(workTasks.completedAt)).limit(MAX_TASKS);
+    return {
+        url: p.key ? `${base.replace(/\/+$/, '')}${sharePath(id, p.key)}` : null,
+        done: done.filter((t: any) => t.assistantId === null || access === null || access.includes(t.assistantId)).map(({ assistantId: _a, ...t }: any) => t),
+    };
 }
 
 /** A form sends line breaks its own way. */

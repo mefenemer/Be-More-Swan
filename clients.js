@@ -263,9 +263,10 @@
   async function openShare(id) {
     const p = project(id);
     if (!p) return;
-    let url = null;
-    if (p.shared) { try { url = (await call({ action: 'share_link', id })).url; } catch (err) { window.alertModal?.(err.message); return; } }
-    const tasks = data.tasks.filter((t) => t.projectId === id).sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === 'open' ? -1 : 1));
+    let url = null; let done = [];
+    if (p.shared) { try { ({ url, done } = await call({ action: 'share_link', id })); } catch (err) { window.alertModal?.(err.message); return; } }
+    const listed = data.tasks.filter((t) => t.projectId === id);
+    const tasks = [...listed, ...done.filter((t) => !listed.some((x) => x.id === t.id))].sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === 'open' ? -1 : 1));
     const who = (client(p.clientId) || {}).name || 'your client';
     const pick = (t) => `<div class="cw-row cw-inv"><div class="cw-main"><p class="cw-title">${esc(t.title)}</p>${t.status === 'done' ? '<p class="cw-meta">Done</p>' : ''}</div><select class="cw-pick" data-cw-view="${t.id}" aria-label="${esc(`On the client’s page: ${t.title}`)}">${
       VIEWS.filter(([v]) => v !== 'approve' || t.status === 'open' || t.clientView === 'approve').map(([v, l]) => `<option value="${v}" ${v === (t.clientView || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
