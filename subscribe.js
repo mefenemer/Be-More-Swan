@@ -322,12 +322,6 @@
       return true;
     }
 
-    // The browser can't point at a wrong answer inside folded questions, so open them first.
-    form.addEventListener('invalid', function (e) {
-      var fold = e.target.closest && e.target.closest('details');
-      if (fold) fold.open = true;
-    }, true);
-
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       say('', true);
@@ -380,6 +374,9 @@
         button.disabled = false;
         button.textContent = previous;
         if (!out.ok) {
+          // The answer it turned down may be a folded one.
+          var fold = form.querySelector('details');
+          if (fold) fold.open = true;
           // The server's message is written for a visitor, so it is shown verbatim — except the
           // origin error, which is the site owner's problem and means nothing to the visitor.
           say(out.data.code === 'origin_not_allowed'

@@ -773,6 +773,7 @@
       else if (k === 'fold') { if (t.checked) f.fold = true; else delete f.fold; }
       else if (k === 'currencyFrom') { if (t.value) f.currencyFrom = t.value; else delete f.currencyFrom; }
       else f[k] = t.value;
+      if (f.required) delete f.fold;   // a question everyone must answer is never folded away
       // A custom field's key follows the label until the form is saved once — renaming the
       // question should not leave it saving to "your_question".
       if (k === 'label' && f.target && f.target.kind === 'custom' && !S.formId) f.target.key = keyFrom(t.value);

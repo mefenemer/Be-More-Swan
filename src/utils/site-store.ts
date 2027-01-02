@@ -144,7 +144,7 @@ export async function verifySiteAssets(db: Db, orgId: number, def: SiteDefinitio
     const marked = markVideos(withoutAssets(def, drop), new Set(usable.filter((r) => r.assetType === 'video').map((r) => r.id)));
     const warnings: string[] = [];
     if (drop.size) warnings.push(`${drop.size === 1 ? 'A picture was' : `${drop.size} pictures were`} left out: only pictures from your own library can be used.`);
-    if (marked.removed) warnings.push('A video was left out: a logo, a sign-up section and a product show pictures only.');
+    if (marked.removed) warnings.push('A video was left out: a logo, a sign-up section, a product and the picture for shared links show pictures only.');
     return { definition: marked.definition, warnings };
 }
 
