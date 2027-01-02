@@ -7963,6 +7963,7 @@ export const workProjects = pgTable("work_projects", {
   hoursSpent: numeric("hours_spent", { precision: 8, scale: 2 }),
   hoursLog: jsonb("hours_log").notNull().default([]),        // db/z-client-reports.sql: HoursChange[] (src/config/client-report.ts)
   notes: text("notes"),                                      // db/z-client-board.sql
+  shareKey: text("share_key"),                               // db/z-client-share.sql: signs the client's private link; null = no link
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
@@ -7990,6 +7991,8 @@ export const workTasks = pgTable("work_tasks", {
   repeatDay: integer("repeat_day"),
   repeatOf: integer("repeat_of"),                            // the finished task this one followed
   boardColumn: text("board_column"),                         // db/z-client-board.sql: where someone moved it; null = placed by the board
+  clientView: text("client_view"),                           // db/z-client-share.sql: 'see' | 'approve'; null = the client never sees it
+  clientAnswer: jsonb("client_answer"),                      // ClientAnswer (src/config/client-share.ts)
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -8000,6 +8003,7 @@ export const workTasks = pgTable("work_tasks", {
   check("work_tasks_priority_check", sql`${t.priority} IN ('high','normal','low')`),
   check("work_tasks_status_check", sql`${t.status} IN ('open','done','dropped')`),
   check("work_tasks_source_check", sql`${t.source} IN ('manual','meeting')`),
+  check("work_tasks_client_view_check", sql`${t.clientView} IN ('see','approve')`),
 ]);
 
 // db/z-client-board.sql. The task board's columns, in order: BoardColumn[] (src/config/client-board.ts).

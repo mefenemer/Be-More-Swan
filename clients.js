@@ -64,10 +64,19 @@
       t.repeat ? esc(`Repeats ${REPEAT[t.repeat].toLowerCase()}`) : '',
       t.priority !== 'normal' ? esc(`${PRIORITY[t.priority]} priority`) : '',
       t.source === 'meeting' ? 'From a meeting' : '',
+      shown(t) ? (t.clientAnswer ? '' : t.clientView === 'approve' ? 'Waiting for your client’s approval' : 'On the client’s page') : '',
     ].filter(Boolean).join(' · ');
     return `<div class="cw-row ${t.status === 'done' ? 'cw-done' : ''}">
       <input type="checkbox" class="cw-check" data-cw-done="${t.id}" aria-label="${esc(`Done: ${t.title}`)}" ${t.status === 'done' ? 'checked' : ''} ${data.canEdit ? '' : 'disabled'}>
-      <div class="cw-main">${opener('task', t.id, t.title)}<p class="cw-meta">${meta}</p></div></div>`;
+      <div class="cw-main">${opener('task', t.id, t.title)}<p class="cw-meta">${meta}</p>${answered(t)}</div></div>`;
+  }
+
+  /** On its project's client page (client-share.ts), while that has a link. */
+  const shown = (t) => !!t.clientView && !!(project(t.projectId) || {}).shared;
+  function answered(t) {
+    const a = t.clientAnswer;
+    if (!a) return '';
+    return `<p class="cw-meta ${a.answer === 'changes' && t.status === 'open' ? 'cw-late' : ''}">${esc(`${a.answer === 'approved' ? 'Approved' : 'Change asked for'} by ${a.by}, ${stamp(a.at)}${a.title !== t.title ? `, when it was called “${a.title}”` : ''}${a.note ? `: “${a.note}”` : ''}`)}</p>`;
   }
 
   const stamp = (at) => day(new Date(at).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }));
@@ -245,8 +254,40 @@
     return `<details class="cw-card cw-report cw-client" data-cw-project="${p.id}" ${openProjects.has(p.id) ? 'open' : ''}><summary><div class="cw-main"><h3 class="cw-h">${esc(p.name)}</h3>
       <p class="cw-meta">${[esc(owner.name || ''), due, `${open.length} open task${open.length === 1 ? '' : 's'}`, esc(figures)].filter(Boolean).join(' · ')}</p></div></summary>
       ${p.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(p.notes)}</p>` : ''}
-      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}</div>
+      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}${btn(p.shared ? 'Client’s page: on' : 'Share with client', `data-cw-share="${p.id}" aria-label="${esc(`${p.shared ? 'Client’s page' : 'Share with client'}: ${p.name}`)}"`)}</div>
       ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
+  }
+
+  // ── A project's private page for its client. Its rules are in src/config/client-share.ts ─────────
+  const VIEWS = [['', 'Not shown'], ['see', 'Shown'], ['approve', 'Ask for approval']];
+  async function openShare(id) {
+    const p = project(id);
+    if (!p) return;
+    let url = null;
+    if (p.shared) { try { url = (await call({ action: 'share_link', id })).url; } catch (err) { window.alertModal?.(err.message); return; } }
+    const tasks = data.tasks.filter((t) => t.projectId === id).sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === 'open' ? -1 : 1));
+    const who = (client(p.clientId) || {}).name || 'your client';
+    const pick = (t) => `<div class="cw-row cw-inv"><div class="cw-main"><p class="cw-title">${esc(t.title)}</p>${t.status === 'done' ? '<p class="cw-meta">Done</p>' : ''}</div><select class="cw-pick" data-cw-view="${t.id}" aria-label="${esc(`On the client’s page: ${t.title}`)}">${
+      VIEWS.filter(([v]) => v !== 'approve' || t.status === 'open' || t.clientView === 'approve').map(([v, l]) => `<option value="${v}" ${v === (t.clientView || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+    const d = openDialog(`${who}’s page for ${p.name}`, `<p class="cw-text">A private page your client opens without signing in. It shows the project’s name, status and due date, and the tasks you choose, in the words you gave them. Fees, hours, notes and invoices are never on it.</p>
+      <p class="cw-text">Anyone with the link can see it and approve, so send it only to people who should. We don’t send it for you.</p>
+      ${url ? `<label class="cw-field">The link<input readonly value="${esc(url)}" data-cw-url></label><div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem"><button type="button" class="btn-secondary cw-btn" data-do="copy">Copy link</button><a class="btn-secondary cw-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">See what they see</a></div>` : ''}
+      <h3 class="cw-sub">Tasks on the page</h3>${tasks.length ? tasks.map(pick).join('') : empty('This project has no tasks yet. You can make the link now and add them later.')}<p class="cw-meta" style="margin-top:.5rem">New tasks aren’t shown until you choose them here.</p>`,
+    `${url ? '<button type="button" class="btn-destructive cw-btn" data-do="off">Turn off link</button>' : ''}${spring}${cancelBtn(url ? 'Close' : 'Cancel')}<button type="submit" class="btn-primary cw-btn">${url ? 'Save' : 'Make the link'}</button>`, async (form) => {
+      await call({ action: 'save_share', id, on: true, tasks: [...form.querySelectorAll('[data-cw-view]')].map((s) => ({ id: Number(s.dataset.cwView), view: s.value })) });
+      d.close(); window.showToast?.(url ? 'Saved' : 'The link is ready', { icon: '✓' }); await refresh();
+      if (!url) openShare(id);
+    }, true);
+    d.form.addEventListener('click', async (e) => {
+      const what = e.target.closest('[data-do]')?.dataset.do;
+      if (what === 'copy') {
+        const box = d.form.querySelector('[data-cw-url]');
+        try { await navigator.clipboard.writeText(url); window.showToast?.('Link copied', { icon: '✓' }); } catch { box.focus(); box.select(); }
+      }
+      if (what === 'off' && await window.confirmModal('Turn off this link? It stops working straight away, and can’t be turned back on. You can make a new one later.', { title: 'Turn off link', confirmLabel: 'Turn off', cancelLabel: 'Keep it' })) {
+        d.run(async () => { await call({ action: 'save_share', id, on: false }); d.close(); window.showToast?.('The link is off', { icon: '✓' }); await refresh(); });
+      }
+    });
   }
 
   // ── The task board. Its rules are in src/config/client-board.ts ────────────────────────────
@@ -749,11 +790,12 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
+    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
     else if ('cwBoard' in d) { asBoard = !!d.cwBoard; try { localStorage.setItem('bms-clients-board', d.cwBoard); } catch { /* not remembered */ } render(); document.querySelector(`[data-cw-board="${d.cwBoard}"]`)?.focus(); }
+    else if (d.cwShare) openShare(Number(d.cwShare));
     else if ('cwColumns' in d) editColumns();
     else if ('cwChat' in d) { dockChat(); dock?.setOn(true, true); }
     else if ('cwReview' in d) window.loadView?.('review-queue');

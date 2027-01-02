@@ -40,7 +40,7 @@ export const MENTOR_DATA_INVENTORY: Readonly<Record<string, MentorInventoryEntry
     ...group('always', 'The Social Media assistant\'s Engage section (Join conversations on its Engagement tab), while it is switched on: its topics, how many accounts and groups it watches, and how many posts wait or were commented on, as counts — never the posts or the drafted comments', [
         'engage_watches', 'engage_suggestions',
     ], 'What your Social Media assistant looks for under Join conversations, and how many posts are waiting'),
-    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts — in chat also the open tasks\' words, for tasks the person chatting can open (client-chat.ts) — never a contact, an email address or the notes', [
+    ...group('always', 'The Clients page, while it is switched on: client and project names, dates, fees and hours, and invoice and task counts — in chat also the open tasks\' words, for tasks the person chatting can open (client-chat.ts) — never a contact, an email address, the notes or what a client answered on their project page', [
         'work_clients', 'work_projects', 'work_tasks', 'work_invoices',
     ], 'Your Clients page, if you have it: client and project names, fees, hours, open tasks, and what is overdue or unpaid'),
     ...group('always', 'Plan and task balance, as every chat reads it (chat-plan-snapshot.ts)', [

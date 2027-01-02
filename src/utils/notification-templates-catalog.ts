@@ -451,6 +451,22 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         ],
     },
     {
+        // A client answered from their private project page (client-share.ts). `answer.by` and the note are typed by whoever has the link.
+        templateKey: 'client_project_answer',
+        name: 'A client approved something or asked for a change',
+        category: 'Assistants',
+        type: 'client_project_answer',
+        title: '{{answer.client}} {{answer.did}} “{{answer.task}}”',
+        message: '{{answer.project}}: {{answer.detail}}',
+        variables: [
+            v('answer.client', 'The client', 'Harbour Bakery'),
+            v('answer.did', 'What they did', 'approved'),
+            v('answer.task', 'The task', 'Menu design, second draft'),
+            v('answer.project', 'The project', 'Spring menu'),
+            v('answer.detail', 'Who answered and what they wrote', 'Ana answered from the project’s client page. The task is ticked off.'),
+        ],
+    },
+    {
         // A visitor paid on a site's products section (site-shop.ts recordPaidCheckout, from the
         // Connect webhook). The owner is also emailed the order with the delivery address.
         templateKey: 'site_order_received',
