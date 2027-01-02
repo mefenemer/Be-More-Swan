@@ -11,6 +11,7 @@
 import { and, desc, isNull, ne, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { mailboxMessages } from '../../db/schema';
+import { privateSort } from './email-sort';
 import { gmailMailboxConfigured, listOwnMailboxes, parseMailboxSettings } from './mailboxes';
 import { cleanupSuggestions, listActions, UNDO_DAYS } from './mailbox-actions';
 import { PRIORITY_LABELS, categoryLabel, PRIVATE_CATEGORY, type Priority } from './email-sort';
@@ -104,8 +105,11 @@ export async function buildMailboxSnapshot(db: Db, orgId: number, userId: number
         cleanupSuggestions(db, box).catch(() => []),
     ]);
     const undoUntil = Date.now() - UNDO_DAYS * 86_400_000;
+    const listed = new Set(rows.map((r) => r.id));
     return formatMailboxSnapshot(boxes, rows, priv?.n ?? 0, false, {
-        drafts: actions.filter((a) => a.kind === 'reply' && a.status === 'waiting').map((a) => ({ actionId: a.id, messageId: a.messageId, to: String((a.payload as { to?: string }).to ?? '') })),
+        // A private sender can be answered by hand, and even their address never reaches the model.
+        drafts: actions.filter((a) => a.kind === 'reply' && a.status === 'waiting' && (a.messageId === null || listed.has(a.messageId))
+            && !privateSort(String((a.payload as { to?: string }).to ?? ''), parseMailboxSettings(box.settings).privateSenders)).map((a) => ({ actionId: a.id, messageId: a.messageId, to: String((a.payload as { to?: string }).to ?? '') })),
         cleanup: cleanup.map((c) => ({ key: c.key, label: c.label, op: c.op, count: c.messageIds.length })),
         undoable: actions.filter((a) => a.kind === 'cleanup' && a.status === 'applied' && a.actedAt && a.actedAt.getTime() > undoUntil)
             .map((a) => ({ actionId: a.id, label: String((a.payload as { label?: string }).label ?? 'Clean-up'), count: ((a.payload as { items?: unknown[] }).items ?? []).length })),

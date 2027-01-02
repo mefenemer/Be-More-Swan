@@ -13,6 +13,8 @@ export interface MailMessageMeta {
     receivedAt: Date | null;
     isRead: boolean;
     webLink: string | null;
+    /** Gmail only: nothing but the read flag changed. Updates an email we already list, and never adds one. */
+    readFlagOnly?: boolean;
     /** The provider's own split: Outlook Focused/Other, Gmail Primary/Promotions. A hint, not a rule. */
     providerFolderHint: 'focused' | 'other' | null;
 }
@@ -23,4 +25,14 @@ export interface MailChanges {
     cursor: string;
     /** False when the run stopped early (time budget) and `cursor` is a page to resume from. */
     complete: boolean;
+}
+
+/** An email opened by its owner. Returned to their browser, never stored. */
+export interface MailBody {
+    text: string;
+    to: string[];
+    /** Names of attached files (Gmail). The files themselves are never fetched. */
+    attachments: string[];
+    /** Something is attached (Outlook says only this much without a second call). */
+    hasAttachments: boolean;
 }

@@ -290,14 +290,19 @@ window.NotifKit = (function () {
             site_enquiry_received: ['Open enquiries', 'siteenquiries'], site_order_received: ['Open orders', 'siteorders'],
             site_payments_ready: ['Open orders', 'siteorders'],
             site_booking_received: ['Open bookings', 'sitebookings'], site_booking_changed: ['Open bookings', 'sitebookings'],
-            // The Email Assistant (mailbox-notify.ts): its Emails tab.
-            email_needs_you: ['Open emails', 'datahub'], email_morning_digest: ['Open emails', 'datahub'],
         };
         // A client's answer opens on its task (clients.js reads _clientsInitial).
         if ((notif.type === 'client_project_answer' || notif.type === 'client_change_requested') && meta.taskId) {
             return { label: 'Open task', run: () => {
                 window._clientsInitial = { kind: 'task', id: Number(meta.taskId) };
                 window.loadView?.('clients');
+            } };
+        }
+        // The person's own email (mailbox-notify.ts): the side-menu Inbox, on that mailbox.
+        if (notif.type === 'email_needs_you' || notif.type === 'email_morning_digest') {
+            return { label: 'Open Inbox', run: () => {
+                window._inboxInitial = { mailboxId: Number(meta.mailboxId) || null };
+                window.loadView?.('inbox');
             } };
         }
         if (SITE_TABS[notif.type] && meta.assistantId) {

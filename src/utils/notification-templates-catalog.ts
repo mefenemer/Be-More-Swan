@@ -276,7 +276,7 @@ export const NOTIFICATION_DEFAULTS: NotificationTemplateDefault[] = [
         category: 'Assistants',
         type: 'email_needs_you',
         title: '{{emails.now}}',
-        message: 'In {{mailbox.address}}. Open your Emails tab to see them.',
+        message: 'In {{mailbox.address}}. Open your Inbox to see them.',
         variables: [v('emails.now', 'How many need you now', '2 emails need you now'), v('mailbox.address', 'Mailbox address', 'hello@example.com')],
     },
     {

@@ -9,9 +9,14 @@
 //   POST { action: 'disconnect', mailboxId }                          → forget the token, DELETE everything stored
 //   GET  ?mailboxId=&actions=1                                       → open drafts, recent actions, clean-up suggestions
 //   POST { action: 'draft_reply', mailboxId, messageId, mode?, note? } → AI drafts a reply (changes nothing in the mailbox)
+//   POST { action: 'start_reply', mailboxId, messageId }             → an empty reply the owner writes themselves (no AI)
 //   POST { action: 'edit_reply', mailboxId, actionId, body }          → the owner's own edit
 //   POST { action: 'send_reply', mailboxId, actionId, body, how }     → how 'send' (in the thread) | 'drafts' (to the mailbox's Drafts)
 //   POST { action: 'dismiss_reply', mailboxId, actionId }
+//   POST { action: 'send_new', mailboxId, to, subject, body, how }    → a new email the owner wrote, to addresses they typed
+//   POST { action: 'mark_read', mailboxId, messageId, isRead }        → in the mailbox too
+//   POST { action: 'dealt_with', mailboxId, messageId }               → off "Needs you" (our list only)
+//   GET  ?nav=1                                                       → { available, needsYou } for the side-menu Inbox
 //   POST { action: 'cleanup', mailboxId, op, messageIds, label, joinActionId? } → archive | trash, ≤ CLEANUP_CHUNK per call;
 //        later chunks pass the first chunk's actionId so one batch is one entry
 //   POST { action: 'undo_cleanup', mailboxId, actionId }              → back into the inbox, within UNDO_DAYS; ≤ UNDO_CHUNK per
@@ -27,10 +32,12 @@
 // The GUI and the chat cards call exactly these actions (plan §5.2).
 
 import { withLambda } from '@netlify/aws-lambda-compat';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../../db/client';
-import { mailboxMessages, mailboxes } from '../../db/schema';
+import { mailboxMessages, mailboxes, workClients } from '../../db/schema';
 import { requireTenant } from '../../src/utils/tenant';
+import { clientsByEmail } from '../../src/utils/client-contacts';
+import { isClientWorkEnabled } from '../../src/utils/client-work';
 import { isFeatureEnabled } from '../../src/utils/feature-flags';
 import {
     EMAIL_ASSISTANT_FLAG, MailboxError, disconnectMailbox, getMailboxAccessToken, getOwnMailbox, listOwnMailboxes,
@@ -44,7 +51,7 @@ import { providerName, triggerMailboxSync } from '../../src/utils/mailbox-sync';
 import { resolveNowNotification } from '../../src/utils/mailbox-notify';
 import { stopWatch } from '../../src/utils/mailbox-push';
 import {
-    ActionError, applyCleanup, cleanupSuggestions, dismissReply, draftGaps, draftReply, editReply, listActions, sendReply, undoCleanup,
+    ActionError, applyCleanup, cleanupSuggestions, dismissReply, draftGaps, draftReply, editReply, listActions, markDealtWith, sendNewEmail, sendReply, setMessageRead, startReply, undoCleanup,
     CLEANUP_CHUNK, UNDO_DAYS, type DraftMode,
 } from '../../src/utils/mailbox-actions';
 
@@ -69,11 +76,37 @@ export function mailboxCard(m: typeof mailboxes.$inferSelect, counts: { total: n
     };
 }
 
+/**
+ * Who each email is from, as clients: matched by the client's own address or a linked Audience contact's
+ * (client-contacts.ts). Null where the Clients page is off. An extra: a failure here never hides the email.
+ */
+async function loadClients(orgId: number): Promise<{ byEmail: Map<string, number>; list: { id: number; name: string; email: string | null }[] } | null> {
+    try {
+        if (!(await isClientWorkEnabled(orgId))) return null;
+        const db = getDb();
+        const [byEmail, list] = await Promise.all([
+            clientsByEmail(db, orgId),
+            db.select({ id: workClients.id, name: workClients.name, email: workClients.email }).from(workClients)
+                .where(eq(workClients.organisationId, orgId)).orderBy(sql`lower(${workClients.name})`).limit(1000),
+        ]);
+        return { byEmail, list };
+    } catch (err) {
+        console.error('[mailboxes] clients unreadable (non-fatal)', err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
 export default withLambda(async (event) => {
     const db = getDb();
     const ctx = await requireTenant(event, db);
     if ('error' in ctx) return ctx.error;
     const available = await isFeatureEnabled(ctx.organisationId, EMAIL_ASSISTANT_FLAG);
+    if (event.httpMethod === 'GET' && event.queryStringParameters?.nav === '1') {
+        const own = available ? await listOwnMailboxes(db, ctx.organisationId, ctx.userId) : [];
+        const [row] = own.length ? await db.select({ n: sql<number>`count(*)::int` }).from(mailboxMessages)
+            .where(and(inArray(mailboxMessages.mailboxId, own.map((b) => b.id)), isNull(mailboxMessages.removedAt), inArray(mailboxMessages.priority, ['now', 'today']))) : [];
+        return json(200, { available, needsYou: row?.n ?? 0 });
+    }
     if (!available) return json(200, { available: false, mailboxes: [], messages: [] });
     // Which providers this site can connect: Gmail only once the mail project's client is configured.
     const providers = { outlook: Boolean(process.env.OUTLOOK_CLIENT_ID), gmail: gmailMailboxConfigured() };
@@ -90,6 +123,15 @@ export default withLambda(async (event) => {
             if (!box) return json(404, { error: 'Mailbox not found.' });
             const [actions, cleanup] = await Promise.all([listActions(db, box.id), cleanupSuggestions(db, box)]);
             const st = parseMailboxSettings(box.settings);
+            // One email archived or deleted on its own is named in Done. Looked up here, for its owner's screen only.
+            const singles = new Map(actions.filter((a) => a.kind === 'cleanup').map((a) => [a.id, (a.payload as { items?: { messageId: number }[] }).items ?? []] as const)
+                .filter(([, items]) => items.length === 1).map(([id, items]) => [id, items[0].messageId]));
+            const named = singles.size ? await db.select({ id: mailboxMessages.id, fromName: mailboxMessages.fromName, fromAddress: mailboxMessages.fromAddress, subject: mailboxMessages.subject })
+                .from(mailboxMessages).where(and(eq(mailboxMessages.mailboxId, box.id), inArray(mailboxMessages.id, [...singles.values()]))) : [];
+            const nameOf = (actionId: number) => {
+                const m = named.find((x) => x.id === singles.get(actionId));
+                return m ? `${m.fromName || m.fromAddress || 'Unknown sender'}: ${m.subject || '(no subject)'}` : null;
+            };
             return json(200, {
                 undoDays: UNDO_DAYS, cleanupChunk: CLEANUP_CHUNK, cleanup,
                 archiveRules: st.archiveRules, labelsOn: labelsOn(box.kind, st),
@@ -97,8 +139,8 @@ export default withLambda(async (event) => {
                     id: a.id, kind: a.kind, status: a.status, messageId: a.messageId, actedAt: a.actedAt, updatedAt: a.updatedAt,
                     result: a.result,
                     ...(a.kind === 'reply'
-                        ? (() => { const p = a.payload as { to?: string; subject?: string; body?: string }; return { to: p.to, subject: p.subject, body: p.body, gaps: draftGaps(p.body ?? '') }; })()
-                        : (() => { const p = a.payload as { op?: string; label?: string; items?: unknown[]; failed?: number }; return { op: p.op, label: p.label, count: (p.items ?? []).length, failed: p.failed ?? 0 }; })()),
+                        ? (() => { const p = a.payload as { to?: string; subject?: string; body?: string; isNew?: boolean }; return { to: p.to, subject: p.subject, body: p.body, isNew: p.isNew === true, gaps: draftGaps(p.body ?? '') }; })()
+                        : (() => { const p = a.payload as { op?: string; label?: string; items?: unknown[]; failed?: number }; return { op: p.op, label: p.label, count: (p.items ?? []).length, failed: p.failed ?? 0, email: nameOf(a.id) }; })()),
                 })),
             });
         }
@@ -117,7 +159,7 @@ export default withLambda(async (event) => {
                 const token = await getMailboxAccessToken(db, box);
                 const body = await reader.getBody(token, msg.providerMessageId);
                 // Returned to the owner's browser only. Not written anywhere; not logged.
-                return json(200, { text: body.text.slice(0, 50_000), to: body.to, webLink: msg.webLink });
+                return json(200, { text: body.text.slice(0, 50_000), to: body.to, attachments: body.attachments, hasAttachments: body.hasAttachments, webLink: msg.webLink });
             } catch (err) {
                 if (err instanceof MailboxError) return json(err.status, { error: err.message, code: err.code });
                 return json(502, { error: `${providerName(box.provider)} did not return this email. Open it in ${providerName(box.provider)} instead.`, webLink: msg.webLink });
@@ -160,12 +202,14 @@ export default withLambda(async (event) => {
         }).from(mailboxMessages)
             .where(and(sql`${mailboxMessages.mailboxId} IN (${sql.join(wanted.map((b) => sql`${b.id}`), sql`, `)})`, isNull(mailboxMessages.removedAt)))
             .orderBy(desc(mailboxMessages.receivedAt)).limit(MESSAGE_LIMIT) : [];
+        const clients = await loadClients(ctx.organisationId);
         const privateSenders = Object.fromEntries(own.map((b) => [b.id, parseMailboxSettings(b.settings).privateSenders]));
         return json(200, {
             available, access, providers, mailboxes: cards, stats, privateSenders,
             categories: [...DEFAULT_CATEGORIES.map((c) => ({ key: c.key, label: c.label })), { key: 'private', label: categoryLabel('private') }],
             priorities: PRIORITY_LABELS,
-            messages: rows,
+            clients: clients?.list ?? null,
+            messages: clients ? rows.map((m) => ({ ...m, clientId: clients.byEmail.get((m.fromAddress ?? '').toLowerCase()) ?? null })) : rows,
         });
     }
 
@@ -289,6 +333,23 @@ export default withLambda(async (event) => {
             const a = await draftReply(db, box, Number(body.messageId), mode, note);
             const p = a.payload as { to: string; subject: string; body: string };
             return json(200, { ok: true, actionId: a.id, to: p.to, subject: p.subject, body: p.body, gaps: draftGaps(p.body) });
+        }
+        if (body.action === 'start_reply') {
+            const a = await startReply(db, box, Number(body.messageId));
+            return json(200, { ok: true, actionId: a.id });
+        }
+        if (body.action === 'send_new') {
+            const how = body.how === 'drafts' ? 'drafts' : 'send';
+            const { to } = await sendNewEmail(db, box, { to: body.to, subject: body.subject, body: body.body }, how);
+            return json(200, { ok: true, message: how === 'send' ? `Sent to ${to.join(', ')}.` : `Saved to your ${providerName(box.provider)} drafts. Nothing has been sent.` });
+        }
+        if (body.action === 'mark_read') {
+            await setMessageRead(db, box, Number(body.messageId), body.isRead !== false);
+            return json(200, { ok: true });
+        }
+        if (body.action === 'dealt_with') {
+            await markDealtWith(db, box, Number(body.messageId));
+            return json(200, { ok: true, message: 'Taken off Needs you. The email stays in your inbox.' });
         }
         if (body.action === 'edit_reply') {
             const a = await editReply(db, box, Number(body.actionId), String(body.body ?? ''));
