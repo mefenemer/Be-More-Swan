@@ -173,6 +173,7 @@
 
   // ── The monthly income goal, on Today and Reports (sums: src/config/client-goal.ts) ─────────────────
   function goalCard(g) {
+    if (!g || !data.income) return ''; // the page can be newer than the server for a moment during a deploy
     const name = monthName(g.month); const now = g.month === data.income.month;
     if (!g.goalPence) {
       return now && data.canEdit ? `<section class="cw-card cw-goal"><div class="cw-head" style="margin:0"><p class="cw-empty">Set a monthly income goal to see what’s paid, what’s due and what’s still to find.</p>${btn('Set a goal', 'data-cw-goal')}</div></section>` : '';
