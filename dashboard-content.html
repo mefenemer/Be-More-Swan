@@ -604,21 +604,25 @@
         window.loadView && window.loadView('inbox');
       }
     });
+    let latest = 0;           // a slower, older answer never replaces a newer one
     async function render(fresh) {
+      const mine = ++latest;
+      let who = null; let named = null;
       try {
         const res = await (window.bmsCachedFetch && !fresh ? window.bmsCachedFetch.assistants() : fetch('/.netlify/functions/get-assistants'));
         const d = await res.json();
-        team = (d.assistants || []).filter((a) => a.lifecycleStatus !== 'archived');
+        who = (d.assistants || []).filter((a) => a.lifecycleStatus !== 'archived');
         // Only the Note Taker's minutes are named, and only when it has some waiting.
-        const takers = team.filter((a) => a.roleKey === 'meeting_note_taker' && a.opSignals && Number(a.opSignals.pendingReview) > 0).map((a) => Number(a.id));
-        minutes = null;
+        const takers = who.filter((a) => a.roleKey === 'meeting_note_taker' && a.opSignals && Number(a.opSignals.pendingReview) > 0).map((a) => Number(a.id));
         if (takers.length) {
           try {
             const r = await fetch('/.netlify/functions/review-waiting');
-            if (r.ok) minutes = ((await r.json()).groups || []).filter((g) => String(g.key).startsWith('meeting-') && takers.includes(Number(g.assistantId)));
+            if (r.ok) named = ((await r.json()).groups || []).filter((g) => String(g.key).startsWith('meeting-') && takers.includes(Number(g.assistantId)));
           } catch (_) { /* the count still shows */ }
         }
-      } catch (_) { team = team || []; }
+      } catch (_) { /* keep what is shown */ }
+      if (mine !== latest) return;
+      if (who) { team = who; minutes = named; }
       draw();
     }
     const changed = () => { render(true); mountDay(); if (typeof refreshPendingBadge === 'function') refreshPendingBadge(); };
