@@ -170,9 +170,10 @@ import { assistantSetupFieldBlock, resolveSetupFieldProposal, setupFieldRequestF
 import { buildPillarChatBlock, pillarRequestFromUiElement, resolvePillarProposal, settingsPlaceFor, type PillarCard } from '../../src/utils/chat-pillar-card';
 import { pillarProfileFor } from '../../src/utils/pillar-profiles';
 import { buildTakeMeThereCard, TAKE_ME_THERE_TEAM_CAP, takeMeThereAssistantPromptLine } from '../../src/config/take-me-there';
-import { CLIENT_CARD_TYPE, clientCardFrom, renderClientWorkForChat } from '../../src/config/client-chat';
-import { ukToday, type ClientWork } from '../../src/config/client-work';
-import { loadClientWork } from '../../src/utils/client-work';
+import { CLIENT_CARD_TYPE, CLIENT_OPEN_TYPE, clientCardFrom, clientOpenFrom } from '../../src/config/client-chat';
+import { renderClientWorkForChat, type ClientPageView } from '../../src/config/client-chat-view';
+import { loadClientPageForChat } from '../../src/utils/client-chat';
+import { ukToday } from '../../src/config/client-work';
 import { cardTheUserAskedFor, mentorCardFromUiElement, mentorCardsPromptBlock, onlyGapFields, proposalKind, recordMentorProposal, resolveProductRemoval, resolveProductUpdate } from '../../src/utils/mentor-cards';
 import { gateMentorSuggestion, proposalFields, supersedeSetupFieldProposals } from '../../src/utils/mentor-proposals';
 import { resolveDraftRequest } from '../../src/utils/mentor-draft-request';
@@ -3915,10 +3916,10 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
     // Phase 3: its own weekly-review settings ride with the snapshot (mentor-review.ts), and so do its
     // morning-summary settings and the latest summary sent (mentor-morning.ts).
     const latestMorning = mentorParts ? await latestMorningForMentor(db, orgId) : '';
-    // The Clients page item by item, and its card (client-chat.ts): where the page is on, for someone who can
+    // The Clients page tab by tab, and its cards (client-chat.ts): where the page is on, for someone who can
     // change it, and only the tasks they can open.
-    const clientWork: ClientWork | null = mentorParts && mentorParts.data.clientWork !== undefined && ['owner', 'admin', 'member'].includes(ctx.role) && !ctx.impersonation
-        ? await loadClientWork(db, orgId, ctx.assistantAccess).catch((err) => { console.error('[chat-orchestrator] client work unreadable (non-fatal)', err); return null; })
+    const clientWork: ClientPageView | null = mentorParts && mentorParts.data.clientWork !== undefined && ['owner', 'admin', 'member'].includes(ctx.role) && !ctx.impersonation
+        ? await loadClientPageForChat(db, orgId, userId, ctx.assistantAccess).catch((err) => { console.error('[chat-orchestrator] client work unreadable (non-fatal)', err); return null; })
         : null;
     const mentorSnapshot = mentorParts
         ? [mentorParts.text, clientWork ? renderClientWorkForChat(clientWork, ukToday()) : '', renderReviewSettingsForMentor(session.aiAssistantId, assistantRow.onboardingContext),
@@ -4632,10 +4633,18 @@ async function handleChatTurn(event: Parameters<Parameters<typeof withLambda>[0]
                 }
             } else if ((uiElement as { type?: unknown } | null)?.type === CLIENT_CARD_TYPE) {
                 // Asked-only, never a suggestion; rebuilt from the rows so the card shows what is really saved.
-                const card = clientWork ? clientCardFrom(uiElement, clientWork) : { error: 'I can’t change your Clients page just now.' };
+                const card = clientWork ? clientCardFrom(uiElement, clientWork.rows, clientWork) : { error: 'I can’t change your Clients page just now.' };
                 if (card && 'error' in card) {
                     uiElement = null;
                     content = `${content}\n\n(I didn’t include a card for that — ${card.error.charAt(0).toLowerCase()}${card.error.slice(1)} You can also do it on the Clients page.)`;
+                } else {
+                    uiElement = card;
+                }
+            } else if ((uiElement as { type?: unknown } | null)?.type === CLIENT_OPEN_TYPE) {
+                const card = clientWork ? clientOpenFrom(uiElement, clientWork.rows) : { error: 'I can’t open your Clients page just now.' };
+                if (card && 'error' in card) {
+                    uiElement = null;
+                    content = `${content}\n\n(I didn’t include a button for that — ${card.error.charAt(0).toLowerCase()}${card.error.slice(1)})`;
                 } else {
                     uiElement = card;
                 }

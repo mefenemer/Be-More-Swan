@@ -205,6 +205,8 @@ export default withLambda(async (event) => {
             if (body.action === 'invoice_remind') return json(200, await sendReminder(db, orgId, body));
             if (body.action === 'invoice_cancel') { await cancelInvoice(db, orgId, body); return json(200, { ok: true }); }
         }
+        // A card can turn a client's private page on or off, so it is the business's to press too.
+        if (body.action === 'apply_chat' && ctx.impersonation) return json(403, { error: 'You can view this page but not change it.' });
         if (body.action === 'find_person') return json(200, await loadPersonClient(db, orgId, body));
         if (body.action === 'share_link' || body.action === 'save_share') {
             // A public link to a client's project: the business's to make, not support's.

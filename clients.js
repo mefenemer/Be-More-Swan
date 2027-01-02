@@ -766,8 +766,8 @@
       prefix: 'clients', storageKey: 'bms-clients-chat-on',
       pane: () => ({
         assistantId: m.id, assistantName: m.name || 'Business Mentor', roleKey: 'business_mentor', rememberKey: `bms-mentorplan-chat:${m.id}`, collapseKey: 'bms-chatpane-folded:bms-clients-chat',
-        placeholder: data.canEdit ? 'Ask, or say “Add a task…”' : 'Ask your Mentor…',
-        starterPrompts: ['What should I do first today?', 'Who should I chase this week?', ...(data.canEdit ? ['Help me add a task'] : [])],
+        placeholder: data.canEdit ? 'Ask, or say what to add or change' : 'Ask your Mentor…',
+        starterPrompts: ['What should I do first today?', 'Who should I chase this week?', 'How did last month go?', ...(data.canEdit ? ['Help me add a task'] : [])],
       }),
     });
     if (dock.wanted()) dock.setOn(true);
@@ -835,15 +835,35 @@
     if (id) openProjects[e.target.open ? 'add' : 'delete'](id);
   }, true);
 
-  /** window._clientsInitial = { kind, id }: opened from the menu Calendar or an Audience contact, on that item. */
+  /** One place on the page: a tab, an item, or one of its boxes. The places are OPEN_PLACES in src/config/client-chat.ts. */
+  function openAt({ place, id }) {
+    if (TABS.some(([k]) => k === place)) { openTab(place); return; }
+    const on = (key) => { if (tab !== key) openTab(key); };
+    if (place === 'client') { on('clients'); document.getElementById(`cw-client-${id}`)?.scrollIntoView({ block: 'start' }); }
+    else if (place === 'project') { openProjects.add(id); tab = 'projects'; render(); document.querySelector(`[data-cw-project="${id}"]`)?.scrollIntoView({ block: 'start' }); }
+    else if (place === 'invoice_details') { on('invoices'); openSetup(); }
+    else if (!data.canEdit) on(place === 'task' ? 'tasks' : place === 'client_page' ? 'projects' : 'invoices');
+    else if (place === 'task') { on('tasks'); const t = data.tasks.find((x) => x.id === id); if (t) openForm('task', t); }
+    else if (place === 'client_page') { on('projects'); openShare(id); }
+    else {
+      on('invoices'); const i = findInvoice(id);
+      if (!i) return;
+      if (place === 'invoice') openForm('invoice', i); else openSend(id, place === 'send_reminder' ? 'reminder' : 'invoice');
+    }
+  }
+  /** From the Mentor's chat, when the page is already open. */
+  window.openClientsAt = async (to) => { await refresh(); if (data) openAt(to); };
+
+  /** window._clientsInitial = { kind, id } or, from the Mentor's chat, { place, id }: opened from the menu Calendar or an Audience contact, on that item. */
   window.initClients = async function initClients() {
     const first = window._clientsInitial; window._clientsInitial = null;
     const back = window._clientsPaymentsReturn; window._clientsPaymentsReturn = null;
-    tab = first ? { task: 'tasks', client: 'clients', project: 'projects', invoice: 'invoices' }[first.kind] : 'today';
+    tab = first?.kind ? { task: 'tasks', client: 'clients', project: 'projects', invoice: 'invoices' }[first.kind] : 'today';
     dock?.destroy(); dock = null;
     advice = null; calendar = null; team = null; older = null; loadCalendar();
     if (back) { tab = 'invoices'; await cardReturn(); }
     await refresh();
+    if (first?.place) { if (data) openAt(first); return; }
     const item = first && data && data.canEdit && FORMS[first.kind].list().find((x) => x.id === first.id);
     // A client is shown with its projects; anything else opens ready to change.
     if (first?.kind === 'client') document.getElementById(`cw-client-${Number(first.id)}`)?.scrollIntoView({ block: 'start' });

@@ -14,7 +14,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { closeDbPools } from '../db/client';
 import { closePayPage, invoicePaid, invoiceRefunded, payLinks, payPath, payView, readPayPath, setCardPayments, startPayment } from '../src/utils/client-invoice-pay';
 import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, reviewInvoice, saveInvoiceSettings, sendInvoice, sendReminder } from '../src/utils/client-invoice';
-import { applyClientCard } from '../src/utils/client-chat';
+import { applyClientCard, loadClientPageForChat } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { ukToday } from '../src/config/client-work';
 import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
@@ -303,6 +303,48 @@ async function main() {
             await assert.rejects(applyClientCard(db, A, { items: [{ op: 'add', kind: 'client', fields: { name: 'Nope' } }, { op: 'change', kind: 'task', id: 999_999, fields: { status: 'done' } }] }), /could not be found/);
             await assert.rejects(applyClientCard(db, B, { items: [{ op: 'change', kind: 'task', id: task, fields: { title: 'x' } }] }), /could not be found/);
             assert.strictEqual((await loadClientWork(db, A)).clients.length, before.clients.length + 1);
+        });
+        await check('chat runs the rest of the page: columns, lines, a client page, linked work, cancelling and deleting', async () => {
+            process.env.JWT_SECRET ||= 'test-secret';
+            const E = 990_005;
+            const did = { id: 'post-3', description: 'Wrote a post', createdAt: new Date().toISOString() };
+            const team = { loadTeam: async () => [{ id: 4, name: 'Sam' }], recentWorkFor: async () => [did] } as any;
+            const cancelled: number[] = [];
+            const deps = {
+                loadWork: ((d: any, o: number, a: any) => loadWork(d, o, a, team)) as typeof loadWork, linkWork: ((d: any, o: number, b: any, a: any) => linkWork(d, o, b, a, team)) as typeof linkWork,
+                cancelInvoice: (async (d: any, o: number, b: any) => { cancelled.push(b.id); await cancelInvoice(d, o, b); }) as typeof cancelInvoice,
+            };
+            const chat = (...items: any[]) => applyClientCard(db, E, { items }, null, deps);
+            const now = () => loadClientWork(db, E);
+            await chat({ op: 'add', kind: 'client', fields: { name: 'Quill', billingAddress: '1 Lane' } }, { op: 'add', kind: 'project', fields: { clientId: 'new', name: 'Book', addNote: 'Blue cover' } },
+                { op: 'add', kind: 'task', fields: { projectId: 'new', title: 'Proof', column: 'doing' } }, { op: 'add', kind: 'invoice', fields: { projectId: 'new', lines: [{ description: 'Design', quantity: 2, price: '50' }] } },
+                { op: 'change', kind: 'work', fields: { key: 'post-3', clientId: 'new' } });
+            let w = await now(); const [c] = w.clients; const [p] = w.projects; const [t] = w.tasks; const [i] = w.invoices;
+            assert.deepStrictEqual([c.billingAddress, p.notes, t.boardColumn, t.status, i.amountPence, (i.lines as any[]).length], ['1 Lane', 'Blue cover', 'doing', 'open', 10_000, 1]);
+            assert.deepStrictEqual((await loadLinkedItems(db, E, null)).map((l) => l.clientId), [c.id]);
+            await chat({ op: 'change', kind: 'board', fields: { columns: ['To do', { id: 'doing', name: 'Doing' }, 'Printer', 'Done'] } }, { op: 'change', kind: 'page', id: p.id, fields: { on: true, tasks: [{ id: t.id, view: 'see' }] } },
+                { op: 'change', kind: 'invoice', id: i.id, fields: { dueDate: '2098-01-01' } });
+            const columns = await loadBoard(db, E);
+            assert.deepStrictEqual(columns.map((x) => x.name), ['To do', 'Doing', 'Printer', 'Done']);
+            w = await now();
+            assert.deepStrictEqual([w.projects[0].shared, w.tasks[0].clientView, w.invoices[0].amountPence, (w.invoices[0].lines as any[]).length], [true, 'see', 10_000, 1]);
+            await chat({ op: 'change', kind: 'task', id: t.id, fields: { column: 'done' } });
+            await chat({ op: 'change', kind: 'task', id: t.id, fields: { column: columns[2].id } });
+            assert.deepStrictEqual((await now()).tasks.map((x) => [x.status, x.boardColumn]), [['open', columns[2].id]], 'out of Done opens it again');
+
+            await saveInvoiceSettings(db, E, { businessName: 'Sample Studio', address: '1 Test Street', paymentDetails: 'Secret bank 12-34-56' });
+            const route = async () => ({ error: 'none' }) as any;
+            const r = await reviewInvoice(db, E, { id: i.id }, '2027-01-01', route);
+            await sendInvoice(db, E, { id: i.id, number: r.number, totalPence: r.totalPence, by: 'hand' }, {}, '2027-01-01');
+            const view = await loadClientPageForChat(db, E, 1, null, '2027-01-02');
+            assert.ok(view.invoicing.ready && view.reports?.length === 2 && !JSON.stringify(view).includes('12-34-56'));
+            await assert.rejects(chat({ op: 'delete', kind: 'client', id: c.id }), /Past client/);
+            await chat({ op: 'change', kind: 'invoice', id: i.id, fields: { status: 'cancelled' } });
+            assert.deepStrictEqual([cancelled, (await now()).invoices.length], [[i.id], 0]);
+            await assert.rejects(applyClientCard(db, B, { items: [{ op: 'delete', kind: 'project', id: p.id }] }), /could not be found/);
+            await chat({ op: 'delete', kind: 'task', id: t.id }, { op: 'delete', kind: 'project', id: p.id });
+            w = await now();
+            assert.deepStrictEqual([w.tasks.length, w.projects.length, w.clients.length], [0, 0, 1]);
         });
 
         // ── An Audience contact who becomes a client ──
