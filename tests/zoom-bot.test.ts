@@ -125,7 +125,7 @@ await test('send: Zoom needs the flag, a meeting number and a connected Zoom, al
 await test('connect: Zoom OAuth only with meeting_bot_zoom on, and a grant without user:read:token is refused', () => {
     const src = read('netlify/functions/oauth-integrations.ts');
     assert.match(src, /provider === 'zoom' && !\(await isFeatureEnabled\(organisationId, MEETING_BOT_ZOOM_FLAG\)\)/);
-    assert.match(src, /if \(!zoomScopesGranted\(tokenData\.scope\)\) return redirect\('\/integrations\.html\?oauth_error=scope_missing&provider=zoom'\)/);
+    assert.match(src, /if \(!zoomScopesGranted\(tokenData\.scope\)\) return redirect\(connectFailedUrl\(provider, state\.returnTo, 'scope_missing'\)\)/);
     assert.match(src, /tenantId: zoomUser\.id/);
     assert.match(src, /inbox: \{ tab: 'review-queue' \}/);
     // Zoom rotates the refresh token: the refresh branch must hand the new one back to be saved.

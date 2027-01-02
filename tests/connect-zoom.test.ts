@@ -4,6 +4,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { connectFailedUrl } from '../netlify/functions/oauth-integrations';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const PAGE = read('connect-zoom.html');
@@ -47,7 +48,18 @@ await check('connected names the account and offers no second connect', async ()
 });
 await check('pressing Cancel on Zoom comes back with a way to try again', async () => {
     assert.match((await open(200, { available: true, connected: false }, '?oauth_error=access_denied')).text, /wasn’t connected/);
-    assert.match(OAUTH, /failState\?\.returnTo === 'connect_zoom'/);
+    assert.match((await open(200, { available: true, connected: false }, '?oauth_error=scope_missing')).text, /allow every permission/);
+});
+await check('a failed connect returns here only when it began here', () => {
+    assert.equal(connectFailedUrl('zoom', 'connect_zoom', 'scope_missing'), '/connect-zoom.html?oauth_error=scope_missing');
+    assert.equal(connectFailedUrl('zoom', 'calendar', 'csrf_fail'), '/integrations.html?oauth_error=csrf_fail&provider=zoom');
+    assert.equal(connectFailedUrl('hubspot', 'connect_zoom', 'csrf_fail'), '/integrations.html?oauth_error=csrf_fail&provider=hubspot');
+});
+await check('the server says whether Zoom is switched on', () => {
+    assert.match(OAUTH, /provider === 'zoom' \? \{ available: await isFeatureEnabled\(ctx\.organisationId, MEETING_BOT_ZOOM_FLAG\)/);
+});
+await check('an account with no workspace is told what to do, not sent round in a loop', async () => {
+    const r = await open(403, null); assert.match(r.text, /Finish setting up/); assert.equal(r.link, undefined);
 });
 await check('a workspace without Zoom is told so, with no dead button', async () => {
     const r = await open(200, { available: false, connected: false });
