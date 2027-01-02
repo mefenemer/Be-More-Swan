@@ -5,13 +5,14 @@
 //   GET  ?assistantId=N                                   → 200 { available, dpaAccepted, tasksPer5Min, bots: MeetingBotView[] }
 //        available = the meeting_bot flag is on for this workspace (the GUI shows nothing otherwise)
 //        zoom = { connected, accountName, canDisconnect } while the meeting_bot_zoom flag is on (Connect Zoom in the dialog), else null
-//   POST { action: 'send', assistantId, meetingUrl, title?, joinAt?, lengthLimitMinutes?, source? }
+//   POST { action: 'send', assistantId, meetingUrl, title?, joinAt?, lengthLimitMinutes?, source?, clientId? }
+//        clientId = who the call is for on the Clients page; null = "No client"; left out = worked out from the name at approval
 //                                                         → 200 { bot, alreadySent } | 4xx/5xx { error, code }
 //   POST { action: 'remove', botId }                      → 200 { bot } | 4xx/5xx { error }
 
 import { withLambda } from '@netlify/aws-lambda-compat';
 import { getDb } from '../../db/client';
-import { hasAcceptedBotDpa, hasAcceptedBotTerms, listMeetingBots, meetingBotAvailable, removeMeetingBot, sendMeetingBot } from '../../src/utils/meeting-bot-db';
+import { hasAcceptedBotDpa, hasAcceptedBotTerms, listMeetingBots, meetingBotAvailable, removeMeetingBot, sendBookedBotNow, sendMeetingBot } from '../../src/utils/meeting-bot-db';
 import { MEETING_BOT_FLAG, MEETING_BOT_ZOOM_FLAG } from '../../src/utils/meeting-bot';
 import { getIntegration } from '../../src/utils/workspace-integrations';
 // Only this function imports the pictures (the one place a bot is sent), so no other bundle carries them: the
@@ -22,6 +23,8 @@ import { isFeatureEnabled } from '../../src/utils/feature-flags';
 import { getTaskCosts, getUpcomingTaskCosts } from '../../src/utils/task-costs';
 import { canAccessAssistant } from '../../src/utils/assistant-access';
 import { requireTenant } from '../../src/utils/tenant';
+import { moveBotClient, setMeetingClient } from '../../src/utils/client-items';
+import { isClientWorkEnabled } from '../../src/utils/client-work';
 import { resolveBaseUrl } from '../../src/utils/base-url';
 
 function json(statusCode: number, body: unknown) {
@@ -72,6 +75,21 @@ export default withLambda(async (event) => {
         const r = await removeMeetingBot(db, organisationId, botId, assistantAccess);
         return r.ok ? json(200, { bot: r.bot }) : json(r.status, { error: r.error });
     }
+    const sending = {
+        organisationId, userId,
+        videoTile: { recordingJpegB64: BOT_TILE_RECORDING_JPEG_B64, notRecordingJpegB64: BOT_TILE_NOT_RECORDING_JPEG_B64 },
+        tileFor: drawBotTiles,
+        baseUrl: resolveBaseUrl(event.headers),
+    };
+    if (body.action === 'send_now') {
+        const botId = Number(body.botId);
+        if (!Number.isInteger(botId) || botId <= 0) return json(400, { error: 'botId is required.' });
+        const r = await sendBookedBotNow(db, { ...sending, source: 'link', botId }, assistantAccess);
+        if (!r.ok) return json(r.status, { error: r.error });
+        // The Note Taker is on its way whatever happens here; approval falls back to the meeting's name.
+        if (r.bot.id !== botId) await moveBotClient(db, organisationId, botId, r.bot.id).catch((err) => console.error('[meeting-bots] client not carried over (non-fatal)', err instanceof Error ? err.message : err));
+        return json(200, { bot: r.bot, warning: r.warning });
+    }
     if (body.action !== 'send') return json(400, { error: 'Unknown action.' });
 
     const assistantId = Number(body.assistantId);
@@ -79,12 +97,19 @@ export default withLambda(async (event) => {
     // requireTenant already refuses a named assistant outside a member's list; checked here too, as remove must.
     if (!canAccessAssistant(assistantAccess, assistantId)) return json(404, { error: 'Meeting assistant not found in this workspace.' });
     const r = await sendMeetingBot(db, {
-        organisationId, userId, assistantId,
+        ...sending, assistantId,
         meetingUrl: body.meetingUrl, title: body.title, joinAt: body.joinAt, lengthLimitMinutes: body.lengthLimitMinutes,
         source: body.source === 'chat' ? 'chat' : 'link',
-        videoTile: { recordingJpegB64: BOT_TILE_RECORDING_JPEG_B64, notRecordingJpegB64: BOT_TILE_NOT_RECORDING_JPEG_B64 },
-        tileFor: drawBotTiles,
-        baseUrl: resolveBaseUrl(event.headers),
     });
-    return r.ok ? json(200, { bot: r.bot, alreadySent: r.alreadySent }) : json(r.status, { error: r.error, code: r.code });
+    if (!r.ok) return json(r.status, { error: r.error, code: r.code });
+    let warning: string | undefined;
+    // A viewer may not change whose meeting it is (as in meeting-panel.ts).
+    if (body.clientId !== undefined && ['owner', 'admin', 'member'].includes(role) && await isClientWorkEnabled(organisationId)) {
+        try { await setMeetingClient(db, organisationId, { botId: r.bot.id, clientId: body.clientId }, assistantAccess); }
+        catch (err) {
+            console.error('[meeting-bots] client not kept (non-fatal)', err instanceof Error ? err.message : err);
+            warning = 'The client couldn’t be saved with the meeting. Open the meeting and choose it again.';
+        }
+    }
+    return json(200, { bot: r.bot, alreadySent: r.alreadySent, ...(warning ? { warning } : {}) });
 });

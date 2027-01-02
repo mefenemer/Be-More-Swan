@@ -110,7 +110,9 @@ export function meetingSendState(
     const claimedAt = h && typeof h === 'object' && typeof (h as { claimedAt?: unknown }).claimedAt === 'string' ? Date.parse((h as { claimedAt: string }).claimedAt) : NaN;
     const claimedRecently = Number.isFinite(claimedAt) && now - claimedAt < SENDING_WINDOW_MINUTES.claimed * 60_000;
     const notSentForGood = target === 'email_meeting_followup' && !!d.followupNotSent;
-    return { sent: !!sentAt, partly: false, sentAt, sending: !sentAt && !notSentForGood && (claimedRecently || (!!opts.approvedRecently && !h)), filedElsewhere: null, remaining: 0 };
+    // Left unticked in the meeting panel: nothing is on its way, until it is sent later.
+    const held = target === 'email_meeting_followup' && d.followupHeld === true;
+    return { sent: !!sentAt, partly: false, sentAt, sending: !sentAt && !notSentForGood && (claimedRecently || (!!opts.approvedRecently && !h && !held)), filedElsewhere: null, remaining: 0 };
 }
 
 /** Pure: approved (and last changed) within the last few minutes — its hand-offs are probably still running. */

@@ -7,6 +7,9 @@ export const itemKey = (id: string): string => id.replace(/-(?:ok|no|x|sent|fail
 /** The meeting behind a key, if it is one of the Note Taker's (or another records role's) records. */
 export const recordOf = (key: string): number | null => { const m = /^rec-(\d{1,9})$/.exec(key); return m ? Number(m[1]) : null; };
 
+/** A call the Note Taker is booked for (meeting_bots). Once its minutes are linked, the key becomes theirs (rec-…). */
+export const botKey = (botId: number): string => `bot-${botId}`;
+
 const words = (s: string): string => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 
 /** The one client whose full name is in the text. None, or more than one, is null: it is never guessed. */

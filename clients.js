@@ -162,7 +162,7 @@
   /** Coming up with this client: a booking by them, or an event with their name in it. Matched here, never saved. */
   function meetings(c) {
     if (!calendar || !calendar.today) return '';
-    const theirs = [...calendar.today, ...calendar.week].filter((e) => (e.clientId ? e.clientId === c.id : e.source !== 'busy' && inWords(e.title).some((x) => x.id === c.id)));
+    const theirs = [...calendar.today, ...calendar.week].filter((e) => (e.clientId !== undefined ? e.clientId === c.id : e.source !== 'busy' && inWords(e.title).some((x) => x.id === c.id)));
     return theirs.length ? `<h3 class="cw-sub">Meetings in the next 7 days</h3>${theirs.map((e) => eventRow(e, true)).join('')}` : '';
   }
   function linkedWork(c) {

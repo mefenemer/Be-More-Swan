@@ -8,7 +8,7 @@
 //   pollMeetingBots     — the 15-minute safety net for missed webhooks, plus deleting Recall's media once finished
 //   meetingBotSource    — the engine's MeetingSource for bot meetings; chargeBotMeeting — the charge after filing
 
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import type { getDb } from '../../db/client';
 import { aiAssistants, billingInformation, dpaAcceptances, featureFlags, masterAssistants, meetingBots, meetingImports, organisations, tosAcceptances, userOrganisations } from '../../db/schema';
 import { canAccessAssistant, type AssistantAccess } from './assistant-access';
@@ -109,6 +109,8 @@ export interface SendBotInput {
     tileFor?: (names: { assistantName: string | null; businessName: string | null }) => Promise<BotVideoTile>;
     /** This site's address, for the Zoom OBF token URL Recall calls (zoom-bot.ts). Needed for Zoom links only. */
     baseUrl?: string | null;
+    /** "Send it now" on a booking (sendBookedBotNow): that booking doesn't count as "already sent". */
+    replacesBotId?: number;
 }
 
 /** A Zoom call is joined on behalf of the workspace's connected Zoom user, who must be in it (zoom-bot.ts). */
@@ -217,6 +219,7 @@ export async function sendMeetingBot(db: Db, i: SendBotInput, now: Date = new Da
     const [open] = await db.select().from(meetingBots).where(and(
         eq(meetingBots.organisationId, i.organisationId), eq(meetingBots.meetingUrl, link.url),
         inArray(meetingBots.status, [...OPEN_BOT_STATUSES]),
+        ...(i.replacesBotId ? [ne(meetingBots.id, i.replacesBotId)] : []),
         when.scheduled
             ? eq(meetingBots.joinAt, when.joinAt)
             : and(gt(meetingBots.joinAt, new Date(now.getTime() - 3 * 60 * 60 * 1000)), lte(meetingBots.joinAt, new Date(now.getTime() + SCHEDULE_AHEAD_MS))),
@@ -348,6 +351,31 @@ export async function removeMeetingBot(db: Db, organisationId: number, botId: nu
     // No Recall cost here: Recall answers 'deleted' only for a bot that hasn't started joining, so it never ran. A bot
     // that had set off is asked to LEAVE ('left' above) and its own final event logs it.
     return { ok: true, bot: botView(saved ?? row) };
+}
+
+export type SendNowResult = { ok: true; bot: MeetingBotView; warning?: string } | { ok: false; status: number; error: string };
+
+/**
+ * "Send it now" on a booked bot: the call started early. A new bot is sent FIRST and the booking dropped after, so a
+ * send that fails (link, allowance, Recall) leaves the booking as it was.
+ */
+export async function sendBookedBotNow(
+    db: Db, i: Omit<SendBotInput, 'assistantId' | 'meetingUrl' | 'title' | 'joinAt' | 'lengthLimitMinutes' | 'replacesBotId'> & { botId: number }, access: AssistantAccess = null,
+): Promise<SendNowResult> {
+    const { botId, ...rest } = i;
+    const [row] = await db.select().from(meetingBots).where(and(eq(meetingBots.id, botId), eq(meetingBots.organisationId, i.organisationId))).limit(1);
+    if (!row || row.aiAssistantId === null || !canAccessAssistant(access, row.aiAssistantId)) return { ok: false, status: 404, error: 'That Note Taker was not found.' };
+    // Cancelled or over, or already on its way in: nothing to bring forward.
+    if (!OPEN_BOT_STATUSES.includes(row.status as BotStatus)) return { ok: false, status: 409, error: 'That booking is no longer open. Use "Send to a call" instead.' };
+    if (row.status !== 'scheduled') return { ok: true, bot: botView(row) };
+
+    const sent = await sendMeetingBot(db, { ...rest, assistantId: row.aiAssistantId, meetingUrl: row.meetingUrl, title: row.title, lengthLimitMinutes: row.lengthLimitMinutes, replacesBotId: row.id });
+    if (!sent.ok) return { ok: false, status: sent.status, error: sent.error };
+    // Pressed in the very minute it was booked for: the booking itself is the one joining.
+    if (sent.bot.id === row.id) return { ok: true, bot: sent.bot };
+    const dropped = await removeMeetingBot(db, i.organisationId, row.id, access).catch(() => null);
+    return dropped?.ok ? { ok: true, bot: sent.bot }
+        : { ok: true, bot: sent.bot, warning: 'The Note Taker is on its way, but its booking couldn\'t be cancelled. Cancel it in the list, or a second one will join.' };
 }
 
 // ── Recall's events ──────────────────────────────────────────────────────────────────────────────
