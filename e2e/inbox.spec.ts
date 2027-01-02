@@ -57,6 +57,9 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await expect(pane).toContainText('Could we try the blue version?');
     await expect(pane).toContainText('Attached: brief.pdf');
     await expect(pane).toBeInViewport();
+    // Someone part-way through setup has a floating button that would cover the pane's own.
+    await page.evaluate(() => { document.getElementById('setup-wizard-fab')!.style.display = 'inline-flex'; });
+    await expect(page.locator('#setup-wizard-fab')).toBeHidden();
     await expect.poll(() => posts(api, 'mark_read').length).toBe(1);
     if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/inbox-open.png`, animations: 'disabled' });
 
@@ -71,6 +74,8 @@ test('read, answer by hand, archive, add a task and write a new email', async ({
     await page.keyboard.press('Escape');
     await expect(pane).toHaveCount(0);
     await expect(list.locator('[data-mbx-open="12"]')).toBeFocused();
+    await expect(page.locator('#setup-wizard-fab')).toBeVisible();
+    await page.evaluate(() => { document.getElementById('setup-wizard-fab')!.style.display = 'none'; });
     await list.locator('[data-mbx-open="11"]').click();
 
     // A reply in their own words: no AI draft is asked for.
