@@ -15,7 +15,7 @@
 // needs only what gmail.readonly gives; modify is asked for now so Phase 2 (labels, trash, drafts, send)
 // needs no second consent.
 
-import type { MailChanges, MailMessageMeta } from './types';
+import type { MailBody, MailChanges, MailMessageMeta } from './types';
 import { FIRST_SORT_DAYS } from './graph';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -133,6 +133,7 @@ export async function listGmailChanges(accessToken: string, address: string, cur
     // ── Later reads: what changed in the INBOX since historyId ──
     const added = new Set<string>();
     const removed = new Set<string>();
+    const read = new Map<string, boolean>();
     let pageToken: string | null = null;
     let latest = saved.historyId;
     do {
@@ -142,11 +143,14 @@ export async function listGmailChanges(accessToken: string, address: string, cur
         const delta = applyGmailHistory((page.history as GmailHistory[] | undefined) ?? []);
         delta.added.forEach((id) => { added.add(id); removed.delete(id); });
         delta.removed.forEach((id) => { removed.add(id); added.delete(id); });
+        delta.read.forEach((r) => read.set(r.id, r.isRead));
         if (typeof page.historyId === 'string') latest = page.historyId;
         pageToken = typeof page.nextPageToken === 'string' ? page.nextPageToken : null;
     } while (pageToken && Date.now() < deadline);
 
     for (const id of removed) messages.push({ ...emptyMeta(id), removed: true });
+    // An email that also moved is read again below (or gone), so its flag comes with that.
+    for (const [id, isRead] of read) if (!removed.has(id) && !added.has(id)) messages.push({ ...emptyMeta(id), isRead, readFlagOnly: true });
     for (const id of added) {
         try { messages.push(normaliseGmailMessage(await getMeta(accessToken, id), address)); }
         catch (err) {
@@ -171,19 +175,24 @@ interface GmailHistory {
 
 /**
  * Fold history entries into "now in the inbox" and "left the inbox", in order (a later entry wins).
- * Pure. Only INBOX matters: a message gaining or losing another label doesn't move it.
+ * Pure. Only INBOX moves a message. UNREAD coming or going is reported apart (`read`), so an email read in
+ * Gmail shows as read here too.
  */
-export function applyGmailHistory(history: readonly GmailHistory[]): { added: string[]; removed: string[] } {
+export function applyGmailHistory(history: readonly GmailHistory[]): { added: string[]; removed: string[]; read: { id: string; isRead: boolean }[] } {
     const state = new Map<string, 'in' | 'out'>();
+    const read = new Map<string, boolean>();
     for (const h of history) {
         for (const a of h.messagesAdded ?? []) if ((a.message.labelIds ?? []).includes('INBOX')) state.set(a.message.id, 'in');
         for (const l of h.labelsAdded ?? []) if (l.labelIds.includes('INBOX')) state.set(l.message.id, 'in');
         for (const l of h.labelsRemoved ?? []) if (l.labelIds.includes('INBOX')) state.set(l.message.id, 'out');
+        for (const l of h.labelsAdded ?? []) if (l.labelIds.includes('UNREAD')) read.set(l.message.id, false);
+        for (const l of h.labelsRemoved ?? []) if (l.labelIds.includes('UNREAD')) read.set(l.message.id, true);
         for (const d of h.messagesDeleted ?? []) state.set(d.message.id, 'out');
     }
     return {
         added: [...state].filter(([, v]) => v === 'in').map(([k]) => k),
         removed: [...state].filter(([, v]) => v === 'out').map(([k]) => k),
+        read: [...read].map(([id, isRead]) => ({ id, isRead })),
     };
 }
 
@@ -197,7 +206,7 @@ function b64url(data: string): string {
     return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 }
 
-interface GmailPart { mimeType?: string; body?: { data?: string }; parts?: GmailPart[]; headers?: { name?: string; value?: string }[] }
+interface GmailPart { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GmailPart[]; headers?: { name?: string; value?: string }[] }
 
 /** The plain text of a message: text/plain if there is one, else text/html with the tags taken out. Pure. */
 export function gmailBodyText(payload: GmailPart | undefined): string {
@@ -218,10 +227,23 @@ export function gmailBodyText(payload: GmailPart | undefined): string {
         .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 }
 
+/** Names of the attached files (an inline picture in a signature has no file worth naming, so it is left out). Pure. */
+export function gmailAttachmentNames(payload: GmailPart | undefined): string[] {
+    const out: string[] = [];
+    const walk = (p: GmailPart) => {
+        const inline = (p.headers ?? []).some((h) => h.name?.toLowerCase() === 'content-disposition' && /^\s*inline/i.test(h.value ?? ''));
+        if (p.filename && !inline) out.push(p.filename.slice(0, 200));
+        for (const c of p.parts ?? []) walk(c);
+    };
+    if (payload) walk(payload);
+    return out.slice(0, 30);
+}
+
 /** An email's text, for AI sorting or for its owner to read. Returned, never stored. */
-export async function getGmailBodyText(accessToken: string, messageId: string): Promise<{ text: string; to: string[] }> {
+export async function getGmailBodyText(accessToken: string, messageId: string): Promise<MailBody> {
     const m = await gmailGet(`${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`, accessToken);
     const payload = m.payload as GmailPart | undefined;
     const to = (gmailHeaders(m)['to'] ?? '').split(',').map((s) => parseFromHeader(s).address ?? '').filter(Boolean);
-    return { text: gmailBodyText(payload), to };
+    const attachments = gmailAttachmentNames(payload);
+    return { text: gmailBodyText(payload), to, attachments, hasAttachments: attachments.length > 0 };
 }

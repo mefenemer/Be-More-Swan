@@ -2,14 +2,14 @@
 // mailbox-sync.ts and mailboxes.ts call this, never graph.ts / gmail.ts directly, so a third provider is
 // one more adapter here.
 
-import type { MailChanges } from './types';
+import type { MailBody, MailChanges } from './types';
 import { GraphError, getGraphBodyText, getGraphHeaders, listGraphChanges } from './graph';
 import { GmailError, getGmailBodyText, getGmailHeaders, listGmailChanges } from './gmail';
 
 export interface MailReader {
     listChanges(accessToken: string, address: string, cursor: string | null, deadline: number): Promise<MailChanges>;
     getHeaders(accessToken: string, messageId: string): Promise<Record<string, string>>;
-    getBody(accessToken: string, messageId: string): Promise<{ text: string; to: string[] }>;
+    getBody(accessToken: string, messageId: string): Promise<MailBody>;
 }
 
 const READERS: Record<string, MailReader> = {

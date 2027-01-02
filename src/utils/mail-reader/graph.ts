@@ -9,7 +9,7 @@
 // and the body ONLY of an email being sorted by AI or opened by its owner — returned to the caller,
 // never stored (mailbox_messages has no body column).
 
-import type { MailMessageMeta, MailChanges } from './types';
+import type { MailBody, MailMessageMeta, MailChanges } from './types';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 /** Plan D6: the first sort covers the last 14 days, no older. */
@@ -87,14 +87,14 @@ export async function getGraphHeaders(accessToken: string, messageId: string): P
 }
 
 /** An email's text, for AI sorting or for its owner to read. Returned, never stored. */
-export async function getGraphBodyText(accessToken: string, messageId: string): Promise<{ text: string; to: string[] }> {
+export async function getGraphBodyText(accessToken: string, messageId: string): Promise<MailBody> {
     const data = await graphGet(
-        `${GRAPH}/me/messages/${encodeURIComponent(messageId)}?$select=body,toRecipients`,
+        `${GRAPH}/me/messages/${encodeURIComponent(messageId)}?$select=body,toRecipients,hasAttachments`,
         accessToken,
         { Prefer: 'outlook.body-content-type="text"' },
     );
     const body = (data.body as { content?: string } | undefined)?.content ?? '';
     const to = ((data.toRecipients as { emailAddress?: { address?: string } }[] | undefined) ?? [])
         .map((r) => r.emailAddress?.address ?? '').filter(Boolean);
-    return { text: body, to };
+    return { text: body, to, attachments: [], hasAttachments: data.hasAttachments === true };
 }

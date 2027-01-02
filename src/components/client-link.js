@@ -1,7 +1,7 @@
 // src/components/client-link.js
 // An Audience contact who becomes a client (src/utils/client-contacts.ts, through netlify/functions/client-work.ts).
 //   window.ClientLink.mount(slot, contactId, onChange)   the "Client" line on the Audience contact panel
-//   window.ClientLink.fromPerson({ name, email })        "Make a client" on a website enquiry or a booking
+//   window.ClientLink.fromPerson({ name, email }, onSaved)   "Make a client" on a website enquiry, a booking or an email
 //   window.ClientLink.askAgain(contactId)                the "Ask to re-subscribe" dialog, also used by clients.js
 // Shown only where the Clients page is on (window._clientsOn, set by clients.js). All server values are escaped.
 (function () {
@@ -62,11 +62,11 @@
   }
 
   /** Someone who wrote in or booked, in the Audience or not. Already a client: it opens that client. */
-  async function fromPerson(person) {
+  async function fromPerson(person, onSaved = () => {}) {
     let info;
     try { info = await call('', { action: 'find_person', name: person.name, email: person.email }); } catch (err) { window.alertModal?.(esc(err.message)); return; }
     if (info.client) { window.showToast?.(`Already a client: ${info.client.name}.`, { icon: '✓' }); openClient(info.client.id); return; }
-    makeClient(info, () => {});
+    makeClient(info, onSaved);
   }
 
   /** The link is shown, never sent: someone who unsubscribed can't be emailed to ask them back (ICO). */

@@ -17,7 +17,7 @@ import { INVOICE_COLUMNS, loadInvoiceSettings } from './client-invoice';
 import { closePayPage } from './client-invoice-pay';
 import { deleteFile, dropClientFiles } from './client-files';
 import { clientOfMeeting } from './client-items';
-import { contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
+import { clientsByEmail, contactIdsOf, linkClientByEmail, untagContacts } from './client-contacts';
 import { isFeatureEnabled } from './feature-flags';
 import { EMAIL_ASSISTANT_FLAG, listOwnMailboxes } from './mailboxes';
 import type { AssistantAccess } from './assistant-access';
@@ -66,7 +66,7 @@ export interface EmailToday {
     state: 'off' | 'none' | 'private' | 'ok';
     needsReconnect?: boolean;
     total?: number;
-    items?: Array<{ id: number; from: string; subject: string; receivedAt: string | null; priority: string; webLink: string | null }>;
+    items?: Array<{ id: number; from: string; subject: string; receivedAt: string | null; priority: string; mailboxId: number; clientId: number | null }>;
 }
 
 /** The signed-in person's own email that needs them (sorted Now or Today by the Email Assistant). Nobody else's. */
@@ -80,17 +80,18 @@ export async function loadEmailToday(db: Db, orgId: number, userId: number, impe
         eq(mailboxMessages.organisationId, orgId), inArray(mailboxMessages.mailboxId, live.map((b) => b.id)),
         inArray(mailboxMessages.priority, ['now', 'today']), sql`${mailboxMessages.removedAt} IS NULL`,
     );
-    const [rows, [n]] = await Promise.all([
-        db.select({ id: mailboxMessages.id, fromName: mailboxMessages.fromName, fromAddress: mailboxMessages.fromAddress, subject: mailboxMessages.subject, receivedAt: mailboxMessages.receivedAt, priority: mailboxMessages.priority, webLink: mailboxMessages.webLink })
+    const [rows, [n], byEmail] = await Promise.all([
+        db.select({ id: mailboxMessages.id, fromName: mailboxMessages.fromName, fromAddress: mailboxMessages.fromAddress, subject: mailboxMessages.subject, receivedAt: mailboxMessages.receivedAt, priority: mailboxMessages.priority, mailboxId: mailboxMessages.mailboxId })
             .from(mailboxMessages).where(where).orderBy(sql`CASE WHEN ${mailboxMessages.priority} = 'now' THEN 0 ELSE 1 END`, desc(mailboxMessages.receivedAt)).limit(MAX_EMAILS),
         db.select({ n: sql<number>`count(*)::int` }).from(mailboxMessages).where(where),
+        clientsByEmail(db, orgId).catch(() => new Map<string, number>()),
     ]);
     return {
         state: 'ok', needsReconnect: live.some((b) => b.status !== 'active'), total: Number(n?.n ?? 0),
         items: rows.map((m: any) => ({
             id: m.id, from: m.fromName || m.fromAddress || 'Unknown sender', subject: m.subject || '(no subject)',
             receivedAt: m.receivedAt ? new Date(m.receivedAt).toISOString() : null, priority: m.priority,
-            webLink: /^https:\/\//i.test(m.webLink ?? '') ? m.webLink : null,
+            mailboxId: m.mailboxId, clientId: byEmail.get((m.fromAddress ?? '').toLowerCase()) ?? null,
         })),
     };
 }
