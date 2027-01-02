@@ -813,6 +813,11 @@ The owner chose the name, then said "go with your recommendations on D2–D12".
 - New in both places: write a reply by hand (no AI, so private senders too), **New email** to addresses the owner types
   (up to 10; never from chat, never written by AI), archive or delete one email with Undo, read and unread kept in step
   with the mailbox both ways, "Dealt with", search, names of attached files.
+- **Layout (owner, 2027-01-02):** one list of every email, not a tab per category. Buttons filter it (All, Needs you,
+  Unread, Drafts, Clients, a category picker) and "Group by" puts it under headings (Needs you first, Category, Client,
+  Date, none; remembered in the browser). An email, or a new one being written, opens in a pane that slides in from the
+  right; the list stays usable beside it, and on a phone the pane fills the screen. Private senders, Rules, Labels, Add
+  another mailbox and Disconnect sit under "Settings". Same in the Emails tab.
 - Replying takes an email off "Needs you", here and on the Clients page.
 - With the Clients page on (`client_work`): each email shows its client (matched by address, `clientsByEmail`), a
   Clients filter, "Add a task" and "Make a client". The Clients page opens an email, or one client's email, in the Inbox.
