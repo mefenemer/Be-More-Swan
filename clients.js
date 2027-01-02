@@ -171,6 +171,38 @@
       all.length > 5 ? `<p class="cw-meta">${all.length - 5} earlier. See them by month on the Reports tab.</p>` : ''}` : '';
   }
 
+  // ── The monthly income goal, on Today and Reports (sums: src/config/client-goal.ts) ─────────────────
+  function goalCard(g) {
+    if (!g || !data.income) return ''; // the page can be newer than the server for a moment during a deploy
+    const name = monthName(g.month); const now = g.month === data.income.month;
+    if (!g.goalPence) {
+      return now && data.canEdit ? `<section class="cw-card cw-goal"><div class="cw-head" style="margin:0"><p class="cw-empty">Set a monthly income goal to see what’s paid, what’s due and what’s still to find.</p>${btn('Set a goal', 'data-cw-goal')}</div></section>` : '';
+    }
+    const got = g.paidPence + g.duePence; const over = g.paidPence - g.goalPence;
+    const share = (p) => `style="width:${Math.min(100, (p / Math.max(g.goalPence, got)) * 100)}%"`;
+    const key = [['cw-paid', 'Paid', g.paidPence], ...(now ? [['cw-due', 'Invoiced and due', g.duePence]] : []), ['', now ? 'Still to find' : 'Short of the goal', g.toFindPence]];
+    const notes = [
+      over >= 0 ? `Goal reached${over ? `, with ${money(over)} over` : ''}.` : now && !g.toFindPence ? 'You’ll reach your goal if everything due is paid this month.' : '',
+      g.laterPence ? `${money(g.laterPence)} more is invoiced, but due after this month.` : '',
+      data.invoicing?.vat ? 'Amounts include VAT.' : '',
+    ].filter(Boolean).join(' ');
+    return `<section class="cw-card cw-goal"><div class="cw-head"><h2 class="cw-h">${esc(name)} income goal</h2>${now ? btn('Change goal', 'data-cw-goal') : ''}</div>
+      <p><span class="cw-stat">${esc(money(g.paidPence))}</span> <span class="cw-meta">paid of ${esc(money(g.goalPence))}</span></p>
+      <div class="cw-bar" aria-hidden="true"><span class="cw-paid" ${share(g.paidPence)}></span><span class="cw-due" ${share(g.duePence)}></span></div>
+      <div class="cw-key">${key.map(([c, l, p]) => `<span><i class="${c}" aria-hidden="true"></i>${l}: <strong>${esc(money(p))}</strong></span>`).join('')}</div>
+      ${g.overduePence ? `<p class="cw-meta" style="margin-top:.5rem"><span class="cw-late">${esc(money(g.overduePence))} of what’s due is overdue.</span></p>` : ''}${notes ? `<p class="cw-meta" style="margin-top:.5rem">${esc(notes)}</p>` : ''}</section>`;
+  }
+
+  function openGoal() {
+    const has = data.income.goalPence;
+    const d = openDialog('Monthly income goal', `<p class="cw-empty">What you’d like your clients to pay you each month. It counts invoices marked as paid, less card refunds${data.invoicing?.vat ? ', and includes VAT' : ''}.</p>${input('Goal for each month (£)', 'amount', plain(has), 'inputmode="decimal" required')}
+      <p class="cw-meta" style="margin-top:.5rem">It applies from this month until you change it. Earlier months keep the goal they had.</p>`,
+    `${has ? '<button type="button" class="btn-secondary cw-btn" data-cw-goal-off>Remove goal</button>' : ''}${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Save</button>`, async (form) => {
+      await call({ action: 'save_goal', amount: form.amount.value }); d.close(); await done('Income goal saved');
+    });
+    d.form.querySelector('[data-cw-goal-off]')?.addEventListener('click', () => d.run(async () => { await call({ action: 'save_goal', amount: '' }); d.close(); await done('Income goal removed'); }));
+  }
+
   const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
   function fileRow(f, withProject) {
     const at = f.url || `${API}?file=${Number(f.id)}`;
@@ -194,7 +226,7 @@
       const tasks = group('Overdue', t.overdue, taskRow, true) + group('Today', t.today, taskRow) + group('Next 7 days', t.week, taskRow);
       const inv = group('To chase', t.toChase, invoiceRow, true) + group('To send', t.toSend, invoiceRow);
       const undated = data.tasks.filter((x) => x.status === 'open' && x.owedBy === 'me' && !x.dueDate).length;
-      return `<div class="cw-grid">${[
+      return `${goalCard(data.income)}<div class="cw-grid">${[
         card('Calendar', `<div id="cw-calendar" aria-live="polite">${calendarBody()}</div>`, toCalendar),
         card('Tasks', (tasks || empty('Nothing due in the next 7 days.')) + (undated ? `<p class="cw-meta">${undated} more with no date on the Tasks tab.</p>` : ''), toCalendar),
         card('Invoices', inv || empty('Nothing to send or chase.')),
@@ -477,6 +509,7 @@
     return `<label class="cw-field cw-month" style="max-width:16rem">Month<select data-cw-month>${report.months.map((m) => `<option value="${m}" ${m === report.month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></label>
       <div class="cw-stats">${stat('Tasks done', String(t.tasks), `${b.tasks} in ${last}`)}${stat('Hours', t.hoursLogged ? t.hours.toLocaleString('en-GB') : 'None recorded', b.hoursLogged ? `${b.hours.toLocaleString('en-GB')} in ${last}` : `None recorded in ${last}`)}${
         stat('Money in', money(t.inPence), `${money(b.inPence)} in ${last}`)}${stat('Owed to you now', money(t.owedPence), t.overduePence ? `${money(t.overduePence)} overdue` : 'Nothing overdue', t.overduePence > 0)}</div>
+      ${goalCard(report.income)}
       ${card('Each client', report.clients.length ? report.clients.map(one).join('') : empty(`Nothing recorded for ${monthName(report.month)}.`))}
       <div style="margin-top:1rem">${card('What your assistants did', team || empty(`Nothing finished in ${monthName(report.month)}.`))}</div>
       <p class="cw-meta" style="margin-top:1rem">Hours count when you change a project’s hours, not the hours it had when you added it. Money in is invoices marked as paid, less card refunds${data.invoicing?.vat ? ', and includes VAT' : ''}.</p>`;
@@ -836,13 +869,14 @@
 
   // Bound once, on the document (the view is re-rendered by the router; never bind from render).
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail]');
+    const el = e.target.closest?.('[data-cw-share],[data-cw-board],[data-cw-columns],[data-cw-goal],[data-cw-tab],[data-cw-chat],[data-cw-new],[data-cw-edit],[data-cw-inv],[data-cw-send],[data-cw-remind],[data-cw-setup],[data-cw-card],[data-cw-older],[data-cw-mentor],[data-cw-calendar],[data-cw-review],[data-cw-assistant],[data-cw-advice-get],[data-cw-advice-task],[data-cw-again],[data-cw-unlink],[data-cw-mail]');
     if (!el || !data) return;
     const d = el.dataset;
     if (d.cwTab) openTab(d.cwTab);
     else if ('cwBoard' in d) { asBoard = !!d.cwBoard; try { localStorage.setItem('bms-clients-board', d.cwBoard); } catch { /* not remembered */ } render(); document.querySelector(`[data-cw-board="${d.cwBoard}"]`)?.focus(); }
     else if (d.cwShare) openShare(Number(d.cwShare));
     else if ('cwColumns' in d) editColumns();
+    else if ('cwGoal' in d) openGoal();
     else if ('cwChat' in d) { dockChat(); dock?.setOn(true, true); }
     else if ('cwReview' in d) window.loadView?.('review-queue');
     else if (d.cwAssistant) window.routeToAssistantDetail?.(d.cwAssistant);

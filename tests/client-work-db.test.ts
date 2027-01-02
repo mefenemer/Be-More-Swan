@@ -17,11 +17,13 @@ import { cancelInvoice, loadInvoicePdf, loadInvoiceSettings, loadOlderInvoices, 
 import { applyClientCard, loadClientPageForChat } from '../src/utils/client-chat';
 import { clientFromWonDeal, loadContactClient, loadLinkedContacts, loadPersonClient, makeClientFromContact, resubscribeLink, unlinkContact } from '../src/utils/client-contacts';
 import { ukToday } from '../src/config/client-work';
+import { addMonths } from '../src/config/client-report';
 import { loadBoard, moveTask, saveBoard } from '../src/utils/client-board';
 import { answerTask, loadClientPage, readSharePath, saveShare, shareLink, sharePath } from '../src/utils/client-share';
 import { linkWork, loadLinkedItems, loadWork } from '../src/utils/client-items';
 import { clientsByEmail } from '../src/utils/client-contacts';
-import { loadReport } from '../src/utils/client-report';
+import { saveGoal } from '../src/utils/client-goal';
+import { loadIncome, loadReport } from '../src/utils/client-report';
 import { deleteFile, fileUploaded, loadFiles, openFile, purgeFiles, saveFile, startUpload, type Store } from '../src/utils/client-files';
 import { addMeetingTasks, deleteItem, loadClientWork, saveClient, saveInvoice, saveProject, saveTask, setInvoiceStatus, setTaskDone } from '../src/utils/client-work';
 
@@ -47,7 +49,7 @@ async function main() {
         if (before) await sql`UPDATE public.feature_flags SET allowed_workspace_ids = ${[A]} WHERE key = 'client_work'`;
         else await sql`INSERT INTO public.feature_flags (key, enabled, rollout_percentage, allowed_workspace_ids) VALUES ('client_work', false, 0, ${[A]})`;
         await sql.unsafe(`CREATE SCHEMA ${schema}`);
-        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
+        for (const t of ['work_clients', 'work_projects', 'work_tasks', 'work_invoices', 'assistant_records', 'user_organisations', 'users', 'work_client_contacts', 'work_client_items', 'work_boards', 'work_income_goals', 'work_invoice_settings', 'stripe_connect_accounts', 'audience_contacts', 'audience_segments', 'audience_contact_segments', 'audience_confirmations', 'audience_consent_events', 'lead_opt_outs', 'organisations', 'notifications', 'work_files', 'storage_usage', 'content_assets', 'plans', 'master_plans']) {
             await sql.unsafe(`CREATE TABLE ${schema}.${t} (LIKE public.${t} INCLUDING ALL)`);
         }
         await sql.unsafe(`SET search_path TO ${schema}, public`);
@@ -518,6 +520,19 @@ async function main() {
             const old = await loadReport(db, D, null, r.months[3]);
             assert.deepStrictEqual([old.total.inPence, old.total.tasks, old.total.owedPence], [0, 0, 8_000]);
             assert.strictEqual((await loadReport(db, E, null, month)).clients.length, 0);
+        });
+        await check('the income goal: set, changed, removed and kept to its workspace, with last month\'s left alone', async () => {
+            const D = 990_094; const E = 990_096; const month = ukToday().slice(0, 7); const last = addMonths(month, -1);
+            await sql`INSERT INTO work_income_goals (organisation_id, from_month, pence) VALUES (${D}, ${last}, 50000)`;
+            await saveGoal(db, D, { amount: '£1,000' });
+            const now = await loadIncome(db, D);
+            assert.deepStrictEqual(now, { month, goalPence: 100_000, paidPence: 25_000, duePence: 8_000, overduePence: 8_000, laterPence: 0, toFindPence: 67_000 });
+            assert.deepStrictEqual((await loadReport(db, D, null, month)).income, now, 'Reports agrees with Today');
+            assert.strictEqual((await loadReport(db, D, null, last)).income.goalPence, 50_000);
+            await applyClientCard(db, D, { items: [{ op: 'change', kind: 'goal', fields: { amount: '1200' } }] });
+            assert.strictEqual((await loadIncome(db, D)).goalPence, 120_000);
+            await saveGoal(db, D, { amount: '' });
+            assert.deepStrictEqual([(await loadIncome(db, D)).goalPence, (await loadReport(db, D, null, last)).income.goalPence, (await loadIncome(db, E)).goalPence], [null, 50_000, null]);
         });
         await check('work is linked to one client, moved, unlinked, and kept to its workspace and assistant', async () => {
             const at = new Date();

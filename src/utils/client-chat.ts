@@ -5,10 +5,12 @@
 
 import { buildClientItems, type ChatContext, type WorkKind } from '../config/client-chat';
 import type { ClientPageView } from '../config/client-chat-view';
+import { goalFor } from '../config/client-goal';
 import { addMonths } from '../config/client-report';
 import { ukToday } from '../config/client-work';
 import type { AssistantAccess } from './assistant-access';
 import { loadBoard, moveTask, saveBoard } from './client-board';
+import { loadGoals, saveGoal } from './client-goal';
 import { cancelInvoice, loadInvoiceSettings } from './client-invoice';
 import { linkWork, loadWork } from './client-items';
 import { loadReport } from './client-report';
@@ -26,8 +28,8 @@ const SAVE: Record<WorkKind, (db: Db, orgId: number, body: Record<string, unknow
 export async function loadClientPageForChat(db: Db, orgId: number, userId: number, access: AssistantAccess, today = ukToday()): Promise<ClientPageView> {
     const extra = <T>(what: string, p: Promise<T>, none: T) => p.catch((err): T => { console.error(`[client-chat] ${what} unreadable (non-fatal)`, err instanceof Error ? err.message : err); return none; });
     const month = today.slice(0, 7);
-    const [rows, columns, settings] = await Promise.all([loadClientWork(db, orgId, access), loadBoard(db, orgId), loadInvoiceSettings(db, orgId)]);
-    const base = { rows, columns, vat: !!settings?.vatNumber };
+    const [rows, columns, settings, goals] = await Promise.all([loadClientWork(db, orgId, access), loadBoard(db, orgId), loadInvoiceSettings(db, orgId), loadGoals(db, orgId)]);
+    const base = { rows, columns, goalPence: goalFor(goals, month), vat: !!settings?.vatNumber };
     // Nothing on the page yet, so there is nothing to report on or link.
     if (!rows.clients.length) return { ...base, work: [], invoicing: { ready: !!settings, card: false }, reports: [], advice: null, emails: null };
     const [made, reports, jobs, email, stripe] = await Promise.all([
@@ -49,8 +51,9 @@ export async function applyClientCard(db: Db, orgId: number, body: Record<string
     const build = async (d: Db) => {
         // Read only when something on the card needs it: it asks every assistant.
         const needsWork = sent.some((i) => i?.kind === 'work');
+        const goalPence = goalFor(await loadGoals(d, orgId), ukToday().slice(0, 7));
         const [rows, columns, settings, work] = [await loadClientWork(d, orgId, access), await loadBoard(d, orgId), await loadInvoiceSettings(d, orgId), needsWork ? (await deps.loadWork(d, orgId, access)).items : []];
-        return buildClientItems(body.items, rows, { columns, vat: !!settings?.vatNumber, work } satisfies ChatContext);
+        return buildClientItems(body.items, rows, { columns, vat: !!settings?.vatNumber, goalPence, work } satisfies ChatContext);
     };
     // On its own, outside the card's transaction: it may find the client has just paid, and that must be kept.
     if (sent.length === 1 && sent[0]?.fields?.status === 'cancelled') {
@@ -65,6 +68,7 @@ export async function applyClientCard(db: Db, orgId: number, body: Record<string
             const own = { ...i.body, ...(i.body.clientId === 'new' ? { clientId: newClientId } : {}), ...(i.body.projectId === 'new' ? { projectId: newProjectId } : {}) };
             if (i.op === 'delete') { await deleteItem(tx, orgId, own, access); continue; }
             if (i.kind === 'board') { await saveBoard(tx, orgId, own); continue; }
+            if (i.kind === 'goal') { await saveGoal(tx, orgId, own); continue; }
             if (i.kind === 'work') { await deps.linkWork(tx, orgId, own, access); continue; }
             // The link itself is shown on the page, so its address isn't needed here.
             if (i.kind === 'page') { await saveShare(tx, orgId, own, access, ''); continue; }
