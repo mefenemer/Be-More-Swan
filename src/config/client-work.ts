@@ -191,6 +191,24 @@ export function buildToday(w: Pick<ClientWork, 'tasks' | 'invoices'>, date: stri
     };
 }
 
+export interface DayTask { id: number; title: string; dueDate: string | null; client: string | null; project: string | null; priority: string; fromMeeting: boolean }
+/** The Dashboard's Tasks list: the person's own dated work from buildToday, for a client or not. */
+export interface DayTasks { date: string; overdue: DayTask[]; today: DayTask[]; week: DayTask[]; undated: number }
+
+export function dayTasks(w: ClientWork, date: string): DayTasks {
+    const t = buildToday(w, date);
+    const client = new Map(w.clients.map((c) => [c.id, c.name]));
+    const project = new Map(w.projects.map((p) => [p.id, p.name]));
+    const row = (x: TaskRow): DayTask => ({
+        id: x.id, title: x.title, dueDate: x.dueDate, priority: x.priority, fromMeeting: x.source === 'meeting',
+        client: x.clientId === null ? null : client.get(x.clientId) ?? null, project: x.projectId === null ? null : project.get(x.projectId) ?? null,
+    });
+    return {
+        date, overdue: t.overdue.map(row), today: t.today.map(row), week: t.week.map(row),
+        undated: w.tasks.filter((x) => x.status === 'open' && x.owedBy === 'me' && !x.dueDate).length,
+    };
+}
+
 // ── The menu Calendar ─────────────────────────────────────────────────────────────
 
 export interface DatedWork { kind: 'task' | 'project' | 'invoice'; id: number; date: string; label: string; title: string; client: string | null; late: boolean }
