@@ -171,6 +171,20 @@
       all.length > 5 ? `<p class="cw-meta">${all.length - 5} earlier. See them by month on the Reports tab.</p>` : ''}` : '';
   }
 
+  const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  function fileRow(f, withProject) {
+    const at = f.url || `${API}?file=${Number(f.id)}`;
+    const site = f.url ? new URL(f.url).hostname.replace(/^www\./, '') : '';
+    return `<div class="cw-row"><div class="cw-main"><a class="cw-title cw-link" href="${esc(at)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>
+      <p class="cw-meta">${esc([f.url ? (site === f.name ? 'Link' : `Link to ${site}`) : size(f.sizeBytes), `Added ${stamp(f.createdAt)}`, withProject && (project(f.projectId) || {}).name].filter(Boolean).join(' · '))}</p></div>${btn('Edit', `data-cw-edit="file" data-id="${f.id}" aria-label="${esc(`Edit ${f.name}`)}"`)}</div>`;
+  }
+  /** Newest first, with a long list folded after five. */
+  function fileList(rows, withProject) {
+    if (!rows.length) return '';
+    const draw = (f) => fileRow(f, withProject);
+    return `<h3 class="cw-sub">Files (${rows.length})</h3>${rows.slice(0, 5).map(draw).join('')}${rows.length > 5 ? `<details class="cw-report"><summary class="cw-title">${rows.length - 5} more</summary>${rows.slice(5).map(draw).join('')}</details>` : ''}`;
+  }
+
   const views = {
     today() {
       const t = data.today;
@@ -211,8 +225,8 @@
           const rate = p.feePence !== null && p.hoursSpent ? `${money(Math.round(p.feePence / p.hoursSpent))} an hour${p.status === 'done' ? '' : ' so far'}` : '';
           return `<div class="cw-row"><div class="cw-main">${opener('project', p.id, p.name)}<p class="cw-meta">${esc([PROJECT[p.status], p.dueDate ? `Due ${day(p.dueDate)}` : '', p.feePence !== null ? `Fee ${money(p.feePence)}` : '', p.hoursSpent !== null ? `${p.hoursSpent} hours` : '', rate].filter(Boolean).join(' · '))}</p></div></div>`;
         }).join('');
-        return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${meetings(c)}${linkedWork(c)}`,
-          `<div class="flex gap-2">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}</div>`)}</div>`;
+        return `<div class="cw-client" id="cw-client-${c.id}">${card(c.name + (c.status === 'past' ? ' (past client)' : ''), `<p class="cw-meta">${esc(meta)}</p>${c.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(c.notes)}</p>` : ''}${audience(c.id)}${rows || empty('No projects yet.')}${fileList(data.files.filter((f) => f.clientId === c.id), true)}${meetings(c)}${linkedWork(c)}`,
+          `<div class="cw-btns">${btn('Edit', `data-cw-edit="client" data-id="${c.id}" aria-label="${esc(`Edit ${c.name}`)}"`)}${addBtn('project', 'Add project', ` data-client="${c.id}"`)}${addBtn('file', 'Add file', ` data-client="${c.id}" aria-label="${esc(`Add file for ${c.name}`)}"`)}</div>`)}</div>`;
       }).join('');
     },
     projects() {
@@ -254,8 +268,8 @@
     return `<details class="cw-card cw-report cw-client" data-cw-project="${p.id}" ${openProjects.has(p.id) ? 'open' : ''}><summary><div class="cw-main"><h3 class="cw-h">${esc(p.name)}</h3>
       <p class="cw-meta">${[esc(owner.name || ''), due, `${open.length} open task${open.length === 1 ? '' : 's'}`, esc(figures)].filter(Boolean).join(' · ')}</p></div></summary>
       ${p.notes ? `<p class="cw-empty" style="white-space:pre-line">${esc(p.notes)}</p>` : ''}
-      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}${btn(p.shared ? 'Client’s page: on' : 'Share with client', `data-cw-share="${p.id}" aria-label="${esc(`${p.shared ? 'Client’s page' : 'Share with client'}: ${p.name}`)}"`)}</div>
-      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
+      <div class="cw-btns" style="justify-content:flex-start;margin-top:.5rem">${btn('Edit project', `data-cw-edit="project" data-id="${p.id}"`)}${addBtn('task', 'Add task', adds)}${addBtn('invoice', 'Add invoice', adds)}${addBtn('file', 'Add file', adds)}${btn(p.shared ? 'Client’s page: on' : 'Share with client', `data-cw-share="${p.id}" aria-label="${esc(`${p.shared ? 'Client’s page' : 'Share with client'}: ${p.name}`)}"`)}</div>
+      ${group('Tasks', open, taskRow) || `<h3 class="cw-sub">Tasks</h3>${empty('No open tasks.')}`}${group('Done in the last 14 days', finished, taskRow)}${group('Invoices', invoices, invoiceRow)}${fileList(data.files.filter((f) => f.projectId === p.id))}<p class="cw-meta" style="margin-top:.75rem">Cancelled invoices, and any paid over 90 days ago, are on the Invoices tab.</p></details>`;
   }
 
   // ── A project's private page for its client. Its rules are in src/config/client-share.ts ─────────
@@ -541,6 +555,8 @@
     task: { noun: 'task', action: 'save_task', list: () => data.tasks, body: (x) => input('What needs doing?', 'title', x.title, 'required maxlength="500"') + select('Whose is it?', 'owedBy', x.owedBy || 'me', [['me', 'Mine to do'], ['them', 'I’m waiting on someone else']])
       + `<div data-cw-waiting>${input('Waiting on', 'waitingOn', x.waitingOn, 'maxlength="160"')}</div>` + select('Client', 'clientId', x.clientId, clientOptions('No client')) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId))
       + area('Notes, only for you and your team', 'notes', x.notes, 4000) + input('Due date', 'dueDate', x.dueDate, 'type="date"') + (x.status === 'done' ? '' : select('Repeats', 'repeat', x.repeat, [['', 'Doesn’t repeat'], ...entries(REPEAT)]) + '<p class="cw-meta" style="margin-top:.25rem">When you tick it off, the next one is added to your list.</p>') + select('Priority', 'priority', x.priority || 'normal', entries(PRIORITY)) },
+    file: { noun: 'file', action: 'save_file', list: () => data.files, body: (x) => input('Name', 'name', x.name, 'required maxlength="200"') + (x.url ? input('Link', 'url', x.url, 'required maxlength="2000"') : '')
+      + select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId)) },
     invoice: { noun: 'invoice', action: 'save_invoice', wide: true, list: () => data.invoices, body: (x) => select('Client', 'clientId', x.clientId, clientOptions()) + select('Project', 'projectId', x.projectId, projectOptions(x.clientId || (data.clients[0] || {}).id))
       + `<fieldset class="cw-lines"><legend class="cw-field">What it’s for</legend><div data-cw-lines>${(x.lines?.length ? x.lines : [{ description: x.amountPence ? (project(x.projectId) || {}).name || '' : '', quantity: 1, unitPence: x.amountPence && data.invoicing.vat ? Math.round(x.amountPence / 1.2) : x.amountPence }]).map(lineRow).join('')}</div>
         <div class="cw-head"><button type="button" class="btn-secondary cw-btn" data-cw-line-add>Add a line</button><p class="cw-title" role="status" data-cw-total></p></div></fieldset>`
@@ -555,6 +571,35 @@
         return { lines };
       } },
   };
+
+  // ── Adding files. What is allowed is in src/config/client-files.ts ────────────────────────
+  const FILE_ENDINGS = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.heic';
+  function openFiles({ clientId, projectId }) {
+    const sent = new Set(); // after a failure, the ones already added aren't sent again
+    const d = openDialog('Add files', `<p class="cw-text">For ${esc([(client(clientId) || {}).name, (project(projectId) || {}).name].filter(Boolean).join(', '))}. Only you and your team can see them, and your assistants never read them.</p>
+      <label class="cw-field">Files from this device<input type="file" name="files" multiple accept="${FILE_ENDINGS}"></label><p class="cw-meta" style="margin-top:.25rem">PDF, Word, Excel, PowerPoint, text or pictures, up to 25 MB each.</p>
+      ${input('Or a link, such as Google Drive or Dropbox', 'url', '', 'maxlength="2000" inputmode="url" placeholder="https://"')}${input('Name for the link (optional)', 'name', '', 'maxlength="200"')}<p class="cw-text" role="status" data-cw-progress></p>`,
+    `${spring}${cancelBtn()}<button type="submit" class="btn-primary cw-btn">Add</button>`, async (form) => {
+      const files = [...form.files.files]; const url = form.url.value.trim(); const said = form.querySelector('[data-cw-progress]');
+      if (!files.length && !url) throw new Error('Choose a file, or paste a link.');
+      try {
+        for (const [i, file] of files.entries()) {
+          if (sent.has(file)) continue;
+          said.textContent = files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : 'Uploading…';
+          try {
+            const to = await call({ action: 'start_upload', name: file.name, size: file.size, clientId, projectId });
+            const put = await fetch(to.uploadUrl, { method: 'PUT', headers: { 'Content-Type': to.mimeType }, body: file }).catch(() => null);
+            if (!put || !put.ok) throw new Error('The upload didn’t finish. Please try again.');
+            await call({ action: 'file_uploaded', id: to.id });
+          } catch (err) { throw new Error(`${file.name}: ${err.message}`); }
+          sent.add(file);
+        }
+        if (url) await call({ action: 'save_file', url, name: form.name.value, clientId, projectId });
+      } catch (err) { said.textContent = ''; if (sent.size) await refresh(); throw err; }
+      if (projectId) openProjects.add(projectId);
+      d.close(); window.showToast?.(files.length + (url ? 1 : 0) > 1 ? 'Files added' : 'Added', { icon: '✓' }); await refresh();
+    });
+  }
 
   // ── An invoice's lines ──────────────────────────────────────────────────────────
   const lineRow = (l) => `<div class="cw-line"><label class="cw-field cw-line-what">Description<input data-l="description" maxlength="500" value="${esc(l.description)}"></label>
@@ -750,7 +795,7 @@
     back.querySelector('[data-cw-cancel]').addEventListener('click', close);
     form.addEventListener('submit', (e) => { e.preventDefault(); send({ action: f.action, id: x.id, ...Object.fromEntries(new FormData(form)), ...(f.collect?.(form, x, !!then) || {}) }, 'Saved'); });
     back.querySelector('[data-cw-delete]')?.addEventListener('click', async () => {
-      const also = kind === 'client' ? ' Their projects, tasks and invoices will be deleted too.' : kind === 'project' ? ' Its tasks and invoices stay with the client.' : x.repeat ? ' It will stop repeating.' : '';
+      const also = kind === 'client' ? ' Their projects, tasks, files and invoices will be deleted too.' : kind === 'project' ? ' Its tasks, files and invoices stay with the client.' : x.repeat ? ' It will stop repeating.' : '';
       if (await window.confirmModal(`Delete this ${f.noun}?${also} This can’t be undone.`, { title: `Delete ${f.noun}`, confirmLabel: 'Delete' })) send({ action: 'delete', kind, id: x.id }, 'Deleted');
     });
   }
@@ -806,6 +851,7 @@
     else if (d.cwAdviceTask) { const s = advice.latest.suggestions[Number(d.cwAdviceTask)]; openForm('task', { title: s.step, clientId: s.clientId, projectId: s.projectId }); }
     else if (d.cwAgain) window.ClientLink?.askAgain(Number(d.cwAgain));
     else if (d.cwUnlink) linkWork(d.cwUnlink, null, null, el);
+    else if (d.cwNew === 'file') openFiles({ clientId: Number(d.client), projectId: d.project ? Number(d.project) : null });
     else if (d.cwNew) openForm(d.cwNew, d.client ? { clientId: Number(d.client), projectId: d.project ? Number(d.project) : null } : null);
     else if (d.cwEdit) { const x = d.cwEdit === 'invoice' ? findInvoice(Number(d.id)) : FORMS[d.cwEdit].list().find((i) => i.id === Number(d.id)); if (x) openForm(d.cwEdit, x); }
     else if (d.cwInv) act(el, { action: 'invoice_status', id: Number(d.cwInv), status: d.status }, d.status === 'sent' ? 'Marked as sent' : 'Marked as paid');
