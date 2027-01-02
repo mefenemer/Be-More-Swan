@@ -207,6 +207,13 @@ const STANDALONE_RETURNS: Record<string, string> = {
     connect_zoom: '/connect-zoom.html',
 };
 
+/** Where a connect that failed goes: the Connect Zoom page if it began there, else the workspace-wide page. */
+export function connectFailedUrl(provider: string, returnTo: string | null | undefined, code: string): string {
+    return provider === 'zoom' && returnTo === 'connect_zoom'
+        ? `${STANDALONE_RETURNS.connect_zoom}?oauth_error=${code}`
+        : `/integrations.html?oauth_error=${code}&provider=${provider}`;
+}
+
 function buildState(payload: object): string {
     return Buffer.from(JSON.stringify(payload)).toString('base64url');
 }
@@ -509,8 +516,8 @@ export default withLambda(async (event) => {
                     : '';
                 return redirect(`/workspace.html?oauth_error=${oauthError}&platform=${provider}&assistantId=${failAssistantId}${where}`);
             }
-            if (failState?.returnTo === 'connect_zoom') return redirect(`${STANDALONE_RETURNS.connect_zoom}?oauth_error=${oauthError}`);
-            return redirect(`/integrations.html?oauth_error=${oauthError}&provider=${provider}&reason=${encodeURIComponent(error_description || error)}`);
+            const failed = connectFailedUrl(provider, failState?.returnTo, oauthError);
+            return redirect(failed.startsWith('/integrations.html') ? `${failed}&reason=${encodeURIComponent(error_description || error)}` : failed);
         }
         if (!code || !rawState) return redirect(`/integrations.html?oauth_error=missing_params&provider=${provider}`);
 
@@ -527,21 +534,21 @@ export default withLambda(async (event) => {
         // workspace. The session cookie is SameSite=Lax, so it rides along on the provider's top-level
         // redirect back here. Checked before the CSRF entry is consumed, so a stranger's visit can't burn it.
         const session = requireSession(event);
-        if ('error' in session) return redirect(`/integrations.html?oauth_error=invalid_session&provider=${provider}`);
-        if (session.userId !== userId) return redirect(`/integrations.html?oauth_error=csrf_fail&provider=${provider}`);
+        if ('error' in session) return redirect(connectFailedUrl(provider, state.returnTo, 'invalid_session'));
+        if (session.userId !== userId) return redirect(connectFailedUrl(provider, state.returnTo, 'csrf_fail'));
 
         // Verify + consume the server-side CSRF entry (one-time use, 10-minute TTL).
         const csrfKey = `oauth_csrf:${userId}:${provider}`;
         const stored = await getSecret(db, csrfKey).catch(() => null) as { csrf?: string; expiresAt?: number; organisationId?: string; zendeskSubdomain?: string; codeVerifier?: string } | null;
         await deleteSecret(db, csrfKey).catch(() => {});
         if (!stored || stored.csrf !== state.csrf || !stored.expiresAt || Date.now() > stored.expiresAt) {
-            return redirect(`/integrations.html?oauth_error=csrf_fail&provider=${provider}`);
+            return redirect(connectFailedUrl(provider, state.returnTo, 'csrf_fail'));
         }
         const organisationId = parseInt(stored.organisationId ?? '0');
-        if (!organisationId) return redirect(`/integrations.html?oauth_error=csrf_fail&provider=${provider}`);
+        if (!organisationId) return redirect(connectFailedUrl(provider, state.returnTo, 'csrf_fail'));
         // Still a member of the workspace the connect was started in (removed in the 10 minutes since = refused).
         if (!(await requireOrgMembership(db, userId, organisationId))) {
-            return redirect(`/integrations.html?oauth_error=csrf_fail&provider=${provider}`);
+            return redirect(connectFailedUrl(provider, state.returnTo, 'csrf_fail'));
         }
 
         const redirectUri = `${baseUrl}/api/oauth/${provider}/callback`;
@@ -1063,9 +1070,9 @@ export default withLambda(async (event) => {
                     body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri }),
                 });
                 const tokenData: { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string } = await tokenRes.json().catch(() => ({}));
-                if (!tokenData.access_token) return redirect('/integrations.html?oauth_error=token_exchange&provider=zoom');
+                if (!tokenData.access_token) return redirect(connectFailedUrl(provider, state.returnTo, 'token_exchange'));
                 // Without user:read:token no bot can be let into a Zoom call: a narrower grant is a failed connect.
-                if (!zoomScopesGranted(tokenData.scope)) return redirect('/integrations.html?oauth_error=scope_missing&provider=zoom');
+                if (!zoomScopesGranted(tokenData.scope)) return redirect(connectFailedUrl(provider, state.returnTo, 'scope_missing'));
                 // Zoom's user id is what a deauthorization names (zoom-deauthorize.ts); the email labels the card.
                 const zoomUser = await fetchZoomUser(tokenData.access_token);
                 await saveIntegration(db, {
@@ -1263,7 +1270,7 @@ export default withLambda(async (event) => {
             }
         } catch (err) {
             console.error(`[oauth-integrations] ${provider} callback failed:`, err);
-            return redirect(`/integrations.html?oauth_error=token_exchange&provider=${provider}`);
+            return redirect(connectFailedUrl(provider, state.returnTo, 'token_exchange'));
         }
 
         // If the connect began inside an assistant's Connections tab, return the user there —

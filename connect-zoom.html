@@ -58,6 +58,10 @@
         window.location.replace('/login.html?redirect=' + encodeURIComponent('/connect-zoom.html'));
         return;
       }
+      if (res.status === 403) {
+        say(['Your account isn’t ready to connect Zoom yet. Finish setting up your workspace first, then come back to this page.']);
+        return;
+      }
       if (!res.ok) throw new Error('status ' + res.status);
       const zoom = ((await res.json()).providers || {}).zoom || {};
       if (!zoom.available) {
@@ -69,7 +73,10 @@
         ]);
       } else {
         const lines = ['You’ll go to Zoom to sign in and press Allow, then come back here.'];
-        if (params.get('oauth_error')) lines.unshift('Zoom wasn’t connected. You can try again.');
+        const failed = params.get('oauth_error');
+        if (failed) lines.unshift(failed === 'scope_missing'
+          ? 'Zoom wasn’t connected, because a permission was left out. Try again and allow every permission.'
+          : 'Zoom wasn’t connected. You can try again.');
         say(lines, { href: CONNECT, label: 'Connect Zoom' });
       }
     }
